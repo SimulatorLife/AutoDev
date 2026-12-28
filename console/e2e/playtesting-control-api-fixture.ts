@@ -98,6 +98,7 @@ import {
     recentSessionsResponse,
     sessionDiagnosticsReport
 } from "./session-diagnostics-fixture.ts";
+import { WORKSPACE_USAGE_FIXTURE } from "./workspace-usage-fixture-contract.ts";
 
 /**
 The vocabulary the fixture speaks in.
@@ -121,7 +122,8 @@ const PORT = Number(process.env.AUTODEV_PLAYTEST_FIXTURE_PORT ?? 4311);
 function operationPath(operation: string): string {
     return `${CONTROL_API_PATHS.operations}/${operation}`;
 }
-const WORKSPACE_ID = "fixture/game";
+const WORKSPACE_ID = WORKSPACE_USAGE_FIXTURE.workspaceId;
+const FIXTURE_WORKSPACE_LOCAL_PATH = WORKSPACE_USAGE_FIXTURE.checkoutRoot;
 /**
 The canonical workspace configuration the fixture holds.
 
@@ -133,6 +135,7 @@ has to be able to make the page's next write a conflict.
 */
 const workspaceConfig = {
     id: WORKSPACE_ID,
+    localPath: FIXTURE_WORKSPACE_LOCAL_PATH,
     baseBranch: "main",
     enabled: true,
     agentRoles: null as string[] | null,
@@ -2480,6 +2483,7 @@ fixture keeps in step by hand.
 */
 function workspaceConfigRecord(): {
     id: string;
+    localPath: string;
     baseBranch: string;
     enabled: boolean;
     agentRoles: string[] | null;
@@ -2488,6 +2492,7 @@ function workspaceConfigRecord(): {
 } {
     return {
         id: workspaceConfig.id,
+        localPath: workspaceConfig.localPath,
         baseBranch: workspaceConfig.baseBranch,
         enabled: workspaceConfig.enabled,
         agentRoles: workspaceConfig.agentRoles,
@@ -4799,27 +4804,18 @@ const server = createServer(async (request: IncomingMessage, response: ServerRes
             revision: workspaceConfig.revision,
             totalWorkspaces: 1,
             reconciliation: workspaceConfigReconciliation(),
-            workspaces: [
-                {
-                    id: workspaceConfig.id,
-                    baseBranch: workspaceConfig.baseBranch,
-                    enabled: workspaceConfig.enabled,
-                    agentRoles: workspaceConfig.agentRoles,
-                    configuration: { status: "configured" },
-                    runtime: { status: "not-observed" }
-                }
-            ],
+            workspaces: [workspaceConfigRecord()],
             observedProjectCatalog: {
                 readOnly: true,
                 status: "available",
                 projects: [
                     {
-                        projectId: "project_0123456789abcdef",
+                        projectId: WORKSPACE_USAGE_FIXTURE.projectId,
                         repositoryIds: [workspaceConfig.id],
                         checkouts: [
                             {
                                 checkoutId: "checkout_0123456789abcdef",
-                                checkoutRoot: "/fixture/workspace",
+                                checkoutRoot: FIXTURE_WORKSPACE_LOCAL_PATH,
                                 branch: workspaceConfig.baseBranch,
                                 identityKind: "git"
                             }

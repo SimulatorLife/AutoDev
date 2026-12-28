@@ -217,7 +217,7 @@ const CONSOLE_BUILD_FINGERPRINT_PATHS = [
     "data/src"
 ] as const;
 
-export function computeConsoleBuildFingerprint(repositoryRoot: string): string {
+function computeConsoleBuildFingerprint(repositoryRoot: string): string {
     return computeRepositoryPathsFingerprint(repositoryRoot, CONSOLE_BUILD_FINGERPRINT_PATHS);
 }
 const NEXT_ENV_FILE = "next-env.d.ts";
@@ -497,7 +497,7 @@ export function buildConsole(options: ConsoleBuildOptions, dependencies: Console
     }
 }
 
-export function runConsoleBuildCli(arguments_: readonly string[] = process.argv.slice(2), environment: NodeJS.ProcessEnv = process.env): void {
+function runConsoleBuildCli(arguments_: readonly string[] = process.argv.slice(2), environment: NodeJS.ProcessEnv = process.env): void {
     const repositoryRoot = path.resolve(environment.AUTODEV_REPO_ROOT?.trim() || resolveRuntimeSourceRoot(import.meta.dirname));
     if (environment.AUTODEV_CONSOLE_BUILD_DIST_DIR) {
         const consoleRoot = path.join(repositoryRoot, "console");

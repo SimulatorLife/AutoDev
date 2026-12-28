@@ -61,13 +61,13 @@ const replacementStatusSchema = z.strictObject({
     settlesBy: z.number().nullable()
 });
 
-export type GatewayReplacementStatus = z.infer<typeof replacementStatusSchema>;
+type GatewayReplacementStatus = z.infer<typeof replacementStatusSchema>;
 
 export function gatewayReplacementStatusFile(codexHome: string): string {
     return path.join(mcpGatewayDirectory(codexHome), "replacement.json");
 }
 
-export function readGatewayReplacementStatus(file: string): GatewayReplacementStatus | null {
+function readGatewayReplacementStatus(file: string): GatewayReplacementStatus | null {
     try {
         const raw = privateRead(file);
         return raw ? replacementStatusSchema.parse(JSON.parse(raw)) : null;

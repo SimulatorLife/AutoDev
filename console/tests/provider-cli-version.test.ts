@@ -5,12 +5,7 @@ import type { ControlApiProviderRecord, ControlApiProvidersResponse, ControlApiP
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import {
-    providerCliVersionLabel,
-    type ProviderCliVersionState,
-    ProviderCliVersionText,
-    providerCliVersionView
-} from "../src/features/providers/provider-cli-version.ts";
+import { type ProviderCliVersionState, ProviderCliVersionText, providerCliVersionView } from "../src/features/providers/provider-cli-version.ts";
 import { ProviderDetailView } from "../src/features/providers/ProviderDetailView.ts";
 import { ProvidersView } from "../src/features/providers/ProvidersView.ts";
 
@@ -87,7 +82,7 @@ const AVAILABLE: ProviderCliVersionState = {
 test("the version reads as the CLI's name and the release it reported", () => {
     const view = providerCliVersionView(AVAILABLE, "claude");
     assert.equal(view.status, "observed");
-    assert.equal(providerCliVersionLabel(view), "claude 2.1.280");
+    assert.match(renderToStaticMarkup(React.createElement(ProviderCliVersionText, { view })), />claude 2.1.280<\/span>/u);
 });
 
 test("a CLI that is not installed is not a version of zero", () => {
@@ -111,7 +106,7 @@ test("a CLI that is not installed is not a version of zero", () => {
     };
     const view = providerCliVersionView(state, "claude");
     assert.equal(view.status, "not-installed");
-    assert.equal(providerCliVersionLabel(view), "claude · Not installed");
+    assert.match(renderToStaticMarkup(React.createElement(ProviderCliVersionText, { view })), />claude · Not installed<\/span>/u);
 });
 
 test("a CLI that is installed but unreadable says so differently", () => {
@@ -135,7 +130,7 @@ test("a CLI that is installed but unreadable says so differently", () => {
     };
     const view = providerCliVersionView(state, "claude");
     assert.equal(view.status, "not-readable");
-    assert.equal(providerCliVersionLabel(view), "claude · Not read");
+    assert.match(renderToStaticMarkup(React.createElement(ProviderCliVersionText, { view })), />claude · Not read<\/span>/u);
 });
 
 test("an unreadable agy version is shown as not read, not as a missing mapping", () => {
@@ -160,7 +155,7 @@ test("an unreadable agy version is shown as not read, not as a missing mapping",
 
     const view = providerCliVersionView(state, "antigravity-gemini");
     assert.equal(view.status, "not-readable");
-    assert.equal(providerCliVersionLabel(view), "agy · Not read");
+    assert.match(renderToStaticMarkup(React.createElement(ProviderCliVersionText, { view })), />agy · Not read<\/span>/u);
     assert.equal(view.status === "not-readable" ? view.reason : "", "The agy CLI did not report a version.");
     const markup = renderToStaticMarkup(React.createElement(ProviderCliVersionText, { view }));
     assert.match(markup, /agy · Not read/u);
@@ -170,7 +165,7 @@ test("an unreadable agy version is shown as not read, not as a missing mapping",
 test("a Runtime that did not report a version says the version was not observed", () => {
     const view = providerCliVersionView({ status: "unavailable", message: "Provider versions were not read." }, "claude");
     assert.equal(view.status, "not-observed");
-    assert.equal(providerCliVersionLabel(view), "Not observed");
+    assert.match(renderToStaticMarkup(React.createElement(ProviderCliVersionText, { view })), />Not observed<\/span>/u);
 });
 
 test("the providers table shows the CLI version under the provider's name", () => {

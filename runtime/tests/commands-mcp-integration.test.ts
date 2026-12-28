@@ -21,8 +21,7 @@ import { compareStrings } from "@simulatorlife/autodev-core";
 
 import { externalMcpBackend } from "../src/mcp/chatgpt-filesystem-sandbox.ts";
 import { commandWorkspaceKey } from "../src/mcp/commands-execution.ts";
-import { commandCacheRootPath, commandScratchRootPath, resolveCommandsScope } from "../src/mcp/commands-main.ts";
-import { autodevRunDirectory } from "../src/shared/autodev-home.ts";
+import { resolveCommandsScope } from "../src/mcp/commands-main.ts";
 
 const SERVER = path.resolve(import.meta.dirname, "..", "src", "mcp", "commands-main.ts");
 const MODULE_DIRECTORY = path.resolve(import.meta.dirname, "..", "src", "mcp");
@@ -93,10 +92,14 @@ The paths are the ones the Runtime derives from its own run directory, so the
 test observes where the server wrote rather than guessing a second location.
 */
 function provisionedRoots(workspace: string): { readonly scratch: string; readonly cache: string } {
-    const runDirectory = autodevRunDirectory(process.env);
+    const resolved = resolveCommandsScope({
+        moduleDirectory: MODULE_DIRECTORY,
+        env: process.env,
+        args: ["--role", "worker", "--workspace", workspace]
+    });
     return {
-        scratch: commandScratchRootPath(runDirectory),
-        cache: commandCacheRootPath(runDirectory, commandWorkspaceKey(workspace))
+        scratch: resolved.scope.scratch,
+        cache: resolved.scope.cache
     };
 }
 

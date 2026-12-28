@@ -3,8 +3,8 @@ import test from "node:test";
 
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 
-import { hostedCommandOutcome, hostedCommandSettledReceiptResult } from "../src/mcp/chatgpt-backend-pool.ts";
 import { classifyGoalCommandResult, type GoalCommandEvidenceOutcome, isTaskPinActiveWork } from "../src/mcp/chatgpt-backend-pool-attribution.ts";
+import { hostedCommandOutcome, hostedCommandSettledReceiptResult } from "../src/mcp/chatgpt-backend-pool-hosted-command.ts";
 import { type CommandResult, commandResultSchema } from "../src/mcp/commands-catalogue.ts";
 
 const succeeded: CommandResult = {

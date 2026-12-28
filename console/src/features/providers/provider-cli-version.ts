@@ -101,7 +101,7 @@ The CLI's name is part of the label because the number alone does not say
 which program it belongs to, and two providers can be served by the same
 CLI.
 */
-export function providerCliVersionLabel(view: ProviderCliVersionView): string {
+function providerCliVersionLabel(view: ProviderCliVersionView): string {
     switch (view.status) {
         case "observed": {
             return `${view.command} ${view.version}`;

@@ -64,7 +64,7 @@ Select a read-only role permitted by the execution contract and workspace role
 scope to invoke `code-graph`'s `graph_status` tool. Never widens grants or
 falls back to a write-capable role.
 */
-export function selectReadOnlyCodeGraphRole(workspaceRoles: readonly string[] | null): string | null {
+function selectReadOnlyCodeGraphRole(workspaceRoles: readonly string[] | null): string | null {
     const roles = getDefaultExecutionContract().roles ?? {};
     const eligible = Object.entries(roles)
         .filter(([name, contract]) => {

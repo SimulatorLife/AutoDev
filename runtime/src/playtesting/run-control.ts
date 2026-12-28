@@ -299,7 +299,7 @@ Why one requested episode started no review. The published receipt carries a
 named reason, and the reasons the Runtime may emit are Core's canonical
 vocabulary: the Runtime decides to refuse a session, Core names the refusal.
 */
-export type PlaytestAnalystDispatchReceipt = Omit<ControlApiPlaytestingAnalysisReceipt, "reason"> & {
+type PlaytestAnalystDispatchReceipt = Omit<ControlApiPlaytestingAnalysisReceipt, "reason"> & {
     readonly reason: ControlApiPlaytestingAnalysisReceiptReason;
 };
 
@@ -313,7 +313,7 @@ export interface PlaytestAnalystDispatchPacket {
 /**
 Per-batch critique headroom, so a dispatch cannot quietly overspend.
 */
-export type PlaytestAnalystReviewBudget = ControlApiPlaytestingAnalysisBudgetEntry;
+type PlaytestAnalystReviewBudget = ControlApiPlaytestingAnalysisBudgetEntry;
 
 export interface PlaytestAnalystReviewDispatch<TPacket = PlaytestAnalystDispatchPacket> {
     dispatchAnalystReview(
@@ -443,7 +443,7 @@ const ANALYST_REVIEW_RUN_COLLATOR = new Intl.Collator();
 const PLAYTEST_INFRASTRUCTURE_FAILURE_STATE = "infrastructure-failed" as const;
 const PLAYTEST_BUDGET_TRUNCATED_STATE = "budget-truncated" as const;
 const PLAYTEST_AUTONOMOUS_VISUAL_MODE = "autonomous-visual" as const;
-export const PLAYTEST_REPLAY_SEGMENT_KIND = "replay-segment" as const;
+const PLAYTEST_REPLAY_SEGMENT_KIND = "replay-segment" as const;
 const PLAYTEST_FROZEN_VISUAL_INVENTORY_STATUS = "frozen-visual" as const;
 const PLAYTEST_NOT_APPLICABLE = "not-applicable" as const;
 const WORKSPACE_ID_PATTERN = /^[^/\s]+\/[^/\s]+$/u;

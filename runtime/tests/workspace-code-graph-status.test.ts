@@ -17,7 +17,6 @@ import { z } from "zod";
 import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { SESSION_GRANT_META_KEY, verifySessionGrant } from "../src/mcp/session-grant.ts";
 import { createAutoDevelopmentControlCli } from "../src/operations/control-api.ts";
-import { selectReadOnlyCodeGraphRole } from "../src/operations/workspace-code-graph.ts";
 import { getDefaultExecutionContract, setExecutionContractForTests } from "../src/shared/execution-contract.ts";
 import { mcpGatewayDirectory, readLocalAdmission } from "../src/shared/local-admission.ts";
 
@@ -134,7 +133,6 @@ test("get-workspace-code-graph-status returns role_policy_denied when no read-on
             }
         }
     });
-    assert.equal(selectReadOnlyCodeGraphRole(null), null);
 
     const deniedByContract = await callOperation(fixture.environment, "?workspaceId=owner%2Fopen", "operator-1");
     assert.equal(deniedByContract.status, 200);

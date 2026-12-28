@@ -57,7 +57,7 @@ import {
 } from "../src/components/forms/AutoSubmitSelectField.ts";
 import { HierarchicalSelect } from "../src/components/forms/HierarchicalSelect.ts";
 import { SUBMIT_ON_CHANGE_SCRIPT } from "../src/components/forms/submit-on-change.ts";
-import { ICON_PATHS, NAV_ICONS, navIcon } from "../src/components/icons/Icon.ts";
+import { navIcon } from "../src/components/icons/Icon.ts";
 import { AppShell } from "../src/components/layout/AppShell.ts";
 import { PAGE_SECTION_STACK_CLASS } from "../src/components/layout/PageBody.ts";
 import {
@@ -67,13 +67,8 @@ import {
     shouldCloseSidebarOnEscape,
     shouldCloseSidebarOnNavigation
 } from "../src/components/navigation/AppNav.ts";
-import {
-    type FormElementLike,
-    type FormLike,
-    type FormSubmissionEvent,
-    handleFormSubmission
-} from "../src/components/navigation/FormNavigationOwner.ts";
-import { currentPageNumber, pageCount, pageRangeLabel, pageStrip, Pagination } from "../src/components/navigation/Pagination.ts";
+import { type FormNavigationRouter, type FormNavigationStatus, registerFormNavigation } from "../src/components/navigation/form-navigation.ts";
+import { Pagination } from "../src/components/navigation/Pagination.ts";
 import { ControlFailureNotice } from "../src/components/status/ControlFailureNotice.ts";
 import { ResourceUnavailable } from "../src/components/status/ResourceUnavailable.ts";
 import {
@@ -90,7 +85,7 @@ import {
     EVALUATION_SPAN_PARAM,
     EVALUATIONS_PAGE_PARAM,
     type EvaluationsFilters,
-    evaluationsHref,
+    evaluationsTabHref,
     filterEvaluations,
     filterOptionsFor,
     hasActiveFilters,
@@ -206,7 +201,7 @@ import {
     updateProviderRouting
 } from "../src/lib/server/control-api.ts";
 import { activeSessionsFromRuntime } from "../src/lib/server/usage-active-sessions.ts";
-import { usageSelectionFromSearchParameters } from "../src/lib/server/usage-page-state.ts";
+import { usageViewStateFromSearchParameters } from "../src/lib/server/usage-page-state.ts";
 import {
     agentFromControlApi,
     hooksFromControlApi,
@@ -401,6 +396,73 @@ function evaluationOperationResponse(data: unknown): Response {
     return Response.json({ ok: true, data });
 }
 
+function selectionFor(...parameters: Parameters<typeof usageViewStateFromSearchParameters>) {
+    return usageViewStateFromSearchParameters(...parameters).selection;
+}
+
+interface TestFormElement {
+    readonly tagName?: string;
+    readonly type?: string;
+    readonly name?: string;
+    readonly value?: string;
+    readonly disabled?: boolean | undefined;
+    readonly checked?: boolean;
+}
+
+interface TestForm {
+    readonly action?: string;
+    readonly method?: string;
+    readonly elements?: Iterable<TestFormElement>;
+}
+
+interface TestSubmissionEvent {
+    readonly defaultPrevented?: boolean;
+    readonly preventDefault: () => void;
+    readonly target: unknown;
+    readonly submitter?: unknown;
+}
+
+interface RegisteredSubmissionOptions {
+    readonly currentUrl?: string;
+    readonly router: FormNavigationRouter;
+    readonly fetch?: typeof fetch;
+    readonly onStatusChange?: (status: FormNavigationStatus, message: string) => void;
+}
+
+async function submitThroughRegisteredOwner(
+    submission: TestSubmissionEvent,
+    options: RegisteredSubmissionOptions
+): Promise<{ readonly defaultPrevented: boolean; readonly status: FormNavigationStatus | undefined }> {
+    const target = new EventTarget();
+    const event = new Event("submit", { cancelable: true });
+    Object.defineProperty(event, "target", { value: submission.target });
+    if (submission.submitter !== undefined) Object.defineProperty(event, "submitter", { value: submission.submitter });
+    const preventDefault = event.preventDefault.bind(event);
+    Object.defineProperty(event, "preventDefault", {
+        value: () => {
+            preventDefault();
+            submission.preventDefault();
+        }
+    });
+
+    let status: FormNavigationStatus | undefined;
+    const { promise: settled, resolve: settle } = Promise.withResolvers<void>();
+    const cleanup = registerFormNavigation({
+        ...options,
+        target,
+        onStatusChange: (nextStatus, message) => {
+            status = nextStatus;
+            options.onStatusChange?.(nextStatus, message);
+            if (nextStatus === "completed" || nextStatus === "error") settle();
+        }
+    });
+    target.dispatchEvent(event);
+    const method = (submission.target as TestForm).method?.toUpperCase();
+    if (method === "POST" && event.defaultPrevented) await settled;
+    cleanup();
+    return { defaultPrevented: event.defaultPrevented, status };
+}
+
 test("every canonical navigation resource has its own icon, and no icon is orphaned", () => {
     // The sidebar is the Console's primary wayfinding, and an icon is how an
     // operator recognises a resource before reading its label. A missing one is
@@ -419,13 +481,7 @@ test("every canonical navigation resource has its own icon, and no icon is orpha
     // section uses is a section that was renamed or removed while its glyph
     // stayed behind, and it is exactly what would let a future section borrow a
     // dead resource's icon by accident.
-    const orphaned = NAV_ICONS.filter((name) => !(CANONICAL_NAVIGATION as readonly string[]).includes(name));
-    assert.deepEqual(orphaned, [], `These nav icons belong to no canonical section: ${orphaned.join(", ")}`);
-    assert.deepEqual(
-        [...NAV_ICONS].sort(compareStrings),
-        [...CANONICAL_NAVIGATION].sort(compareStrings),
-        "The nav icon set and the canonical navigation must be the same fourteen resources"
-    );
+    assert.deepEqual(CANONICAL_NAVIGATION.map(navIcon), [...CANONICAL_NAVIGATION], "every canonical navigation resource maps to its own icon");
 
     // And the set must not borrow another resource's glyph. `navIcon` returns
     // `null` rather than a fallback precisely so an unknown section cannot
@@ -434,19 +490,18 @@ test("every canonical navigation resource has its own icon, and no icon is orpha
 });
 
 test("the icon set holds no glyph that nothing renders", () => {
-    // `ICON_PATHS` describes itself as a deliberately closed set, which is what
-    // keeps stroke weight and optical size consistent. A dead entry is not a
-    // harmless spare part: it is a second spelling of a decision (this icon
-    // drawn at 16 here, a hand-rolled one at 14 there) waiting to be used, and it
-    // survives because nothing checks. Four entries had accumulated exactly that
-    // way before this guard existed.
-    //
-    // A name is rendered either through the nav list or by a `name:` prop, so
+    // The source owns a closed declaration, so the test reads its names without
+    // making that implementation detail part of the component module API.
+    // A name is rendered either through navigation or by an `Icon` prop, so
     // both forms count as usage. The scan covers `app/` as well as `src/`
-    // because routes render icons too, and skips `Icon.ts` itself so the
+    // because routes render icons too, and skips `Icon.ts` itself so its
     // declarations do not mark themselves as used.
     const consoleRoot = join(import.meta.dirname, "..");
-    const usage = new Set<string>(NAV_ICONS);
+    const iconSource = readFileSync(join(consoleRoot, "src", "components", "icons", "Icon.ts"), "utf8");
+    const declaration = /const ICON_PATHS = \{([\s\S]*?)\n\} as const/u.exec(iconSource)?.[1];
+    assert.ok(declaration, "the icon source declares its closed path set");
+    const iconNames = Array.from(declaration.matchAll(/^\s{4}([A-Za-z]\w*):\s*\[/gmu), (match) => match[1]!);
+    const usage = new Set<string>(CANONICAL_NAVIGATION.map((section) => navIcon(section)).filter((name) => name !== null));
     for (const directory of ["src", "app"]) {
         const relativeFiles = readdirSync(join(consoleRoot, directory), { recursive: true });
         for (const relative of relativeFiles) {
@@ -466,13 +521,9 @@ test("the icon set holds no glyph that nothing renders", () => {
         }
     }
 
-    const dead = Object.keys(ICON_PATHS).filter((name) => !usage.has(name));
+    const dead = iconNames.filter((name) => !usage.has(name));
     assert.deepEqual(dead, [], `These icons are declared but never rendered: ${dead.join(", ")}`);
-
-    // The set is closed in the other direction too: a `name:` prop is typed
-    // against `IconName`, so the compiler already rejects a glyph that is not
-    // declared. That is why only the dead direction needs a test.
-    assert.ok(Object.keys(ICON_PATHS).length > 0, "the icon set is not empty");
+    assert.ok(iconNames.length > 0, "the icon set is not empty");
 });
 
 function hasEmoji(text: string): boolean {
@@ -4105,15 +4156,15 @@ test("the Active sessions URL selection carries no custom bounds", () => {
     const now = new Date("2026-10-01T12:00:00.000Z");
 
     // Parsed, and distinct from a range.
-    assert.deepEqual(usageSelectionFromSearchParameters({ range: "ACTIVE_SESSIONS" }, now), { range: "ACTIVE_SESSIONS", values: {} });
+    assert.deepEqual(selectionFor({ range: "ACTIVE_SESSIONS" }, now), { range: "ACTIVE_SESSIONS", values: {} });
 
     // The live scope has no interval, so the date bounds must not be defaulted
     // onto it: a 14-day window on a selection with no window would describe
     // something that does not apply.
-    assert.equal(usageSelectionFromSearchParameters({ range: "ACTIVE_SESSIONS" }, now).customRange, undefined);
+    assert.equal(selectionFor({ range: "ACTIVE_SESSIONS" }, now).customRange, undefined);
 
     // An unrecognised scope still falls back rather than passing through.
-    assert.equal(usageSelectionFromSearchParameters({ range: "live" }, now).range, "24H");
+    assert.equal(selectionFor({ range: "live" }, now).range, "24H");
 
     // Routing: only historical selections may reach the telemetry query.
     assert.equal(isHistoricalUsageSelection({ range: "ACTIVE_SESSIONS" }), false);
@@ -4125,19 +4176,19 @@ test("a session, goal or task Usage view with no range opens on its whole retain
     const now = new Date("2026-10-01T12:00:00.000Z");
 
     // The fleet views keep their last-day default.
-    assert.equal(usageSelectionFromSearchParameters({}, now).range, "24H");
+    assert.equal(selectionFor({}, now).range, "24H");
 
     // An ID scope with no range opens on the widest historical window.
     for (const scope of [{ sessionId: "sess-1" }, { goalId: "goal-1" }, { taskId: "task-1" }]) {
-        assert.equal(usageSelectionFromSearchParameters(scope, now).range, "3M");
+        assert.equal(selectionFor(scope, now).range, "3M");
         // An unrecognised range falls back to the same scoped default.
-        assert.equal(usageSelectionFromSearchParameters({ ...scope, range: "live" }, now).range, "3M");
+        assert.equal(selectionFor({ ...scope, range: "live" }, now).range, "3M");
         // A range the operator chose is kept.
-        assert.equal(usageSelectionFromSearchParameters({ ...scope, range: "24H" }, now).range, "24H");
+        assert.equal(selectionFor({ ...scope, range: "24H" }, now).range, "24H");
     }
 
     // A blank ID is no scope.
-    assert.equal(usageSelectionFromSearchParameters({ sessionId: "  " }, now).range, "24H");
+    assert.equal(selectionFor({ sessionId: "  " }, now).range, "24H");
 });
 
 test("an Active sessions read that failed renders unavailable, not an empty scope", () => {
@@ -4342,7 +4393,7 @@ test("live session state projects Runtime counters without inventing defaults", 
 test("Usage URL filters preserve stock time ranges and custom dates", () => {
     const now = new Date("2026-10-01T12:00:00.000Z");
     assert.deepEqual(
-        usageSelectionFromSearchParameters(
+        selectionFor(
             {
                 range: "7D",
                 workspace: ["repo-a", "repo-b", "repo-a", ""],
@@ -4363,12 +4414,12 @@ test("Usage URL filters preserve stock time ranges and custom dates", () => {
             customRange: { startDate: "2026-09-20", endDate: "2026-10-01" }
         }
     );
-    assert.deepEqual(usageSelectionFromSearchParameters({ range: "CUSTOM", startDate: "2026-09-01", endDate: "2026-10-01" }, now), {
+    assert.deepEqual(selectionFor({ range: "CUSTOM", startDate: "2026-09-01", endDate: "2026-10-01" }, now), {
         range: "CUSTOM",
         values: {},
         customRange: { startDate: "2026-09-01", endDate: "2026-10-01" }
     });
-    assert.equal(usageSelectionFromSearchParameters({ range: "all-time" }, now).range, "24H");
+    assert.equal(selectionFor({ range: "all-time" }, now).range, "24H");
 });
 
 test("UsageView persists selected filters in GET controls without defaults", () => {
@@ -8719,7 +8770,7 @@ test("a window the operator cannot have meant narrows nothing", () => {
         until: "2026-10-05"
     });
     assert.ok(hasActiveFilters(narrowed));
-    assert.equal(evaluationsHref(narrowed), "/evaluations?outcome=failed&role=worker&from=2026-10-01&until=2026-10-05");
+    assert.equal(evaluationsTabHref(narrowed, "results"), "/evaluations?outcome=failed&role=worker&from=2026-10-01&until=2026-10-05");
     assert.equal(
         hasActiveFilters(parseEvaluationsFilters({ from: "2026-10-01" })),
         true,
@@ -11575,28 +11626,22 @@ test("Pagination reports the rows on the page and offers only the directions tha
             hrefForOffset: (next: number) => `/memory?offset=${next}`
         }) as React.JSX.Element | null;
 
-    assert.equal(pageRangeLabel({ offset: 0, limit: 50, total: 0 }), "No rows");
-    assert.equal(pageRangeLabel({ offset: 0, limit: 50, total: 120 }), "1–50 of 120");
-    // A short final page stops at the total rather than reading past it.
-    assert.equal(pageRangeLabel({ offset: 100, limit: 50, total: 120 }), "101–120 of 120");
-    // A stale bookmark past the end says so instead of claiming a range that
-    // starts beyond the collection.
-    assert.equal(pageRangeLabel({ offset: 500, limit: 50, total: 120 }), "No rows on this page");
+    // The visible range is checked on the rendered component below, including
+    // the short final page and a stale bookmark past the end.
 
     // A collection that fits in one page needs no bar at all.
     assert.equal(at(0, 12), null);
     assert.equal(at(0, 50), null);
 
-    // The pages themselves. A short collection shows every page; a long one
-    // shows the first, the last, and a window around the page the operator is
-    // on -- so the strip is a way into the collection, not the collection.
-    assert.equal(pageCount({ offset: 0, limit: 50, total: 1204 }), 25);
-    assert.equal(currentPageNumber({ offset: 50, limit: 50, total: 1204 }), 2);
-    const pagesOf = (page: { readonly offset: number; readonly limit: number; readonly total: number }): (number | "gap")[] =>
-        pageStrip(page).map((entry) => (entry.kind === "page" ? entry.page : "gap"));
-    assert.deepEqual(pagesOf({ offset: 0, limit: 50, total: 120 }), [1, 2, 3]);
-    assert.deepEqual(pagesOf({ offset: 0, limit: 50, total: 1204 }), [1, 2, "gap", 25]);
-    assert.deepEqual(pagesOf({ offset: 600, limit: 50, total: 1204 }), [1, "gap", 12, 13, 14, "gap", 25]);
+    // The rendered strip stays short while retaining access to the first,
+    // current, neighbouring, and last pages.
+    const long = renderToStaticMarkup(at(600, 1204)) ?? "";
+    assert.match(long, /aria-label="Page 1"/u);
+    assert.match(long, /aria-label="Page 12"/u);
+    assert.match(long, /aria-current="page"[^>]*>13<\/span>/u);
+    assert.match(long, /aria-label="Page 14"/u);
+    assert.match(long, /aria-label="Page 25"/u);
+    assert.equal((long.match(/…/gu) ?? []).length, 2);
 
     const middle = renderToStaticMarkup(at(50, 120)) ?? "";
     assert.match(middle, /aria-label="Records pagination"/);
@@ -15222,7 +15267,7 @@ test("GET FilterBar submit cancels native document navigation", async () => {
     assert.match(markup, /<form[^>]*method="GET"/u);
     assert.match(markup, /action="\/usage"/u);
 
-    const fields = React.Children.toArray(filterForm.props.children).flatMap((child): FormElementLike[] => {
+    const fields = React.Children.toArray(filterForm.props.children).flatMap((child): TestFormElement[] => {
         if (!React.isValidElement(child) || child.type !== "input") return [];
         const properties = child.props as React.InputHTMLAttributes<HTMLInputElement>;
         if (typeof properties.name !== "string") return [];
@@ -15236,13 +15281,13 @@ test("GET FilterBar submit cancels native document navigation", async () => {
             }
         ];
     });
-    const form: FormLike = {
+    const form: TestForm = {
         action: "/usage",
         method: "GET",
         elements: fields
     };
     const nativeEvent = new Event("submit", { cancelable: true });
-    const submitEvent: FormSubmissionEvent = {
+    const submitEvent: TestSubmissionEvent = {
         get defaultPrevented() {
             return nativeEvent.defaultPrevented;
         },
@@ -15252,7 +15297,7 @@ test("GET FilterBar submit cancels native document navigation", async () => {
     };
     const pushes: string[] = [];
     let refreshes = 0;
-    const result = await handleFormSubmission(submitEvent, {
+    const result = await submitThroughRegisteredOwner(submitEvent, {
         currentUrl: "http://console.test/usage?old=1",
         router: {
             prefetch: () => {},
@@ -15270,11 +15315,11 @@ test("GET FilterBar submit cancels native document navigation", async () => {
     assert.equal(nativeEvent.defaultPrevented, true);
     assert.deepEqual(pushes, ["/usage?tab=activity&query=agent"]);
     assert.equal(refreshes, 0);
-    assert.equal(result.intercepted, true);
+    assert.equal(result.defaultPrevented, true);
 });
 
 test("POST mutation submit cancels native navigation and preserves FormData", async () => {
-    const form: FormLike = {
+    const form: TestForm = {
         action: "/api/skills/release-checklist",
         method: "POST",
         elements: [
@@ -15313,14 +15358,14 @@ test("POST mutation submit cancels native navigation and preserves FormData", as
             }
         ]
     };
-    const submitter: FormElementLike = {
+    const submitter: TestFormElement = {
         tagName: "BUTTON",
         type: "submit",
         name: "intent",
         value: "save-assignment"
     };
     const nativeEvent = new Event("submit", { cancelable: true });
-    const submitEvent: FormSubmissionEvent = {
+    const submitEvent: TestSubmissionEvent = {
         get defaultPrevented() {
             return nativeEvent.defaultPrevented;
         },
@@ -15347,7 +15392,7 @@ test("POST mutation submit cancels native navigation and preserves FormData", as
     };
     const replacements: string[] = [];
     let refreshes = 0;
-    const result = await handleFormSubmission(submitEvent, {
+    const result = await submitThroughRegisteredOwner(submitEvent, {
         currentUrl: "http://console.test/skills",
         fetch: fetchImpl,
         router: {
@@ -15370,7 +15415,7 @@ test("POST mutation submit cancels native navigation and preserves FormData", as
     assert.equal(submittedInit?.body, "expectedRevision=revision-17&roles=orchestrator&roles=worker&returnTo=%2Fskills&intent=save-assignment");
     assert.deepEqual(replacements, ["/skills?notice=saved"]);
     assert.equal(refreshes, 0, "the write's destination carries the result; a second round trip would race it");
-    assert.equal(result.intercepted, true);
+    assert.equal(result.defaultPrevented, true);
 });
 
 test("ProviderRoleControls wires role priority and model dropdowns to auto-submit on change", () => {
@@ -16659,7 +16704,12 @@ test("client behavior stays in explicitly approved interaction islands", () => {
             "Shows one workspace's runtime availability from the shared live projection, so the badge moves without a route refresh."
         ]
     ]);
-    const approvedServerHandlerModules = new Map<string, string>();
+    const approvedEventHandlerHelpers = new Map<string, string>([
+        [
+            join("src", "components", "navigation", "navigation-intent.ts"),
+            "Builds the debounced whole-page warm-up callbacks consumed by NavigationLink; the approved client island still owns browser event state."
+        ]
+    ]);
     const clientDirective: string[] = [];
     const hooks: string[] = [];
     const handlers: string[] = [];
@@ -16690,12 +16740,12 @@ test("client behavior stays in explicitly approved interaction islands", () => {
         "React hooks must stay in an approved client module"
     );
     assert.deepEqual(
-        handlers.filter((file) => !approvedClientModules.has(file) && !approvedServerHandlerModules.has(file)),
+        handlers.filter((file) => !approvedClientModules.has(file) && !approvedEventHandlerHelpers.has(file)),
         [],
-        "event handlers must stay in an approved client module or documented server exception"
+        "event handlers must stay in an approved client module or documented event-handler helper"
     );
     assert.ok(
-        [...approvedClientModules.values(), ...approvedServerHandlerModules.values()].every((reason) => reason.trim().length > 0),
+        [...approvedClientModules.values(), ...approvedEventHandlerHelpers.values()].every((reason) => reason.trim().length > 0),
         "every client island and server handler exception needs a rationale"
     );
 });

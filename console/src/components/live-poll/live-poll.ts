@@ -42,7 +42,7 @@ import { browserVisibilitySource, type VisibilitySource } from "../navigation/vi
 /**
 The Console's live cadence.
 */
-export const LIVE_POLL_INTERVAL_MS = 5000;
+const LIVE_POLL_INTERVAL_MS = 5000;
 
 /**
 What the browser knows about a live source.

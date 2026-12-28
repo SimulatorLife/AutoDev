@@ -738,9 +738,9 @@ type IncurOperationResponse<T = unknown> = {
     readonly data?: { readonly ok: true; readonly data: T } | undefined;
     readonly error?: unknown;
 };
-export type IncurOperationRequest<T = unknown> = (client: AutoDevelopmentOperationsClient, signal: AbortSignal) => Promise<IncurOperationResponse<T>>;
+type IncurOperationRequest<T = unknown> = (client: AutoDevelopmentOperationsClient, signal: AbortSignal) => Promise<IncurOperationResponse<T>>;
 
-export function fetchIncurOperation<T = unknown>(
+function fetchIncurOperation<T = unknown>(
     request: IncurOperationRequest<T>,
     config: ControlApiConfig,
     options: FetchControlApiOptions

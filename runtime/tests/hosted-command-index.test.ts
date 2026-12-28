@@ -16,7 +16,7 @@ import {
     DurableCommandTaskStore,
     observeCurrentOwnerStart
 } from "../src/mcp/command-task-store.ts";
-import { type DurableHostedCommandEntry, HostedCommandIndex, isUncertainCommandResult } from "../src/mcp/hosted-command-index.ts";
+import { type DurableHostedCommandEntry, HostedCommandIndex } from "../src/mcp/hosted-command-index.ts";
 
 /**
 Previous release's strict persisted shape. Keep this fixture schema independent
@@ -816,12 +816,47 @@ test("non-terminal settled receipt snapshots are rejected as native terminal com
             executionId: task.taskId
         }
     };
-    assert.equal(isUncertainCommandResult("test", settledReceiptSnapshot), true);
-
     await store.storeTaskResult(task.taskId, "completed", settledReceiptSnapshot);
     const outcome = await index.reconcileNative(original, recovery);
     assert.equal(outcome.status, "unavailable");
+    // A receipt that is not a terminal command outcome is never accepted as
+    // one: the submission stays open and no terminal result is retained.
     assert.equal(index.read().get(original.key)?.status, "working");
+    assert.equal(index.read().get(original.key)?.settledResult, undefined);
+});
+
+test("a terminal result that could not prove clean settlement is retained as uncertain", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-hosted-uncertain-receipt-"));
+    const original = intent();
+    const submissionId = original.submissionId!;
+    const index = new HostedCommandIndex(path.join(root.path, "index.json"));
+    index.upsert(original);
+    const store = new DurableCommandTaskStore({ directory: path.join(root.path, "tasks"), authorize() {} });
+    const recovery = createLocalHostedRecovery(store);
+    store.prepareHostedSubmission(submissionId, "test");
+    store.registerHostedSubmission("pool:1", submissionId);
+    const task = await store.createTask({ ttl: 60_000 }, "pool:1", { method: "tools/call", params: { name: "test" } });
+
+    // The command ended, but it could not prove that it cleaned up after
+    // itself. The outcome is uncertain, and it stays uncertain on disk.
+    await store.storeTaskResult(task.taskId, "completed", {
+        content: [{ type: "text", text: "unclean terminal result" }],
+        structuredContent: {
+            commandId: "test",
+            status: "succeeded",
+            exitCode: 0,
+            durationMs: 1,
+            stdout: "",
+            stderr: "",
+            outputTruncated: false,
+            cleanupVerified: false
+        }
+    });
+    const outcome = await index.reconcileNative(original, recovery);
+    assert.equal(outcome.status, "settled");
+    const settled = index.read().get(original.key);
+    assert.equal(settled?.uncertain, true);
+    assert.ok(settled?.settledResult);
 });
 
 test("unadopted legacy digest-keyed receipts preserve wire omission across unrelated mutations and restart until exact-key adoption", async () => {

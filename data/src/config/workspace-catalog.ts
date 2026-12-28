@@ -65,7 +65,7 @@ export const WORKSPACE_CATALOG_SCHEMA = "autodev-workspaces-v1";
 The identity form a workspace key takes: an owner and a name.
 */
 export const WORKSPACE_ID_PATTERN = /^[^/\s]+\/[^/\s]+$/u;
-export const WORKSPACE_PROFILE_PATTERN = /^[a-z0-9][a-z0-9-]*$/u;
+const WORKSPACE_PROFILE_PATTERN = /^[a-z0-9][a-z0-9-]*$/u;
 
 export type WorkspaceCatalogKind = "github" | "local";
 export type WorkspaceCatalogVisibility = "public" | "private" | "local";
@@ -218,7 +218,7 @@ The document is validated rather than coerced: a catalog that is not the
 shape it claims to be is refused, because a reader that carried on would
 be reporting a workspace the workflows cannot act on.
 */
-export function parseWorkspaceCatalog(raw: unknown): WorkspaceCatalog {
+function parseWorkspaceCatalog(raw: unknown): WorkspaceCatalog {
     if (!isRecord(raw) || raw.schema !== WORKSPACE_CATALOG_SCHEMA || !Array.isArray(raw.workspaces)) {
         throw new WorkspaceCatalogError("Workspace catalog is invalid.");
     }
@@ -877,7 +877,7 @@ catalog's own type says so ("null means workspace role scope has not been
 configured"), and the scheduler and the runtime's configuration health
 already read it that way.
 */
-export function doesWorkspaceAdmitRole(workspace: WorkspaceCatalogEntry, agentRole: string): boolean {
+function doesWorkspaceAdmitRole(workspace: WorkspaceCatalogEntry, agentRole: string): boolean {
     if (workspace.agentRoles === null) return true;
     return workspace.agentRoles.includes(agentRole);
 }
@@ -946,7 +946,7 @@ export function resolveTarget(
 /**
 The workspace a prompt repository names, when it may be read from.
 */
-export function resolvePrompt(
+function resolvePrompt(
     catalog: WorkspaceCatalog,
     repositoryId: string
 ):

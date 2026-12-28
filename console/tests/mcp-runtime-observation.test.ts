@@ -11,11 +11,11 @@ import { RecoveryBlockersPanel } from "../src/features/mcps/RecoveryBlockersPane
 import {
     McpCommandSchedulerEvidence,
     McpNativeTaskEvidence,
-    mcpNativeTasksLabel,
     McpObservedTools,
     McpPendingActivity,
-    mcpPendingCallsLabel,
-    McpServerNativeTaskActivity
+    McpPendingCalls,
+    McpServerNativeTaskActivity,
+    McpServerNativeTasks
 } from "../src/features/mcps/runtime-evidence.ts";
 import { fetchMcpRuntime, fetchRecoveryDiagnostics } from "../src/lib/server/control-api.ts";
 
@@ -247,16 +247,18 @@ test("pending RPC display distinguishes first activity, zero, partial and unavai
         { fetchImpl: async () => incurSuccessResponse(runtime) }
     );
     assert.equal(result.kind, "ok");
-    assert.equal(mcpPendingCallsLabel(runtime, "lsp"), "2");
-    assert.equal(mcpPendingCallsLabel(runtime, "filesystem"), "0");
-    assert.equal(mcpPendingCallsLabel(null, "lsp"), "Not observed");
-    assert.equal(mcpPendingCallsLabel(RUNTIME_PUBLISHED, "lsp"), "Not observed");
+    const pendingCalls = (value: ControlApiMcpRuntimeResponse | null, server: string) =>
+        renderToStaticMarkup(React.createElement(McpPendingCalls, { runtime: value, server }));
+    assert.match(pendingCalls(runtime, "lsp"), /Pending RPCs: 2/u);
+    assert.match(pendingCalls(runtime, "filesystem"), /Pending RPCs: 0/u);
+    assert.match(pendingCalls(null, "lsp"), /Pending RPCs: Not observed/u);
+    assert.match(pendingCalls(RUNTIME_PUBLISHED, "lsp"), /Pending RPCs: Not observed/u);
     const partial: ControlApiMcpRuntimeResponse = {
         ...runtime,
         inFlight: { scopes: runtime.inFlight!.scopes, overflowCalls: 3 }
     };
-    assert.equal(mcpPendingCallsLabel(partial, "lsp"), "At least 2");
-    assert.equal(mcpPendingCallsLabel(partial, "filesystem"), "Partial: unknown");
+    assert.match(pendingCalls(partial, "lsp"), /Pending RPCs: At least 2/u);
+    assert.match(pendingCalls(partial, "filesystem"), /Pending RPCs: Partial: unknown/u);
     const html = renderToStaticMarkup(React.createElement(McpPendingActivity, { runtime: partial, server: "lsp" }));
     assert.match(html, /Pending RPCs: At least 2/u);
     assert.match(html, /Partial coverage: 3 gateway calls/u);
@@ -338,11 +340,13 @@ test("native Task evidence distinguishes unavailable, observed zero, scoped attr
     assert.ok(partial.includes('href="/usage?sessionId=session-1"'));
 
     // Per-server labels stay lower bounds under overflow/uncertainty and never claim 0.
-    assert.equal(mcpNativeTasksLabel(runtime, "commands"), "At least 2 active, 2 retained");
-    assert.equal(mcpNativeTasksLabel(runtime, "lsp"), "At least 1 retained");
-    assert.equal(mcpNativeTasksLabel(runtime, "filesystem"), "Partial: unknown");
-    assert.equal(mcpNativeTasksLabel(null, "commands"), "Not observed");
-    assert.equal(mcpNativeTasksLabel(RUNTIME_PUBLISHED, "commands"), "Not observed");
+    const nativeTasks = (value: ControlApiMcpRuntimeResponse | null, server: string) =>
+        renderToStaticMarkup(React.createElement(McpServerNativeTasks, { runtime: value, server }));
+    assert.match(nativeTasks(runtime, "commands"), /Native Tasks: At least 2 active, 2 retained/u);
+    assert.match(nativeTasks(runtime, "lsp"), /Native Tasks: At least 1 retained/u);
+    assert.match(nativeTasks(runtime, "filesystem"), /Native Tasks: Partial: unknown/u);
+    assert.match(nativeTasks(null, "commands"), /Native Tasks: Not observed/u);
+    assert.match(nativeTasks(RUNTIME_PUBLISHED, "commands"), /Native Tasks: Not observed/u);
 
     const completeRuntime: ControlApiMcpRuntimeResponse = {
         ...runtime,
@@ -358,9 +362,9 @@ test("native Task evidence distinguishes unavailable, observed zero, scoped attr
             overflowTasks: 0
         }
     };
-    assert.equal(mcpNativeTasksLabel(completeRuntime, "commands"), "2 active, 2 retained");
-    assert.equal(mcpNativeTasksLabel(completeRuntime, "lsp"), "1 retained");
-    assert.equal(mcpNativeTasksLabel(completeRuntime, "filesystem"), "0");
+    assert.match(nativeTasks(completeRuntime, "commands"), /Native Tasks: 2 active, 2 retained/u);
+    assert.match(nativeTasks(completeRuntime, "lsp"), /Native Tasks: 1 retained/u);
+    assert.match(nativeTasks(completeRuntime, "filesystem"), /Native Tasks: 0/u);
 
     const maskedSessionMarkup = renderToStaticMarkup(
         React.createElement(McpNativeTaskEvidence, {

@@ -12,7 +12,7 @@ import {
 } from "@simulatorlife/autodev-core";
 import { type Cli, Openapi } from "incur";
 
-import { type AutoDevelopmentOperationAudit, didHandleAutoDevelopmentOperationsRequest } from "../src/control-api/operations.ts";
+import { type AutoDevelopmentOperationsRouteOptions, didHandleAutoDevelopmentOperationsRequest } from "../src/control-api/operations.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { isTunnelProfileCurrent, withTunnelProfileChannels } from "../src/platform/chatgpt-tunnel-install.ts";
@@ -211,6 +211,7 @@ test("ChatGPT tunnel operations derive their CLI, MCP, OpenAPI, and authenticate
     assert.deepEqual(responseBody(operatorResponse)?.data, UPDATED_STATUS);
 
     const mutationPath = CONTROL_API_OPERATIONS_PATH + "/" + CONTROL_API_CHATGPT_TUNNEL_UPDATE_OPERATION_NAME;
+    type AutoDevelopmentOperationAudit = Parameters<NonNullable<AutoDevelopmentOperationsRouteOptions["audit"]>>[0];
     const audit: AutoDevelopmentOperationAudit[] = [];
     const auditResponse = responseRecorder();
     const auditHandled = await didHandleAutoDevelopmentOperationsRequest(

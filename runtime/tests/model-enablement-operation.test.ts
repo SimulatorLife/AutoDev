@@ -5,7 +5,6 @@ import { fileURLToPath } from "node:url";
 import { CONTROL_API_MODEL_ENABLEMENT_UPDATE_OPERATION_NAME, CONTROL_API_OPERATIONS_PATH } from "@simulatorlife/autodev-core";
 
 import { getControlApiProviderModelDiscoverySnapshot, setControlApiProviderModelDiscoverySource } from "../src/control-api/model-catalog.ts";
-import { resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { type RouterPersistence, setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
@@ -137,7 +136,6 @@ test("model enablement is one operator operation across CLI, MCP, and the Contro
         assert.match(help.output, /--enabled/u);
 
         const runCliOperation = async (): Promise<Record<string, unknown>> => {
-            resetOperationHistoryForTests();
             assert.ok(ROUTING_POLICY.setModelEnabled("codex", MODEL, true));
             const result = await runCli(cli, [
                 CONTROL_API_MODEL_ENABLEMENT_UPDATE_OPERATION_NAME,
@@ -154,7 +152,6 @@ test("model enablement is one operator operation across CLI, MCP, and the Contro
         };
 
         const runMcpOperation = async (): Promise<Record<string, unknown>> => {
-            resetOperationHistoryForTests();
             assert.ok(ROUTING_POLICY.setModelEnabled("codex", MODEL, true));
             const result = await mcpRequest(cli, {
                 jsonrpc: "2.0",
@@ -192,7 +189,6 @@ test("model enablement is one operator operation across CLI, MCP, and the Contro
 
         const cliResult = await runCliOperation();
         const mcpResult = await runMcpOperation();
-        resetOperationHistoryForTests();
         assert.ok(ROUTING_POLICY.setModelEnabled("codex", MODEL, true));
         const httpResponse = await runHttpOperation("operator", { provider: "Codex", model: MODEL, enabled: false });
         assert.equal(httpResponse.statusCode, 200, httpResponse.body);
@@ -201,13 +197,11 @@ test("model enablement is one operator operation across CLI, MCP, and the Contro
         assert.deepEqual(normalizedResponse(cliResult), normalizedResponse(mcpResult));
         assert.deepEqual(normalizedResponse(cliResult), normalizedResponse(httpResult));
 
-        resetOperationHistoryForTests();
         assert.ok(ROUTING_POLICY.setModelEnabled("codex", MODEL, true));
         const viewerResponse = await runHttpOperation("viewer", { provider: "codex", model: MODEL, enabled: false });
         assert.equal(viewerResponse.statusCode, 403);
         assert.equal(ROUTING_POLICY.isModelEnabled("codex", MODEL), true);
 
-        resetOperationHistoryForTests();
         const invalidResponse = await runHttpOperation("operator", { provider: "codex", model: MODEL, enabled: false, extra: true });
         assert.equal(invalidResponse.statusCode, 400);
         assert.equal(ROUTING_POLICY.isModelEnabled("codex", MODEL), true);
@@ -216,7 +210,6 @@ test("model enablement is one operator operation across CLI, MCP, and the Contro
         setControlApiProviderModelDiscoverySource(previousDiscovery ? () => previousDiscovery : null);
         ROUTING_POLICY.setDiscoveredProviderModels("codex", previousModels, { status: previousDiscoveryStatus });
         setDefaultPersistenceManager(originalPersistence);
-        resetOperationHistoryForTests();
         restoreCredential();
     }
 });

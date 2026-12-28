@@ -9,10 +9,23 @@ import {
     missingRequiredXacpxTools,
     previousGrantSelection,
     REQUIRED_XACPX_PEER_TOOLS,
-    REQUIRED_XACPX_TOOLS,
     unavailableServers,
     unavailableServersMessage
 } from "../src/platform/mcp-gateway-policy-review.ts";
+
+const EXPECTED_REQUIRED_XACPX_TOOLS = [
+    "delegate_request",
+    "delegate_batch",
+    "provider_eligibility",
+    "task_get",
+    "task_list",
+    "task_watch",
+    "task_cancel",
+    ...REQUIRED_XACPX_PEER_TOOLS,
+    "agent_list",
+    "agent_send",
+    "agent_message_get"
+] as const;
 
 test("review identity changes with the installed generation and workspace", () => {
     const digest = (generation: string, workspace: string) =>
@@ -59,7 +72,7 @@ test("approved operation discovery must not silently narrow the required invento
 });
 
 test("delegation requires the complete native XACPX task and peer lifecycle", () => {
-    assert.deepEqual(missingRequiredXacpxTools(undefined), REQUIRED_XACPX_TOOLS);
+    assert.deepEqual(missingRequiredXacpxTools(undefined), EXPECTED_REQUIRED_XACPX_TOOLS);
     assert.deepEqual(missingRequiredXacpxTools(["task_watch"]), [
         "delegate_request",
         "delegate_batch",
@@ -72,9 +85,9 @@ test("delegation requires the complete native XACPX task and peer lifecycle", ()
         "agent_send",
         "agent_message_get"
     ]);
-    assert.deepEqual(missingRequiredXacpxTools([...REQUIRED_XACPX_TOOLS, "provider_list"]), []);
-    for (const tool of REQUIRED_XACPX_TOOLS) {
-        assert.deepEqual(missingRequiredXacpxTools(REQUIRED_XACPX_TOOLS.filter((name) => name !== tool)), [tool]);
+    assert.deepEqual(missingRequiredXacpxTools([...EXPECTED_REQUIRED_XACPX_TOOLS, "provider_list"]), []);
+    for (const tool of EXPECTED_REQUIRED_XACPX_TOOLS) {
+        assert.deepEqual(missingRequiredXacpxTools(EXPECTED_REQUIRED_XACPX_TOOLS.filter((name) => name !== tool)), [tool]);
     }
 });
 

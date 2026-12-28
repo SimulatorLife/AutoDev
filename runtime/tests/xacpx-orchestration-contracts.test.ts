@@ -9,7 +9,6 @@ import {
     xacpxGroupRecordSchema,
     xacpxPeerRequestRecordSchema,
     xacpxRpcRequestSchema,
-    xacpxTaskEventSchema,
     xacpxTaskRecordSchema
 } from "../src/xacpx/orchestration-contracts.ts";
 
@@ -119,12 +118,13 @@ test("the task record contract allows structured verdict only on completed valid
     }
 });
 
-test("the task event contract refuses an event without a sequence", () => {
+test("a task record refuses an event without a sequence", () => {
     assert.equal(
-        xacpxTaskEventSchema.safeParse({
-            at: "2026-12-01T12:00:00.000Z",
-            type: "progress"
-        }).success,
+        xacpxTaskRecordSchema.safeParse(
+            taskRecord({
+                events: [{ at: "2026-12-01T12:00:00.000Z", type: "progress" }]
+            })
+        ).success,
         false
     );
 });

@@ -21,6 +21,7 @@ import { CONTROL_TARGET_SEGMENT_PATTERN, handleControlFormMutation } from "../..
 import { providerMutationRefusalFor } from "../../../../../../src/lib/server/provider-mutation-refusal.ts";
 
 const ROUTE = "/api/providers/[provider]/roles/[role]";
+const NUMERIC_PROVIDER_ROLE_PRIORITY_PATTERN = /^[123]$/u;
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -41,7 +42,7 @@ rather than defaulted.
 */
 function parsePriority(raw: string | null): ProviderRolePriority | null {
     if (raw === null) return null;
-    const candidate = /^[123]$/u.test(raw) ? Number(raw) : raw;
+    const candidate = NUMERIC_PROVIDER_ROLE_PRIORITY_PATTERN.test(raw) ? Number(raw) : raw;
     const parsed = providerRolePrioritySchema.safeParse(candidate);
     return parsed.success ? parsed.data : null;
 }

@@ -108,7 +108,7 @@ export type { AutoDevelopmentDiagnosticsQuery } from "./autodev-telemetry-ops.ts
 /**
 The canonical provider routing control operation.
 */
-export const PROVIDER_ROUTING_OPERATION_NAME = "update-provider-routing" as const;
+const PROVIDER_ROUTING_OPERATION_NAME = "update-provider-routing" as const;
 
 const PROVIDER_CONTROL_ERROR_STATUSES = {
     autodev_control_api_bad_body: 400,

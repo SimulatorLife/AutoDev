@@ -6,9 +6,10 @@ import { USAGE_API_SCHEMA, type UsageWorkspaceRequestSource } from "@simulatorli
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import type { UsageTelemetryState } from "../src/features/usage/use-usage-telemetry.ts";
 import { type WorkspaceRequestLookup, workspaceRequestLookup, workspaceRequestValue } from "../src/features/workspaces/workspace-usage.ts";
 import { WorkspaceDetailView } from "../src/features/workspaces/WorkspaceDetailView.ts";
-import { workspaceRequestReadings } from "../src/features/workspaces/WorkspaceRequestTelemetry.ts";
+import { WorkspaceRequestCell, WorkspaceRequestTelemetryProvider } from "../src/features/workspaces/WorkspaceRequestTelemetry.ts";
 import { WorkspacesView } from "../src/features/workspaces/WorkspacesView.ts";
 
 const WORKSPACE_ID = "SimulatorLife/FixtureGame";
@@ -70,19 +71,29 @@ The island reads the breakdown in the browser, so the answer it holds is
 the payload the endpoint answers with, and the readings it resolves are
 the rows' own.
 */
-function readyTelemetry(source: Parameters<typeof workspaceRequestLookup>[0]): ReturnType<typeof workspaceRequestReadings> {
-    return workspaceRequestReadings(
-        {
-            status: "ready",
-            payload: {
-                schema: USAGE_API_SCHEMA,
-                scope: "workspace-requests",
-                source
-            }
-        },
-        REQUEST_WORKSPACES,
-        OBSERVED_PROJECT_CATALOG
-    );
+function renderRequestRows(initialState: UsageTelemetryState): string {
+    const cells = React.createElement(React.Fragment, null, [
+        React.createElement(WorkspaceRequestCell, { key: WORKSPACE_ID, workspaceId: WORKSPACE_ID }),
+        React.createElement(WorkspaceRequestCell, { key: OTHER_WORKSPACE_ID, workspaceId: OTHER_WORKSPACE_ID })
+    ]);
+    const rows = React.createElement(WorkspaceRequestTelemetryProvider, {
+        workspaces: REQUEST_WORKSPACES,
+        observedProjectCatalog: OBSERVED_PROJECT_CATALOG,
+        initialState,
+        children: cells
+    });
+    return renderToStaticMarkup(rows);
+}
+
+function readyTelemetry(source: Parameters<typeof workspaceRequestLookup>[0]): string {
+    return renderRequestRows({
+        status: "ready",
+        payload: {
+            schema: USAGE_API_SCHEMA,
+            scope: "workspace-requests",
+            source
+        }
+    });
 }
 
 function renderWorkspaces(): string {
@@ -219,37 +230,31 @@ test("a reading that has not arrived is pending, and pending is not zero", () =>
 });
 
 test("the rows are pending until the breakdown arrives", () => {
-    const pending = workspaceRequestReadings({ status: "pending" }, REQUEST_WORKSPACES, OBSERVED_PROJECT_CATALOG);
+    const pending = renderRequestRows({ status: "pending" });
 
-    assert.deepEqual(pending.get(WORKSPACE_ID), { kind: "pending" });
-    assert.deepEqual(pending.get(OTHER_WORKSPACE_ID), { kind: "pending" });
+    assert.equal((pending.match(/data-workspace-requests="pending"/gu) ?? []).length, 2);
+    assert.match(pending, /aria-busy="true"/u);
+    assert.doesNotMatch(pending, />0</u);
 });
 
 test("a read that failed leaves every row unavailable, not empty", () => {
     // A source the Console could not read is a source that reported nothing.
     // The rows must say so rather than render a zero.
-    const unavailable = workspaceRequestReadings({ status: "unavailable" }, REQUEST_WORKSPACES, OBSERVED_PROJECT_CATALOG);
+    const unavailable = renderRequestRows({ status: "unavailable" });
 
-    assert.deepEqual(unavailable.get(WORKSPACE_ID), { kind: "unavailable" });
-    assert.deepEqual(unavailable.get(OTHER_WORKSPACE_ID), {
-        kind: "unavailable"
-    });
+    assert.equal((unavailable.match(/data-workspace-requests="unavailable"/gu) ?? []).length, 2);
+    assert.doesNotMatch(unavailable, />0</u);
 });
 
 test("the breakdown the endpoint answered with resolves every row", () => {
-    const readings = readyTelemetry({
+    const markup = readyTelemetry({
         kind: "observed",
         breakdown: breakdown([{ workspace: PROJECT_ID, count: 7 }])
     });
 
-    assert.deepEqual(readings.get(WORKSPACE_ID), {
-        kind: "observed",
-        count: 7
-    });
-    assert.deepEqual(readings.get(OTHER_WORKSPACE_ID), {
-        kind: "observed",
-        count: 0
-    });
+    assert.equal((markup.match(/data-workspace-requests="observed"/gu) ?? []).length, 2);
+    assert.match(markup, />7</u);
+    assert.match(markup, />0</u);
 });
 
 test("the list renders the pending state until the answer arrives", () => {

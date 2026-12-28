@@ -25,6 +25,7 @@ import type { SupervisedCommandProgress } from "./command-supervisor.ts";
 import { type CommandDefinition, commandExecutableNameSchema, type CommandResult, isPackageRegistryRequired } from "./commands-catalogue.ts";
 import { type GitHubPushTransport, isSafeGitBranchName, parseGitHubRepositoryIdentity } from "./commands-github-push-policy.ts";
 import { REGISTRY_IDENTITY_ORIGIN, REGISTRY_PROXY_MAX_ACTIVE_REQUESTS } from "./commands-registry-proxy.ts";
+import { gitConfigEnvironment } from "./git-config-environment.ts";
 import { runSupervisedCommand } from "./supervised-command.ts";
 
 /**
@@ -337,6 +338,18 @@ function subtree(value: string): string {
 
 function literal(value: string): string {
     return "(literal " + JSON.stringify(value) + ")";
+}
+
+/**
+The physical roots whose contents can be carried into an execution.
+Its private scratch is initially empty; a persistent cache is a real input
+unless the command uses an independently confined execution-private cache.
+*/
+export function commandInputRoots(
+    scope: Pick<CommandExecutionScope, "workspace" | "cache">,
+    definition: Pick<CommandDefinition, "cacheScope">
+): string[] {
+    return [scope.workspace, ...(definition.cacheScope === "execution" ? [] : [scope.cache])].map((root) => realpathSync(root));
 }
 
 export function commandSandboxReadRoots(
@@ -955,15 +968,6 @@ export function prepareCommand(
             ...confinedDependencyEnvironment(cache, hostInstall !== null, isPnpmDependencyInstall, scope.isDependencyRepair === true)
         }
     };
-}
-
-export function gitConfigEnvironment(entries: readonly (readonly [string, string])[]): Record<string, string> {
-    const environment: Record<string, string> = { GIT_CONFIG_COUNT: String(entries.length) };
-    for (const [index, [key, value]] of entries.entries()) {
-        environment[`GIT_CONFIG_KEY_${index}`] = key;
-        environment[`GIT_CONFIG_VALUE_${index}`] = value;
-    }
-    return environment;
 }
 
 function isConfinedPnpmInstall(workspace: string, definition: CommandDefinition): boolean {

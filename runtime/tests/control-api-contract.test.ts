@@ -20,8 +20,10 @@ import type { GithubWorkflowsViewOptions as RuntimeGithubWorkflowsViewOptions } 
 import type { ControlApiMutationRecord as RuntimeControlApiMutationRecord } from "../src/control-api/operation-audit.ts";
 import type {
     AutoDevelopmentOperationActor as RuntimeAutoDevelopmentOperationActor,
-    AutoDevelopmentOperationAudit as RuntimeAutoDevelopmentOperationAudit
+    AutoDevelopmentOperationsRouteOptions
 } from "../src/control-api/operations.ts";
+
+type RuntimeAutoDevelopmentOperationAudit = Parameters<NonNullable<AutoDevelopmentOperationsRouteOptions["audit"]>>[0];
 
 type AreMutuallyAssignable<Left, Right> = [Left] extends [Right] ? ([Right] extends [Left] ? true : false) : false;
 

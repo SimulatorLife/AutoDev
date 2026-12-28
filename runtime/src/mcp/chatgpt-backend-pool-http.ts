@@ -16,13 +16,14 @@ interface PoolHttpSession {
     readonly id: string;
     sse?: ServerResponse | undefined;
     lastSeen: number;
+    readonly activeRequests: Set<symbol>;
 }
 
 /**
 The outcome of admitting one transport session. The bounded retention refuses
 an admission explicitly when it cannot prove an idle transport to retire.
 */
-export type PoolHttpSessionAdmission =
+type PoolHttpSessionAdmission =
     { readonly admitted: true; readonly session: PoolHttpSession } | { readonly admitted: false; readonly message: string };
 
 export interface PoolHttpRoute {
@@ -66,20 +67,7 @@ function sendJsonRpcError(response: ServerResponse, statusCode: number, code: nu
     );
 }
 
-function resolveHttpSession(
-    controller: PoolHttpRoute,
-    sessionIdHeader: string | null,
-    hasInitialize: boolean,
-    response: ServerResponse
-): PoolHttpSession | null {
-    if (sessionIdHeader) {
-        const existing = controller.getSession(sessionIdHeader);
-        if (!existing) {
-            sendJsonRpcError(response, 404, -32_001, "Session not found");
-            return null;
-        }
-        return existing;
-    }
+function admitInitializeSession(controller: PoolHttpRoute, hasInitialize: boolean, response: ServerResponse): PoolHttpSession | null {
     if (hasInitialize) {
         const admission = controller.createSession();
         if (!admission.admitted) {
@@ -112,19 +100,12 @@ async function parseJsonRpcMessages(
     return { messages: rawMessages, isBatch };
 }
 
-async function handleJsonRpcPost(
-    request: IncomingMessage,
-    response: ServerResponse,
+async function dispatchJsonRpcMessages(
     controller: PoolHttpRoute,
-    sessionIdHeader: string | null
-): Promise<void> {
-    const parsed = await parseJsonRpcMessages(request, response);
-    if (!parsed) return;
-    const { messages, isBatch } = parsed;
-    const hasInitialize = messages.some((message) => message.method === "initialize");
-    const session = resolveHttpSession(controller, sessionIdHeader, hasInitialize, response);
-    if (!session) return;
-
+    session: PoolHttpSession,
+    messages: readonly JsonRecord[],
+    response: ServerResponse
+): Promise<{ readonly responses: JsonRecord[]; readonly aborted: boolean }> {
     // The HTTP response owns this invocation, not the session's SSE
     // stream or another request with the same client JSON-RPC ID.
     const invocation = new AbortController();
@@ -145,28 +126,68 @@ async function handleJsonRpcPost(
     } finally {
         response.off("close", onClose);
     }
-    if (invocation.signal.aborted) {
-        if (hasInitialize) controller.deleteSession(session.id);
-        return;
-    }
+    return { responses, aborted: invocation.signal.aborted };
+}
 
-    // If initialization failed, do not retain an uninitialized session entry.
-    if (hasInitialize && responses.some((reply) => reply.error)) {
-        controller.deleteSession(session.id);
-    }
+async function handleJsonRpcPost(
+    request: IncomingMessage,
+    response: ServerResponse,
+    controller: PoolHttpRoute,
+    sessionIdHeader: string | null
+): Promise<void> {
+    const requestActivity = Symbol("http-post");
+    let activeSession: PoolHttpSession | null = null;
+    try {
+        if (sessionIdHeader) {
+            const existing = controller.getSession(sessionIdHeader);
+            if (!existing) {
+                sendJsonRpcError(response, 404, -32_001, "Session not found");
+                return;
+            }
+            activeSession = existing;
+            activeSession.activeRequests.add(requestActivity);
+        }
 
-    if (responses.length === 0) {
-        response.writeHead(202, { "mcp-session-id": session.id }).end();
-        return;
-    }
+        const parsed = await parseJsonRpcMessages(request, response);
+        if (!parsed) return;
+        const { messages, isBatch } = parsed;
+        const hasInitialize = messages.some((message) => message.method === "initialize");
+        if (!activeSession) {
+            const admitted = admitInitializeSession(controller, hasInitialize, response);
+            if (!admitted) return;
+            activeSession = admitted;
+            activeSession.activeRequests.add(requestActivity);
+        }
+        const session = activeSession;
+        const { responses, aborted } = await dispatchJsonRpcMessages(controller, session, messages, response);
+        if (aborted) {
+            if (hasInitialize) controller.deleteSession(session.id);
+            return;
+        }
 
-    const body = isBatch ? responses : responses[0];
-    response
-        .writeHead(200, {
-            "content-type": "application/json",
-            "mcp-session-id": session.id
-        })
-        .end(JSON.stringify(body));
+        // If initialization failed, do not retain an uninitialized session entry.
+        if (hasInitialize && responses.some((reply) => reply.error)) {
+            controller.deleteSession(session.id);
+        }
+
+        if (responses.length === 0) {
+            response.writeHead(202, { "mcp-session-id": session.id }).end();
+            return;
+        }
+
+        const body = isBatch ? responses : responses[0];
+        response
+            .writeHead(200, {
+                "content-type": "application/json",
+                "mcp-session-id": session.id
+            })
+            .end(JSON.stringify(body));
+    } finally {
+        if (activeSession) {
+            activeSession.activeRequests.delete(requestActivity);
+            activeSession.lastSeen = Date.now();
+        }
+    }
 }
 
 async function handlePoolHttpRequest(

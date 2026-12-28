@@ -18,19 +18,14 @@ import { CommandScheduler, type ScheduledCommand } from "../src/mcp/command-sche
 import { parseCommandCatalogue } from "../src/mcp/commands-catalogue.ts";
 import { commandWorkspaceKey } from "../src/mcp/commands-execution.ts";
 import { type ResolvedCommandsScope, startCommandsServer } from "../src/mcp/commands-main.ts";
-import {
-    type CommandsServiceGrantInput,
-    issueCommandsServiceGrantToken,
-    startRuntimeCommandsService,
-    verifyCommandsServiceGrantToken
-} from "../src/mcp/commands-service.ts";
+import { type CommandsServiceGrantInput, issueCommandsServiceGrantToken, startRuntimeCommandsService } from "../src/mcp/commands-service.ts";
 import { COMMANDS_SERVICE_RECOVERY_ID_PREFIX, COMMANDS_SERVICE_RECOVERY_METHOD } from "../src/mcp/commands-service-recovery.ts";
 import {
     COMMANDS_SERVICE_AUTH_TOKEN_MAX_LENGTH,
     COMMANDS_SERVICE_HANDSHAKE_TIMEOUT_MS,
     CommandsServiceClientTransport
 } from "../src/mcp/commands-service-transport.ts";
-import { admitExternalWorkspaceLocked, externalWorkspacesFile, revokeExternalWorkspaceLocked } from "../src/mcp/external-workspace-state.ts";
+import { admitExternalWorkspaceLocked, revokeExternalWorkspaceLocked } from "../src/mcp/external-workspace-state.ts";
 import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { createGatewayGoalStore } from "../src/mcp/gateway-goal-store.ts";
 import { issueSessionGrant } from "../src/mcp/session-grant.ts";
@@ -46,6 +41,7 @@ import {
     fixtureOriginAuthority,
     fixtureOriginContext
 } from "./support/commands-service-process-fixture.ts";
+import { externalWorkspacesStorePath } from "./support/external-workspace-store.ts";
 
 const secret = "a".repeat(64);
 const digest = "sha256:" + "b".repeat(64);
@@ -157,7 +153,7 @@ test("authenticated Runtime Commands service reuses its scheduler and session ta
     const codexHome = path.join(root, ".codex");
     mkdirSync(codexHome, { mode: 0o700 });
     ensureLocalAdmission(codexHome);
-    writeFileSync(externalWorkspacesFile(codexHome), "invalid binding store", { mode: 0o600 });
+    writeFileSync(externalWorkspacesStorePath(codexHome), "invalid binding store", { mode: 0o600 });
     let scopeResolutions = 0;
     const originAuthority = fixtureOriginAuthority(root, scope.workspace);
     const service = await startRuntimeCommandsService({
@@ -196,7 +192,9 @@ test("authenticated Runtime Commands service reuses its scheduler and session ta
     await revoked.transport.close();
 
     const expiredToken = issueCommandsServiceGrantToken(secret, grant(scope, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", 5000, 0), originAuthority, 0);
-    assert.equal(verifyCommandsServiceGrantToken(secret, expiredToken, originAuthority, 5000), null);
+    const expired = clientFor(socketPath, expiredToken);
+    await assert.rejects(expired.client.connect(expired.transport));
+    await expired.transport.close();
     assert.equal(scopeResolutions, 0);
 
     const first = clientFor(socketPath, token);
@@ -580,21 +578,34 @@ test("Commands service binds verified origins, refuses stale scope and restricts
         rmSync(root, { recursive: true, force: true });
         rmSync(socketDirectory, { recursive: true, force: true });
     });
+    async function connect(token: string, purpose = "unspecified") {
+        const peer = clientFor(socketPath, token);
+        clients.push(peer.client);
+        try {
+            await peer.client.connect(peer.transport);
+        } catch (error) {
+            throw new Error(`Commands service connection failed for ${purpose}`, { cause: error });
+        }
+        return peer;
+    }
     const expiresAt = Date.now() + 30_000;
     const local = { ...grant(scope, "short:session.of-source", expiresAt), generation: FIXTURE_GENERATION, hostedRecovery: true as const };
     const issue = (input: CommandsServiceGrantInput) => issueCommandsServiceGrantToken(FIXTURE_SECRET, input, originAuthority);
-    const verify = (token: string) => verifyCommandsServiceGrantToken(FIXTURE_SECRET, token, originAuthority);
     const localToken = issue(local);
-    const localClaims = verify(localToken);
-    assert.ok(localClaims);
-    assert.match(localClaims.sessionId, /^[a-f0-9]{64}$/u);
+    const localPeer = await connect(localToken, "local grant");
+    await localPeer.client.listTools();
+    assert.equal(service.snapshot().retainedSessions, 1);
+    await localPeer.client.close();
     const renewed = issue({ ...local, origin: fixtureLocalOrigin(scope, "short:session.of-source", expiresAt + 1000), expiresAt: expiresAt + 1000 });
-    assert.equal(verify(renewed)?.sessionId, localClaims.sessionId);
+    const renewedPeer = await connect(renewed, "renewed local grant");
+    await renewedPeer.client.listTools();
+    assert.equal(service.snapshot().retainedSessions, 1, "a renewed grant for the same source reuses its authorized session");
+    await renewedPeer.client.close();
     assert.throws(() => issue({ ...local, role: "orchestrator" }), /origin.*unauthorized/u);
     assert.throws(() => issue({ ...local, workspace: root }), /origin.*unauthorized/u);
     assert.throws(() => issue({ ...local, expiresAt: expiresAt + 1000 }), /origin.*unauthorized/u);
     assert.throws(() => issue({ ...local, origin: { kind: "local", grant: "forged-source" } }), /origin.*unauthorized/u);
-    assert.equal(verify(localToken + "x"), null);
+    await assert.rejects(connect(localToken + "x"));
 
     const conversationKey = "a".repeat(24);
     const bind = (shouldRebind = false) =>
@@ -610,18 +621,15 @@ test("Commands service binds verified origins, refuses stale scope and restricts
     const first = bind();
     const external = (session: string) => ({ ...local, origin: { kind: "external" as const, conversationKey, session } });
     const externalToken = issue(external(first.session));
-    assert.notEqual(verify(externalToken)?.sessionId, localClaims.sessionId);
+    const sessionsBeforeExternal = service.snapshot().retainedSessions;
+    const externalPeer = await connect(externalToken, "external workspace grant");
+    await externalPeer.client.listTools();
+    assert.equal(service.snapshot().retainedSessions, sessionsBeforeExternal + 1, "a different verified source gets a separate session");
     assert.throws(() => issue(external("foreign-session")), /origin.*unauthorized/u);
     assert.throws(
         () => issue({ ...external(first.session), origin: { kind: "external", conversationKey: "b".repeat(24), session: first.session } }),
         /origin.*unauthorized/u
     );
-    async function connect(token: string) {
-        const peer = clientFor(socketPath, token);
-        clients.push(peer.client);
-        await peer.client.connect(peer.transport);
-        return peer;
-    }
     for (const mismatch of [
         { catalogueRevision: "sha256:" + "c".repeat(64) },
         { workspaceId: "another-project" },
@@ -630,7 +638,6 @@ test("Commands service binds verified origins, refuses stale scope and restricts
     ])
         await assert.rejects(connect(issue({ ...local, ...mismatch })));
 
-    const externalPeer = await connect(externalToken);
     const detached = Promise.withResolvers<void>();
     // eslint-disable-next-line unicorn/prefer-add-event-listener -- MCP SDK Client is not an EventTarget.
     externalPeer.client.onclose = detached.resolve;
@@ -638,7 +645,6 @@ test("Commands service binds verified origins, refuses stale scope and restricts
     await externalPeer.transport.requestHostedRecovery({ operation: "prepare", submissionId: preparedId, commandId: "test" });
     const rebound = bind(true);
     assert.notEqual(first.session, rebound.session);
-    assert.equal(verify(externalToken), null);
     // Durable rebind is observed by the service's own lease monitor even
     // without subsequent frontend traffic.
     assert.equal(await didSettleWithin(detached.promise, 4000), true);
@@ -646,7 +652,7 @@ test("Commands service binds verified origins, refuses stale scope and restricts
     await assert.rejects(externalPeer.transport.requestHostedRecovery({ operation: "recover", submissionId: preparedId, commandId: "test" }));
     await assert.rejects(connect(externalToken));
     const reboundToken = issue(external(rebound.session));
-    const reboundPeer = await connect(reboundToken);
+    const reboundPeer = await connect(reboundToken, "rebound external workspace grant");
     const revoked = Promise.withResolvers<void>();
     // eslint-disable-next-line unicorn/prefer-add-event-listener -- MCP SDK Client is not an EventTarget.
     reboundPeer.client.onclose = revoked.resolve;
@@ -659,7 +665,7 @@ test("Commands service binds verified origins, refuses stale scope and restricts
         null
     );
     assert.equal(revokeExternalWorkspaceLocked({ codexHome, conversationKey, role: scope.role }).revoked, true);
-    assert.equal(verify(reboundToken), null);
+    await assert.rejects(connect(reboundToken));
     assert.equal(await didSettleWithin(revoked.promise, 4000), true);
     assert.equal(service.snapshot().activeConnections, 0);
     await assert.rejects(reboundPeer.client.listTools());
@@ -669,7 +675,7 @@ test("Commands service binds verified origins, refuses stale scope and restricts
     assert.throws(() => issue({ ...discovery, hostedRecovery: true }));
     assert.throws(() => issue({ ...discovery, expiresAt: Date.now() + 120_000 }), /origin.*unauthorized/u);
     const retainedBeforeDiscovery = service.snapshot().retainedSessions;
-    const catalogue = await connect(issue(discovery));
+    const catalogue = await connect(issue(discovery), "discovery grant");
     assert.equal(service.snapshot().retainedSessions, retainedBeforeDiscovery + 1);
     assert.ok((await catalogue.client.listTools()).tools.some((tool) => tool.name === "test"));
     await catalogue.client.ping();
@@ -931,7 +937,7 @@ test("Commands service retires quiescent execution sessions and keeps active ses
     const codexHome = path.join(root, ".codex");
     mkdirSync(codexHome, { mode: 0o700 });
     ensureLocalAdmission(codexHome);
-    writeFileSync(externalWorkspacesFile(codexHome), "invalid binding store", { mode: 0o600 });
+    writeFileSync(externalWorkspacesStorePath(codexHome), "invalid binding store", { mode: 0o600 });
     const originAuthority = fixtureOriginAuthority(root, scope.workspace);
     const service = await startRuntimeCommandsService({
         codexHome,

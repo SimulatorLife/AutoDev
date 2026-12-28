@@ -21,7 +21,6 @@ import { isRecord } from "@simulatorlife/autodev-core";
 import type { AcpProviderLaunchSpec } from "@simulatorlife/autodev-runtime/acp/provider-profiles";
 import type { ManagedExecutorBinding } from "@simulatorlife/autodev-runtime/router/routing";
 import { recordXacpxStartupAttempt } from "@simulatorlife/autodev-runtime/router/telemetry";
-import { runtimeBinDirectory } from "@simulatorlife/autodev-runtime/shared/executables";
 import { mcodeVariantEffort, parseMcodeModelValue, selectMcodeModelValue } from "@simulatorlife/autodev-runtime/shared/mcode-model-value";
 import { COPILOT_DEFAULT_MODEL } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 
@@ -42,8 +41,7 @@ import {
     AcpTurnFailure,
     classifyAcpError,
     type LiveAcpSessionHandle,
-    type PlanSessionRequest,
-    type XacpxBinaries
+    type PlanSessionRequest
 } from "./acp-errors.ts";
 import { createAcpRoleClient } from "./acp-permissions.ts";
 import { AcpCompactionCollector } from "./compaction.ts";
@@ -65,7 +63,7 @@ was found; `command` is only the executor's display name and need not be on
 the launch PATH (MiniMax Code and the Claude adapter are package entry
 scripts, not PATH binaries).
 */
-export function acpExecutorProgram(launch: Pick<AcpProviderLaunchSpec, "program">): string | null {
+function acpExecutorProgram(launch: Pick<AcpProviderLaunchSpec, "program">): string | null {
     return path.isAbsolute(launch.program) && existsSync(launch.program) ? launch.program : null;
 }
 
@@ -305,22 +303,6 @@ A Runtime dependency's bin shim, from the dependency tree this module
 resolves through -- the installed Runtime's protected closure, never a
 configured repository root.
 */
-function resolvePackageBinary(packageName: string, name: string, environmentKey: string, environment: NodeJS.ProcessEnv): string {
-    const configured = environment[environmentKey]?.trim();
-    if (configured) return configured;
-    const binDirectory = runtimeBinDirectory(packageName);
-    const candidate = binDirectory ? path.join(binDirectory, name) : null;
-    if (candidate && existsSync(candidate)) return candidate;
-    throw new Error(`${name} binary is not in the Runtime dependency tree; reinstall AutoDev or set ${environmentKey}.`);
-}
-
-export function resolveXacpxBinaries(environment: NodeJS.ProcessEnv = process.env): XacpxBinaries {
-    return {
-        xacpxBin: resolvePackageBinary("@ganglion/xacpx", "xacpx", "AUTODEV_XACPX_BIN", environment),
-        acpxBin: resolvePackageBinary("acpx", "acpx", "AUTODEV_ACPX_BIN", environment)
-    };
-}
-
 function connectAgentAppTarget(client: ClientApp, target: AgentApp): ClientConnection {
     return client.connect(target);
 }

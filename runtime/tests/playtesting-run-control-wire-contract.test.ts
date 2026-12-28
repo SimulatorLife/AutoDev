@@ -27,7 +27,6 @@ import {
 } from "../src/playtesting/operation-output-schemas.ts";
 import {
     type PlaytestActiveRunSummary,
-    type PlaytestAnalystDispatchReceipt,
     type PlaytestRunCancellationResult,
     type PlaytestRunRequestLookup,
     type PlaytestRunStartReceipt,
@@ -44,11 +43,10 @@ const startReceiptParity: AreMutuallyAssignable<PlaytestRunStartReceipt, Control
 const requestLookupParity: AreMutuallyAssignable<PlaytestRunRequestLookup, ControlApiPlaytestingRunRequestLookupOperationOutput> = true;
 const cancellationParity: AreMutuallyAssignable<PlaytestRunCancellationResult, ControlApiPlaytestingRunCancellationOperationOutput> = true;
 
-// The Runtime keeps its run result open and names a refusal reason, so these
-// two are deliberately wider or narrower than the Core owner they derive from.
+// The Runtime keeps its run result open, so that status is deliberately wider
+// than the Core owner it derives from.
 const runStatusParity: AreMutuallyAssignable<PlaytestRunStatus, ControlApiPlaytestingRunRecord> = false;
 const activeRunParity: AreMutuallyAssignable<PlaytestActiveRunSummary, ControlApiPlaytestingActiveRunEntry> = false;
-const dispatchReceiptParity: AreMutuallyAssignable<PlaytestAnalystDispatchReceipt, ControlApiPlaytestingAnalysisReceipt> = false;
 
 test("the Runtime run-control DTOs derive from the Core wire contract", () => {
     assert.equal(startReceiptParity, true);
@@ -56,7 +54,6 @@ test("the Runtime run-control DTOs derive from the Core wire contract", () => {
     assert.equal(cancellationParity, true);
     assert.equal(runStatusParity, false);
     assert.equal(activeRunParity, false);
-    assert.equal(dispatchReceiptParity, false);
 });
 
 test("the Runtime run-control output schemas are the Core wire schemas", () => {
@@ -68,7 +65,7 @@ test("the Runtime run-control output schemas are the Core wire schemas", () => {
 });
 
 test("a Runtime analyst dispatch receipt is a receipt the Core dispatch schema publishes", () => {
-    const receipt: PlaytestAnalystDispatchReceipt = {
+    const receipt: ControlApiPlaytestingAnalysisReceipt = {
         episodeId: "episode-1",
         batchId: "batch-1",
         reason: "packet-unavailable",

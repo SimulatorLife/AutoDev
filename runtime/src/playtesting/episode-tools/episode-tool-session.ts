@@ -51,7 +51,7 @@ import { EPISODE_TOOL_INPUTS, type EpisodeToolInput } from "./tool-inputs.ts";
 /**
 The most calls Runtime admits in one second.
 */
-export const EPISODE_TOOL_CALLS_PER_SECOND = 20;
+const EPISODE_TOOL_CALLS_PER_SECOND = 20;
 /**
 The most calls one episode can record. A call that could not be recorded is
 not carried out, so this also bounds the call budget.

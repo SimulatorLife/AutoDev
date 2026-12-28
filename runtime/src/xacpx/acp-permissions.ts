@@ -145,7 +145,7 @@ role contract (unknown-role fail-closed, native file-surface block, shell
 enablement, role MCP/tool allowlists, and read-only boundary) so delegated
 subagents receive exactly their contracted permissions regardless of provider.
 */
-export function resolveAcpPermissionResponse(role: string, request: RequestPermissionRequest): RequestPermissionResponse {
+function resolveAcpPermissionResponse(role: string, request: RequestPermissionRequest): RequestPermissionResponse {
     if (!hasRoleContract(role)) {
         return rejectPermissionResponse(request);
     }

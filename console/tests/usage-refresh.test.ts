@@ -9,11 +9,8 @@ import type { VisibilitySource } from "../src/components/navigation/visibility.t
 import { usageApiUrl } from "../src/features/usage/usage-contract.ts";
 import {
     ACTIVE_SESSIONS_REFRESH_INTERVAL_MS,
-    computeUsageRefreshDelayMs,
     HISTORICAL_USAGE_REFRESH_INTERVAL_MS,
-    MAX_USAGE_BACKOFF_INTERVAL_MS,
-    startUsageRefreshLoop,
-    type UsageRefreshScheduler
+    startUsageRefreshLoop
 } from "../src/features/usage/usage-refresh.ts";
 import { UsageFreshnessControls } from "../src/features/usage/UsageFreshnessControls.ts";
 
@@ -40,8 +37,10 @@ function fakeVisibility(): VisibilitySource & {
     };
 }
 
+type RefreshScheduler = NonNullable<Parameters<typeof startUsageRefreshLoop>[0]["scheduler"]>;
+
 function fakeTimerQueue(): {
-    readonly scheduler: UsageRefreshScheduler;
+    readonly scheduler: RefreshScheduler;
     readonly delays: number[];
     readonly flushNext: () => void;
     readonly pendingCount: () => number;
@@ -61,7 +60,7 @@ function fakeTimerQueue(): {
             clearTimeout: (handle: number) => {
                 tasks.delete(handle);
             }
-        } as unknown as UsageRefreshScheduler,
+        } as unknown as RefreshScheduler,
         delays,
         flushNext: () => {
             const first = tasks.entries().next();
@@ -74,14 +73,30 @@ function fakeTimerQueue(): {
     };
 }
 
-test("Usage refresh constants and backoff follow the target-state cadence", () => {
+test("Usage refresh constants and failure backoff follow the target-state cadence", async () => {
     assert.equal(HISTORICAL_USAGE_REFRESH_INTERVAL_MS, 60_000);
     assert.equal(ACTIVE_SESSIONS_REFRESH_INTERVAL_MS, 5000);
-    assert.equal(computeUsageRefreshDelayMs(60_000, 0), 60_000);
-    assert.equal(computeUsageRefreshDelayMs(60_000, 1), 120_000);
-    assert.equal(computeUsageRefreshDelayMs(60_000, 2), 240_000);
-    assert.equal(computeUsageRefreshDelayMs(60_000, 4), MAX_USAGE_BACKOFF_INTERVAL_MS);
-    assert.equal(computeUsageRefreshDelayMs(5000, 1), 10_000);
+
+    const queue = fakeTimerQueue();
+    const handle = startUsageRefreshLoop({
+        baseIntervalMs: HISTORICAL_USAGE_REFRESH_INTERVAL_MS,
+        refresh: async () => false,
+        isPaused: () => false,
+        scheduler: queue.scheduler,
+        visibility: fakeVisibility(),
+        canRefresh: () => true
+    });
+    assert.deepEqual(queue.delays, [60_000]);
+
+    for (const expectedDelay of [120_000, 240_000, 300_000, 300_000]) {
+        queue.flushNext();
+        await Promise.resolve();
+        await Promise.resolve();
+        assert.equal(queue.delays.at(-1), expectedDelay);
+    }
+
+    handle.stop();
+    assert.equal(queue.pendingCount(), 0);
 });
 
 test("startUsageRefreshLoop pauses when hidden, backs off on failures, and resumes on visibility", async () => {

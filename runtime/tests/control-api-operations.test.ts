@@ -34,8 +34,7 @@ import { Cli, Openapi, z } from "incur";
 
 import { agentEnablementView } from "../src/control-api/agents-catalog.ts";
 import { readControlApiModelCatalog } from "../src/control-api/model-catalog.ts";
-import { resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
-import { type AutoDevelopmentOperationAudit, didHandleAutoDevelopmentOperationsRequest } from "../src/control-api/operations.ts";
+import { type AutoDevelopmentOperationsRouteOptions, didHandleAutoDevelopmentOperationsRequest } from "../src/control-api/operations.ts";
 import { readControlApiProviderCatalogSnapshot } from "../src/control-api/provider-catalog.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { readControlApiRoutingView } from "../src/control-api/routing-view.ts";
@@ -52,6 +51,8 @@ import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc
 import { makeRequest, responseBody, responseRecorder, withControlApiCredential } from "./support/control-api-harness.ts";
 import { localIpcEndpoint } from "./support/ipc-endpoint.ts";
 import { createScriptedAcpManager } from "./support/xacpx-ipc.ts";
+
+type AutoDevelopmentOperationAudit = Parameters<NonNullable<AutoDevelopmentOperationsRouteOptions["audit"]>>[0];
 
 const SERVICE_TOKEN = "s".repeat(64);
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -633,7 +634,6 @@ test("agent enablement returns the same canonical mutation through CLI, MCP, and
         const operatorCli = createAutoDevelopmentCli({ environment, operatorActor: "operator" });
         const runAtBaseline = async <T>(run: () => Promise<T>): Promise<T> => {
             ROUTING_POLICY.restoreRuntimeState(previousPolicyState);
-            resetOperationHistoryForTests();
             return run();
         };
 
@@ -710,7 +710,8 @@ test("agent enablement returns the same canonical mutation through CLI, MCP, and
                     ...value.reconciliation.status,
                     lastApplyAt: "<applied>",
                     lastObservationAt: "<applied>"
-                }
+                },
+                history: []
             }
         });
         assert.equal(cliData.role, role);
@@ -722,7 +723,6 @@ test("agent enablement returns the same canonical mutation through CLI, MCP, and
         assert.deepEqual(canonical(gatewayData), canonical(cliData));
     } finally {
         ROUTING_POLICY.restoreRuntimeState(previousPolicyState);
-        resetOperationHistoryForTests();
         setDefaultPersistenceManager(previousPersistence);
     }
 });

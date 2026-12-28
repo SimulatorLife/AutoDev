@@ -8,8 +8,7 @@ import { fileURLToPath } from "node:url";
 import { CONTROL_API_QUALIFICATION_SCHEMA_ID } from "@simulatorlife/autodev-core";
 
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
-import { QUALIFICATION_UNINSTALLED_GENERATION } from "../src/qualification/generation.ts";
-import { qualificationRunFile, writeQualificationRun } from "../src/qualification/store.ts";
+import { writeQualificationRun } from "../src/qualification/store.ts";
 import { autodevStateHome } from "../src/shared/autodev-home.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -98,7 +97,7 @@ test("qualification status has the same CLI, MCP and HTTP result", async () => {
         const absent = await readThroughAllSurfaces(cli);
         assert.equal(absent.schema, CONTROL_API_QUALIFICATION_SCHEMA_ID);
         assert.equal(absent.readOnly, true);
-        assert.equal(absent.generation, QUALIFICATION_UNINSTALLED_GENERATION);
+        assert.equal(absent.generation, "uninstalled");
         assert.equal(absent.stale, false);
         assert.equal(absent.run, null);
 
@@ -218,7 +217,7 @@ test("an unreadable qualification journal keeps its sanitized Incur operation er
     const root = mkdtempSync(path.join(tmpdir(), "autodev-qualification-unavailable-"));
     try {
         const environment = scopedEnvironment(root);
-        const file = qualificationRunFile(autodevStateHome(environment));
+        const file = path.join(autodevStateHome(environment), "qualification", "last-run.json");
         mkdirSync(path.dirname(file), { recursive: true });
         writeFileSync(file, "{ invalid", "utf8");
 

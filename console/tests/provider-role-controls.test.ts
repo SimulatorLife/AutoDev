@@ -13,7 +13,6 @@ import { NOT_OBSERVED_LABEL } from "../src/components/status/StatusBadge.ts";
 import type { ProviderModelDiscoveryState } from "../src/features/providers/provider-model-discovery.ts";
 import { ProviderRoleControls } from "../src/features/providers/ProviderRoleControls.ts";
 import { type ControlRefusalReason, readControlRefusal } from "../src/lib/control-failure.ts";
-import { MUTATION_REJECTION_SCHEMA } from "../src/lib/server/mutation-rejection.ts";
 
 const mockDiscovery: ProviderModelDiscoveryState = {
     status: "available",
@@ -558,10 +557,17 @@ async function rejectionLines(run: () => Promise<unknown>): Promise<Array<Record
     } finally {
         process.stderr.write = previousWrite;
     }
-    return written
-        .flatMap((chunk) => chunk.split("\n"))
-        .filter((line) => line.includes(MUTATION_REJECTION_SCHEMA))
-        .map((line) => JSON.parse(line) as Record<string, unknown>);
+    return written.flatMap((chunk) =>
+        chunk.split("\n").flatMap((line) => {
+            if (line.length === 0) return [];
+            try {
+                const record = JSON.parse(line) as Record<string, unknown>;
+                return record.route === "/api/providers/[provider]/roles/[role]" ? [record] : [];
+            } catch {
+                return [];
+            }
+        })
+    );
 }
 
 function orchestratorRoleRequest(fields: Record<string, string>, headers: Record<string, string> = {}): NextRequest {

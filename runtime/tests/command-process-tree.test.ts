@@ -14,9 +14,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import type { CommandDefinition } from "../src/mcp/commands-catalogue.ts";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+
+import { CommandScheduler, type ScheduledCommand } from "../src/mcp/command-scheduler.ts";
+import { type CommandDefinition, parseCommandCatalogue } from "../src/mcp/commands-catalogue.ts";
 import { type CommandExecutionScope, resolveTrustedExecutables, runConfinedCommand } from "../src/mcp/commands-execution.ts";
-import { createWorkspaceLease, inspectCommandLeases } from "../src/mcp/commands-main.ts";
+import { inspectCommandLeaseRoots, type ResolvedCommandsScope, startCommandsServer } from "../src/mcp/commands-main.ts";
+import type { CommandWorkspaceLease } from "../src/mcp/commands-server.ts";
 
 const SHELL = realpathSync("/bin/sh");
 const NODE = realpathSync(process.execPath);
@@ -437,6 +442,74 @@ test(
     }
 );
 
+function inspectLeases(autodevHome: string) {
+    return inspectCommandLeaseRoots({ AUTODEV_HOME: autodevHome }, autodevHome, autodevHome).flatMap((entry) => entry.leases);
+}
+
+async function openWorkspaceLease(
+    runDirectory: string,
+    scope: CommandExecutionScope,
+    workspaceKey: string
+): Promise<{ tryAcquire: () => CommandWorkspaceLease | null }> {
+    const resolved: ResolvedCommandsScope = {
+        role: "worker",
+        workspace: scope.workspace,
+        workspaceId: null,
+        isGithubWorkspace: false,
+        observedProjectId: null,
+        commandProfile: null,
+        scope,
+        catalogue: parseCommandCatalogue({
+            version: 1,
+            commands: {
+                test: {
+                    ...fixture,
+                    executable: "node",
+                    args: ["-e", ""]
+                }
+            }
+        }),
+        digest: "sha256:" + "0".repeat(64),
+        isAuthorized: () => true,
+        workspaceKey,
+        runDirectory,
+        taskDirectory: path.join(runDirectory, "command-tasks", `worker-${workspaceKey}`),
+        currentScripts: () => new Map(),
+        scopedCommands: new Map(),
+        currentScopedCommands: () => new Map(),
+        startPostSettle: () => "failed"
+    };
+    let tryAcquire: (() => CommandWorkspaceLease | null) | undefined;
+    const scheduler = new CommandScheduler();
+    scheduler.submit = async (request: ScheduledCommand) => {
+        tryAcquire = request.acquire;
+        return {
+            cleanupVerified: true,
+            result: {
+                commandId: request.commandId,
+                status: "succeeded",
+                exitCode: 0,
+                durationMs: 0,
+                stdout: "",
+                stderr: "",
+                outputTruncated: false
+            }
+        };
+    };
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const running = await startCommandsServer(resolved, serverTransport, { scheduler });
+    const client = new Client({ name: "process-tree-lease-probe", version: "1.0.0" });
+    await client.connect(clientTransport);
+    try {
+        await client.callTool({ name: "test", arguments: {} });
+    } finally {
+        await client.close();
+        await running.close();
+    }
+    assert.ok(tryAcquire);
+    return { tryAcquire };
+}
+
 test(
     "[host] independent supervision cleans up observed descendants after abrupt broker death and permits verified reclaim",
     {
@@ -458,13 +531,40 @@ test(
             timeoutMs: 60_000
         } satisfies CommandDefinition;
         const brokerScript = [
-            `import { createWorkspaceLease } from ${JSON.stringify(new URL("../src/mcp/commands-main.ts", import.meta.url).href)};`,
-            `import { runConfinedCommand } from ${JSON.stringify(new URL("../src/mcp/commands-execution.ts", import.meta.url).href)};`,
-            `const lease = createWorkspaceLease(${JSON.stringify(run)}, ${JSON.stringify(workspaceKey)}).tryAcquire();`,
-            "if (!lease) throw new Error('fixture admission failed');",
+            'import path from "node:path";',
+            'import { Client } from "@modelcontextprotocol/sdk/client/index.js";',
+            'import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";',
+            `import { parseCommandCatalogue } from ${JSON.stringify(new URL("../src/mcp/commands-catalogue.ts", import.meta.url).href)};`,
+            `import { startCommandsServer } from ${JSON.stringify(new URL("../src/mcp/commands-main.ts", import.meta.url).href)};`,
+            `const scope = ${JSON.stringify(scope)};`,
+            `const run = ${JSON.stringify(run)};`,
+            `const workspaceKey = ${JSON.stringify(workspaceKey)};`,
             `const definition = ${JSON.stringify(definition)};`,
-            `await runConfinedCommand("crash_fixture", definition, definition.args, ${JSON.stringify(scope)}, new AbortController().signal, (pid) => lease.noteCommand(pid), undefined, lease.supervisorDescriptor);`,
-            "lease.release();"
+            "const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();",
+            "const running = await startCommandsServer({",
+            '  role: "worker",',
+            "  workspace: scope.workspace,",
+            "  workspaceId: null,",
+            "  isGithubWorkspace: false,",
+            "  observedProjectId: null,",
+            "  commandProfile: null,",
+            "  scope,",
+            "  catalogue: parseCommandCatalogue({ version: 1, commands: { test: definition } }),",
+            '  digest: "sha256:" + "0".repeat(64),',
+            "  isAuthorized: () => true,",
+            "  workspaceKey,",
+            "  runDirectory: run,",
+            '  taskDirectory: path.join(run, "command-tasks", `worker-${workspaceKey}`),',
+            "  currentScripts: () => new Map(),",
+            "  scopedCommands: new Map(),",
+            "  currentScopedCommands: () => new Map(),",
+            '  startPostSettle: () => "failed"',
+            "}, serverTransport);",
+            'const client = new Client({ name: "broker-crash-fixture", version: "1.0.0" });',
+            "await client.connect(clientTransport);",
+            'await client.callTool({ name: "test", arguments: {} });',
+            "await client.close();",
+            "await running.close();"
         ].join("\n");
         const broker = spawn(NODE, ["--input-type=module", "--eval", brokerScript], {
             stdio: "ignore"
@@ -477,7 +577,7 @@ test(
             // Give the independent observer multiple opportunities to record
             // both descendants before killing the initiating broker.
             await new Promise<void>((resolve) => setTimeout(resolve, 1000));
-            const record = inspectCommandLeases(run)[0];
+            const record = inspectLeases(root)[0];
             assert.ok(record?.command);
             assert.equal(record.holder, broker.pid);
             assert.equal(record.isCommandAlive, true);
@@ -487,21 +587,21 @@ test(
             assert.equal(signal, "SIGKILL");
             const deadline = Date.now() + 15_000;
             while (Date.now() < deadline) {
-                const current = inspectCommandLeases(run)[0];
+                const current = inspectLeases(root)[0];
                 if (current?.state === "abandoned" && !isAlive(pids.group) && !isAlive(pids.detached)) break;
                 await new Promise<void>((resolve) => setTimeout(resolve, 50));
             }
-            const recovered = inspectCommandLeases(run)[0];
+            const recovered = inspectLeases(root)[0];
             assert.equal(recovered?.settlement, "settled");
             assert.equal(recovered?.state, "abandoned");
             assert.equal(recovered?.isHolderAlive, false);
             assert.equal(recovered?.isCommandAlive, false);
             assert.equal(isAlive(pids.group), false);
             assert.equal(isAlive(pids.detached), false);
-            const next = createWorkspaceLease(run, workspaceKey).tryAcquire();
+            const next = (await openWorkspaceLease(run, scope, workspaceKey)).tryAcquire();
             assert.ok(next, "verified crash settlement must not require force release");
             next.release();
-            assert.deepEqual(inspectCommandLeases(run), []);
+            assert.deepEqual(inspectLeases(root), []);
         } finally {
             if (broker.exitCode === null && broker.signalCode === null) broker.kill("SIGKILL");
             try {
@@ -526,7 +626,7 @@ test(
         t.after(() => rmSync(root, { recursive: true, force: true }));
         const scope = scopeFixture(root);
         const run = path.join(root, "run");
-        const lease = createWorkspaceLease(run, "descriptor-isolation").tryAcquire();
+        const lease = (await openWorkspaceLease(run, scope, "descriptor-isolation")).tryAcquire();
         assert.ok(lease);
         const identity = statSync(path.join(run, "command-descriptor-isolation.lock"));
         const script = [
@@ -557,7 +657,7 @@ test(
             );
             assert.equal(result.status, "succeeded", result.stderr);
             assert.equal(isVerified, true);
-            assert.equal(inspectCommandLeases(run)[0]?.settlement, "settled");
+            assert.equal(inspectLeases(root)[0]?.settlement, "settled");
         } finally {
             lease.release(isVerified);
         }

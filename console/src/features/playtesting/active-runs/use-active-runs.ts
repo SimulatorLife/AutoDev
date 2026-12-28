@@ -27,7 +27,7 @@ import {
 type ActiveRuns = NonNullable<ReturnType<typeof readActiveRuns>>;
 type ActiveRunsFreshness = ReturnType<typeof freshnessForSuccess>;
 
-export interface PlaytestingActiveRunsState {
+interface PlaytestingActiveRunsState {
     readonly runs: ActiveRuns;
     readonly freshness: ActiveRunsFreshness;
     readonly lastFailure: string | null;

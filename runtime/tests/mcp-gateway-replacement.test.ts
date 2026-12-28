@@ -5,17 +5,28 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { CommandScheduler, REPLACEMENT_NOT_STARTED_MESSAGE } from "../src/mcp/command-scheduler.ts";
+import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
 import type { CommandResult } from "../src/mcp/commands-catalogue.ts";
 import {
     defaultGatewayReplacementDrainDependencies,
     drainGatewayForReplacement,
     type GatewayReplacementDrainDependencies,
-    type GatewayReplacementStatus,
-    readGatewayReplacementStatus,
     serveGatewayReplacementDrain
 } from "../src/platform/mcp-gateway-replacement.ts";
-import { privateWrite } from "../src/shared/private-service-files.ts";
+import { privateRead, privateWrite } from "../src/shared/private-service-files.ts";
+
+interface ReplacementStatus {
+    readonly version: 1;
+    readonly pid: number;
+    readonly state: "serving" | "draining" | "drained";
+    readonly activeExecutions: number;
+    readonly settlesBy: number | null;
+}
+
+function readReplacementStatus(file: string): ReplacementStatus | null {
+    const raw = privateRead(file);
+    return raw ? (JSON.parse(raw) as ReplacementStatus) : null;
+}
 
 function result(): CommandResult {
     return {
@@ -88,7 +99,7 @@ test(
         });
         try {
             // Advertised at start-up, before any drain.
-            assert.deepEqual(readGatewayReplacementStatus(file), {
+            assert.deepEqual(readReplacementStatus(file), {
                 version: 1,
                 pid: 4242,
                 state: "serving",
@@ -103,36 +114,39 @@ test(
             });
             await launched.promise;
             host.signal();
-            const draining = readGatewayReplacementStatus(file);
+            const draining = readReplacementStatus(file);
             assert.equal(draining?.state, "draining");
             assert.equal(draining?.activeExecutions, 1);
             assert.ok(draining?.settlesBy && draining.settlesBy > Date.now());
-            assert.equal((await submit(scheduler, "/workspace/b", async () => result())).result.stderr, REPLACEMENT_NOT_STARTED_MESSAGE);
+            assert.equal(
+                (await submit(scheduler, "/workspace/b", async () => result())).result.stderr,
+                "Command not started: the MCP gateway is being replaced by an installation. Nothing ran; resubmit it once the gateway restarts."
+            );
             finish.resolve(result());
             assert.equal((await running).result.status, "succeeded");
             host.signal();
-            assert.equal(readGatewayReplacementStatus(file)?.state, "drained");
+            assert.equal(readReplacementStatus(file)?.state, "drained");
             // An installer that stops renewing leaves the gateway serving again.
             await new Promise((resolve) => setTimeout(resolve, 120));
-            assert.equal(readGatewayReplacementStatus(file)?.state, "serving");
+            assert.equal(readReplacementStatus(file)?.state, "serving");
             assert.equal((await submit(scheduler, "/workspace/b", async () => result())).result.status, "succeeded");
         } finally {
             drain.close();
         }
-        assert.equal(readGatewayReplacementStatus(file), null);
+        assert.equal(readReplacementStatus(file), null);
         assert.equal(host.listeners, 0);
     })
 );
 
 function scripted(
-    statuses: readonly (GatewayReplacementStatus | null)[],
+    statuses: readonly (ReplacementStatus | null)[],
     file: string,
     options: { readonly clock?: number[]; readonly alive?: boolean } = {}
 ) {
     const signalled: number[] = [];
     const logged: string[] = [];
     let sleeps = 0;
-    const write = (status: GatewayReplacementStatus | null): void => privateWrite(file, status ? JSON.stringify(status) : "");
+    const write = (status: ReplacementStatus | null): void => privateWrite(file, status ? JSON.stringify(status) : "");
     write(statuses[0] ?? null);
     const dependencies: GatewayReplacementDrainDependencies = {
         signal: (pid) => {
@@ -151,12 +165,7 @@ function scripted(
     return { dependencies, signalled, logged };
 }
 
-const status = (
-    state: GatewayReplacementStatus["state"],
-    activeExecutions = 0,
-    settlesBy: number | null = null,
-    pid = 77
-): GatewayReplacementStatus => ({
+const status = (state: ReplacementStatus["state"], activeExecutions = 0, settlesBy: number | null = null, pid = 77): ReplacementStatus => ({
     version: 1,
     pid,
     state,
@@ -258,7 +267,7 @@ test(
         });
         try {
             const deadline = Date.now() + 10_000;
-            while (readGatewayReplacementStatus(file)?.pid !== child.pid) {
+            while (readReplacementStatus(file)?.pid !== child.pid) {
                 assert.ok(Date.now() < deadline, "the gateway never advertised");
                 await new Promise((resolve) => setTimeout(resolve, 25));
             }
@@ -279,6 +288,6 @@ test(
             child.kill("SIGTERM");
             await exited;
         }
-        assert.equal(readGatewayReplacementStatus(file), null);
+        assert.equal(readReplacementStatus(file), null);
     })
 );

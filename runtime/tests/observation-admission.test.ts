@@ -17,13 +17,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { createRevisionObservationAdmission } from "../src/mcp/command-input-revision.ts";
-import {
-    acquireHostObservationSlot,
-    DEFAULT_COMMAND_SLOTS,
-    type HostObservationAdmission,
-    hostObservationAdmissionDirectory
-} from "../src/mcp/observation-admission.ts";
+import { acquireHostObservationSlot, type HostObservationAdmission } from "../src/mcp/observation-admission.ts";
+import { createRevisionObservationAdmission } from "../src/mcp/revision-observation-coordination.ts";
 
 const REPOSITORY_ROOT = path.resolve(import.meta.dirname, "..", "..");
 const ADMISSION_MODULE = path.join(REPOSITORY_ROOT, "runtime/src/mcp/observation-admission.ts");
@@ -40,7 +35,7 @@ function admissionDirectory(root: string): string {
     return directory;
 }
 
-function assertAdmitted(result: HostObservationAdmission): asserts result is { admitted: true; release: () => void } {
+function assertAdmitted(result: HostObservationAdmission): asserts result is { admitted: true; directory: string; release: () => void } {
     assert.equal(result.admitted, true, "the observation is admitted");
 }
 
@@ -53,13 +48,12 @@ function admissionInAnotherProcess(directory?: string, commandSlots?: number): O
     const options =
         directory === undefined
             ? "undefined"
-            : `{ directory: ${JSON.stringify(directory)}, commandSlots: ${JSON.stringify(commandSlots ?? DEFAULT_COMMAND_SLOTS)} }`;
+            : `{ directory: ${JSON.stringify(directory)}${commandSlots === undefined ? "" : `, commandSlots: ${String(commandSlots)}`} }`;
     const script = `
 const module_ = await import(${JSON.stringify(`file://${ADMISSION_MODULE}`)});
 const options = ${options};
-const shared = module_.hostObservationAdmissionDirectory(options);
 const result = module_.acquireHostObservationSlot("command", options);
-process.stdout.write(JSON.stringify({ admitted: result.admitted, reason: result.admitted ? undefined : result.reason, directory: shared }));
+process.stdout.write(JSON.stringify({ admitted: result.admitted, reason: result.admitted ? undefined : result.reason, directory: result.directory }));
 if (result.admitted) result.release();
 `;
     const child = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
@@ -101,10 +95,10 @@ test("a goal observation uses a standard slot when no goal slot is free", () => 
 test("the shared state is where the bound is enforced", () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-observation-admission-"));
     const directory = admissionDirectory(root.path);
-    const shared = hostObservationAdmissionDirectory({ directory });
-    assert.ok(shared, "the shared state directory is resolved");
     const slot = acquireHostObservationSlot("command", { directory, commandSlots: 1 });
     assertAdmitted(slot);
+    const shared = slot.directory;
+    assert.ok(shared, "the shared state directory is resolved");
     assert.ok(
         readdirSync(shared).some((entry) => entry.startsWith("slot-command-")),
         "the admitted observation is recorded in the shared state"
@@ -138,7 +132,7 @@ test("the bound is enforced across processes, not only inside one", () => {
     const held = acquireHostObservationSlot("command", { directory, commandSlots: 1 });
     assertAdmitted(held);
     const refused = admissionInAnotherProcess(directory, 1);
-    assert.equal(refused.directory, hostObservationAdmissionDirectory({ directory }), "the other process read the same shared state");
+    assert.equal(refused.directory, held.directory, "the other process read the same shared state");
     assert.equal(refused.admitted, false, "another backend process is refused by the same bound");
     assert.equal(refused.reason, "host_capacity");
     held.release();
@@ -196,16 +190,17 @@ if (!result.admitted) {
 });
 
 test("the Runtime's own run directory is the shared state the host is bound in", () => {
-    const shared = hostObservationAdmissionDirectory();
-    assert.ok(shared, "the default shared state directory is resolved");
-    assert.ok(shared.endsWith(path.join("run", "observation-admission")), "the default shared state lives in the run directory");
-    const held: Array<{ release: () => void }> = [];
+    const held: Array<{ directory: string; release: () => void }> = [];
     try {
-        for (let index = 0; index < DEFAULT_COMMAND_SLOTS; index++) {
+        // The host admits eight standard observations; the ninth is refused.
+        for (let index = 0; index < 8; index++) {
             const slot = acquireHostObservationSlot("command");
             assertAdmitted(slot);
             held.push(slot);
         }
+        const shared = held[0]!.directory;
+        assert.ok(shared, "the default shared state directory is resolved");
+        assert.ok(shared.endsWith(path.join("run", "observation-admission")), "the default shared state lives in the run directory");
         const refused = admissionInAnotherProcess();
         assert.equal(refused.directory, shared, "the other process read the same shared state");
         assert.equal(refused.admitted, false, "another backend process is refused by the host's bound");
@@ -227,11 +222,11 @@ test("a run directory reached through a link still yields one shared state", () 
     const previous = process.env.AUTODEV_HOME;
     process.env.AUTODEV_HOME = home;
     try {
-        const shared = hostObservationAdmissionDirectory();
-        assert.ok(shared, "the shared state is resolved physically");
-        assert.ok(shared.startsWith(realpathSync(real)), "the shared state lives where the link leads");
         const slot = acquireHostObservationSlot("command");
         assertAdmitted(slot);
+        const shared = slot.directory;
+        assert.ok(shared, "the shared state is resolved physically");
+        assert.ok(shared.startsWith(realpathSync(real)), "the shared state lives where the link leads");
         slot.release();
     } finally {
         if (previous === undefined) delete process.env.AUTODEV_HOME;
@@ -253,7 +248,7 @@ test("a default shared state that is a link cannot hold the bound", () => {
         const result = acquireHostObservationSlot("command");
         assert.equal(result.admitted, false, "a planted link cannot hold the host's bound");
         assert.equal(result.admitted === false ? result.reason : undefined, "shared_state_unavailable");
-        assert.equal(hostObservationAdmissionDirectory(), null, "the default shared state is not usable");
+        assert.equal(result.admitted === false ? result.directory : undefined, null, "the default shared state is not usable");
     } finally {
         if (previous === undefined) delete process.env.AUTODEV_HOME;
         else process.env.AUTODEV_HOME = previous;

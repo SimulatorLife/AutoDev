@@ -47,7 +47,7 @@ function isIdScoped(searchParameters: UsageSearchParameters): boolean {
     return USAGE_ID_SCOPE_PARAMETERS.some((name) => (firstQueryValue(searchParameters[name]) ?? "").trim().length > 0);
 }
 
-export function usageSelectionFromSearchParameters(searchParameters: UsageSearchParameters, now = new Date()): UsageFilterSelection {
+function usageSelectionFromSearchParameters(searchParameters: UsageSearchParameters, now = new Date()): UsageFilterSelection {
     const rawRange = firstQueryValue(searchParameters.range) ?? "";
     const defaultRange = isIdScoped(searchParameters) ? SCOPED_DEFAULT_RANGE : FLEET_DEFAULT_RANGE;
     const range: UsageTimeRange = VALID_RANGES.has(rawRange as UsageTimeRange) ? (rawRange as UsageTimeRange) : defaultRange;

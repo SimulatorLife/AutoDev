@@ -6,7 +6,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { GOALS_FIXTURE as STATUS } from "../e2e/execution-lookup-fixture.ts";
-import { ChatgptGoalHistoryContent } from "../src/features/mcps/chatgpt-goals/ChatgptGoalHistory.ts";
+import { ChatgptGoalHistory } from "../src/features/mcps/chatgpt-goals/ChatgptGoalHistory.ts";
 import { ChatgptGoalDetail, ChatgptGoalsPanel } from "../src/features/mcps/chatgpt-goals/index.ts";
 import { fetchChatgptGoals } from "../src/lib/server/control-api.ts";
 
@@ -43,7 +43,7 @@ test("ChatgptGoalsPanel renders active goals, budgets, gateway-observed checks, 
 
 test("ChatgptGoalHistory renders all retained history when opened", () => {
     const goal = STATUS.goals[0]!;
-    const html = renderToStaticMarkup(React.createElement(ChatgptGoalHistoryContent, { history: goal }));
+    const html = renderToStaticMarkup(React.createElement(ChatgptGoalHistory, { history: goal, defaultOpen: true }));
     assert.match(html, /Continuation attempts/u);
     assert.match(html, /Message acknowledgment timed out/u);
     // The moment is shown through the Console's one toggle, and the
@@ -241,7 +241,7 @@ test("ChatgptGoalsPanel separates observed and asserted completion criteria", ()
             observations: base.evidence
         }
     };
-    const html = renderToStaticMarkup(React.createElement(ChatgptGoalHistoryContent, { history: goal }));
+    const html = renderToStaticMarkup(React.createElement(ChatgptGoalHistory, { history: goal, defaultOpen: true }));
     assert.match(html, /Completion report/u);
     assert.match(html, /Acceptance criterion · met · backed by typecheck \(workspaces=runtime\)/u);
     assert.match(html, /User requirement · met · agent assertion/u);

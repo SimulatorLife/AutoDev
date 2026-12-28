@@ -2,13 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import {
-    clearPendingWarmUpForTests,
-    clearPrefetchCacheForTests,
-    navigationIntentHandlers,
-    PREFETCH_INTENT_DELAY_MS,
-    scheduleWholePageWarmUp
-} from "../src/components/navigation/NavigationLink.ts";
+import { createWholePageWarmUp, navigationIntentHandlers } from "../src/components/navigation/navigation-intent.ts";
 import type { WholePageRouter } from "../src/components/navigation/whole-page-navigation.ts";
 
 /**
@@ -31,24 +25,23 @@ function recordingRouter(): {
     };
 }
 
-function wait(ms: number): Promise<void> {
+function wait(): Promise<void> {
     return new Promise((resolve) => {
-        setTimeout(resolve, ms);
+        setTimeout(resolve, 50);
     });
 }
 
 test("a pointer that crosses the rail warms only the destination it settled on", async () => {
-    clearPendingWarmUpForTests();
-    clearPrefetchCacheForTests();
+    const warmUp = createWholePageWarmUp(0);
     const { router, warmed } = recordingRouter();
 
     // A sweep: the pointer crosses four links in a row.
-    scheduleWholePageWarmUp(router, "/agents", 0);
-    scheduleWholePageWarmUp(router, "/providers", 0);
-    scheduleWholePageWarmUp(router, "/skills", 0);
-    scheduleWholePageWarmUp(router, "/workspaces", 0);
+    warmUp.schedule(router, "/agents", 0);
+    warmUp.schedule(router, "/providers", 0);
+    warmUp.schedule(router, "/skills", 0);
+    warmUp.schedule(router, "/workspaces", 0);
 
-    await wait(PREFETCH_INTENT_DELAY_MS + 40);
+    await wait();
 
     assert.deepEqual(
         warmed,
@@ -58,25 +51,23 @@ test("a pointer that crosses the rail warms only the destination it settled on",
 });
 
 test("a warm-up that was never replaced still happens", async () => {
-    clearPendingWarmUpForTests();
-    clearPrefetchCacheForTests();
+    const warmUp = createWholePageWarmUp(0);
     const { router, warmed } = recordingRouter();
 
-    scheduleWholePageWarmUp(router, "/evaluations", 0);
-    await wait(PREFETCH_INTENT_DELAY_MS + 40);
+    warmUp.schedule(router, "/evaluations", 0);
+    await wait();
 
     assert.deepEqual(warmed, ["/evaluations"]);
 });
 
 test("the same destination is not warmed twice inside the router's reuse window", async () => {
-    clearPendingWarmUpForTests();
-    clearPrefetchCacheForTests();
+    const warmUp = createWholePageWarmUp(0);
     const { router, warmed } = recordingRouter();
 
-    scheduleWholePageWarmUp(router, "/hooks", 0);
-    await wait(PREFETCH_INTENT_DELAY_MS + 40);
-    scheduleWholePageWarmUp(router, "/hooks", 0);
-    await wait(PREFETCH_INTENT_DELAY_MS + 40);
+    warmUp.schedule(router, "/hooks", 0);
+    await wait();
+    warmUp.schedule(router, "/hooks", 0);
+    await wait();
 
     assert.deepEqual(warmed, ["/hooks"], "the router would throw the second answer away: it may only reuse a page it fetched inside its own window");
 });

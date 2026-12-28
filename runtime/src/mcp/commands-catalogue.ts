@@ -1002,6 +1002,28 @@ function isPresent(
 }
 
 /**
+The exact workspace coverage currently enforced by command confinement.
+Selectors describe invocation arguments, not a read boundary. Until a
+narrower boundary is independently enforced, goal evidence must cover the
+entire readable workspace; a persistent cache cannot be projected away.
+*/
+export function commandInputCoverage(
+    definition: Pick<CommandDefinition, "cacheScope" | "generatedOutputs" | "isolatedPaths">,
+    selectedPaths: readonly string[] = [],
+    toolchain: readonly string[] = []
+): CommandInputCoverage | undefined {
+    const excluded = [...excludedInputsOf(definition, selectedPaths)];
+    return definition.cacheScope === "execution"
+        ? {
+              version: 1,
+              roots: ["."],
+              excluded,
+              ...(toolchain.length > 0 && { toolchain: [...toolchain] })
+          }
+        : undefined;
+}
+
+/**
 Expand an entry's argument template with resolved values. Only this
 function turns caller-influenced values into argument elements.
 */
@@ -1028,18 +1050,6 @@ export function expandCommandArguments(definition: Pick<CommandDefinition, "args
             return expand(isMatched ? template.args : (template.otherwise ?? []));
         });
     return expand(definition.args);
-}
-
-/**
-The argument vector of a call with no selectors and only default options:
-what a no-argument call runs, or null when the entry has no such default.
-*/
-export function defaultCommandArguments(definition: CommandDefinition): string[] | null {
-    const requiresInput =
-        definition.exactlyOneOf !== undefined ||
-        (definition.selectors?.paths?.minItems ?? 0) > 0 ||
-        Object.values(definition.parameters).some((parameter) => parameter.type === "string" && !parameter.optional);
-    return requiresInput ? null : expandCommandArguments(definition, { options: {}, workspaces: [], paths: [] });
 }
 
 /**

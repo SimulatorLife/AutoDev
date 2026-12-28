@@ -41,13 +41,8 @@ import { findPnpmGlobalBinary } from "../src/shared/managed-toolchain.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import { filesystemMcpBareToolName, identifySkillRead } from "../src/shared/skill-reads.ts";
 import { AcpStartupRejected, AcpTurnFailure, verifyAcpTurnCompletion, type XacpxTurnEvent } from "../src/xacpx/acp-errors.ts";
-import {
-    createAcpRoleClient,
-    resolveAcpPermissionResponse,
-    validateDelegatedRole,
-    validateDelegatedWorkspace
-} from "../src/xacpx/acp-permissions.ts";
-import { acpExecutorProgram, connectLiveAcpSession, resolveXacpxBinaries } from "../src/xacpx/acp-session-connect.ts";
+import { createAcpRoleClient, validateDelegatedRole, validateDelegatedWorkspace } from "../src/xacpx/acp-permissions.ts";
+import { connectLiveAcpSession, defaultAcpTransportFactory } from "../src/xacpx/acp-session-connect.ts";
 import { didHandleAcpRoute, XACPX_TURN_OBSERVATION } from "../src/xacpx/http.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { withXacpxLaunchEnvironment } from "../src/xacpx/mcp-launch-environment.ts";
@@ -324,7 +319,7 @@ test("ACP sessions reach their role's MCP servers only through the gateway clien
     assert.throws(() => buildAcpProviderLaunchSpec({ ...options, cwd: homedir() }), /AutoDev MCP is unavailable here/u);
 });
 
-test("ACP MCP tools are checked against canonical role permissions", () => {
+test("ACP MCP tools are checked against canonical role permissions through the client", async () => {
     const options = [
         { optionId: "allow", name: "Allow", kind: "allow_once" as const },
         { optionId: "reject", name: "Reject", kind: "reject_once" as const }
@@ -361,29 +356,53 @@ test("ACP MCP tools are checked against canonical role permissions", () => {
         ["worker", "mcp__malformed", "reject"],
         ["worker", " ".repeat(3), "reject"]
     ] as const;
-    for (const [role, name, expected] of cases) {
-        assert.deepEqual(
-            resolveAcpPermissionResponse(role, {
-                sessionId: "fixture",
-                toolCall: { toolCallId: name, name },
-                options
-            }),
-            { outcome: { outcome: "selected", optionId: expected } },
-            name
-        );
+    const roles = [...new Set(cases.map(([role]) => role))];
+    for (const role of roles) {
+        const roleCases = cases.filter(([caseRole]) => caseRole === role);
+        const agent = new AgentApp({ name: "canonical-role-permissions" }).onRequest(AGENT_METHODS.session_prompt, async ({ client }) => {
+            for (const [, name, expected] of roleCases) {
+                const response = await client.request(CLIENT_METHODS.session_request_permission, {
+                    sessionId: "fixture",
+                    toolCall: { toolCallId: name, name, kind: "execute", status: "pending" },
+                    options
+                });
+                assert.deepEqual(response, { outcome: { outcome: "selected", optionId: expected } }, name);
+            }
+            if (role === "worker") {
+                const request = {
+                    sessionId: "fixture",
+                    toolCall: {
+                        toolCallId: "read",
+                        name: "mcp__filesystem__read_text_file",
+                        kind: "execute" as const,
+                        status: "pending" as const
+                    }
+                };
+                assert.deepEqual(
+                    await client.request(CLIENT_METHODS.session_request_permission, {
+                        ...request,
+                        options: [options[1]!]
+                    }),
+                    { outcome: { outcome: "selected", optionId: "reject" } }
+                );
+                assert.deepEqual(
+                    await client.request(CLIENT_METHODS.session_request_permission, {
+                        ...request,
+                        options: []
+                    }),
+                    { outcome: { outcome: "cancelled" } }
+                );
+            }
+            return { stopReason: "end_turn" };
+        });
+        const connection = createAcpRoleClient(role, "canonical-role-permissions-test").connect(agent);
+        try {
+            const response = await connection.agent.request(AGENT_METHODS.session_prompt, { sessionId: "fixture", prompt: [] });
+            assert.equal(response.stopReason, "end_turn");
+        } finally {
+            connection.close();
+        }
     }
-    const request = {
-        sessionId: "fixture",
-        toolCall: { toolCallId: "read", name: "mcp__filesystem__read_text_file" }
-    };
-    assert.deepEqual(
-        resolveAcpPermissionResponse("worker", {
-            ...request,
-            options: [options[1]!]
-        }),
-        { outcome: { outcome: "selected", optionId: "reject" } }
-    );
-    assert.deepEqual(resolveAcpPermissionResponse("worker", { ...request, options: [] }), { outcome: { outcome: "cancelled" } });
 });
 
 test("ACP correlates sparse MCP approvals without sharing tool identity across sessions or bypassing role policy", async () => {
@@ -679,17 +698,23 @@ test("the Claude and Codex ACP adapters run from the Runtime's own dependencies 
     }
 });
 
-test("an installed ACP executor is found by the file it spawns, not by its name on PATH", () => {
+test("the default ACP transport rejects a program that is not an installed absolute file", async () => {
     const home = mkdtempSync(path.join(tmpdir(), "autodev-acp-program-"));
+    const launch = buildAcpProviderLaunchSpec({
+        provider: "codex",
+        role: "worker",
+        model: "gpt-6-luna",
+        cwd: REPO_ROOT,
+        systemPrompt: "Worker prompt",
+        sessionId: "missing-acp-executor"
+    });
     try {
-        // MiniMax Code and the Claude adapter are package entry scripts: their
-        // display command is never on the launch PATH, and a preflight that
-        // looked it up there refused every installed executor as missing.
-        const entry = path.join(home, "cli.js");
-        writeFileSync(entry, "");
-        assert.equal(acpExecutorProgram({ program: entry }), entry);
-        assert.equal(acpExecutorProgram({ program: "mcode" }), null, "an executor that was not found spawns its bare name");
-        assert.equal(acpExecutorProgram({ program: path.join(home, "missing.js") }), null);
+        for (const program of ["codex", path.join(home, "missing.js")]) {
+            await assert.rejects(
+                defaultAcpTransportFactory({ ...launch, program }),
+                /ACP executor 'codex-acp' for provider 'codex' is not installed/u
+            );
+        }
     } finally {
         rmSync(home, { recursive: true, force: true });
     }
@@ -814,11 +839,7 @@ test("a dispatch plan carries the allocation verdict of the request", () => {
     }
 });
 
-test("XacpxSessionManager resolves binaries, dispatches every transport, and pins sessions", () => {
-    const binaries = resolveXacpxBinaries(process.env);
-    assert.equal(existsSync(binaries.xacpxBin), true);
-    assert.equal(existsSync(binaries.acpxBin), true);
-
+test("XacpxSessionManager dispatches every transport and pins sessions", () => {
     const acpFirstPolicy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
     acpFirstPolicy.setProviderAssignment("opencli-chatgpt", "subagent", { priority: 2, model: null });
     acpFirstPolicy.setProviderAssignment("opencli-gemini", "subagent", { priority: 2, model: null });
@@ -2042,94 +2063,64 @@ test("XACPX role permissions, anti-escalation, workspace confinement, and orches
     assert.throws(() => validateDelegatedWorkspace(root, workspace), /confinement/i);
     assert.throws(() => validateDelegatedWorkspace("/", workspace), /confinement/i);
 
-    // Per-role MCP server + read-only permission enforcement.
-    const options = [
+    // Per-role MCP server + read-only permission enforcement through the client.
+    const permissionOptions = [
         { optionId: "allow", name: "Allow", kind: "allow_once" as const },
         { optionId: "reject", name: "Reject", kind: "reject_once" as const }
     ];
-    const workerWrite = resolveAcpPermissionResponse("worker", {
-        sessionId: "s1",
-        toolCall: { toolCallId: "1", name: "mcp__filesystem__write_file" },
-        options
-    });
-    assert.deepEqual(workerWrite, {
+    const requestPermission = async (role: string, name: string, toolCallId: string) => {
+        let decision: unknown;
+        const agent = new AgentApp({ name: "role-permission-check" }).onRequest(AGENT_METHODS.session_prompt, async ({ client }) => {
+            decision = await client.request(CLIENT_METHODS.session_request_permission, {
+                sessionId: "permission-check",
+                toolCall: { toolCallId, name, kind: "execute", status: "pending" },
+                options: permissionOptions
+            });
+            return { stopReason: "end_turn" };
+        });
+        const connection = createAcpRoleClient(role, "role-permission-check-test").connect(agent);
+        try {
+            await connection.agent.request(AGENT_METHODS.session_prompt, { sessionId: "permission-check", prompt: [] });
+        } finally {
+            connection.close();
+        }
+        return decision;
+    };
+    assert.deepEqual(await requestPermission("worker", "mcp__filesystem__write_file", "1"), {
         outcome: { outcome: "selected", optionId: "allow" }
     });
-    const explorerWrite = resolveAcpPermissionResponse("explorer", {
-        sessionId: "s2",
-        toolCall: { toolCallId: "2", name: "mcp__filesystem__write_file" },
-        options
-    });
-    assert.deepEqual(explorerWrite, {
+    assert.deepEqual(await requestPermission("explorer", "mcp__filesystem__write_file", "2"), {
         outcome: { outcome: "selected", optionId: "reject" }
     });
-    const workerUngrantedMcp = resolveAcpPermissionResponse("worker", {
-        sessionId: "s3",
-        toolCall: { toolCallId: "3", name: "mcp__playwright__browser_navigate" },
-        options
-    });
-    assert.deepEqual(workerUngrantedMcp, {
+    assert.deepEqual(await requestPermission("worker", "mcp__playwright__browser_navigate", "3"), {
         outcome: { outcome: "selected", optionId: "reject" }
     });
-    const workerDisallowedCodeGraphTool = resolveAcpPermissionResponse("worker", {
-        sessionId: "s4",
-        toolCall: {
-            toolCallId: "4",
-            name: "mcp__code-graph__delete_repository"
-        },
-        options
-    });
-    assert.deepEqual(workerDisallowedCodeGraphTool, {
+    assert.deepEqual(await requestPermission("worker", "mcp__code-graph__delete_repository", "4"), {
         outcome: { outcome: "selected", optionId: "reject" }
     });
 
     // Shell-disabled roles deny host shell tools; writable worker allows shell.
-    const browserShell = resolveAcpPermissionResponse("browser-tester", {
-        sessionId: "s5",
-        toolCall: { toolCallId: "5", name: "bash" },
-        options
-    });
-    assert.deepEqual(browserShell, {
+    assert.deepEqual(await requestPermission("browser-tester", "bash", "5"), {
         outcome: { outcome: "selected", optionId: "reject" }
     });
-    const analystShell = resolveAcpPermissionResponse(PLAYTESTS_ANALYST_ROLE, {
-        sessionId: "s6",
-        toolCall: { toolCallId: "6", name: "exec_command" },
-        options
-    });
-    assert.deepEqual(analystShell, {
+    assert.deepEqual(await requestPermission(PLAYTESTS_ANALYST_ROLE, "exec_command", "6"), {
         outcome: { outcome: "selected", optionId: "reject" }
     });
-    const workerShell = resolveAcpPermissionResponse("worker", {
-        sessionId: "s7",
-        toolCall: { toolCallId: "7", name: "bash" },
-        options
-    });
-    assert.deepEqual(workerShell, {
+    assert.deepEqual(await requestPermission("worker", "bash", "7"), {
         outcome: { outcome: "selected", optionId: "allow" }
     });
 
-    // Provider-native file tools are denied across ALL roles in favor of filesystem MCP.
+    // Provider-native file tools are denied across all roles in favor of filesystem MCP.
     for (const nativeFileTool of ["apply_patch", "view_image", "write_to_file", "replace_file_content"]) {
-        const decision = resolveAcpPermissionResponse("worker", {
-            sessionId: "s8",
-            toolCall: { toolCallId: `nf-${nativeFileTool}`, name: nativeFileTool },
-            options
-        });
         assert.deepEqual(
-            decision,
+            await requestPermission("worker", nativeFileTool, `nf-${nativeFileTool}`),
             { outcome: { outcome: "selected", optionId: "reject" } },
             `native file tool ${nativeFileTool} must be denied even for writable worker`
         );
     }
 
     // Unknown role fails closed.
-    const unknownDecision = resolveAcpPermissionResponse("nonexistent", {
-        sessionId: "s9",
-        toolCall: { toolCallId: "9", name: "mcp__filesystem__read_text_file" },
-        options
-    });
-    assert.deepEqual(unknownDecision, {
+    assert.deepEqual(await requestPermission("nonexistent", "mcp__filesystem__read_text_file", "9"), {
         outcome: { outcome: "selected", optionId: "reject" }
     });
 

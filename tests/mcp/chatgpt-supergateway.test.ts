@@ -15,7 +15,9 @@ import {
     renderChatgptBackendPoolConfig,
     renderChatgptSupergatewayConfig
 } from "../../runtime/src/config/render-chatgpt-supergateway.ts";
-import { browserEnrollmentPrompt } from "../../runtime/src/mcp/chatgpt-browser-continuation.ts";
+import { enrollChatgptConversation } from "../../runtime/src/mcp/chatgpt-browser-continuation.ts";
+import { createBrowserEnrollmentStore } from "../../runtime/src/mcp/chatgpt-browser-enrollments.ts";
+import { type ChatgptBrowserTabDriver, type ChatgptTurnState } from "../../runtime/src/mcp/chatgpt-browser-turns.ts";
 import { diagnosticsVerificationPrompt } from "../../runtime/src/mcp/chatgpt-conversation-aliases.ts";
 import { chatgptGoalSetInputSchema, createChatgptGoalStore } from "../../runtime/src/mcp/chatgpt-goals.ts";
 import { preflightFailureKind } from "../../runtime/src/mcp/chatgpt-supergateway-probe.ts";
@@ -135,7 +137,61 @@ const workspaceGoalsMember = {
     tools: workspaceGoalsTools
 };
 
-test("ChatGPT goal enrollment, identity verification, and continuation prompts target mounted canonical operations", () => {
+/**
+The enrollment challenge prompt the operator enrollment sends into the bound
+tab, captured through the public enrollment entry point.
+*/
+async function captureEnrollmentPrompts(directory: string): Promise<string[]> {
+    const conversationId = "6b119978-6f5c-83e8-950b-a11aa23bc2a2";
+    const observedAt = Date.now();
+    const state: ChatgptTurnState = {
+        host: "chatgpt.com",
+        conversationId,
+        unitCount: 4,
+        userUnitCount: 2,
+        assistantUnitCount: 2,
+        lastRole: "assistant",
+        lastAssistantFinal: true,
+        lastUserPromptId: "prompt-1",
+        composerReady: true,
+        composerHasDraft: false,
+        generating: false,
+        observedAt,
+        journal: {
+            instanceId: "11111111-1111-4111-8111-111111111111",
+            installedAt: observedAt - 60_000,
+            generating: false,
+            generationStartedAt: observedAt - 20_000,
+            generationEndedAt: observedAt - 10_000,
+            generations: 1,
+            lastMutationAt: observedAt - 10_000,
+            stopActivatedAt: null,
+            humanSubmitAt: null,
+            humanInputAt: null,
+            automatedInput: false
+        }
+    };
+    const sent: string[] = [];
+    const driver: ChatgptBrowserTabDriver = {
+        async rebindConversation(_session, expectedConversationId) {
+            if (expectedConversationId !== conversationId) return null;
+            return { url: `https://chatgpt.com/c/${conversationId}`, pageId: "PAGE-A", contextId: "fixture-profile", state };
+        },
+        async observe() {
+            return state;
+        },
+        async send(_target, text) {
+            sent.push(text);
+            return true;
+        },
+        async unbind() {}
+    };
+    const enrollments = createBrowserEnrollmentStore(directory);
+    await enrollChatgptConversation({ enrollments, driver, conversationId });
+    return sent;
+}
+
+test("ChatGPT goal enrollment, identity verification, and continuation prompts target mounted canonical operations", async () => {
     const inventory = qualifiedToolNames(
         JSON.parse(
             renderChatgptSupergatewayConfig(
@@ -181,7 +237,9 @@ test("ChatGPT goal enrollment, identity verification, and continuation prompts t
         assert.ok(dispatch.prompt.includes('"dispatchId":'));
         dispatchPrompts.push(dispatch.prompt);
     }
-    for (const prompt of [browserEnrollmentPrompt("challenge"), diagnosticsVerificationPrompt("challenge"), ...dispatchPrompts]) {
+    const enrollmentPrompts = await captureEnrollmentPrompts(root.path);
+    assert.ok(enrollmentPrompts.length > 0, "the enrollment challenge reaches the bound tab");
+    for (const prompt of [...enrollmentPrompts, diagnosticsVerificationPrompt("challenge"), ...dispatchPrompts]) {
         const tool = promptTool(prompt);
         assert.ok(tool && inventory.includes(tool), `Prompt tool ${tool} is not mounted`);
         assert.equal(tool, "workspace_goals__get_goal");

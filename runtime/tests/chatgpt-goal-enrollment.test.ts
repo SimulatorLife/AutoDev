@@ -8,30 +8,25 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { isRecord } from "@simulatorlife/autodev-core";
 
-import { browserEnrollmentPrompt, createBrowserContinuationCoordinator, requestGoalTabEnrollment } from "../src/mcp/chatgpt-browser-continuation.ts";
+import { createBrowserContinuationCoordinator, requestGoalTabEnrollment } from "../src/mcp/chatgpt-browser-continuation.ts";
 import {
-    BROWSER_ENROLLMENT_CHALLENGE_TTL_MS,
-    BrowserEnrollmentIdentityMismatchError,
     browserEnrollmentProofDigest,
     type BrowserEnrollmentStore,
     createBrowserEnrollmentStore,
-    GOAL_ENROLLMENT_ACTIVATION_TTL_MS,
-    IDENTITY_MISMATCH_REASON,
     toBrowserTabEnrollmentView
 } from "../src/mcp/chatgpt-browser-enrollments.ts";
 import {
-    CHATGPT_TAB_GONE,
-    CHATGPT_TURN_STABLE_MS,
     type ChatgptBrowserTabDriver,
     chatgptEnrollmentWait,
-    type ChatgptTurnState,
-    isChatgptTurnInProgress
+    type ChatgptTabGoneResult,
+    type ChatgptTurnState
 } from "../src/mcp/chatgpt-browser-turns.ts";
 import { GOAL_ENROLLMENT_PROOF_TOOL, GOAL_UI_URI } from "../src/mcp/chatgpt-goal-ui.ts";
-import { chatgptGoalSetInputSchema, CONTINUATION_PROMPT_PREFIX } from "../src/mcp/chatgpt-goals.ts";
+import { chatgptGoalSetInputSchema } from "../src/mcp/chatgpt-goals.ts";
 import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { createWorkspaceControlOperations, type WorkspaceControl } from "../src/mcp/workspace-control.ts";
 import { createWorkspaceGoalOperations, settleEnrolledGoalRegistration } from "../src/operations/workspace-goals.ts";
+import { MOUNTED_GET_GOAL_TOOL } from "../src/shared/tool-names.ts";
 
 const A = "1234567890abcdef12345678";
 const B = "abcdef1234567890abcdef12";
@@ -39,6 +34,11 @@ const ROLE = "orchestrator";
 const BROWSER_A = "6b119978-6f5c-83e8-950b-a11aa23bc2a2";
 const BROWSER_B = "6b117da3-0000-83e8-950b-a11aa23bc2a2";
 const T0 = Date.parse("2026-12-07T12:00:00.000Z");
+
+/**
+The result the browser bridge reports for a page that is gone.
+*/
+const TAB_GONE: ChatgptTabGoneResult = { kind: "tab_gone" };
 
 function turnState(
     overrides: Partial<Omit<ChatgptTurnState, "journal">> & { readonly journal?: Partial<ChatgptTurnState["journal"]> } = {}
@@ -127,11 +127,11 @@ function fakeBrowser() {
         },
         async observe(target) {
             const tab = tabFor(target.openCliSession);
-            return tab.closed ? CHATGPT_TAB_GONE : tab.state;
+            return tab.closed ? TAB_GONE : tab.state;
         },
         async send(target, text) {
             const tab = tabFor(target.openCliSession);
-            if (tab.closed) return CHATGPT_TAB_GONE;
+            if (tab.closed) return TAB_GONE;
             if (tab.sendResult === "throw") throw new Error("bridge reset");
             if (!tab.sendResult) return false;
             tab.sent.push(text);
@@ -187,11 +187,6 @@ function beginCandidate(store: BrowserEnrollmentStore, browserConversationId: st
 }
 
 test("enrollment readiness separates the running /goal turn from a settled one", () => {
-    assert.equal(isChatgptTurnInProgress(midTurn(BROWSER_A)), true);
-    assert.equal(isChatgptTurnInProgress(turnState({ generating: true })), true);
-    assert.equal(isChatgptTurnInProgress(turnState({ lastAssistantFinal: false })), true);
-    assert.equal(isChatgptTurnInProgress(turnState()), false, "an idle finished tab cannot be the calling conversation");
-
     assert.equal(chatgptEnrollmentWait(turnState(), BROWSER_A, T0), null);
     const waits: ChatgptTurnState[] = [
         midTurn(BROWSER_A),
@@ -200,7 +195,8 @@ test("enrollment readiness separates the running /goal turn from a settled one",
         turnState({ host: "example.com" }),
         turnState({ composerReady: false }),
         turnState({ composerHasDraft: true }),
-        turnState({ journal: { lastMutationAt: T0 - CHATGPT_TURN_STABLE_MS + 1 } }),
+        // The page changed a moment ago, so its turn has not settled yet.
+        turnState({ journal: { lastMutationAt: T0 - 1 } }),
         turnState({ journal: { humanInputAt: T0 - 1000 } })
     ];
     for (const state of waits) assert.ok(chatgptEnrollmentWait(state, BROWSER_A, T0), JSON.stringify(state));
@@ -237,12 +233,17 @@ test("a /goal enrollment holds its request until the requesting conversation pre
     // Another conversation presenting the challenge proves the wrong tab.
     assert.throws(
         () => store.confirm(issued.challenge, { conversationKey: B, role: ROLE, conversationIdentity: `raw-${B}`, now: T0 + 2000 }),
-        BrowserEnrollmentIdentityMismatchError
+        (error: unknown) => {
+            assert.ok(error instanceof Error);
+            assert.equal(error.name, "BrowserEnrollmentIdentityMismatchError");
+            assert.match(error.message, /not the one that requested the AutoDev goal enrollment/u);
+            return true;
+        }
     );
     const mismatched = store.list().find((entry) => entry.id === first.enrollment.id);
     assert.equal(mismatched?.status, "revoked");
     assert.equal(mismatched?.activation?.state, "failed");
-    assert.equal(mismatched?.activation?.outcome, IDENTITY_MISMATCH_REASON);
+    assert.match(mismatched?.activation?.outcome ?? "", /presented by a different authenticated conversation/u);
     assert.equal(store.confirm(issued.challenge, { conversationKey: A, role: ROLE, conversationIdentity: `raw-${A}` }), null);
     assert.equal(store.verifiedFor(B, ROLE), null);
 
@@ -275,6 +276,8 @@ test("explicitly verified enrollment atomically adopts only the exact pending au
         pageId: "PAGE-A",
         now: T0 + 100
     });
+    const heldExpiry = store.pendingActivationFor(A, ROLE)?.activation?.expiresAt;
+    assert.ok(heldExpiry && Date.parse(heldExpiry) > T0, "a pending request carries its own deadline");
     const verified = store.confirm(challenge, {
         conversationKey: A,
         role: ROLE,
@@ -283,7 +286,7 @@ test("explicitly verified enrollment atomically adopts only the exact pending au
     });
     assert.equal(verified?.activation?.state, "challenge_submitted");
     assert.deepEqual(verified?.activation?.input, chatgptGoalSetInputSchema.parse(goalInput(A)));
-    assert.equal(verified?.activation?.expiresAt, new Date(T0 + GOAL_ENROLLMENT_ACTIVATION_TTL_MS).toISOString());
+    assert.equal(verified?.activation?.expiresAt, heldExpiry, "the adopted activation keeps the request's deadline");
     assert.deepEqual(
         store.listPendingIdentity().map((entry) => entry.activation.conversationKey),
         [B]
@@ -305,12 +308,14 @@ test("expired, withdrawn and revoked goal challenges fail closed", () => {
     );
 
     const reissued = store.issueChallenge(enrollment.id, T0)!;
+    const challengeExpiry = reissued.enrollment.challengeExpiresAt;
+    assert.ok(challengeExpiry, "an issued challenge carries its own deadline");
     assert.equal(
         store.confirm(reissued.challenge, {
             conversationKey: A,
             role: ROLE,
             conversationIdentity: "raw",
-            now: T0 + BROWSER_ENROLLMENT_CHALLENGE_TTL_MS
+            now: Date.parse(challengeExpiry)
         }),
         null
     );
@@ -376,8 +381,10 @@ test("private proof is durable, profile-pinned, replay-safe, and removed at expi
             }),
         /no longer eligible/u
     );
-    reopened.expireIdentityActivations(T0 + GOAL_ENROLLMENT_ACTIVATION_TTL_MS);
-    assert.equal(reopened.pinProofTarget(enrollment.id, proofToken, target, T0 + GOAL_ENROLLMENT_ACTIVATION_TTL_MS), null);
+    const activationExpiry = Date.parse(enrollment.activation?.expiresAt ?? "");
+    assert.ok(Number.isFinite(activationExpiry), "a held request carries its own deadline");
+    reopened.expireIdentityActivations(activationExpiry);
+    assert.equal(reopened.pinProofTarget(enrollment.id, proofToken, target, activationExpiry), null);
     const expired = reopened.pendingActivationFor(A, ROLE);
     assert.equal(expired?.activation?.state, "failed");
     assert.match(expired?.activation?.outcome ?? "", /expired.*profile is pinned/u);
@@ -839,7 +846,8 @@ test("submitting only /goal enrolls the tab, registers the exact request and con
         assert.equal(tab.sent.length, 1);
         const challenge = challengeOf(tab.sent[0]);
         assert.ok(challenge);
-        assert.equal(tab.sent[0], browserEnrollmentPrompt(challenge));
+        assert.ok(tab.sent[0]?.includes(`"enrollmentChallenge":"${challenge}"`));
+        assert.ok(tab.sent[0]?.includes(`Call ${MOUNTED_GET_GOAL_TOOL} with `), "the enrollment challenge asks for the mounted goal tool");
 
         // The requesting conversation proves the page; the existing goal remains unchanged.
         const confirmed = await h.structured(A, "get_goal", { enrollmentChallenge: challenge });
@@ -859,7 +867,7 @@ test("submitting only /goal enrolls the tab, registers the exact request and con
         answered(tab, h.clock.now, "prompt-enrollment");
         await coordinator.tick();
         assert.equal(tab.sent.length, 2);
-        assert.ok(tab.sent[1]?.startsWith(CONTINUATION_PROMPT_PREFIX));
+        assert.match(tab.sent[1] ?? "", /"dispatchId":"[0-9a-f-]{36}"/u);
         await coordinator.tick();
         assert.equal(tab.sent.length, 2, "single-flight: no second continuation for the same turn");
         assert.ok(h.decisions.includes("challenge_submitted"));
@@ -888,7 +896,9 @@ test("a foreign foreground conversation never receives a speculative enrollment 
         assert.ok(control.get(B, ROLE));
         assert.equal(control.get(A, ROLE), null);
         assert.equal(control.browserTabs.pendingActivationFor(B, ROLE)?.activation?.state, "awaiting_identity");
-        h.clock.now += GOAL_ENROLLMENT_ACTIVATION_TTL_MS;
+        const activationExpiry = Date.parse(control.browserTabs.pendingActivationFor(B, ROLE)?.activation?.expiresAt ?? "");
+        assert.ok(Number.isFinite(activationExpiry), "a pending request carries its own deadline");
+        h.clock.now = activationExpiry;
         await coordinator.tick();
         assert.equal(control.browserTabs.pendingActivationFor(B, ROLE)?.activation?.state, "failed");
         assert.ok(control.goals.get({ conversationKey: B, role: ROLE, ...control.get(B, ROLE)! }).goal);
@@ -927,8 +937,8 @@ test("concurrent /goal requests in separate tabs enroll and continue independent
         answered(tabB, h.clock.now, "enroll-b");
         await coordinator.tick();
         await coordinator.tick();
-        assert.equal(tabA.sent.filter((text) => text.startsWith(CONTINUATION_PROMPT_PREFIX)).length, 1);
-        assert.equal(tabB.sent.filter((text) => text.startsWith(CONTINUATION_PROMPT_PREFIX)).length, 1);
+        assert.equal(tabA.sent.filter((text) => /"dispatchId":"/u.test(text)).length, 1);
+        assert.equal(tabB.sent.filter((text) => /"dispatchId":"/u.test(text)).length, 1);
     } finally {
         await h.close();
     }
@@ -992,7 +1002,9 @@ test("closed tabs, expiry and composer refusals preserve registered goals", asyn
         assert.equal(control.browserTabs.pendingActivationFor(A, ROLE)?.activation?.state, "challenge_submitted");
 
         // Expiry fails the request with guidance.
-        h.clock.now += GOAL_ENROLLMENT_ACTIVATION_TTL_MS;
+        const activationExpiry = Date.parse(control.browserTabs.pendingActivationFor(A, ROLE)?.activation?.expiresAt ?? "");
+        assert.ok(Number.isFinite(activationExpiry), "a pending request carries its own deadline");
+        h.clock.now = activationExpiry;
         await coordinator.tick();
         const [expired] = control.browserTabs.list();
         assert.equal(expired?.status, "revoked");

@@ -16,6 +16,7 @@ the owner.
 */
 const NAVIGATION_OWNERS = new Set([
     "src/components/navigation/whole-page-navigation.ts",
+    "src/components/navigation/form-navigation.ts",
     "src/components/navigation/FormNavigationOwner.ts",
     "src/components/navigation/NavigationLink.ts"
 ]);

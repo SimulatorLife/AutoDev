@@ -42,20 +42,6 @@ function formatParserCoverage(analysis: WorkspaceCodeGraphAnalysis): string {
     return `${analysis.label} (${parts.join(", ")})`;
 }
 
-export function WorkspaceCodeGraphLoading(): React.JSX.Element {
-    return React.createElement(
-        "section",
-        {
-            className: DETAIL_PANEL_CLASS,
-            "data-section": CODE_GRAPH_SECTION_NAME,
-            "data-code-graph-state": "loading",
-            "aria-busy": true
-        },
-        React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Code graph"),
-        React.createElement("p", { className: `mt-3 ${MUTED_TEXT_CLASS}` }, "Loading code-graph status…")
-    );
-}
-
 export function WorkspaceCodeGraphSection({ status, unavailable }: WorkspaceCodeGraphSectionProperties): React.JSX.Element {
     const resolvedState = unavailable === undefined ? (status?.state ?? "unavailable") : "unavailable";
     const badge = STATE_BADGE[resolvedState];

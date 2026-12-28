@@ -18,11 +18,9 @@ Session roles carried across the authenticated Playtesting Control API
 boundary. The Runtime supplies session-only roles; Core keeps ownership of
 the roles bound to a scoped service credential.
 */
-export const RUNTIME_PLAYTESTING_SESSION_ROLES = Object.freeze(["orchestrator", PLAYTEST_CONTROL_VIEWER_ROLE] as const);
+const RUNTIME_PLAYTESTING_SESSION_ROLES = Object.freeze(["orchestrator", PLAYTEST_CONTROL_VIEWER_ROLE] as const);
 
 export const PLAYTESTING_SESSION_ROLES = Object.freeze([...CONTROL_API_PLAYTESTING_SERVICE_ROLES, ...RUNTIME_PLAYTESTING_SESSION_ROLES] as const);
-
-export type PlaytestingSessionRole = (typeof PLAYTESTING_SESSION_ROLES)[number];
 
 /**
 Roles accepted by the Runtime's Playtesting Control API client configuration.

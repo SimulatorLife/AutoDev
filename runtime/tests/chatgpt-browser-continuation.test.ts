@@ -1,41 +1,43 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempDisposableSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 
+import { createBrowserContinuationCoordinator, enrollChatgptConversation } from "../src/mcp/chatgpt-browser-continuation.ts";
 import {
-    BROWSER_DELIVERY_WINDOW_MS,
-    BROWSER_TAB_CLOSED_REASON,
-    browserEnrollmentPrompt,
-    createBrowserContinuationCoordinator,
-    enrollChatgptConversation
-} from "../src/mcp/chatgpt-browser-continuation.ts";
-import {
-    BROWSER_ENROLLMENT_CHALLENGE_TTL_MS,
     type BrowserEnrollmentStore,
     createBrowserEnrollmentStore,
     didAcknowledgeBrowserContinuation
 } from "../src/mcp/chatgpt-browser-enrollments.ts";
 import {
-    CHATGPT_TAB_GONE,
-    CHATGPT_TURN_STABLE_MS,
     type ChatgptBrowserTabDriver,
-    type ChatgptBrowserTabTarget,
     chatgptHumanActivity,
+    type ChatgptTabGoneResult,
     type ChatgptTurnState,
     classifyChatgptPendingTurnResume,
     classifyChatgptTurn,
-    conversationScopedBrowserEvaluation,
-    createOpenCliChatgptTabDriver,
-    oneShotPage
+    createOpenCliChatgptTabDriver
 } from "../src/mcp/chatgpt-browser-turns.ts";
-import { type ChatgptGoalScope, chatgptGoalSetInputSchema, createChatgptGoalStore, withGoalStoreWriteLock } from "../src/mcp/chatgpt-goals.ts";
+import {
+    type ChatgptGoalScope,
+    chatgptGoalSetInputSchema,
+    CONTINUATION_SETTLEMENT_WINDOW_MS,
+    createChatgptGoalStore,
+    withGoalStoreWriteLock
+} from "../src/mcp/chatgpt-goals.ts";
 import type { WorkspaceScopeActivity } from "../src/mcp/workspace-control.ts";
+import { MOUNTED_GET_GOAL_TOOL } from "../src/shared/tool-names.ts";
 
 const BROWSER_A = "6b119978-6f5c-83e8-950b-a11aa23bc2a2";
 const BROWSER_B = "6b117da3-0000-83e8-950b-a11aa23bc2a2";
+/**
+The result the browser bridge reports for a page that is gone.
+*/
+const TAB_GONE: ChatgptTabGoneResult = { kind: "tab_gone" };
+
 const SCOPE_A: ChatgptGoalScope = {
     conversationKey: "1234567890abcdef12345678",
     role: "orchestrator",
@@ -88,27 +90,135 @@ function turnState(
     };
 }
 
-test("each browser evaluation rechecks submission authority and never retries a revoked claim", () => {
-    let isAuthorized = true;
-    const evaluations: string[] = [];
-    const page = {
-        evaluate(_code: string): unknown {
-            assert.fail("retrying evaluate must not be used");
+/**
+The OpenCLI adapter owns the browser submission path. Its OpenCLI modules are
+stubbed in a child process so the shipped driver can be driven end to end: the
+conversation fence and the submission-authority recheck are properties of the
+driver, not of the browser bridge.
+*/
+interface OpenCliSubmissionDrive {
+    readonly evaluations: readonly string[];
+    readonly nativeClickHidden: boolean;
+    readonly refused: string | null;
+}
+
+function driveOpenCliSubmission(): OpenCliSubmissionDrive {
+    const script = `
+const { mock } = await import("node:test");
+const evaluations = [];
+let authorized = true;
+let nativeClickHidden = null;
+class FakePage {
+    constructor(session, context, contextId) {
+        this.session = session;
+        this.contextId = contextId;
+    }
+    setActivePage(pageId) {
+        this.pageId = pageId;
+    }
+    async tabs() {
+        return [{ page: this.pageId }];
+    }
+    evaluateOnce(code) {
+        evaluations.push(code);
+        return true;
+    }
+    evaluate() {
+        throw new Error("the retried evaluate must not be used");
+    }
+    nativeClick() {
+        throw new Error("native click must not be used");
+    }
+}
+const conversationId = "6b119978-6f5c-83e8-950b-a11aa23bc2a2";
+const observedAt = Date.parse("2026-12-07T12:00:00.000Z");
+const state = {
+    host: "chatgpt.com",
+    conversationId,
+    unitCount: 4,
+    userUnitCount: 2,
+    assistantUnitCount: 2,
+    lastRole: "assistant",
+    lastAssistantFinal: true,
+    lastUserPromptId: "prompt-1",
+    composerReady: true,
+    composerHasDraft: false,
+    generating: false,
+    observedAt,
+    journal: {
+        instanceId: "11111111-1111-4111-8111-111111111111",
+        installedAt: observedAt - 60000,
+        generating: false,
+        generationStartedAt: observedAt - 20000,
+        generationEndedAt: observedAt - 10000,
+        generations: 1,
+        lastMutationAt: observedAt - 10000,
+        stopActivatedAt: null,
+        humanSubmitAt: null,
+        humanInputAt: null,
+        automatedInput: false
+    }
+};
+mock.module("@jackwener/opencli/browser/page", { exports: { Page: FakePage } });
+mock.module("@jackwener/opencli/chatgpt", {
+    exports: {
+        CHATGPT_STABLE_SECONDS: 6,
+        async getChatGPTTurnState() {
+            return state;
         },
-        evaluateOnce(code: string): unknown {
-            evaluations.push(code);
+        async setChatGPTAutomatedInput() {
             return true;
         },
-        nativeClick() {
-            assert.fail("native click must not be used");
+        async sendChatGPTMessage(page) {
+            nativeClickHidden = page.nativeClick === undefined;
+            await page.evaluate("(() => { mutations.push('send'); return true; })()");
+            authorized = false;
+            await page.evaluate("(() => { mutations.push('send'); return true; })()");
+            return true;
         }
-    };
-    const scoped = oneShotPage(page, BROWSER_A, () => isAuthorized);
-    assert.equal(scoped.evaluate("true"), true);
-    isAuthorized = false;
-    assert.throws(() => scoped.evaluate("true"), /authorization changed/u);
-    assert.equal(evaluations.length, 1);
-    assert.equal(scoped.nativeClick, undefined);
+    }
+});
+mock.module("@jackwener/opencli/browser/daemon-client", {
+    exports: {
+        daemon: {
+            async getDaemonHealth() {
+                return { state: "ready" };
+            },
+            async sendCommand() {
+                return {};
+            },
+            async sendCommandFull() {
+                return {};
+            }
+        }
+    }
+});
+const { createOpenCliChatgptTabDriver } = await import(process.argv.at(-1));
+const driver = createOpenCliChatgptTabDriver();
+const target = { openCliSession: "autodev-goal-000000000001", contextId: "fixture-profile", pageId: "PAGE-A" };
+let refused = null;
+try {
+    await driver.send(target, "Continue the goal.", conversationId, () => authorized);
+} catch (error) {
+    refused = error instanceof Error ? error.message : String(error);
+}
+process.stdout.write(JSON.stringify({ evaluations, nativeClickHidden, refused }));
+`;
+    const driverUrl = new URL("../src/mcp/chatgpt-browser-turns.ts", import.meta.url).href;
+    const result = spawnSync(process.execPath, ["--experimental-test-module-mocks", "--input-type=module", "--eval", script, driverUrl], {
+        cwd: path.resolve(import.meta.dirname, ".."),
+        encoding: "utf8",
+        timeout: 30_000
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout) as OpenCliSubmissionDrive;
+}
+
+test("each browser evaluation rechecks submission authority and never retries a revoked claim", () => {
+    const drive = driveOpenCliSubmission();
+    assert.equal(drive.evaluations.length, 1, "a revoked claim is never evaluated again");
+    assert.match(drive.refused ?? "", /authorization changed/u);
+    assert.equal(drive.nativeClickHidden, true, "the submission never reaches the native click path");
 });
 
 test("legacy unpinned browser lease cannot be observed, submitted to or released through a default profile", async () => {
@@ -122,7 +232,8 @@ test("legacy unpinned browser lease cannot be observed, submitted to or released
 });
 
 test("composer evaluation fences a navigation to a different conversation before any mutation", () => {
-    const code = conversationScopedBrowserEvaluation("(() => { mutations.push('send'); return true; })()", BROWSER_A);
+    const [code] = driveOpenCliSubmission().evaluations;
+    assert.ok(code, "the driver evaluates the composer mutation");
     const mutations: string[] = [];
     for (const url of [
         `https://chatgpt.com/c/${BROWSER_B}`,
@@ -143,7 +254,8 @@ test("only an observed, final, settled turn in the enrolled conversation is comp
         [turnState(), "completed"],
         [turnState({ generating: true }), "generating"],
         [turnState({ journal: { generating: true } }), "generating"],
-        [turnState({ journal: { lastMutationAt: T0 - CHATGPT_TURN_STABLE_MS + 1 } }), "inactive"],
+        // The page changed a moment ago, so its turn has not settled yet.
+        [turnState({ journal: { lastMutationAt: T0 - 1 } }), "inactive"],
         [turnState({ journal: { generationEndedAt: T0 - 100, lastMutationAt: T0 - 50_000 } }), "inactive"],
         [turnState({ conversationId: BROWSER_B }), "unknown"],
         [turnState({ conversationId: null }), "unknown"],
@@ -298,11 +410,12 @@ test("an enrollment is verified only by its own unexpired challenge, once", () =
         pageId: "PAGE-ENROLL",
         now: T0
     });
+    assert.ok(late.enrollment.challengeExpiresAt, "an issued challenge carries its own deadline");
     assert.equal(
         store.confirm(late.challenge, {
             ...identity,
             conversationKey: SCOPE_B.conversationKey,
-            now: T0 + BROWSER_ENROLLMENT_CHALLENGE_TTL_MS
+            now: Date.parse(late.enrollment.challengeExpiresAt)
         }),
         null
     );
@@ -368,7 +481,7 @@ interface FakeTab {
 }
 
 function fakeDriver(tabs: Map<string, FakeTab>): ChatgptBrowserTabDriver {
-    const tab = (target: ChatgptBrowserTabTarget) => {
+    const tab = (target: Parameters<ChatgptBrowserTabDriver["observe"]>[0]) => {
         const entry = tabs.get(target.openCliSession);
         if (!entry) throw new Error("No such bound tab");
         return entry;
@@ -378,12 +491,12 @@ function fakeDriver(tabs: Map<string, FakeTab>): ChatgptBrowserTabDriver {
             const entry = tab(target);
             if (entry.observeFails) throw new Error("bridge disconnected");
             if (entry.unavailable) return entry.unavailable;
-            if (entry.closed) return CHATGPT_TAB_GONE;
+            if (entry.closed) return TAB_GONE;
             return entry.state;
         },
         async send(target, text) {
             const entry = tab(target);
-            if (entry.closed || entry.sendResult === "tab_gone") return CHATGPT_TAB_GONE;
+            if (entry.closed || entry.sendResult === "tab_gone") return TAB_GONE;
             if (entry.unavailable) return entry.unavailable;
             if (entry.sendResult === "throw") throw new Error("bridge reset");
             if (!entry.sendResult) return false;
@@ -831,7 +944,7 @@ test("an unobserved submission becomes ambiguous, is never resent and blocks fur
     const coordinator = h.coordinator();
     await coordinator.tick();
     assert.equal(tab.sent.length, 1);
-    h.clock.now += BROWSER_DELIVERY_WINDOW_MS;
+    h.clock.now += CONTINUATION_SETTLEMENT_WINDOW_MS;
     await coordinator.tick();
     assert.equal(h.goals.get(SCOPE_A).goal?.inFlightDispatch?.status, "ambiguous");
     h.completeTurn(tab, "prompt-1");
@@ -953,16 +1066,15 @@ test("a tab gone result during send fences the uncertain dispatch before recover
 
     assert.deepEqual(tab.sent, []);
     assert.equal(h.goals.get(SCOPE_A).goal?.inFlightDispatch?.status, "ambiguous");
-    assert.partialDeepStrictEqual(
-        h.enrollments.list().find((entry) => entry.id === id),
-        {
-            status: "verified",
-            inFlight: null,
-            revokedReason: null,
-            recovery: { confirmedClosedAt: new Date(h.clock.now).toISOString() },
-            observation: { decision: "tab_closed", reason: BROWSER_TAB_CLOSED_REASON }
-        }
-    );
+    const closed = h.enrollments.list().find((entry) => entry.id === id);
+    assert.partialDeepStrictEqual(closed, {
+        status: "verified",
+        inFlight: null,
+        revokedReason: null,
+        recovery: { confirmedClosedAt: new Date(h.clock.now).toISOString() },
+        observation: { decision: "tab_closed" }
+    });
+    assert.match(closed?.observation?.reason ?? "", /enrolled browser page was confirmed closed/u);
 });
 
 test("a submission the composer refused is released without charging the budget", async () => {
@@ -989,7 +1101,7 @@ test("a submission the composer refused is released without charging the budget"
         } else {
             // An exception leaves the outcome unknown until the window passes.
             assert.equal(goal?.inFlightDispatch?.status, "claimed");
-            h.clock.now += BROWSER_DELIVERY_WINDOW_MS;
+            h.clock.now += CONTINUATION_SETTLEMENT_WINDOW_MS;
             await coordinator.tick();
             assert.equal(h.goals.get(SCOPE_A).goal?.inFlightDispatch?.status, "ambiguous");
         }
@@ -1020,7 +1132,7 @@ test("an uncorrelated new prompt after reload is never credited as delivery", as
     assert.equal(tab.sent.length, 1);
     assert.equal(h.goals.get(SCOPE_A).goal?.inFlightDispatch?.status, "claimed");
     assert.equal(h.goals.get(SCOPE_A).goal?.observedUsage.continuationsDispatched, 0);
-    h.clock.now += BROWSER_DELIVERY_WINDOW_MS;
+    h.clock.now += CONTINUATION_SETTLEMENT_WINDOW_MS;
     await restarted.tick();
     assert.equal(h.goals.get(SCOPE_A).goal?.inFlightDispatch?.status, "ambiguous");
     assert.equal(h.goals.get(SCOPE_A).goal?.observedUsage.continuationsDispatched, 0);
@@ -1129,7 +1241,8 @@ test("enrollment submits the challenge only into a saved, idle conversation", as
     assert.equal(enrollment.browserConversationId, BROWSER_A);
     const challenge = /"enrollmentChallenge":"([A-Za-z0-9_-]{32})"/u.exec(tab.sent[0] ?? "")?.[1];
     assert.ok(challenge);
-    assert.equal(tab.sent[0], browserEnrollmentPrompt(challenge));
+    assert.ok(tab.sent[0]?.includes(`"enrollmentChallenge":"${challenge}"`));
+    assert.ok(tab.sent[0]?.includes(`Call ${MOUNTED_GET_GOAL_TOOL} with `), "the enrollment challenge asks for the mounted goal tool");
 
     for (const state of [turnState({ conversationId: null }), turnState({ generating: true }), turnState({ composerHasDraft: true })]) {
         tabs.clear();
@@ -1543,7 +1656,7 @@ test("a late tab-closure result cannot revoke an already activated /goal enrollm
         now: h.clock.now
     });
     const entered = Promise.withResolvers<string>();
-    const release = Promise.withResolvers<typeof CHATGPT_TAB_GONE>();
+    const release = Promise.withResolvers<typeof TAB_GONE>();
     const coordinator = h.coordinator({
         driver: {
             ...fakeDriver(h.tabs),
@@ -1570,12 +1683,12 @@ test("a late tab-closure result cannot revoke an already activated /goal enrollm
             now: h.clock.now
         });
         assert.equal(activated?.activation?.state, "activated");
-        release.resolve(CHATGPT_TAB_GONE);
+        release.resolve(TAB_GONE);
         await tick;
         assert.deepEqual(h.enrollments.verifiedFor(SCOPE_A.conversationKey, SCOPE_A.role), activated);
         assert.equal(h.goals.get(SCOPE_A).goal?.id, goal.id);
     } finally {
-        release.resolve(CHATGPT_TAB_GONE);
+        release.resolve(TAB_GONE);
         await tick;
     }
 });
@@ -1970,7 +2083,7 @@ test("an unverified legacy profile cannot replace an ambiguous delivery fence", 
     const dispatch = h.goals.get(SCOPE_A).goal?.inFlightDispatch;
     assert.ok(dispatch);
     h.enrollments.update(enrollment.id, (entry) => ({ ...entry, contextId: null }));
-    h.clock.now += BROWSER_DELIVERY_WINDOW_MS;
+    h.clock.now += CONTINUATION_SETTLEMENT_WINDOW_MS;
     const coordinator = h.coordinator({ driver: createOpenCliChatgptTabDriver() });
     await coordinator.tick();
     const fenced = h.goals.get(SCOPE_A).goal;

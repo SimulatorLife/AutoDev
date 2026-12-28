@@ -12,7 +12,6 @@ import {
     executionStateTone,
     gameOutcomeBadgeLabel,
     gameOutcomeLabel,
-    limitTerminationReason,
     missingReasonLabel,
     playerDebriefStatusLabel,
     playerLabel,
@@ -102,7 +101,8 @@ test("a truncated episode says which limit cut it short", () => {
         "The approved per-episode usage budget ran out before the step cap was reached."
     );
     assert.equal(executionStateExplanation("completed", "usage-budget"), null);
-    assert.equal(limitTerminationReason("not-a-limit"), null);
+    assert.equal(executionStateLabel("budget-truncated", "not-a-limit"), "Limit reached");
+    assert.equal(executionStateExplanation("budget-truncated", "not-a-limit"), "The episode was cut short by an approved limit.");
 });
 
 test("an episode the runtime ended on a refusal does not read as a crash", () => {

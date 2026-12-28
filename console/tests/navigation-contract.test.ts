@@ -1,18 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { compareStrings } from "@simulatorlife/autodev-core";
-
-import {
-    CANONICAL_NAV_GROUPS,
-    CANONICAL_NAVIGATION,
-    CANONICAL_SECTION_PURPOSE,
-    canonicalNavGroupOf,
-    canonicalSectionPurpose,
-    isCanonicalNavGroupId,
-    isCanonicalNavSection,
-    navOrderOf
-} from "../src/lib/navigation.ts";
+import { CANONICAL_NAV_GROUPS, CANONICAL_NAVIGATION, canonicalSectionPurpose } from "../src/lib/navigation.ts";
 
 test("CANONICAL_NAV_GROUPS defines Configure/Observe/Operate with exact 14 sections in canonical order", () => {
     // The grouped definition is the single source of truth.
@@ -57,17 +46,6 @@ test("CANONICAL_NAV_GROUPS defines Configure/Observe/Operate with exact 14 secti
     assert.deepEqual(CANONICAL_NAVIGATION, expected);
     assert.equal(CANONICAL_NAVIGATION.length, 14);
 
-    for (const [index, element] of expected.entries()) {
-        const section = element!;
-        assert.equal(isCanonicalNavSection(section), true);
-        assert.equal(navOrderOf(section), index);
-        const group = canonicalNavGroupOf(section);
-        assert.ok(group, `Every section must belong to a canonical group.`);
-    }
-    assert.equal(isCanonicalNavSection("Projects"), false);
-    assert.equal(isCanonicalNavSection("Organizations"), false);
-    assert.equal(isCanonicalNavSection("Environments"), false);
-
     // Group membership is mutually exclusive and covers every canonical section.
     const seen = new Set<string>();
     for (const group of CANONICAL_NAV_GROUPS) {
@@ -77,12 +55,6 @@ test("CANONICAL_NAV_GROUPS defines Configure/Observe/Operate with exact 14 secti
         }
     }
     assert.equal(seen.size, CANONICAL_NAVIGATION.length);
-
-    for (const id of ["Configure", "Observe", "Operate"] as const) {
-        assert.equal(isCanonicalNavGroupId(id), true);
-    }
-    assert.equal(isCanonicalNavGroupId("Dashboard"), false);
-    assert.equal(isCanonicalNavGroupId("Settings"), false);
 });
 
 test("every canonical resource says what it is for, in one sentence", () => {
@@ -91,8 +63,6 @@ test("every canonical resource says what it is for, in one sentence", () => {
     // the sentence was a prop on thirteen pages and on none of the seven render
     // paths of the fourteenth, which is how Playtesting came to be the one
     // surface whose header named a resource without saying what it owns.
-    assert.deepEqual(Object.keys(CANONICAL_SECTION_PURPOSE).sort(compareStrings), [...CANONICAL_NAVIGATION].sort(compareStrings));
-
     const sentences = new Set<string>();
     for (const section of CANONICAL_NAVIGATION) {
         const purpose = canonicalSectionPurpose(section);

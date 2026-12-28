@@ -21,7 +21,7 @@ import { createLiveProjectionContract, type LivePollReading, type LiveProjection
 /**
 The schema the Console's own MCP live projection publishes.
 */
-export const MCP_LIVE_PROJECTION_SCHEMA_ID = "autodev-console-mcp-live-projection-v1";
+const MCP_LIVE_PROJECTION_SCHEMA_ID = "autodev-console-mcp-live-projection-v1";
 
 /**
 The same-origin endpoint the browser polls for the observation.

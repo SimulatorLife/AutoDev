@@ -20,7 +20,7 @@ import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { roleContract } from "../src/shared/execution-contract.ts";
 import { readLocalAdmission } from "../src/shared/local-admission.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
-import { resolveAcpPermissionResponse } from "../src/xacpx/acp-permissions.ts";
+import { createAcpRoleClient } from "../src/xacpx/acp-permissions.ts";
 import { didHandleAcpRoute } from "../src/xacpx/http.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
@@ -158,7 +158,7 @@ test("Copilot uses its native default and refuses undeclared model arguments", (
     assert.throws(() => buildAcpProviderLaunchSpec({ ...options, model: "gpt-undeclared" }), /outside the documented declaration/u);
 });
 
-test("ACP permission boundary enforces exclusive XACPX delegation and role contracts uniformly", () => {
+test("ACP permission boundary enforces exclusive XACPX delegation and role contracts uniformly", async () => {
     const options = [
         { optionId: "allow", name: "Allow", kind: "allow_once" as const },
         { optionId: "reject", name: "Reject", kind: "reject_once" as const }
@@ -187,17 +187,36 @@ test("ACP permission boundary enforces exclusive XACPX delegation and role contr
         ["browser-tester", "mcp__xacpx__delegate_request", "reject"]
     ];
 
+    const casesByRole = new Map<string, Array<readonly [string, string, Record<string, unknown> | undefined]>>();
     for (const [role, name, expected, rawInput] of cases) {
-        const response = resolveAcpPermissionResponse(role, {
-            sessionId: `perm-${role}`,
-            toolCall: {
-                toolCallId: `tc-${role}-${name}`,
-                name,
-                ...(rawInput !== undefined && { rawInput })
-            },
-            options
+        const list = casesByRole.get(role) ?? [];
+        list.push([name, expected, rawInput]);
+        casesByRole.set(role, list);
+    }
+
+    for (const [role, roleCases] of casesByRole) {
+        const agent = new AgentApp({ name: `copilot-parity-${role}` }).onRequest(AGENT_METHODS.session_prompt, async ({ client }) => {
+            for (const [name, expected, rawInput] of roleCases) {
+                const response = await client.request(CLIENT_METHODS.session_request_permission, {
+                    sessionId: `perm-${role}`,
+                    toolCall: {
+                        toolCallId: `tc-${role}-${name}`,
+                        name,
+                        ...(rawInput !== undefined && { rawInput })
+                    },
+                    options
+                });
+                assert.deepEqual(response, { outcome: { outcome: "selected", optionId: expected } }, `role=${role} tool=${name}`);
+            }
+            return { stopReason: "end_turn" };
         });
-        assert.deepEqual(response, { outcome: { outcome: "selected", optionId: expected } }, `role=${role} tool=${name}`);
+        const connection = createAcpRoleClient(role, "copilot-acp-parity-permissions-test").connect(agent);
+        try {
+            const promptResult = await connection.agent.request(AGENT_METHODS.session_prompt, { sessionId: `perm-${role}`, prompt: [] });
+            assert.equal(promptResult.stopReason, "end_turn");
+        } finally {
+            connection.close();
+        }
     }
 });
 

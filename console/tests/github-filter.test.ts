@@ -11,9 +11,7 @@ import {
     filterRuns,
     filterWorkflows,
     githubListHref,
-    readGithubFilters,
-    runOutcome,
-    workflowState
+    readGithubFilters
 } from "../src/features/github/github-list-url.ts";
 import { GithubView } from "../src/features/github/GithubView.ts";
 
@@ -91,16 +89,23 @@ function renderGithub(outcome?: string, runs: readonly (typeof RUNS)[number][] =
     );
 }
 
-test("a run's outcome is the same predicate the Status badge renders from", () => {
-    assert.equal(runOutcome(RUNS[0]!), "succeeded");
-    assert.equal(runOutcome(RUNS[1]!), "failed");
-    assert.equal(runOutcome(RUNS[2]!), "cancelled");
-    assert.equal(runOutcome(RUNS[3]!), "in-progress");
-    // A run that timed out is a failure, which is what the badge says too.
-    assert.equal(runOutcome(run(6, "timed_out")), "failed");
-    // A queued or waiting run is still in progress.
-    assert.equal(runOutcome(run(7, null, "queued")), "in-progress");
-    assert.equal(runOutcome(run(8, null, "waiting")), "in-progress");
+test("outcome counts and filters keep timed-out, queued and waiting runs in their public buckets", () => {
+    const sampled = [...RUNS, run(6, "timed_out"), run(7, null, "queued"), run(8, null, "waiting")];
+    assert.deepEqual(countRunOutcomes(sampled), {
+        all: 8,
+        succeeded: 1,
+        failed: 2,
+        cancelled: 1,
+        "in-progress": 3
+    });
+    assert.deepEqual(
+        filterRuns(sampled, { outcome: "failed" }).map((entry) => entry.id),
+        [2, 6]
+    );
+    assert.deepEqual(
+        filterRuns(sampled, { outcome: "in-progress" }).map((entry) => entry.id),
+        [4, 7, 8]
+    );
 });
 
 test("an outcome keeps the runs of that outcome", () => {
@@ -267,18 +272,23 @@ const WORKFLOWS = [
     workflow("gone", "deleted")
 ];
 
-test("a workflow's state is the same predicate the state badge renders from", () => {
-    assert.equal(workflowState(WORKFLOWS[0]!, true), "active");
-    assert.equal(workflowState(WORKFLOWS[2]!, true), "disabled");
-    assert.equal(workflowState(WORKFLOWS[3]!, true), "disabled");
-    assert.equal(workflowState(WORKFLOWS[4]!, true), "deleted");
-    // A state the page could not read is unavailable, and it is unavailable
-    // because the runtime facts are missing -- not because the workflow has no
-    // state.
-    assert.equal(workflowState(WORKFLOWS[0]!, false), "unavailable");
-    assert.equal(workflowState(workflow("none", "unavailable"), true), "unavailable");
-    // A state the Runtime has but the page does not know is not observed.
-    assert.equal(workflowState(workflow("odd", "unknown"), true), "not-observed");
+test("workflow filters preserve unavailable and unobserved states", () => {
+    const workflows = [...WORKFLOWS, workflow("none", "unavailable"), workflow("odd", "unknown")];
+    assert.deepEqual(
+        filterWorkflows(workflows, { outcome: "all", state: "unavailable" }, true).map((entry) => entry.id),
+        ["none"]
+    );
+    assert.deepEqual(
+        filterWorkflows(workflows, { outcome: "all", state: "not-observed" }, true).map((entry) => entry.id),
+        ["odd"]
+    );
+    assert.deepEqual(
+        filterWorkflows(workflows, { outcome: "all", state: "unavailable" }, false).map((entry) => entry.id),
+        workflows.map((entry) => entry.id)
+    );
+    const unavailableCounts = countWorkflowStates(workflows, false);
+    assert.equal(unavailableCounts.unavailable, workflows.length);
+    assert.equal(unavailableCounts["not-observed"], 0);
 });
 
 test("a state keeps the workflows in that state", () => {

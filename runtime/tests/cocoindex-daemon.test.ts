@@ -8,16 +8,16 @@ import test from "node:test";
 
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { externalMcpBackend } from "../src/mcp/chatgpt-filesystem-sandbox.ts";
+import { createCocoIndexDaemonSupervisor } from "../src/mcp/cocoindex-daemon.ts";
 import {
     cocoIndexDaemonSocketPath,
     cocoIndexHostDaemonEnvironment,
     cocoIndexRuntimeDirectory,
-    createCocoIndexDaemonSupervisor,
     isCocoIndexDaemonCommandCompatible,
-    isCocoIndexDaemonCompatible,
     isCocoIndexDaemonProcess,
-    readCocoIndexDaemonPid
-} from "../src/mcp/cocoindex-daemon.ts";
+    readCocoIndexDaemonPid,
+    readProcessCommand
+} from "../src/mcp/cocoindex-daemon-identity.ts";
 import { resolveCocoIndexBinary } from "../src/shared/executables.ts";
 import { MCP_SERVER_COCOINDEX } from "../src/shared/tool-names.ts";
 
@@ -62,6 +62,14 @@ class FakeChildProcess extends EventTarget {
         this.emit("exit", 0, null);
         return true;
     }
+}
+
+/**
+Whether a live process is the daemon this host would start.
+*/
+function isCocoIndexDaemonCompatible(pid: number, expectedBinary: string): boolean {
+    const command = readProcessCommand(pid);
+    return command !== null && isCocoIndexDaemonCommandCompatible(command, expectedBinary);
 }
 
 function fakeChild(exitCode: number | null = null): ChildProcess {

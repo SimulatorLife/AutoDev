@@ -16,13 +16,17 @@ import {
     PLAYTEST_CONTROL_VIEWER_ROLE,
     type PlaytestControlApiClientRole,
     PLAYTESTING_SESSION_ROLES,
-    type PlaytestingSessionRole,
-    type PlaytestRunControlRole,
-    RUNTIME_PLAYTESTING_SESSION_ROLES
+    type PlaytestRunControlRole
 } from "../src/playtesting/session-roles.ts";
 
 const WORKSPACE_ID = "fixture/session-roles";
 const SESSION_ACTOR = "agent-1";
+
+/**
+The roles the Runtime supplies itself, the ones a scoped credential does not
+bind to.
+*/
+const RUNTIME_SESSION_ROLES = ["orchestrator", PLAYTEST_CONTROL_VIEWER_ROLE] as const;
 
 type AreMutuallyAssignable<Left, Right> = [Left] extends [Right] ? ([Right] extends [Left] ? true : false) : false;
 
@@ -64,8 +68,8 @@ function matchesSessionError(status: number, code: string): (error: unknown) => 
 }
 
 test("the Runtime session vocabulary is Core's service roles plus the Runtime's own session roles", () => {
-    assert.deepEqual([...RUNTIME_PLAYTESTING_SESSION_ROLES], ["orchestrator", PLAYTEST_CONTROL_VIEWER_ROLE]);
-    assert.deepEqual([...PLAYTESTING_SESSION_ROLES], [...CONTROL_API_PLAYTESTING_SERVICE_ROLES, ...RUNTIME_PLAYTESTING_SESSION_ROLES]);
+    assert.deepEqual([...RUNTIME_SESSION_ROLES], ["orchestrator", PLAYTEST_CONTROL_VIEWER_ROLE]);
+    assert.deepEqual([...PLAYTESTING_SESSION_ROLES], [...CONTROL_API_PLAYTESTING_SERVICE_ROLES, ...RUNTIME_SESSION_ROLES]);
     assert.equal(PLAYTESTING_SESSION_ROLES.length, 5);
     assert.deepEqual(new Set(PLAYTESTING_SESSION_ROLES), new Set(["control-viewer", "operator", "orchestrator", "root", "validator"]));
 });
@@ -78,14 +82,15 @@ test("the run-control actor derives from Core agent roles and the Runtime viewer
 });
 
 test("Core's service-role contract is not widened to the Runtime's session roles", () => {
-    for (const role of RUNTIME_PLAYTESTING_SESSION_ROLES) {
+    for (const role of RUNTIME_SESSION_ROLES) {
         assert.equal((CONTROL_API_PLAYTESTING_SERVICE_ROLES as readonly string[]).includes(role), false, `${role} is not a Core service role`);
     }
 });
 
 test("every role in the composed vocabulary is accepted as a session role", () => {
     for (const role of PLAYTESTING_SESSION_ROLES) {
-        const accepted: PlaytestingSessionRole = role;
+        // The role a trusted session carries.
+        const accepted: (typeof PLAYTESTING_SESSION_ROLES)[number] = role;
         assert.equal(resolveOperatorSession(accepted).role, accepted);
     }
 });
@@ -100,7 +105,7 @@ test("a scoped Playtesting credential binds a Core service role and nothing else
     for (const role of CONTROL_API_PLAYTESTING_SERVICE_ROLES) {
         assert.equal(resolveServiceSession(role, role).role, role);
     }
-    for (const role of RUNTIME_PLAYTESTING_SESSION_ROLES) {
+    for (const role of RUNTIME_SESSION_ROLES) {
         assert.throws(() => resolveServiceSession(role, "root"), matchesSessionError(403, "autodev_control_playtesting_forbidden"));
     }
 });

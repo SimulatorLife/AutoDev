@@ -230,7 +230,7 @@ function isNoAdmissionResult(value: unknown, toolName?: string): boolean {
 Whether a native terminal result could not prove clean settlement. An
 uncertain settlement keeps its no-replay fence indefinitely.
 */
-export function isUncertainCommandResult(toolName: string, value: unknown): boolean {
+function isUncertainCommandResult(toolName: string, value: unknown): boolean {
     const envelope = CallToolResultSchema.safeParse(value);
     const result = commandResultSchema.safeParse(envelope.success ? envelope.data.structuredContent : undefined);
     return (

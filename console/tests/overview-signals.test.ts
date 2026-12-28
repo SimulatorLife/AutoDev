@@ -15,7 +15,7 @@ import {
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { countProviderVerdicts, type OverviewReaders, readOverview } from "../app/overview/overview-reads.ts";
+import { type OverviewReaders, readOverview } from "../app/overview/overview-reads.ts";
 import type { OverviewData, OverviewProviderVerdicts } from "../src/features/overview/overview-types.ts";
 import { OverviewSignals } from "../src/features/overview/OverviewSignals.ts";
 import { usageSessionEntryHref } from "../src/lib/routes.ts";
@@ -32,8 +32,8 @@ const provider = (id: string, overrides: Partial<ControlApiProviderRecord> = {})
         ...overrides
     }) as unknown as ControlApiProviderRecord;
 
-test("provider verdict counts keep disabled and unobserved providers out of Ready", () => {
-    const counts = countProviderVerdicts({
+test("provider verdict counts keep disabled and unobserved providers out of Ready", async () => {
+    const counts = await readProviderVerdicts({
         quotaAxi: null,
         providers: [provider("a", { disabled: true }), provider("b"), provider("c", { route: null })]
     });
@@ -76,8 +76,8 @@ const report = (providers: QuotaEntry[], generatedAt = new Date().toISOString())
 
 const claude = provider("claude");
 
-test("fresh quota evidence yields an observed exhausted count", () => {
-    const counts = countProviderVerdicts({
+test("fresh quota evidence yields an observed exhausted count", async () => {
+    const counts = await readProviderVerdicts({
         quotaAxi: report([exhaustedEntry()]),
         providers: [claude, provider("b")]
     });
@@ -86,8 +86,8 @@ test("fresh quota evidence yields an observed exhausted count", () => {
     assert.equal(counts.notObserved, 1);
 });
 
-test("a fresh 0% quota window with no exhausted scope yields an observed zero", () => {
-    const counts = countProviderVerdicts({
+test("a fresh 0% quota window with no exhausted scope yields an observed zero", async () => {
+    const counts = await readProviderVerdicts({
         quotaAxi: report([
             exhaustedEntry({
                 quotaSemantics: { status: "known", effectiveAvailability: [] }
@@ -99,22 +99,22 @@ test("a fresh 0% quota window with no exhausted scope yields an observed zero", 
     assert.equal(counts.quotaExhausted, 0);
 });
 
-test("stale, invalid-timestamp and partial quota evidence never read as a confident zero", () => {
-    const stale = countProviderVerdicts({
+test("stale, invalid-timestamp and partial quota evidence never read as a confident zero", async () => {
+    const stale = await readProviderVerdicts({
         quotaAxi: report([exhaustedEntry({ state: { status: "fresh", stale: true } })]),
         providers: [claude]
     });
     assert.equal(stale.quotaEvidence, "stale");
     assert.equal(stale.quotaExhausted, null);
 
-    const invalid = countProviderVerdicts({
+    const invalid = await readProviderVerdicts({
         quotaAxi: report([exhaustedEntry()], "not-a-date"),
         providers: [claude]
     });
     assert.equal(invalid.quotaEvidence, "invalid");
     assert.equal(invalid.quotaExhausted, null);
 
-    const partial = countProviderVerdicts({
+    const partial = await readProviderVerdicts({
         quotaAxi: report([
             exhaustedEntry(),
             exhaustedEntry({
@@ -128,8 +128,8 @@ test("stale, invalid-timestamp and partial quota evidence never read as a confid
     assert.equal(partial.quotaExhausted, 1);
 });
 
-test("exhausted count is classified by typed verdict, not label", () => {
-    const counts = countProviderVerdicts({
+test("exhausted count is classified by typed verdict, not label", async () => {
+    const counts = await readProviderVerdicts({
         quotaAxi: report([exhaustedEntry()]),
         providers: [
             claude,
@@ -468,6 +468,19 @@ function readers() {
         qualification: slow("qualification", () => ok(EMPTY_QUALIFICATION))
     } as unknown as OverviewReaders;
     return { calls, result };
+}
+
+async function readProviderVerdicts(response: Pick<ControlApiProvidersResponse, "quotaAxi" | "providers">): Promise<OverviewProviderVerdicts> {
+    const { result } = readers();
+    const data = await readOverview(CONFIG, {
+        ...result,
+        providers: async (...arguments_: Parameters<OverviewReaders["providers"]>) => {
+            await result.providers(...arguments_);
+            return ok(response as ControlApiProvidersResponse);
+        }
+    });
+    if (data.providers.status !== "ok") assert.fail("the providers read did not produce a verdict projection");
+    return data.providers.data;
 }
 
 test("readOverview reads each source once, in parallel, and projects values", async () => {

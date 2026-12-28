@@ -11,7 +11,7 @@ export const CONTROL_API_AGENT_ENABLEMENT_SCHEMA_ID = "autodev-control-agent-ena
 
 export const agentKindSchema = z.enum(["orchestrator", "leaf"]);
 
-export const agentKnownStatusSchema = z.enum(["configured", "valid", "invalid", "ready", "unavailable"]);
+const agentKnownStatusSchema = z.enum(["configured", "valid", "invalid", "ready", "unavailable"]);
 
 /**
 Agent runtime states remain open as a string at the boundary so newly introduced

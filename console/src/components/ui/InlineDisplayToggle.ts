@@ -47,7 +47,7 @@ const INLINE_DISPLAY_TOGGLE_CLASS =
 /**
 The index the toggle moves to when activated: representations cycle in order.
 */
-export function nextRepresentationIndex(current: number, count: number): number {
+function nextRepresentationIndex(current: number, count: number): number {
     return count <= 0 ? 0 : (current + 1) % count;
 }
 

@@ -3,7 +3,6 @@ import { cpSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } f
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 
-import { resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
 import { readPromptDetail } from "../src/control-api/prompt-catalog.ts";
 import { readSkillContent } from "../src/control-api/skill-catalog.ts";
 import { userSkillDirectories } from "../src/platform/user-level-skills.ts";
@@ -118,7 +117,6 @@ test("the canonical skill reader returns the RuleSync source without changing it
 });
 
 test("the skill reader reports the Runtime's observation of the canonical source", (t) => {
-    resetOperationHistoryForTests();
     const installed = harness(t);
     try {
         const result = installed.readSkill();
@@ -149,7 +147,6 @@ test("the skill reader reports the Runtime's observation of the canonical source
 });
 
 test("a user-level skill is observed only when every user directory has its canonical link", (t) => {
-    resetOperationHistoryForTests();
     const h = harness(t);
     try {
         const claudeLink = path.join(userSkillDirectories(h.home)[1]!, SKILL_NAME);
@@ -165,7 +162,6 @@ test("a user-level skill is observed only when every user directory has its cano
 });
 
 test("a repository-scoped skill is observed when its generated copy carries the canonical body", (t) => {
-    resetOperationHistoryForTests();
     const convergence = (projectCopy: string) => {
         const h = harness(t, { installed: false, projectCopy, repositoryScoped: true });
         try {
@@ -202,7 +198,6 @@ An older body.
 });
 
 test("a prompt is observed live from its projection's body", (t) => {
-    resetOperationHistoryForTests();
     const h = harness(t);
     try {
         const command = path.join(h.repositoryRoot, ".rulesync", "commands", "ship-notes.md");

@@ -15,6 +15,7 @@ import {
 } from "../src/components/forms/Button.ts";
 import { AppShell } from "../src/components/layout/AppShell.ts";
 import { AppNav } from "../src/components/navigation/AppNav.ts";
+import { ColumnHelp } from "../src/components/tables/ColumnHelp.ts";
 import { namedAfterVisible } from "../src/components/ui/accessible-name.ts";
 import { STATE_PILL_BUTTON_CLASS, STATE_PILL_TONE_CLASS } from "../src/components/ui/state-pill.ts";
 import { mcpDetailTabs } from "../src/features/mcps/McpDetailView.ts";
@@ -273,6 +274,14 @@ test("a column help marker is bound to its label rather than floating after it",
         "the marker's spacing is the group's gap now, not a margin that can separate it"
     );
     assert.match(source, /shrink-0/u, "the marker must not be the part that shrinks");
+});
+
+test("a column help control is a pointer target", () => {
+    const markup = renderToStaticMarkup(
+        React.createElement(ColumnHelp, { columnId: "requests", headerText: "Requests", explanation: "Request count." })
+    );
+    assert.match(markup, /<button\b/u);
+    assert.match(markup, /\bcursor-pointer\b/u);
 });
 
 /**

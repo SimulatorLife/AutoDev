@@ -9,7 +9,6 @@ import test from "node:test";
 import { CONTROL_API_OPERATIONS_PATH } from "@simulatorlife/autodev-core";
 
 import { type ControlApiRequestOptions, didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
-import { PROVIDER_ROUTING_OPERATION_NAME } from "../src/operations/autodev.ts";
 import { type RouterPersistence, setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
 import { installControlApiCredential, responseRecorder } from "./support/control-api-harness.ts";
 
@@ -79,7 +78,7 @@ async function dispatch(method: string, pathname: string, options: ControlApiReq
 
 test("a provider routing operation never invokes the Playtesting run-control owner", async () => {
     const counter = ownerReadCounter();
-    await dispatch("PATCH", `${CONTROL_API_OPERATIONS_PATH}/${PROVIDER_ROUTING_OPERATION_NAME}`, counter.options, {
+    await dispatch("PATCH", `${CONTROL_API_OPERATIONS_PATH}/update-provider-routing`, counter.options, {
         provider: "claude",
         scope: "subagent",
         priority: 2

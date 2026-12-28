@@ -35,7 +35,9 @@ export function useNonDelegatingContract(provider: string): () => void {
             else process.env.CODEX_EXECUTION_CONTRACT_FILE = previous;
             reloadExecutionContract();
         } catch (restoreError) {
-            throw new AggregateError([error, restoreError], "Failed to restore the execution contract after fixture setup failed");
+            throw new AggregateError([error, restoreError], "Failed to restore the execution contract after fixture setup failed", {
+                cause: restoreError
+            });
         } finally {
             rmSync(directory, { recursive: true, force: true });
         }

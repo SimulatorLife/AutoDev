@@ -94,7 +94,7 @@ function cpuMilliseconds(value: string): number {
     return Math.round(value.split(":").reduce((total, part) => total * 60 + Number(part), 0) * 1000);
 }
 
-export function parseHostProcesses(output: string): ReadonlyMap<number, HostProcess> {
+function parseHostProcesses(output: string): ReadonlyMap<number, HostProcess> {
     const processes = new Map<number, HostProcess>();
     for (const line of output.split("\n")) {
         if (line.trim() === "") continue;
@@ -119,11 +119,11 @@ export function parseHostProcesses(output: string): ReadonlyMap<number, HostProc
 /**
 The summed physical footprint of the processes `footprint` reports on.
 */
-export function parsePhysicalFootprint(output: string): number {
+function parsePhysicalFootprint(output: string): number {
     return output.matchAll(PHYSICAL_FOOTPRINT).reduce((total, match) => total + Number(match[1]), 0);
 }
 
-export function parseListeners(output: string): readonly SessionListener[] {
+function parseListeners(output: string): readonly SessionListener[] {
     const listeners: SessionListener[] = [];
     for (const line of output.split("\n")) {
         const match = line.startsWith("n") ? LISTENER_ADDRESS.exec(line.slice(1)) : null;

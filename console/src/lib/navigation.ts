@@ -60,7 +60,7 @@ The sentence lives here, beside the navigation that lists the resource, so
 there is one answer per resource, no page can have a different one, and a
 resource added to the navigation cannot be added without one.
 */
-export const CANONICAL_SECTION_PURPOSE = {
+const CANONICAL_SECTION_PURPOSE = {
     Overview: "A starting point for configuring AutoDev and navigating its canonical resources.",
     Agents: "Configured agent roles, runtime enablement, concurrency limits, and effective provider routing.",
     Providers: "Configure which providers to use, which models to use for each role, and agent spawn limits.",
@@ -89,28 +89,3 @@ Flattened canonical section list, derived from `CANONICAL_NAV_GROUPS`.
 Order matches Configure → Observe → Operate; do not redefine it elsewhere.
 */
 export const CANONICAL_NAVIGATION: readonly CanonicalNavSection[] = CANONICAL_NAV_GROUPS.flatMap((group) => group.sections);
-
-export function isCanonicalNavSection(section: string): section is CanonicalNavSection {
-    return (CANONICAL_NAVIGATION as readonly string[]).includes(section);
-}
-
-export function navOrderOf(section: CanonicalNavSection): number {
-    return CANONICAL_NAVIGATION.indexOf(section);
-}
-
-export function isCanonicalNavGroupId(group: string): group is CanonicalNavGroupId {
-    return (CANONICAL_NAV_GROUPS as readonly { readonly id: string }[]).some((entry) => entry.id === group);
-}
-
-/**
-Resolve the canonical group that owns a given section, or `null` if the
-section is not part of the canonical resource surface.
-*/
-export function canonicalNavGroupOf(section: CanonicalNavSection): CanonicalNavGroup<CanonicalNavSection> {
-    for (const group of CANONICAL_NAV_GROUPS) {
-        if ((group.sections as readonly string[]).includes(section)) {
-            return group;
-        }
-    }
-    throw new Error(`Section "${section}" is not part of the canonical nav surface.`);
-}

@@ -260,6 +260,22 @@ test("agent invocation explicitly grants the nested workflow's required token pe
     }
 });
 
+test("low-trust workflow cache ceilings are read-only", async () => {
+    for (const name of ["claude-invoke.yml", "gemini-invoke.yml", "qwen-invoke.yml"]) {
+        const source = await readWorkflow(name);
+        assert.match(source, /^ {4}cache-mode: read\r?\n {4}uses: \.\/\.github\/workflows\/agent-invoke\.yml$/mu, name);
+    }
+
+    for (const name of ["agent-invoke.yml", "target-validation.yml"]) {
+        const source = await readWorkflow(name);
+        const pnpmSetupSteps = source.split(/(?=^ {6}- name:)/mu).filter((step) => /^ {8}uses: pnpm\/action-setup@/mu.test(step));
+        assert.ok(pnpmSetupSteps.length > 0, name);
+        for (const step of pnpmSetupSteps) {
+            assert.match(step, /^ {10}cache: false$/mu, name);
+        }
+    }
+});
+
 test("target-aware reusable workflows use the PAT checkout", async () => {
     const openPr = await readWorkflow("_agent-open-pr-and-ping.yml");
     const invoke = await readWorkflow("agent-invoke.yml");

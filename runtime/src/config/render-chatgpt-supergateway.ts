@@ -496,7 +496,7 @@ export function renderChatgptBackendPoolConfig(
 /**
 The pooled backend key that carries one role's instance of one MCP server.
 */
-export function chatgptPoolServerKey(role: string, server: string): string {
+function chatgptPoolServerKey(role: string, server: string): string {
     return `${role}.${server}`;
 }
 

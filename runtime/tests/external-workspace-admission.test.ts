@@ -10,17 +10,12 @@ import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 import { CONTROL_API_OPERATIONS_PATH, EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID } from "@simulatorlife/autodev-core";
 import { identifyProject } from "@simulatorlife/autodev-data/workspaces";
 
-import { getOperationHistory, resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
+import { getOperationHistory } from "../src/control-api/operation-audit.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { createChatgptSessionObserver } from "../src/mcp/chatgpt-session-observation.ts";
 import { admitExternalWorkspace, revokeExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
-import {
-    ExternalWorkspaceAdmissionError,
-    externalWorkspacesFile,
-    readExternalWorkspaceState,
-    resolveExternalWorkspaceGrant
-} from "../src/mcp/external-workspace-state.ts";
+import { ExternalWorkspaceAdmissionError, readExternalWorkspaceState, resolveExternalWorkspaceGrant } from "../src/mcp/external-workspace-state.ts";
 import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import {
     configureExternalMcpTelemetry,
@@ -35,6 +30,7 @@ import { probeNativeTaskListing } from "../src/platform/mcp-gateway-task-listing
 import { readLocalAdmission } from "../src/shared/local-admission.ts";
 import type { NativeSessionObservation } from "../src/shared/native-session-observation.ts";
 import { errorCode, makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { externalWorkspacesStorePath } from "./support/external-workspace-store.ts";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const SERVICE_TOKEN = "e".repeat(64);
@@ -259,7 +255,7 @@ test("external workspace admission rejects protected roots, tampered files, forg
     assert.notEqual(second.binding.session, first.binding.session);
 
     // Tampered grant (signed with wrong secret) fails closed.
-    const storePath = externalWorkspacesFile(codexHome);
+    const storePath = externalWorkspacesStorePath(codexHome);
     const store = JSON.parse(readFileSync(storePath, "utf8")) as {
         version: 1;
         bindings: Array<Record<string, unknown>>;
@@ -856,7 +852,6 @@ test("external workspace admissions share canonical CLI, MCP, and authenticated 
         };
     };
 
-    resetOperationHistoryForTests();
     try {
         const initial = await callApi("list-external-workspace-admissions", "GET", OPERATOR_ACTOR);
         assert.equal(initial.status, 200);

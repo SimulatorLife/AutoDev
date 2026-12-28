@@ -10,6 +10,7 @@ import { createServer, type Server } from "node:http";
 
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 
+import type { HostPressureObservationOwner } from "../shared/host-pressure/host-pressure-monitor.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 import { configuredControlApiListener } from "./control-plane-config.ts";
 import { RouterIngress } from "./ingress.ts";
@@ -34,7 +35,8 @@ async function closeListeningServer(server: Server | null): Promise<void> {
 
 export async function startRouterIngressProcess(
     environment: NodeJS.ProcessEnv = process.env,
-    managedTransportReadiness?: ManagedTransportReadiness
+    managedTransportReadiness?: ManagedTransportReadiness,
+    hostPressure?: HostPressureObservationOwner
 ): Promise<RouterIngressProcessHandle> {
     const controlSocket = environment.AUTODEV_ROUTER_INGRESS_CONTROL_SOCKET;
     const releasesDirectory = environment.AUTODEV_ROUTER_RELEASES_DIRECTORY;
@@ -69,6 +71,7 @@ export async function startRouterIngressProcess(
         releasesDirectory,
         xacpxSocketPath,
         ...(managedTransportReadiness && { managedTransportReadiness }),
+        ...(hostPressure && { readHostPressure: () => hostPressure.read() }),
         ...(workerShutdownTimeout !== undefined && {
             workerShutdownTimeoutMs: Number(workerShutdownTimeout)
         })
@@ -107,14 +110,22 @@ export async function startRouterIngressProcess(
     const close = async (): Promise<void> => {
         if (isClosed) return;
         isClosed = true;
-        await closeListeningServer(controlApiServer);
-        await closeListeningServer(ingress.server);
-        await supervisor.close();
+        const observationStopped = hostPressure?.stop();
+        try {
+            await closeListeningServer(controlApiServer);
+            await closeListeningServer(ingress.server);
+            await supervisor.close();
+        } finally {
+            await observationStopped;
+        }
     };
 
     const initialGenerationId = environment.AUTODEV_ROUTER_INITIAL_GENERATION_ID?.trim();
     const initialWorkerEntry = environment.AUTODEV_ROUTER_INITIAL_WORKER_ENTRY?.trim();
     try {
+        // Observe the host even while the first worker starts, without waiting
+        // on a sample or making observation a condition of ingress readiness.
+        hostPressure?.start();
         await supervisor.startInitialWorker(
             initialGenerationId && initialWorkerEntry ? { id: initialGenerationId, entry: initialWorkerEntry } : null
         );

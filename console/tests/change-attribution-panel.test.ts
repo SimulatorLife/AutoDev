@@ -14,7 +14,7 @@ import { sessionDiagnosticsReport } from "../e2e/session-diagnostics-fixture.ts"
 import { ChangeAttributionPanel } from "../src/features/usage/ChangeAttributionPanel.ts";
 import { SessionDiagnosticsView } from "../src/features/usage/SessionDiagnosticsView.ts";
 import { sessionDetailScope } from "../src/lib/routes.ts";
-import { changeAttributionWindowForSelection, usageSelectionFromSearchParameters } from "../src/lib/server/usage-page-state.ts";
+import { changeAttributionWindowForSelection, usageViewStateFromSearchParameters } from "../src/lib/server/usage-page-state.ts";
 
 function sampleReport(overrides?: Partial<SessionChangeAttributionReport>): SessionChangeAttributionReport {
     return {
@@ -139,19 +139,19 @@ test("commit evidence keeps the short SHA visible and offers the exact SHA for c
 test("changeAttributionWindowForSelection resolves preset ranges from now and expands custom date-only bounds inclusively", () => {
     const now = new Date("2026-12-08T12:00:00.000Z");
 
-    const preset24h = usageSelectionFromSearchParameters({ range: "24H" }, now);
+    const preset24h = usageViewStateFromSearchParameters({ range: "24H" }, now).selection;
     assert.deepEqual(changeAttributionWindowForSelection(preset24h, now), {
         since: "2026-12-07T12:00:00.000Z",
         until: "2026-12-08T12:00:00.000Z"
     });
 
-    const custom = usageSelectionFromSearchParameters({ range: "CUSTOM", startDate: "2026-12-01", endDate: "2026-12-08" }, now);
+    const custom = usageViewStateFromSearchParameters({ range: "CUSTOM", startDate: "2026-12-01", endDate: "2026-12-08" }, now).selection;
     assert.deepEqual(changeAttributionWindowForSelection(custom, now), {
         since: "2026-12-01T00:00:00.000Z",
         until: "2026-12-08T23:59:59.999Z"
     });
 
-    const active = usageSelectionFromSearchParameters({ range: "ACTIVE_SESSIONS" }, now);
+    const active = usageViewStateFromSearchParameters({ range: "ACTIVE_SESSIONS" }, now).selection;
     assert.deepEqual(changeAttributionWindowForSelection(active, now), {});
 });
 

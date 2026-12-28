@@ -15,7 +15,7 @@ import {
 import { GithubActionsAdapter } from "@simulatorlife/autodev-data";
 
 import { GITHUB_CONTROL_AUDIT_RESOURCE, setGithubActionsAdapterForTests } from "../src/control-api/github.ts";
-import { getOperationHistory, resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
+import { getOperationHistory } from "../src/control-api/operation-audit.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { installControlApiCredential, makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
@@ -279,7 +279,6 @@ test("Control API GitHub workflow and managed job enablement enforces auth, CAS,
         process.env.AUTODEV_GITHUB_REPOSITORY = "SimulatorLife/AutoDev";
         process.env.AUTODEV_GITHUB_TOKEN = "ghp_server_write_token";
         setGithubActionsAdapterForTests(new GithubActionsAdapter({ fetchFn: mockFetch }));
-        resetOperationHistoryForTests();
 
         // 1. The canonical read returns the v2 schema with scheduling & operator capabilities
         const readResponse = await invokeControlApi("GET", GITHUB_WORKFLOWS_PATH, { role: "operator", repositoryRoot: root });
@@ -492,7 +491,6 @@ test("Control API GitHub workflow and managed job enablement enforces auth, CAS,
         });
     } finally {
         setGithubActionsAdapterForTests(null);
-        resetOperationHistoryForTests();
         for (const [key, value] of Object.entries(savedEnvironment)) {
             if (value === undefined) delete process.env[key];
             else process.env[key] = value;
@@ -514,7 +512,6 @@ test("GitHub workflow catalog operation has the same CLI, MCP, and HTTP result",
         process.env.AUTODEV_GITHUB_REPOSITORY = "SimulatorLife/AutoDev";
         process.env.AUTODEV_GITHUB_TOKEN = "ghp_server_write_token";
         setGithubActionsAdapterForTests(createGithubActionsAdapter());
-        resetOperationHistoryForTests();
 
         const environment = operationEnvironment(root, "github-operation-parity-test");
         const cli = createAutoDevelopmentCli({ environment, operatorActor: "operator-a" });
@@ -529,7 +526,6 @@ test("GitHub workflow catalog operation has the same CLI, MCP, and HTTP result",
         assert.deepEqual(controlApiGithubResponseSchema.parse(mcpData), httpData);
     } finally {
         setGithubActionsAdapterForTests(null);
-        resetOperationHistoryForTests();
         for (const [key, value] of Object.entries(savedEnvironment)) {
             if (value === undefined) delete process.env[key];
             else process.env[key] = value;
@@ -579,7 +575,6 @@ test("GitHub workflow enablement has the same CLI, MCP, and HTTP mutation result
         process.env.AUTODEV_GITHUB_REPOSITORY = "SimulatorLife/AutoDev";
         process.env.AUTODEV_GITHUB_TOKEN = "ghp_server_write_token";
         setGithubActionsAdapterForTests(new GithubActionsAdapter({ fetchFn: mockFetch }));
-        resetOperationHistoryForTests();
 
         const operation = EXECUTION_PARITY_FIXTURE_GROUPS["GitHub workflow enablement parity"]![0]!;
         const input = { workflowId: "_scheduler.yml", enabled: false, expectedState: "active" };
@@ -624,7 +619,6 @@ test("GitHub workflow enablement has the same CLI, MCP, and HTTP mutation result
         assert.equal(cliResult.actor, "operator-a");
     } finally {
         setGithubActionsAdapterForTests(null);
-        resetOperationHistoryForTests();
         for (const [key, value] of Object.entries(savedEnvironment)) {
             if (value === undefined) delete process.env[key];
             else process.env[key] = value;
@@ -651,7 +645,6 @@ test("GitHub managed-job enablement has the same CLI, MCP, and HTTP mutation res
         process.env.AUTODEV_GITHUB_REPOSITORY = "SimulatorLife/AutoDev";
         process.env.AUTODEV_GITHUB_TOKEN = "ghp_server_write_token";
         setGithubActionsAdapterForTests(createGithubActionsAdapter());
-        resetOperationHistoryForTests();
 
         const operation = "update-github-managed-job-enablement";
         const jobId = "scheduler:plan-and-dispatch";
@@ -741,7 +734,6 @@ test("GitHub managed-job enablement has the same CLI, MCP, and HTTP mutation res
         assert.equal(isManagedJobEnabled(httpRoot), false);
     } finally {
         setGithubActionsAdapterForTests(null);
-        resetOperationHistoryForTests();
         for (const [key, value] of Object.entries(savedEnvironment)) {
             if (value === undefined) delete process.env[key];
             else process.env[key] = value;
@@ -791,7 +783,6 @@ test("GitHub workflow states come from Core's canonical vocabulary", async () =>
         process.env.AUTODEV_GITHUB_REPOSITORY = "SimulatorLife/AutoDev";
         process.env.AUTODEV_GITHUB_TOKEN = "ghp_server_write_token";
         setGithubActionsAdapterForTests(new GithubActionsAdapter({ fetchFn: mockFetch }));
-        resetOperationHistoryForTests();
 
         // "deleted" is a state Core knows, so the read publishes it as it is.
         const deletedRead = await invokeControlApi("GET", GITHUB_WORKFLOWS_PATH, { role: "operator", repositoryRoot: root });
@@ -816,7 +807,6 @@ test("GitHub workflow states come from Core's canonical vocabulary", async () =>
         assert.equal(unknownData.workflows[0]?.actionsState, "unknown");
     } finally {
         setGithubActionsAdapterForTests(null);
-        resetOperationHistoryForTests();
         for (const [key, value] of Object.entries(savedEnvironment)) {
             if (value === undefined) delete process.env[key];
             else process.env[key] = value;

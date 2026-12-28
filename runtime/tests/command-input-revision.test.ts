@@ -21,34 +21,28 @@ import test from "node:test";
 
 import { compareStrings } from "@simulatorlife/autodev-core";
 
-import {
-    COMMAND_INPUT_PROBE,
-    commandInputCoverage,
-    commandInputObservation,
-    commandInputRoots,
-    coverageDigestFromCommandInputs,
-    coverageDigestFromRevision,
-    createRevisionObservationAdmission,
-    createRevisionObservationBatcher,
-    observeCommandWorkspaceRevision,
-    observeWithRaceRecovery,
-    type WorkspaceRevisionObservation
-} from "../src/mcp/command-input-revision.ts";
+import { COMMAND_INPUT_PROBE } from "../src/mcp/command-input-probe.ts";
+import { commandInputObservation, observeCommandWorkspaceRevision, type WorkspaceRevisionObservation } from "../src/mcp/command-input-revision.ts";
+import { resolveCommandInvocation } from "../src/mcp/command-invocation.ts";
 import {
     type CommandDefinition,
+    commandInputCoverage,
     commandInputObservationDiagnosticsSchema,
-    defaultCommandArguments,
     excludedInputsOf,
     OBSERVATION_MAX_REPORTED_BYTES,
     parseCommandCatalogueText,
     resolveProfileCommands
 } from "../src/mcp/commands-catalogue.ts";
-import { type CommandExecutionScope, commandSandboxProfile, runConfinedCommand } from "../src/mcp/commands-execution.ts";
+import { type CommandExecutionScope, commandInputRoots, commandSandboxProfile, runConfinedCommand } from "../src/mcp/commands-execution.ts";
+import {
+    coverageDigestFromCommandInputs,
+    createRevisionObservationAdmission,
+    createRevisionObservationBatcher,
+    observeWithRaceRecovery
+} from "../src/mcp/revision-observation-coordination.ts";
 
 function defaultArguments(definition: CommandDefinition): string[] {
-    const argv = defaultCommandArguments(definition);
-    assert.ok(argv, "the fixture has a no-argument invocation");
-    return argv;
+    return resolveCommandInvocation(definition, {}, process.cwd()).argv;
 }
 
 function fixture(parent = os.tmpdir()): { root: string; workspace: string; dispose(): void } {
@@ -204,9 +198,7 @@ test("revision admission bounds both process lanes, declines overflow and releas
 
 test("a coverage revision is the digest of the covered inputs", () => {
     const digest = "a".repeat(64);
-    assert.equal(coverageDigestFromRevision(digest), digest);
     assert.equal(coverageDigestFromCommandInputs(JSON.stringify({ revision: digest })), digest);
-    assert.equal(coverageDigestFromRevision("not a digest"), undefined);
     assert.equal(coverageDigestFromCommandInputs(JSON.stringify({ revision: "not a digest" })), undefined);
 });
 
@@ -518,7 +510,7 @@ test(
             truncateSync(cachedFile, 1024 ** 3 + 2);
             assert.equal(await privateCache.revision(AbortSignal.timeout(10_000)), before);
             assert.equal((await observeCommandWorkspaceRevision(workspace, undefined, false, privateCache.coverage)).revision, before);
-            assert.equal(coverageDigestFromRevision(before ?? ""), before);
+            assert.equal(coverageDigestFromCommandInputs(JSON.stringify({ revision: before ?? "" })), before);
             writeFileSync(source, "export const value = 2;");
             assert.notEqual(await privateCache.revision(AbortSignal.timeout(10_000)), before);
         } finally {

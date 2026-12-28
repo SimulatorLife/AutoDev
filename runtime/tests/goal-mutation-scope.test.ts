@@ -4,8 +4,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { confinedMutationTarget, workspaceRelativeMutationPath } from "../src/mcp/chatgpt-backend-pool-attribution.ts";
+import { type AttributionScopeInput, didObserveGoalToolChange, goalToolAttempt } from "../src/mcp/chatgpt-backend-pool-attribution.ts";
 import { chatgptGoalSetInputSchema, createChatgptGoalStore } from "../src/mcp/chatgpt-goals.ts";
+import type { WorkspaceControl } from "../src/mcp/workspace-control.ts";
+import { MCP_SERVER_FILESYSTEM } from "../src/shared/tool-names.ts";
 
 /**
 The coverage a check without an explicit narrower one is measured under: the
@@ -60,6 +62,26 @@ function goalWithTwoChecks(store: ReturnType<typeof createChatgptGoalStore>, bin
         observedAt: at(4)
     });
     return { at };
+}
+
+function mutationScope(workspace: string, goalScope: typeof BINDING, tool: string, arguments_: Record<string, unknown>): AttributionScopeInput {
+    return {
+        key: "goal-mutation-scope",
+        goalScope,
+        toolWorkspace: workspace,
+        server: MCP_SERVER_FILESYSTEM,
+        message: { method: "tools/call", params: { name: tool, arguments: arguments_ } }
+    };
+}
+
+function workspaceControlFor(goals: ReturnType<typeof createChatgptGoalStore>): WorkspaceControl {
+    return {
+        list: () => [],
+        resolve: (nomination) => nomination,
+        get: () => null,
+        goals,
+        select: (_conversationKey, _role, nomination) => ({ workspace: nomination, session: BINDING.session })
+    };
 }
 
 test("a mutation confined to excluded scratch preserves the checks whose coverage excludes it", () => {
@@ -178,33 +200,46 @@ test("a check without a comparable coverage is invalidated by a scoped mutation"
     assert.equal(store.get(BINDING).goal?.observedChecks[0]?.stale, true);
 });
 
-test("a confined filesystem mutation names one resolved path, and every other mutation stays broad", () => {
+test("filesystem attribution scopes only a single safe file mutation", async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-mutation-scope-"));
-    const workspace = root.path;
-    const physical = realpathSync(workspace);
-    mkdirSync(path.join(workspace, "tmp"), { recursive: true });
-    writeFileSync(path.join(workspace, "tmp", "scratch.txt"), "scratch");
+    const workspace = realpathSync(root.path);
+    const binding = { ...BINDING, workspace };
+    const store = createChatgptGoalStore(path.join(workspace, "goals"));
+    goalWithTwoChecks(store, binding);
+    const goalId = store.get(binding).goal!.id;
+    const workspaceControl = workspaceControlFor(store);
+    const target = path.join(workspace, "tmp", "scratch.txt");
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, "scratch");
 
-    // A tool that names one existing file has an effect confined to it.
-    assert.equal(confinedMutationTarget(workspace, "write_file", ["tmp/scratch.txt"]), path.join(physical, "tmp", "scratch.txt"));
-    assert.equal(confinedMutationTarget(workspace, "edit_file", ["tmp/scratch.txt"]), path.join(physical, "tmp", "scratch.txt"));
+    const writeScope = mutationScope(workspace, binding, "write_file", { path: "tmp/scratch.txt" });
+    const attempt = await goalToolAttempt(workspaceControl, writeScope, goalId);
+    assert.equal(attempt?.mutation?.affectedTarget, target);
+    writeFileSync(target, "changed");
+    assert.equal(await didObserveGoalToolChange(workspaceControl, writeScope, { result: {} }, attempt), true);
+    assert.deepEqual(
+        store.get(binding).goal?.observedChecks.map(({ name, stale }) => [name, stale]),
+        [
+            ["test", false],
+            ["lint", true]
+        ],
+        "a proven path is translated into the same workspace-relative coverage used by goal evidence"
+    );
+    assert.deepEqual(store.get(binding).goal?.lastWorkspaceMutationPaths, ["tmp/scratch.txt"]);
 
-    // A tool that creates directories or moves a tree is not confined.
-    assert.equal(confinedMutationTarget(workspace, "create_directory", ["tmp/new"]), null);
-    assert.equal(confinedMutationTarget(workspace, "move_file", ["tmp/scratch.txt", "tmp/other.txt"]), null);
-    assert.equal(confinedMutationTarget(workspace, "copy_file", ["tmp/scratch.txt", "tmp/other.txt"]), null);
-
-    // A parent that does not exist may be created by the tool.
-    assert.equal(confinedMutationTarget(workspace, "write_file", ["missing/child.txt"]), null);
-
-    // A link is not the path it names.
+    const edit = await goalToolAttempt(workspaceControl, mutationScope(workspace, binding, "edit_file", { path: "tmp/scratch.txt" }), goalId);
+    assert.equal(edit?.mutation?.affectedTarget, target);
     symlinkSync(path.join(workspace, "tmp"), path.join(workspace, "link"));
-    assert.equal(confinedMutationTarget(workspace, "write_file", ["link/scratch.txt"]), null);
-
-    // A path outside the workspace is refused.
-    assert.equal(confinedMutationTarget(workspace, "write_file", ["../outside.txt"]), null);
-
-    // The relative path is measured against the workspace that observes it.
-    assert.equal(workspaceRelativeMutationPath(workspace, path.join(physical, "tmp", "scratch.txt")), "tmp/scratch.txt");
-    assert.equal(workspaceRelativeMutationPath(workspace, path.resolve(physical, "../outside.txt")), null);
+    const unsupportedOrUnsafe = [
+        ["create_directory", { path: "tmp/new" }],
+        ["move_file", { source: "tmp/scratch.txt", destination: "tmp/other.txt" }],
+        ["copy_file", { source: "tmp/scratch.txt", destination: "tmp/other.txt" }],
+        ["write_file", { path: "missing/child.txt" }],
+        ["write_file", { path: "../outside.txt" }],
+        ["write_file", { path: "link/scratch.txt" }]
+    ] as const;
+    for (const [tool, arguments_] of unsupportedOrUnsafe) {
+        const unsafe = await goalToolAttempt(workspaceControl, mutationScope(workspace, binding, tool, arguments_), goalId);
+        assert.equal(unsafe?.mutation?.affectedTarget, undefined, `${tool} must not claim a confined mutation path`);
+    }
 });

@@ -66,17 +66,13 @@ import { SHARED_XACPX_SESSION_MANAGER } from "@simulatorlife/autodev-runtime/xac
 import { modelResource, readControlApiModelCatalog, setControlApiProviderModelDiscoverySource } from "../../runtime/src/control-api/model-catalog.ts";
 import {
     readControlApiProviderCatalogSnapshot,
-    readControlApiProviderModelsView,
     readControlApiProvidersView,
     setControlApiProviderQuotaAxiSource
 } from "../../runtime/src/control-api/provider-catalog.ts";
-import {
-    ProviderRoutingMutationError,
-    setControlApiProviderCheckSource,
-    updateProviderRoutingControl
-} from "../../runtime/src/control-api/provider-routing-mutations.ts";
-import { createAutoDevelopmentCli, PROVIDER_ROUTING_OPERATION_NAME } from "../../runtime/src/operations/autodev.ts";
+import { createProviderRoutingRpcHandler, setControlApiProviderCheckSource } from "../../runtime/src/control-api/provider-routing-mutations.ts";
+import { createAutoDevelopmentCli } from "../../runtime/src/operations/autodev.ts";
 import { ProviderModelDiscoveryService } from "../../runtime/src/providers/model-discovery.ts";
+import { ProviderRoutingMutationError } from "../../runtime/src/shared/provider-routing-contract.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../../runtime/src/shared/short-temporary-directory.ts";
 import { XacpxOrchestrationError } from "../../runtime/src/xacpx/orchestration-client.ts";
 import { startXacpxOrchestrationIpcServer } from "../../runtime/src/xacpx/orchestration-ipc.ts";
@@ -94,7 +90,7 @@ const AGENT_DETAIL_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_A
 const AGENT_ENABLEMENT_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME}`;
 const CONCURRENCY_UPDATE_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_CONCURRENCY_UPDATE_OPERATION_NAME}`;
 const PROVIDER_REFRESH_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_PROVIDER_REFRESH_OPERATION_NAME}`;
-const PROVIDER_ROUTING_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${PROVIDER_ROUTING_OPERATION_NAME}`;
+const PROVIDER_ROUTING_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/update-provider-routing`;
 const PROVIDER_LIMITS_UPDATE_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_PROVIDER_LIMITS_UPDATE_OPERATION_NAME}`;
 const PROVIDER_HOST_UPDATE_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_PROVIDER_HOST_UPDATE_OPERATION_NAME}`;
 const PROVIDERS_RESET_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_PROVIDERS_RESET_OPERATION_NAME}`;
@@ -374,13 +370,14 @@ const PROVIDER_ROUTING_OPERATIONS_CLI_FACTORY: NonNullable<ControlApiRequestOpti
             const { coordinatorSession, operatorActor, provider, ...update } = parameters;
             assert.equal(coordinatorSession, "control-api-router-test");
             assert.equal(operatorActor, actor.actor);
+            const updateProviderRouting = createProviderRoutingRpcHandler(() => PROVIDER_ROUTING_INVENTORY);
             try {
-                const result = await updateProviderRoutingControl(
-                    { provider: String(provider), ...update },
-                    actor.actor,
-                    async () => PROVIDER_ROUTING_INVENTORY
-                );
-                return result.data;
+                return await updateProviderRouting({
+                    provider: String(provider),
+                    update,
+                    operatorActor: actor.actor,
+                    inventoryRole: "orchestrator"
+                });
             } catch (error) {
                 if (error instanceof ProviderRoutingMutationError) {
                     throw new XacpxOrchestrationError(error.code, error.message);
@@ -600,7 +597,7 @@ test("provider model discovery is an authenticated read-only snapshot, separate 
             ]
         }));
 
-        const result = readControlApiProviderModelsView();
+        const result = readControlApiProviderCatalogSnapshot().models;
         const firstProvider = result.providers[0];
         const secondProvider = result.providers[1];
         assert.ok(firstProvider);
@@ -627,7 +624,7 @@ test("unobserved provider discovery publishes every known provider exactly once"
     try {
         configure();
         setControlApiProviderModelDiscoverySource(null);
-        const result = readControlApiProviderModelsView();
+        const result = readControlApiProviderCatalogSnapshot().models;
         assert.deepEqual(
             result.providers.map((entry: { provider: string }) => entry.provider),
             ROUTING_POLICY.providerIds()
@@ -2079,7 +2076,7 @@ test("Copilot declared models support assignment and independent enablement for 
                 ]
             };
         });
-        const { providers: reported } = controlApiProviderModelsResponseSchema.parse(readControlApiProviderModelsView());
+        const { providers: reported } = controlApiProviderModelsResponseSchema.parse(readControlApiProviderCatalogSnapshot().models);
         assert.equal(reported[0]?.discovery.status, "declared");
 
         const unlisted = await callProviderRoleOperation("copilot", "subagent", {

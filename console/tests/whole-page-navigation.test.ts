@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-    clearWholePageNavigationForTests,
     isLocalWholePageDestination,
     isWholePageNavigationPending,
     navigateToWholePage,
@@ -55,15 +54,26 @@ async function settle(): Promise<void> {
     }
 }
 
+test("the owner knows it is navigating until the address bar has moved", () => {
+    clearBrowserAddress();
+    const { router } = createRouter();
+    // The live-count refresh asks this question before it refreshes, because a
+    // refresh that lands while the Console is navigating takes the navigation's
+    // place in the router, and the navigation never applies its page.
+    assert.equal(isWholePageNavigationPending(), false, "a Console that is not navigating is not navigating");
+    navigateToWholePage(router, "/providers/claude", { mode: "push" });
+    assert.equal(isWholePageNavigationPending(), true, "a navigation the owner has started and the address bar has not moved is pending");
+    setBrowserAddress("/providers/claude");
+    assert.equal(isWholePageNavigationPending(), false, "the address bar moved, so the navigation committed");
+});
+
 test("the warm-up asks for the destination's whole page", () => {
-    clearWholePageNavigationForTests();
     const { router, prefetches } = createRouter();
     warmUpWholePage(router, "/providers/claude");
     assert.deepEqual(prefetches, ["/providers/claude"], "the warm-up has to ask for the page, not for the route's loading state");
 });
 
 test("the warm-up leaves an external destination to the browser", () => {
-    clearWholePageNavigationForTests();
     const { router, prefetches } = createRouter();
     warmUpWholePage(router, "https://example.test/docs");
     assert.deepEqual(prefetches, []);
@@ -76,7 +86,6 @@ test("a destination outside the Console is not the Console's to navigate", () =>
 });
 
 test("a navigation asks for the destination's whole page before it leaves", () => {
-    clearWholePageNavigationForTests();
     clearBrowserAddress();
     const { router, prefetches, pushes } = createRouter();
     navigateToWholePage(router, "/providers/claude", {
@@ -88,7 +97,6 @@ test("a navigation asks for the destination's whole page before it leaves", () =
 });
 
 test("a navigation leaves in the same turn, without waiting for an answer", () => {
-    clearWholePageNavigationForTests();
     clearBrowserAddress();
     const { router, pushes } = createRouter();
     // The answer to the destination's page is carried by a request, and a
@@ -106,7 +114,6 @@ test("a navigation leaves in the same turn, without waiting for an answer", () =
 });
 
 test("a destination the router already holds still navigates", () => {
-    clearWholePageNavigationForTests();
     clearBrowserAddress();
     const { router, pushes } = createRouter();
     // The router answers such a destination from its cache, and the browser
@@ -117,7 +124,6 @@ test("a destination the router already holds still navigates", () => {
 });
 
 test("the navigation leaves again when the answer arrives", () => {
-    clearWholePageNavigationForTests();
     clearBrowserAddress();
     const { router, pushes } = createRouter();
     // A navigation that leaves before the router holds the destination's page
@@ -134,7 +140,6 @@ test("the navigation leaves again when the answer arrives", () => {
 });
 
 test("the navigation keeps leaving until the address bar has moved", () => {
-    clearWholePageNavigationForTests();
     clearBrowserAddress();
     const { router, pushes } = createRouter();
     // The router does not always commit a navigation that answers for itself,
@@ -152,7 +157,6 @@ test("the navigation keeps leaving until the address bar has moved", () => {
 });
 
 test("the navigation stops leaving once it has left often enough", () => {
-    clearWholePageNavigationForTests();
     clearBrowserAddress();
     const { router, pushes } = createRouter();
     // The number of leaves is bounded: a navigation that never commits must not
@@ -169,7 +173,6 @@ test("the navigation stops leaving once it has left often enough", () => {
 });
 
 test("a navigation that already committed is not left a second time", () => {
-    clearWholePageNavigationForTests();
     setBrowserAddress("/providers/claude");
     const { router, pushes } = createRouter();
     navigateToWholePage(router, "/providers/claude", { mode: "push" });
@@ -179,7 +182,6 @@ test("a navigation that already committed is not left a second time", () => {
 });
 
 test("another destination's answer does not move this navigation", () => {
-    clearWholePageNavigationForTests();
     clearBrowserAddress();
     const { router, pushes } = createRouter();
     navigateToWholePage(router, "/providers/claude", { mode: "push" });
@@ -188,7 +190,6 @@ test("another destination's answer does not move this navigation", () => {
 });
 
 test("a newer navigation replaces the one that is waiting", () => {
-    clearWholePageNavigationForTests();
     clearBrowserAddress();
     const { router, pushes, replacements } = createRouter();
     navigateToWholePage(router, "/providers/claude", { mode: "push" });
@@ -202,22 +203,7 @@ test("a newer navigation replaces the one that is waiting", () => {
     ]);
 });
 
-test("the owner knows it is navigating until the address bar has moved", () => {
-    clearWholePageNavigationForTests();
-    clearBrowserAddress();
-    const { router } = createRouter();
-    // The live-count refresh asks this question before it refreshes, because a
-    // refresh that lands while the Console is navigating takes the navigation's
-    // place in the router, and the navigation never applies its page.
-    assert.equal(isWholePageNavigationPending(), false, "a Console that is not navigating is not navigating");
-    navigateToWholePage(router, "/providers/claude", { mode: "push" });
-    assert.equal(isWholePageNavigationPending(), true, "a navigation the owner has started and the address bar has not moved is pending");
-    setBrowserAddress("/providers/claude");
-    assert.equal(isWholePageNavigationPending(), false, "the address bar moved, so the navigation committed");
-});
-
 test("a navigation leaves an external destination to the browser", () => {
-    clearWholePageNavigationForTests();
     clearBrowserAddress();
     const { router, prefetches, pushes } = createRouter();
     navigateToWholePage(router, "https://example.test/docs", { mode: "push" });
@@ -226,7 +212,6 @@ test("a navigation leaves an external destination to the browser", () => {
 });
 
 test("a navigation can replace the destination instead of pushing it", () => {
-    clearWholePageNavigationForTests();
     clearBrowserAddress();
     const { router, pushes, replacements } = createRouter();
     navigateToWholePage(router, "/agents/default", { mode: "replace" });
@@ -235,7 +220,6 @@ test("a navigation can replace the destination instead of pushing it", () => {
 });
 
 test("a navigation carries the scroll it was given", () => {
-    clearWholePageNavigationForTests();
     clearBrowserAddress();
     const { router, pushes } = createRouter();
     navigateToWholePage(router, "/providers/claude", {
@@ -246,7 +230,6 @@ test("a navigation carries the scroll it was given", () => {
 });
 
 test("a search parameter is part of the destination's identity", () => {
-    clearWholePageNavigationForTests();
     clearBrowserAddress();
     const { router, prefetches, pushes } = createRouter();
     navigateToWholePage(router, "/tools?source=mcp", { mode: "push" });
@@ -255,7 +238,6 @@ test("a search parameter is part of the destination's identity", () => {
 });
 
 test("the navigation does not run on the page's clock", async (t) => {
-    clearWholePageNavigationForTests();
     clearBrowserAddress();
     const { router, pushes } = createRouter();
     // The browser acceptance holds the page's clock still on purpose: a feedback

@@ -10,21 +10,27 @@ import { chatgptGoalProgressEvaluationSchema, compareStrings } from "@simulatorl
 import { tryAcquireDirectoryLease } from "@simulatorlife/autodev-data/files";
 
 import {
+    chatgptGoalClearToolInputSchema,
     chatgptGoalSetInputSchema,
     chatgptGoalStartToolInputSchema,
-    chatgptGoalUpdateInputSchema,
+    chatgptGoalUpdateToolInputSchema,
     checkInputCoverageKey,
-    CONTINUATION_PERMIT_TTL_MS,
-    CONTINUATION_PROMPT_PREFIX,
     createChatgptGoalStore,
     goalBindingDigests,
     goalChecksRequiringRevision,
     goalRevisionObservationSnapshot,
-    MAX_GOAL_COMMAND_LENGTH,
-    parseChatgptGoalCommand,
     summarizeGoalEvidence
 } from "../src/mcp/chatgpt-goals.ts";
 import { commandInputProofKey } from "../src/mcp/commands-catalogue.ts";
+
+/**
+The goal update the `update_goal` tool accepts: validated the way the public
+tool validates it, and stripped of the raw command the store itself never sees.
+*/
+const goalUpdateInput = (input: Record<string, unknown>) => {
+    const { rawCommand: _rawCommand, ...update } = chatgptGoalUpdateToolInputSchema.parse(input);
+    return update;
+};
 
 /**
 The coverage a check without an explicit narrower one is measured under: the
@@ -82,7 +88,6 @@ test("long multiline goal commands are admitted and retain their objective after
     const objective = "Detailed objective\n\n" + "- Requirement with evidence.\n".repeat(180) + "Final acceptance.";
     const rawCommand = `/goal ${objective}`;
     assert.ok(rawCommand.length > 4889);
-    assert.deepEqual(parseChatgptGoalCommand(rawCommand), { kind: "start", objective });
     const input = chatgptGoalStartToolInputSchema.parse({ ...setInput, rawCommand });
     const store = createChatgptGoalStore(root.path);
     store.set(BINDING_A, input);
@@ -93,10 +98,9 @@ test("long multiline goal commands are admitted and retain their objective after
     assert.equal(restoredGoal?.id, storedGoal.id);
     assert.equal(restoredGoal?.objective, objective);
 
-    const boundary = "/goal ".padEnd(MAX_GOAL_COMMAND_LENGTH, "x");
-    assert.equal(parseChatgptGoalCommand(boundary).kind, "start");
+    // The tool accepts a /goal command of up to sixteen kibibytes and refuses one byte more.
+    const boundary = "/goal ".padEnd(16 * 1024, "x");
     assert.ok(chatgptGoalStartToolInputSchema.safeParse({ ...setInput, rawCommand: boundary }).success);
-    assert.deepEqual(parseChatgptGoalCommand(boundary + "x"), { kind: "none" });
     assert.equal(chatgptGoalStartToolInputSchema.safeParse({ ...setInput, rawCommand: boundary + "x" }).success, false);
 });
 
@@ -139,6 +143,27 @@ test("durable continuation permits are binding-scoped, invalidation-safe and sin
     assert.equal(store.continuationPermits.hasUnclaimed(BINDING_A, attempt.dispatchId, revision, now), false);
 });
 
+test("durable continuation permits are claimable while they are live", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-continuation-live-"));
+    const store = createChatgptGoalStore(root.path);
+    const { revision } = store.set(BINDING_A, setInput);
+    const now = Date.now();
+    const attempt = store.beginContinuationDispatch(BINDING_A, {
+        expectedRevision: revision,
+        mode: "user_confirmed",
+        transportState: "user_confirmed_only",
+        now
+    });
+    assert.ok(attempt.dispatched);
+    const token = store.continuationPermits.issue(BINDING_A, attempt.dispatchId, revision, "Continue the goal.", now);
+    // The permit lives for fifteen minutes: a claim inside that window returns
+    // the prompt, and a claim after it is refused.
+    assert.equal(
+        createChatgptGoalStore(root.path).continuationPermits.claim(BINDING_A, attempt.dispatchId, token, revision, now + 60_000)?.prompt,
+        "Continue the goal."
+    );
+});
+
 test("durable continuation permits expire at their stored TTL", () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-continuation-expiry-"));
     const store = createChatgptGoalStore(root.path);
@@ -153,7 +178,7 @@ test("durable continuation permits expire at their stored TTL", () => {
     assert.ok(attempt.dispatched);
     const token = store.continuationPermits.issue(BINDING_A, attempt.dispatchId, revision, "Continue the goal.", now);
     assert.equal(
-        createChatgptGoalStore(root.path).continuationPermits.claim(BINDING_A, attempt.dispatchId, token, revision, now + CONTINUATION_PERMIT_TTL_MS),
+        createChatgptGoalStore(root.path).continuationPermits.claim(BINDING_A, attempt.dispatchId, token, revision, now + 16 * 60_000),
         null
     );
 });
@@ -468,7 +493,7 @@ test("ambiguous continuation requires operator reconciliation after restart", ()
     assert.equal(beforeProgress?.stopReason?.code, "transport_ambiguous");
     const progress = restarted.update(
         BINDING_A,
-        chatgptGoalUpdateInputSchema.parse({
+        goalUpdateInput({
             expectedRevision: goal.revision,
             idempotencyKey: "ambiguous-progress-01",
             progressSummary: "Investigated the interrupted follow-up"
@@ -1018,7 +1043,7 @@ test("recoverable caller stops stay open and can reach verified completion after
     check("typecheck", "passed", 10);
     check("test", "failed", 20);
     store.recordWorkspaceMutation(BINDING_A, { expectedGoalId: goalId, observedAt: at(30) });
-    const attemptedStop = chatgptGoalUpdateInputSchema.parse({
+    const attemptedStop = goalUpdateInput({
         expectedRevision: 1,
         idempotencyKey: "recoverable-stop-0001",
         status: "blocked",
@@ -1058,7 +1083,7 @@ test("recoverable caller stops stay open and can reach verified completion after
     assert.equal(passed.length, 2);
     const completed = restarted.update(
         BINDING_A,
-        chatgptGoalUpdateInputSchema.parse({
+        goalUpdateInput({
             expectedRevision: dispatch.revision,
             idempotencyKey: "recovered-completion-0001",
             status: "completion_requested",
@@ -1680,7 +1705,7 @@ test("durable goal lifecycle is conversation-and-workspace scoped and revision-i
         /idempotency key cannot be reused/u
     );
 
-    const updateInput = chatgptGoalUpdateInputSchema.parse({
+    const updateInput = goalUpdateInput({
         expectedRevision: 1,
         idempotencyKey: "update-goal-key-0001",
         status: "blocked",
@@ -1779,7 +1804,7 @@ test("durable goal lifecycle is conversation-and-workspace scoped and revision-i
     assert.equal(restarted.get(BINDING_A).revision, 2);
     assert.equal(restarted.get(BINDING_A).goal?.status, "blocked");
     assert.equal(
-        chatgptGoalUpdateInputSchema.safeParse({
+        chatgptGoalUpdateToolInputSchema.safeParse({
             expectedRevision: 2,
             idempotencyKey: "completion-key-00001",
             status: "completed"
@@ -1899,7 +1924,7 @@ test("goal checkpoints, finite budgets and completion requests preserve stop inv
     const update = (revision: number, key: string, patch: Record<string, unknown>) =>
         store.update(
             BINDING_A,
-            chatgptGoalUpdateInputSchema.parse({
+            goalUpdateInput({
                 expectedRevision: revision,
                 idempotencyKey: key,
                 ...patch
@@ -1908,7 +1933,7 @@ test("goal checkpoints, finite budgets and completion requests preserve stop inv
         );
     const report = completionReport(["Regression suite passes"]);
     assert.throws(() => update(1, "unfinished-goal-0001", { status: "completion_requested", completionReport: report }), /remaining work/u);
-    update(1, "pause-goal-key-0001", { status: "paused" });
+    update(1, "pause-goal-key-0001", { status: "paused", rawCommand: "/goal pause" });
     assert.equal(store.get(BINDING_A).goal?.continuationRequest, "not_requested");
     update(2, "paused-request-0001", { continuationRequest: "requested" });
     assert.equal(store.get(BINDING_A).goal?.continuationRequest, "not_requested");
@@ -1942,7 +1967,7 @@ test("goal checkpoints, finite budgets and completion requests preserve stop inv
     assert.deepEqual(current?.acceptanceCriteria, ["Regression suite passes"]);
     assert.deepEqual(current?.remainingWork, []);
     assert.equal(
-        chatgptGoalUpdateInputSchema.safeParse({
+        chatgptGoalUpdateToolInputSchema.safeParse({
             expectedRevision: 5,
             idempotencyKey: "change-budget-0001",
             budget: { maxContinuations: 100 }
@@ -2061,7 +2086,7 @@ test("goal inputs reject unbounded progress, evidence, status, and empty updates
         false
     );
     assert.equal(
-        chatgptGoalUpdateInputSchema.safeParse({
+        chatgptGoalUpdateToolInputSchema.safeParse({
             expectedRevision: 0,
             idempotencyKey: "bounded-test-key-0001"
         }).success,
@@ -2326,10 +2351,11 @@ test("active v1 records fail closed for non-owners until cleared by original own
             () =>
                 store.update(
                     other,
-                    chatgptGoalUpdateInputSchema.parse({
+                    goalUpdateInput({
                         expectedRevision: 1,
                         idempotencyKey: `blocked-v1-upd-${other.role}-${other.session}`,
-                        status: "paused"
+                        status: "paused",
+                        rawCommand: "/goal pause"
                     })
                 ),
             () =>
@@ -2365,7 +2391,7 @@ test("active v1 records fail closed for non-owners until cleared by original own
         () =>
             store.update(
                 BINDING_A,
-                chatgptGoalUpdateInputSchema.parse({
+                goalUpdateInput({
                     expectedRevision: 1,
                     idempotencyKey: "v1-owner-update-0001",
                     progressPercent: 50
@@ -2636,16 +2662,54 @@ test("simultaneous writers across bindings of one conversation admit at most one
     );
 });
 
-test("parseChatgptGoalCommand recognizes exact user commands and rejects quoted or generated prompts", () => {
-    assert.deepEqual(parseChatgptGoalCommand("/goal"), { kind: "status" });
-    assert.deepEqual(parseChatgptGoalCommand("/goal   "), { kind: "status" });
-    assert.deepEqual(parseChatgptGoalCommand("/goal pause"), { kind: "pause" });
-    assert.deepEqual(parseChatgptGoalCommand("/goal resume"), { kind: "resume" });
-    assert.deepEqual(parseChatgptGoalCommand("/goal clear"), { kind: "clear" });
-    assert.deepEqual(parseChatgptGoalCommand("/goal Implement retry backoff with tests"), {
-        kind: "start",
-        objective: "Implement retry backoff with tests"
-    });
+test("the goal tools accept only exact user commands and refuse quoted or generated prompts", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-command-"));
+    const store = createChatgptGoalStore(root.path);
+
+    // /goal <objective> registers the goal and keeps its objective.
+    const registered = store.set(
+        BINDING_A,
+        chatgptGoalStartToolInputSchema.parse({ ...setInput, rawCommand: "/goal Implement retry backoff with tests" })
+    );
+    assert.equal(registered.status, "set");
+    assert.equal(store.get(BINDING_A).goal?.objective, "Implement retry backoff with tests");
+
+    // /goal pause and /goal resume drive the goal status.
+    const paused = store.update(
+        BINDING_A,
+        goalUpdateInput({
+            expectedRevision: registered.revision,
+            idempotencyKey: "goal-command-pause-0001",
+            status: "paused",
+            rawCommand: "/goal pause"
+        })
+    );
+    assert.equal(store.get(BINDING_A).goal?.status, "paused");
+    const resumed = store.update(
+        BINDING_A,
+        goalUpdateInput({
+            expectedRevision: paused.revision,
+            idempotencyKey: "goal-command-resume-0001",
+            status: "open",
+            rawCommand: "/goal resume"
+        })
+    );
+    assert.equal(store.get(BINDING_A).goal?.status, "open");
+
+    // /goal clear removes the goal.
+    const cleared = store.clear(
+        BINDING_A,
+        chatgptGoalClearToolInputSchema.parse({
+            expectedRevision: resumed.revision,
+            idempotencyKey: "goal-command-clear-0001",
+            rawCommand: "/goal clear"
+        })
+    );
+    assert.equal(cleared.status, "cleared");
+
+    // /goal on its own asks for the status; it never registers a goal.
+    assert.equal(chatgptGoalStartToolInputSchema.safeParse({ ...setInput, rawCommand: "/goal" }).success, false);
+    assert.equal(chatgptGoalStartToolInputSchema.safeParse({ ...setInput, rawCommand: "/goal   " }).success, false);
 
     for (const nonCommand of [
         "",
@@ -2655,10 +2719,10 @@ test("parseChatgptGoalCommand recognizes exact user commands and rejects quoted 
         "`/goal inline code`",
         "Please run /goal fix bug",
         "/goals list",
-        `${CONTINUATION_PROMPT_PREFIX} /goal fake`,
+        "[AutoDev goal continuation] /goal fake",
         "/goal bad\0byte"
     ]) {
-        assert.deepEqual(parseChatgptGoalCommand(nonCommand), { kind: "none" });
+        assert.equal(chatgptGoalStartToolInputSchema.safeParse({ ...setInput, rawCommand: nonCommand }).success, false, nonCommand);
     }
 });
 
@@ -2797,7 +2861,7 @@ test("an outstanding validator failure is explained, never concealed, when the g
     const request = (idempotencyKey: string, report: ReturnType<typeof completionReport>) =>
         store.update(
             BINDING_A,
-            chatgptGoalUpdateInputSchema.parse({ expectedRevision: 1, idempotencyKey, status: "completion_requested", completionReport: report }),
+            goalUpdateInput({ expectedRevision: 1, idempotencyKey, status: "completion_requested", completionReport: report }),
             options
         );
 
@@ -2843,7 +2907,7 @@ test("completion is model-directed: asserted criteria complete docs-only goals, 
     const complete = (idempotencyKey: string, report: unknown) =>
         store.update(
             BINDING_A,
-            chatgptGoalUpdateInputSchema.parse({
+            goalUpdateInput({
                 expectedRevision: 1,
                 idempotencyKey,
                 status: "completion_requested",
@@ -2872,7 +2936,7 @@ test("completion is model-directed: asserted criteria complete docs-only goals, 
         () =>
             store.update(
                 BINDING_A,
-                chatgptGoalUpdateInputSchema.parse({
+                goalUpdateInput({
                     expectedRevision: 1,
                     idempotencyKey: "model-directed-reword",
                     userRequirements: ["Link it somewhere"]
@@ -2998,7 +3062,7 @@ test("goal completion refuses revision observations collected before a concurren
     const request = (key: string, snapshot: string) =>
         store.update(
             BINDING_A,
-            chatgptGoalUpdateInputSchema.parse({
+            goalUpdateInput({
                 expectedRevision: 1,
                 idempotencyKey: key,
                 status: "completion_requested",
@@ -3061,7 +3125,7 @@ test("a previously verified pass survives a mutation only after matching fenced 
     const request = (expectedRevision: number, idempotencyKey: string, options: Parameters<typeof restarted.update>[2]) =>
         restarted.update(
             BINDING_A,
-            chatgptGoalUpdateInputSchema.parse({
+            goalUpdateInput({
                 expectedRevision,
                 idempotencyKey,
                 status: "completion_requested",
@@ -3096,7 +3160,7 @@ test("a previously verified pass survives a mutation only after matching fenced 
     );
     const completed = restarted.update(
         BINDING_A,
-        chatgptGoalUpdateInputSchema.parse({
+        goalUpdateInput({
             expectedRevision: held.revision,
             idempotencyKey: "reobserve-final-proof",
             status: "completion_requested",
@@ -3150,7 +3214,7 @@ test("capacity-limited completion retains measured unaffected checks without cer
     };
     const held = store.update(
         BINDING_A,
-        chatgptGoalUpdateInputSchema.parse({
+        goalUpdateInput({
             expectedRevision: 1,
             idempotencyKey: "partial-capacity-held",
             status: "completion_requested",
@@ -3193,7 +3257,7 @@ test("completion waits for settled work and current evidence, then records the g
     ) =>
         store.update(
             BINDING_A,
-            chatgptGoalUpdateInputSchema.parse({
+            goalUpdateInput({
                 expectedRevision,
                 idempotencyKey,
                 status: "completion_requested",
@@ -3270,7 +3334,7 @@ test("completion waits for settled work and current evidence, then records the g
         () =>
             store.update(
                 BINDING_A,
-                chatgptGoalUpdateInputSchema.parse({
+                goalUpdateInput({
                     expectedRevision: finalized.revision,
                     idempotencyKey: "after-complete-00001",
                     progressPercent: 100
@@ -3492,7 +3556,7 @@ test("evidence keeps pending runs separate from outstanding results that need an
     const explainedOutstanding = evidence.outstanding.map(({ id }) => ({ observation: id, explanation: "Unrelated to this change." }));
     const held = store.update(
         BINDING_A,
-        chatgptGoalUpdateInputSchema.parse({
+        goalUpdateInput({
             expectedRevision: 1,
             idempotencyKey: "lifecycle-pending-hold",
             status: "completion_requested",
@@ -3517,10 +3581,13 @@ test("the agent refines acceptance criteria while user requirements persist acro
         })
     );
     const patch = (expectedRevision: number, idempotencyKey: string, values: Record<string, unknown>) =>
-        chatgptGoalUpdateInputSchema.parse({ expectedRevision, idempotencyKey, ...values });
+        goalUpdateInput({ expectedRevision, idempotencyKey, ...values });
     // There is no fixed validation plan to declare.
     for (const legacy of [{ requiredChecks: ["test"] }, { status: "completion_requested" }]) {
-        assert.equal(chatgptGoalUpdateInputSchema.safeParse({ expectedRevision: 1, idempotencyKey: "legacy-plan-0001", ...legacy }).success, false);
+        assert.equal(
+            chatgptGoalUpdateToolInputSchema.safeParse({ expectedRevision: 1, idempotencyKey: "legacy-plan-0001", ...legacy }).success,
+            false
+        );
     }
     assert.equal(chatgptGoalSetInputSchema.safeParse({ ...setInput, requiredChecks: ["test"] }).success, false);
 
@@ -3629,8 +3696,9 @@ test("continuation dispatch enforces budgets, single-flight, human precedence, a
         now: baseNow + 1000
     });
     assert.equal(first.dispatched, true);
-    assert.ok(first.prompt.startsWith(CONTINUATION_PROMPT_PREFIX));
-    assert.deepEqual(parseChatgptGoalCommand(first.prompt), { kind: "none" });
+    assert.match(first.prompt, /"dispatchId":"[0-9a-f-]{36}"/u);
+    // A continuation prompt is never a user command: the goal store refuses it.
+    assert.throws(() => store.set(BINDING_A, { ...setInput, rawCommand: first.prompt }), /requires a \/goal <objective> command/u);
     const duplicate = store.beginContinuationDispatch(BINDING_A, {
         mode: "user_confirmed",
         expectedRevision: 1,
@@ -3669,7 +3737,7 @@ test("continuation dispatch enforces budgets, single-flight, human precedence, a
     // Reconciling via update_goal unblocks and records progress; second dispatch succeeds.
     store.update(
         BINDING_A,
-        chatgptGoalUpdateInputSchema.parse({
+        goalUpdateInput({
             expectedRevision: 1,
             idempotencyKey: "reconcile-ambiguous-1",
             reconcileDispatchId: first.dispatchId,
@@ -3692,7 +3760,7 @@ test("continuation dispatch enforces budgets, single-flight, human precedence, a
     // Explicit human steering preempts pending dispatch cleanly.
     store.update(
         BINDING_A,
-        chatgptGoalUpdateInputSchema.parse({
+        goalUpdateInput({
             expectedRevision: 2,
             idempotencyKey: "human-steering-key-01",
             humanSteering: true,
@@ -3743,7 +3811,7 @@ test("continuation dispatch enforces budgets, single-flight, human precedence, a
         () =>
             store.update(
                 BINDING_A,
-                chatgptGoalUpdateInputSchema.parse({
+                goalUpdateInput({
                     expectedRevision: 4,
                     idempotencyKey: "bypass-budget-resume1",
                     status: "open"
@@ -4118,7 +4186,7 @@ test("records written under the fixed verification plan migrate into the model-d
     // The migrated record is written back in the current form on its next change.
     createChatgptGoalStore(root.path).update(
         BINDING_A,
-        chatgptGoalUpdateInputSchema.parse({ expectedRevision: revision, idempotencyKey: "post-migration-0001", progressSummary: "Migrated" })
+        goalUpdateInput({ expectedRevision: revision, idempotencyKey: "post-migration-0001", progressSummary: "Migrated" })
     );
     const rewritten = readFileSync(file, "utf8");
     for (const legacyField of [

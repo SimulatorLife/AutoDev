@@ -31,7 +31,7 @@ const COUNT_FORMATTER = new Intl.NumberFormat("en-US", {
 /**
 The text one measurement displays, e.g. "1,200 bytes" or "Not observed (tokens)".
 */
-export function measureText(unit: MeasureUnit): string {
+function measureText(unit: MeasureUnit): string {
     const nouns = UNIT_NOUNS[unit.id];
     if (unit.value === null) return `${NOT_OBSERVED_LABEL} (${nouns.plural})`;
     return `${COUNT_FORMATTER.format(unit.value)} ${unit.value === 1 ? nouns.singular : nouns.plural}`;

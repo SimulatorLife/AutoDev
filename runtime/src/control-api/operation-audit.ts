@@ -117,12 +117,6 @@ export function getOperationHistory(resourceFilter?: string | null): readonly Re
     return result;
 }
 
-export function resetOperationHistoryForTests(): void {
-    auditRing.entries.length = 0;
-    auditRing.head = 0;
-    auditRing.count = 0;
-}
-
 export function latestAuditEvidence(envelopes: readonly Record<string, unknown>[]): {
     readonly timestamp: string;
     readonly desiredGeneration: string | null;

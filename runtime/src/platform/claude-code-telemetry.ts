@@ -43,7 +43,7 @@ const OPENLIT_OTLP_HTTP_ENDPOINT = "http://127.0.0.1:4318";
 /**
 The exporter selection AutoDev manages in Claude Code's `env` block.
 */
-export const MANAGED_ENVIRONMENT: Readonly<Record<string, string>> = Object.freeze({
+const MANAGED_ENVIRONMENT: Readonly<Record<string, string>> = Object.freeze({
     CLAUDE_CODE_ENABLE_TELEMETRY: "1",
     OTEL_METRICS_EXPORTER: "otlp",
     OTEL_LOGS_EXPORTER: "otlp",
@@ -75,7 +75,7 @@ export function claudeCodeHeadersHelperCommand(autodevHome: string): string {
         .join(" ");
 }
 
-export interface ClaudeCodeTelemetryPlan {
+interface ClaudeCodeTelemetryPlan {
     /**
   The settings with every non-conflicting managed key applied.
   */
@@ -94,7 +94,7 @@ export interface ClaudeCodeTelemetryPlan {
 Plan AutoDev's slice of a parsed `~/.claude/settings.json`. Pure: the
 caller decides whether to write the result.
 */
-export function planClaudeCodeTelemetry(existing: unknown, headersHelperCommand: string): ClaudeCodeTelemetryPlan {
+function planClaudeCodeTelemetry(existing: unknown, headersHelperCommand: string): ClaudeCodeTelemetryPlan {
     if (existing !== undefined && !isRecord(existing)) throw new Error("Claude Code settings must be a JSON object");
     const settings: Record<string, unknown> = { ...existing };
     if (settings.env !== undefined && !isRecord(settings.env)) throw new Error("Claude Code settings `env` must be a JSON object");
@@ -174,7 +174,7 @@ only in the out-of-repository secret file (`$CODEX_HOME/openlit-secrets.env`)
 and is never written into `~/.claude/settings.json`, an environment block, or a
 launch argument.
 */
-export function renderOtlpHeaders(environment: NodeJS.ProcessEnv = process.env): string | null {
+function renderOtlpHeaders(environment: NodeJS.ProcessEnv = process.env): string | null {
     const key = readRuntimeSecret("OPENLIT_OTLP_API_KEY", environment);
     return key ? JSON.stringify({ Authorization: `Bearer ${key}` }) : null;
 }

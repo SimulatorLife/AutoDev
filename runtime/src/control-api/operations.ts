@@ -21,7 +21,7 @@ slice it needs instead of restating the actor, role and host-admin fields.
 */
 export type AutoDevelopmentOperationActor = Pick<ControlApiActor, "actor" | "role" | "hostAdmin">;
 
-export interface AutoDevelopmentOperationAudit {
+interface AutoDevelopmentOperationAudit {
     readonly actor: AutoDevelopmentOperationActor;
     readonly operation: string;
     readonly action?: string;

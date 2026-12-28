@@ -54,7 +54,7 @@ export function codeGraphCacheRoot(environment: NodeJS.ProcessEnv = process.env)
 A workspace's cache directory, named by the digest of its physical path so
 two spellings of one checkout share one index and two checkouts never do.
 */
-export function codeGraphCacheDirectory(workspace: string, environment: NodeJS.ProcessEnv = process.env): string {
+function codeGraphCacheDirectory(workspace: string, environment: NodeJS.ProcessEnv = process.env): string {
     return path.join(codeGraphCacheRoot(environment), createHash("sha256").update(physicalPath(workspace)).digest("hex"));
 }
 

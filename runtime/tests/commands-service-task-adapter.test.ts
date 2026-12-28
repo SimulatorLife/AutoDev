@@ -16,7 +16,7 @@ import { CommandScheduler, type ScheduledCommand } from "../src/mcp/command-sche
 import { parseCommandCatalogue } from "../src/mcp/commands-catalogue.ts";
 import { commandWorkspaceKey } from "../src/mcp/commands-execution.ts";
 import type { ResolvedCommandsScope } from "../src/mcp/commands-main.ts";
-import { issueCommandsServiceGrantToken, startRuntimeCommandsService, verifyCommandsServiceGrantToken } from "../src/mcp/commands-service.ts";
+import { issueCommandsServiceGrantToken, startRuntimeCommandsService } from "../src/mcp/commands-service.ts";
 import {
     commandsServiceOriginSchema,
     createCommandsServiceOriginAuthority,
@@ -363,19 +363,25 @@ test("commands service task adapter invokes exact native methods, preserves shap
     ]);
 
     assert.equal(recordedConnections.length, 5);
-    const verifiedClaims = recordedConnections.map((entry) => {
+    const expectedToken = issueCommandsServiceGrantToken(
+        SERVICE_SECRET,
+        {
+            role: "orchestrator",
+            workspace: fixture.workspace,
+            workspaceId: null,
+            commandProfile: null,
+            catalogueRevision: CATALOGUE_DIGEST,
+            origin: { kind: "operator", actor: "console:alice" },
+            generation: fixture.hostState.generation,
+            taskLifecycleOnly: true,
+            expiresAt: fixedNow + DEFAULT_OPERATOR_GRANT_TTL_MS
+        },
+        authority,
+        fixedNow
+    );
+    for (const entry of recordedConnections) {
         assert.equal(entry.socketPath, fixture.socketPath);
-        const claims = verifyCommandsServiceGrantToken(SERVICE_SECRET, entry.token, authority, fixedNow);
-        assert.ok(claims, "adapter must mint a valid signed Commands service grant");
-        return claims;
-    });
-    for (const claims of verifiedClaims) {
-        assert.equal(claims.role, "orchestrator");
-        assert.equal(claims.workspace, fixture.workspace);
-        assert.deepEqual(claims.origin, { kind: "operator", actor: "console:alice" });
-        assert.equal(claims.taskLifecycleOnly, true);
-        assert.equal(claims.expiresAt, fixedNow + DEFAULT_OPERATOR_GRANT_TTL_MS);
-        assert.equal(claims.sessionId, verifiedClaims[0]?.sessionId);
+        assert.equal(entry.token, expectedToken, "adapter must mint the exact signed Commands service grant");
     }
 });
 
@@ -1069,10 +1075,23 @@ test("forTransportContext fails closed on forged, expired, foreign, or conflicti
     // No transport context with a valid operator actor binds to { kind: "operator", actor }.
     await adapter.forTransportContext({ role: "worker", workspace: fixture.workspace, actor: "cli:operator", metadata: {} }).list();
     assert.equal(recordedTokens.length, 1);
-    const claims = verifyCommandsServiceGrantToken(SERVICE_SECRET, recordedTokens[0], authority, now);
-    assert.ok(claims);
-    assert.deepEqual(claims.origin, { kind: "operator", actor: "cli:operator" });
-    assert.equal(claims.taskLifecycleOnly, true);
+    const expectedOperatorToken = issueCommandsServiceGrantToken(
+        SERVICE_SECRET,
+        {
+            role: "worker",
+            workspace: fixture.workspace,
+            workspaceId: null,
+            commandProfile: null,
+            catalogueRevision: CATALOGUE_DIGEST,
+            origin: { kind: "operator", actor: "cli:operator" },
+            generation: fixture.hostState.generation,
+            taskLifecycleOnly: true,
+            expiresAt: now + DEFAULT_OPERATOR_GRANT_TTL_MS
+        },
+        authority,
+        now
+    );
+    assert.equal(recordedTokens[0], expectedOperatorToken);
 });
 
 test(

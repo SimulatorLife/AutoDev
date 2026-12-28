@@ -143,7 +143,7 @@ export class ExternalWorkspaceAdmissionError extends Error {
     }
 }
 
-export function externalWorkspacesFile(codexHome: string): string {
+function externalWorkspacesFile(codexHome: string): string {
     return path.join(mcpGatewayDirectory(codexHome), EXTERNAL_WORKSPACES_FILENAME);
 }
 

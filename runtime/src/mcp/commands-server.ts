@@ -318,7 +318,7 @@ not runs wherever the role holds the grant. The role grant is already
 intersected before this is consulted, so an unlisted workspace can only ever
 narrow the surface further.
 */
-export function isCommandEligibleInWorkspace(definition: CommandDefinition, workspaceId: string | null): boolean {
+function isCommandEligibleInWorkspace(definition: CommandDefinition, workspaceId: string | null): boolean {
     if (!definition.workspaces) return true;
     if (!workspaceId) return false;
     return definition.workspaces.includes(workspaceId);

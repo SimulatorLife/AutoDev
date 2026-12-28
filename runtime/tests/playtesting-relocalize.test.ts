@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { RELOCALIZE_TOLERANCE_PX, relocalizePoint } from "../src/playtesting/episode-tools/relocalize.ts";
+import { relocalizePoint } from "../src/playtesting/episode-tools/relocalize.ts";
+
+/**
+The furthest a patch may move and still be followed, in pixels of the frame.
+The Runtime looks for the patch within that distance and refuses the input
+when it does not find it, so this is the distance the public behaviour shows.
+*/
+const TOLERANCE_PX = 32;
 
 /**
 A white frame with a two-colour square, so the patch around it is not flat.
@@ -31,7 +38,14 @@ test("a point follows its patch within the tolerance", () => {
 });
 
 test("a patch moved beyond the tolerance, or gone, is refused rather than guessed", () => {
-    assert.deepEqual(relocalizePoint(frameWithSquare(50, 50), frameWithSquare(50 + RELOCALIZE_TOLERANCE_PX + 10, 50), 60, 60), { status: "moved" });
+    assert.deepEqual(relocalizePoint(frameWithSquare(50, 50), frameWithSquare(50 + TOLERANCE_PX, 50), 60, 60), {
+        status: "found",
+        x: 60 + TOLERANCE_PX,
+        y: 60,
+        dx: TOLERANCE_PX,
+        dy: 0
+    });
+    assert.deepEqual(relocalizePoint(frameWithSquare(50, 50), frameWithSquare(50 + TOLERANCE_PX + 1, 50), 60, 60), { status: "moved" });
     const blank = { width: 200, height: 150, rgba: new Uint8Array(200 * 150 * 4).fill(255) };
     assert.deepEqual(relocalizePoint(frameWithSquare(50, 50), blank, 60, 60), { status: "moved" });
 });

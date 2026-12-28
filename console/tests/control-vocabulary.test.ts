@@ -11,13 +11,7 @@ import { QUIET_BUTTON_CLASS } from "../src/components/forms/Button.ts";
 import { CheckboxField } from "../src/components/forms/CheckboxField.ts";
 import { SelectField } from "../src/components/forms/SelectField.ts";
 import { TextField } from "../src/components/forms/TextField.ts";
-import {
-    CHECKBOX_CONTROL_CLASS,
-    CHECKBOX_DESTRUCTIVE_CLASS,
-    FIELD_CONTROL_CLASS,
-    SELECT_CONTROL_CLASS,
-    TEXT_CONTROL_CLASS
-} from "../src/components/ui/field-classes.ts";
+import { CHECKBOX_CONTROL_CLASS, CHECKBOX_DESTRUCTIVE_CLASS, SELECT_CONTROL_CLASS, TEXT_CONTROL_CLASS } from "../src/components/ui/field-classes.ts";
 
 /**
 Every feature source file, so a rule about feature views is checked against
@@ -70,7 +64,8 @@ most common case gave the other two the wrong one. The chrome therefore
 carries none of them, and each control role names its own.
 */
 test("the shared control chrome carries no cursor of its own", () => {
-    assert.doesNotMatch(FIELD_CONTROL_CLASS, /\bcursor-(?:pointer|text)\b/u, "the shared chrome cannot be one role's cursor");
+    assert.doesNotMatch(SELECT_CONTROL_CLASS, /\bcursor-text\b/u, "a select control must not carry the text caret cursor");
+    assert.doesNotMatch(TEXT_CONTROL_CLASS, /\bcursor-pointer\b/u, "a text control must not carry the pointer cursor");
 });
 
 test("a select is a pointer target", () => {

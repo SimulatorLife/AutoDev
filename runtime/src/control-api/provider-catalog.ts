@@ -353,11 +353,11 @@ export function readControlApiProvidersView(now = Date.now()): ControlApiProvide
     return controlApiProvidersResponseSchema.parse(providersView(now));
 }
 
-export function readControlApiProviderModelsView(): ControlApiProviderModelsResponse {
+function readControlApiProviderModelsView(): ControlApiProviderModelsResponse {
     return controlApiProviderModelsResponseSchema.parse(providerModelsView());
 }
 
-export function readControlApiProviderVersionsView(): ControlApiProviderVersionsResponse {
+function readControlApiProviderVersionsView(): ControlApiProviderVersionsResponse {
     return controlApiProviderVersionsResponseSchema.parse(providerVersionsView());
 }
 

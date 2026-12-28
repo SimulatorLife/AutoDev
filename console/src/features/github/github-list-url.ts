@@ -206,7 +206,7 @@ conclusion the page does not count -- a skipped or neutral run -- is
 outside all four, and so it stays visible only under "All outcomes": it
 is in the sample's total, and it is in nobody's counter.
 */
-export function runOutcome(run: GithubWorkflowRun): RunOutcomeFilter {
+function runOutcome(run: GithubWorkflowRun): RunOutcomeFilter {
     if (run.conclusion === "success") return "succeeded";
     if (run.conclusion === "failure" || run.conclusion === "timed_out") {
         return "failed";
@@ -236,7 +236,7 @@ is not a state the page knows is "not observed" -- the same distinction the
 column draws between a state it could not read and a state it read and did
 not recognise.
 */
-export function workflowState(workflow: GithubWorkflowDefinition, areRuntimeFactsAvailable: boolean): WorkflowStateFilter {
+function workflowState(workflow: GithubWorkflowDefinition, areRuntimeFactsAvailable: boolean): WorkflowStateFilter {
     if (!areRuntimeFactsAvailable) return "unavailable";
     const state = workflow.actionsState;
     if (state === undefined || state === "unavailable") return "unavailable";

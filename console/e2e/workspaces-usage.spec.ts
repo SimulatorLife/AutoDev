@@ -1,10 +1,11 @@
 import { expect, test } from "@playwright/test";
 
 import { doesDocumentFitViewport } from "./acceptance-helpers.ts";
+import { WORKSPACE_USAGE_FIXTURE } from "./workspace-usage-fixture-contract.ts";
 
 const WORKSPACES_URL = "/workspaces";
-const WORKSPACE_ID = "fixture/game";
-const WORKSPACE_DETAIL_URL = "/workspaces/fixture/game";
+const WORKSPACE_ID = WORKSPACE_USAGE_FIXTURE.workspaceId;
+const WORKSPACE_DETAIL_URL = `/workspaces/${WORKSPACE_ID}`;
 const OBSERVED_REQUESTS = "12";
 const REQUESTS_ATTRIBUTE = "data-workspace-requests";
 const REQUESTS_VALUE = `[${REQUESTS_ATTRIBUTE}]`;

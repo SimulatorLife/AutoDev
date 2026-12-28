@@ -4,8 +4,8 @@ import Link from "next/link.js";
 import { useRouter } from "next/navigation.js";
 import React from "react";
 
-import { ROUTER_STALE_SECONDS } from "../../lib/router-staleness.ts";
-import { isLocalWholePageDestination, navigateToWholePage, warmUpWholePage, type WholePageRouter } from "./whole-page-navigation.ts";
+import { createWholePageWarmUp, navigationIntentHandlers } from "./navigation-intent.ts";
+import { isLocalWholePageDestination, navigateToWholePage } from "./whole-page-navigation.ts";
 
 type NavigationLinkProperties = Omit<React.ComponentProps<typeof Link>, "onMouseEnter" | "onTouchStart" | "prefetch"> & {
     readonly dataAttributes?: Readonly<Record<`data-${string}`, string>>;
@@ -28,26 +28,6 @@ function isPlainNavigationClick(event: React.MouseEvent<HTMLAnchorElement>): boo
     return event.button === 0;
 }
 
-/**
-Intent events that authorize one dynamic-route prefetch.
-*/
-export interface NavigationIntentHandlers {
-    readonly onMouseEnter: () => void;
-    readonly onTouchStart: () => void;
-    readonly onFocus: React.FocusEventHandler<HTMLAnchorElement>;
-}
-
-export function navigationIntentHandlers(onIntent: () => void, onFocus?: React.FocusEventHandler<HTMLAnchorElement>): NavigationIntentHandlers {
-    return {
-        onMouseEnter: onIntent,
-        onTouchStart: onIntent,
-        onFocus: (event) => {
-            onFocus?.(event);
-            onIntent();
-        }
-    };
-}
-
 function toHrefString(href: React.ComponentProps<typeof Link>["href"]): string {
     if (typeof href === "string") return href;
     if (!href) return "";
@@ -61,100 +41,7 @@ function toHrefString(href: React.ComponentProps<typeof Link>["href"]): string {
     return query ? `${pathname}?${query}` : pathname;
 }
 
-const RECENT_PREFETCHES = new Map<string, number>();
-/**
-The Console does not ask for the same destination twice inside the router's
-own reuse window: the second ask would be thrown away, because the router
-may only reuse a page it fetched for that window. The window is the
-Console's live-count cadence, so a destination the operator comes back to
-after a moment is warm again -- and one they come back to after a minute
-is fetched afresh, which is what a page of live state wants.
-*/
-const PREFETCH_COOLDOWN_MS = ROUTER_STALE_SECONDS * 1000;
-
-export function shouldPrefetch(destination: string, now: number = Date.now()): boolean {
-    if (!destination) return false;
-    const last = RECENT_PREFETCHES.get(destination);
-    if (last !== undefined && now - last < PREFETCH_COOLDOWN_MS) {
-        return false;
-    }
-    RECENT_PREFETCHES.set(destination, now);
-    if (RECENT_PREFETCHES.size > 200) {
-        for (const [key, timestamp] of RECENT_PREFETCHES) {
-            if (now - timestamp >= PREFETCH_COOLDOWN_MS) {
-                RECENT_PREFETCHES.delete(key);
-            }
-        }
-    }
-    return true;
-}
-
-export function clearPrefetchCacheForTests(): void {
-    RECENT_PREFETCHES.clear();
-}
-
-/**
-How long a pointer has to rest on a link before the link warms it.
-
-The Console's rail is fourteen links, and a pointer crossing it enters
-every link it passes. Each entry used to warm that destination's whole
-page: fourteen full page reads for a pointer that was only passing
-through, each one a server render of a route the operator may never
-open.
-
-The delay is the difference between a pointer that is travelling and a
-pointer that has arrived. The destination the pointer settles on is the
-one the operator is about to open, and it is warmed when they arrive.
-*/
-export const PREFETCH_INTENT_DELAY_MS = 200;
-
-/**
-The warm-up the pointer is heading towards.
-
-One pending warm-up at a time, shared by every link: the pointer has one
-destination at a time, and the last link it entered is the one it is
-heading towards. A second intent replaces the first rather than adding
-to it.
-*/
-const warmUpState: {
-    pending: { readonly timer: ReturnType<typeof setTimeout> } | null;
-} = { pending: null };
-
-function cancelPendingWarmUp(): void {
-    if (warmUpState.pending === null) return;
-    clearTimeout(warmUpState.pending.timer);
-    warmUpState.pending = null;
-}
-
-/**
-Warm the destination the pointer settled on.
-
-The delay is the whole point: it is what turns a sweep across the rail
-into one warm-up instead of fourteen. A click does not wait for it --
-the click asks for the destination's page itself, and asks for it at
-once -- so a pointer that arrives and clicks is not delayed by the
-delay.
-*/
-export function scheduleWholePageWarmUp(router: WholePageRouter | null, destination: string, delayMs: number = PREFETCH_INTENT_DELAY_MS): void {
-    cancelPendingWarmUp();
-    if (router === null || !destination) return;
-    const timer = setTimeout(() => {
-        warmUpState.pending = null;
-        // The cooldown is consulted when the warm-up happens rather than when
-        // the intent was signalled: a destination that was never warmed was
-        // never asked for, and the router would still answer for it.
-        if (!shouldPrefetch(destination)) return;
-        warmUpWholePage(router, destination);
-    }, delayMs);
-    warmUpState.pending = { timer };
-}
-
-/**
-Forget the pending warm-up; the tests need a clean slate.
-*/
-export function clearPendingWarmUpForTests(): void {
-    cancelPendingWarmUp();
-}
+const wholePageWarmUp = createWholePageWarmUp();
 
 /**
 A link that routes in place.
@@ -198,10 +85,10 @@ export function NavigationLink({ href, dataAttributes, ...properties }: Navigati
     }
 
     /**
-  The Console asks for the destination's whole page on intent. See
-  `whole-page-navigation.ts` for why the whole page is the answer worth
-  having.
-  */
+    The Console asks for the destination's whole page on intent. See
+    `whole-page-navigation.ts` for why the whole page is the answer worth
+    having.
+    */
     const prefetch = React.useCallback((): void => {
         if (!router) return;
         const destination = toHrefString(href);
@@ -210,7 +97,7 @@ export function NavigationLink({ href, dataAttributes, ...properties }: Navigati
         // across the rail enters every link it passes, and warming each of
         // them is a whole page read for a destination the operator may never
         // open.
-        scheduleWholePageWarmUp(router, destination);
+        wholePageWarmUp.schedule(router, destination);
     }, [href, router]);
 
     const { onClick, onFocus } = properties;

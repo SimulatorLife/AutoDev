@@ -38,7 +38,7 @@ pending answer is a reading of its own rather than an empty one, because
 a row whose number is on its way has not been measured as making no
 requests.
 */
-export function workspaceRequestReadings(
+function workspaceRequestReadings(
     state: UsageTelemetryState,
     workspaces: readonly Pick<ControlApiWorkspaceRecord, "id" | "localPath">[],
     catalog: ObservedProjectCatalog
@@ -79,13 +79,16 @@ why every row starts in the pending state rather than in a zero.
 export function WorkspaceRequestTelemetryProvider({
     workspaces,
     observedProjectCatalog,
+    initialState,
     children
 }: {
     readonly workspaces: readonly Pick<ControlApiWorkspaceRecord, "id" | "localPath">[];
     readonly observedProjectCatalog: ObservedProjectCatalog;
+    readonly initialState?: UsageTelemetryState | undefined;
     readonly children: React.ReactNode;
 }): React.JSX.Element {
-    const state = useUsageTelemetry({ scope: "workspace-requests" });
+    const polledState = useUsageTelemetry({ scope: "workspace-requests" });
+    const state = initialState ?? polledState;
     const readings = workspaceRequestReadings(state, workspaces, observedProjectCatalog);
     return React.createElement(WorkspaceRequestTelemetryContext.Provider, { value: { readings } }, children);
 }

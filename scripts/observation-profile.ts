@@ -31,8 +31,8 @@ import { type Dirent, lstatSync, mkdirSync, mkdtempDisposableSync, readdirSync, 
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { commandInputCoverage, observeCommandWorkspaceRevision } from "../runtime/src/mcp/command-input-revision.ts";
-import { parseCommandCatalogueText } from "../runtime/src/mcp/commands-catalogue.ts";
+import { observeCommandWorkspaceRevision } from "../runtime/src/mcp/command-input-revision.ts";
+import { commandInputCoverage, parseCommandCatalogueText } from "../runtime/src/mcp/commands-catalogue.ts";
 import { installedDependencyClosure } from "../runtime/src/mcp/dependency-closure.ts";
 import { declaredDependencies, discoverWorkspacePackages, type WorkspacePackage } from "../runtime/src/mcp/workspace-packages.ts";
 

@@ -8,7 +8,7 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { type RouterGenerationEndpoint, RouterIngress, type RouterIngressEvent, SESSION_GENERATION_LOST } from "../src/router/ingress.ts";
-import { hasXacpxCoordinatorCheckpoint, hasXacpxCoordinatorJournal, openXacpxCoordinatorJournal } from "../src/xacpx/coordinator-journal.ts";
+import { hasXacpxCoordinatorJournal, openXacpxCoordinatorJournal, xacpxCheckpointRequiredVersion } from "../src/xacpx/coordinator-journal.ts";
 
 async function worker(
     id: string,
@@ -195,7 +195,7 @@ test("only proven empty XACPX coordinators re-register after generation or ingre
                 registrationWorkspace: cwd,
                 readOnly: false,
                 journalExists: hasXacpxCoordinatorJournal(journalRoot, "closed"),
-                checkpointAvailable: hasXacpxCoordinatorCheckpoint(journalRoot, "closed", cwd)
+                checkpointAvailable: xacpxCheckpointRequiredVersion(journalRoot, "closed", cwd) !== null
             });
         try {
             journal.save({

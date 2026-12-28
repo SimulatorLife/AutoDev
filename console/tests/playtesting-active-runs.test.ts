@@ -18,9 +18,7 @@ import {
     departedRuns,
     freshnessForFailure,
     freshnessForSuccess,
-    INITIAL_POLL_INTERVAL_MS,
     isWatching,
-    MAX_POLL_INTERVAL_MS,
     mergeRunsRead,
     nextPollDelayMs,
     type PlaytestingActiveRun,
@@ -243,10 +241,10 @@ test("polling backs off on repeated failure and stays capped", () => {
     assert.equal(nextPollDelayMs(2), 6000);
     assert.ok(nextPollDelayMs(3) > nextPollDelayMs(2));
     for (const failures of [0, 1, 5, 20, 1000, Number.MAX_SAFE_INTEGER]) {
-        assert.ok(nextPollDelayMs(failures) <= MAX_POLL_INTERVAL_MS);
+        assert.ok(nextPollDelayMs(failures) <= 30_000);
         assert.ok(nextPollDelayMs(failures) >= 1500);
     }
-    assert.equal(nextPollDelayMs(1000), MAX_POLL_INTERVAL_MS);
+    assert.equal(nextPollDelayMs(1000), 30_000);
 });
 
 test("counts come from the owner's result, never recomputed", () => {
@@ -649,7 +647,7 @@ test("the poll loop keeps re-arming while its subject stays nonterminal", async 
                 polls += 1;
             },
             shouldContinue: () => true,
-            delayFor: () => INITIAL_POLL_INTERVAL_MS
+            delayFor: () => 1500
         });
         loop.start();
         await settle();
@@ -657,15 +655,15 @@ test("the poll loop keeps re-arming while its subject stays nonterminal", async 
 
         // The defect: a loop that arms once per effect run stops here, leaving the
         // view showing a live badge over numbers that can no longer move.
-        t.mock.timers.tick(INITIAL_POLL_INTERVAL_MS);
+        t.mock.timers.tick(1500);
         await settle();
         assert.equal(polls, 2, "a completed poll re-arms the next one");
 
-        t.mock.timers.tick(INITIAL_POLL_INTERVAL_MS);
+        t.mock.timers.tick(1500);
         await settle();
         assert.equal(polls, 3, "and keeps re-arming for as long as it is watching");
 
-        t.mock.timers.tick(INITIAL_POLL_INTERVAL_MS * 10);
+        t.mock.timers.tick(1500 * 10);
         await settle();
         assert.equal(polls, 4, "one poll per arm, not a burst per tick");
     } finally {
@@ -685,7 +683,7 @@ test("the poll loop stops as soon as the subject reaches a terminal state", asyn
                 isNonterminal = false;
             },
             shouldContinue: () => isNonterminal,
-            delayFor: () => INITIAL_POLL_INTERVAL_MS
+            delayFor: () => 1500
         });
         loop.start();
         await settle();
@@ -693,7 +691,7 @@ test("the poll loop stops as soon as the subject reaches a terminal state", asyn
 
         // `shouldContinue` is read after the poll, not captured before it, so a
         // batch that finished during this read is not polled again.
-        t.mock.timers.tick(INITIAL_POLL_INTERVAL_MS * 5);
+        t.mock.timers.tick(1500 * 5);
         await settle();
         assert.equal(polls, 1, "a terminal subject is not polled again");
     } finally {
@@ -710,14 +708,14 @@ test("stopping the poll loop cancels the pending read", async (t) => {
                 polls += 1;
             },
             shouldContinue: () => true,
-            delayFor: () => INITIAL_POLL_INTERVAL_MS
+            delayFor: () => 1500
         });
         loop.start();
         await settle();
         assert.equal(polls, 1);
 
         loop.stop();
-        t.mock.timers.tick(INITIAL_POLL_INTERVAL_MS * 20);
+        t.mock.timers.tick(1500 * 20);
         await settle();
         assert.equal(polls, 1, "an unmounted view stops issuing reads");
     } finally {
@@ -740,13 +738,13 @@ test("the loop applies the caller's backoff for each arm", async (t) => {
         });
         loop.start();
         await settle();
-        t.mock.timers.tick(MAX_POLL_INTERVAL_MS);
+        t.mock.timers.tick(30_000);
         await settle();
-        t.mock.timers.tick(MAX_POLL_INTERVAL_MS);
+        t.mock.timers.tick(30_000);
         await settle();
         assert.deepEqual(
             requestedDelays,
-            [INITIAL_POLL_INTERVAL_MS, INITIAL_POLL_INTERVAL_MS * 2, INITIAL_POLL_INTERVAL_MS * 4],
+            [1500, 1500 * 2, 1500 * 4],
             "each arm asks for its own delay, so backoff advances per read rather than being computed once and reused"
         );
     } finally {

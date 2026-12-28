@@ -27,6 +27,7 @@ import {
 import { startRouterIngressProcess } from "../src/router/ingress-process.ts";
 import { getFinishedSpans, resetTelemetryExporter, setTelemetryExporter } from "../src/router/telemetry.ts";
 import { didStopChild, didWaitForProbe } from "../src/shared/bounded-wait.ts";
+import type { HostPressureObservationOwner, HostPressureReading } from "../src/shared/host-pressure/host-pressure-monitor.ts";
 import { queryIngressStatus, ROUTER_WORKER_STARTUP_TIMEOUT_MS, uniqueGenerationId } from "../src/shared/router-ingress-client.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import { compileCacheEntries } from "./support/compile-cache.ts";
@@ -123,27 +124,33 @@ async function startIngress(
     releases: string,
     {
         drainMs = 750,
-        initial
+        initial,
+        hostPressure
     }: {
         drainMs?: number;
         initial?: { id: string; entry: string };
+        hostPressure?: HostPressureObservationOwner;
     } = {}
 ) {
     const socket = path.join(directory, "control.sock");
     await writeFile(path.join(directory, "control-token"), TOKEN, {
         mode: 0o600
     });
-    const started = await startRouterIngressProcess({
-        AUTODEV_ROUTER_INGRESS_CONTROL_SOCKET: socket,
-        AUTODEV_ROUTER_RELEASES_DIRECTORY: releases,
-        AUTODEV_ROUTER_INGRESS_DRAIN_MS: String(drainMs),
-        AUTODEV_ROUTER_INGRESS_WORKER_SHUTDOWN_MS: "1000",
-        AUTODEV_XACPX_ORCHESTRATION_SOCKET: "none",
-        AUTODEV_ROUTER_INITIAL_GENERATION_ID: initial?.id,
-        AUTODEV_ROUTER_INITIAL_WORKER_ENTRY: initial?.entry,
-        CODEX_MODEL_ROUTER_HOST: "127.0.0.1",
-        CODEX_MODEL_ROUTER_PORT: "0"
-    });
+    const started = await startRouterIngressProcess(
+        {
+            AUTODEV_ROUTER_INGRESS_CONTROL_SOCKET: socket,
+            AUTODEV_ROUTER_RELEASES_DIRECTORY: releases,
+            AUTODEV_ROUTER_INGRESS_DRAIN_MS: String(drainMs),
+            AUTODEV_ROUTER_INGRESS_WORKER_SHUTDOWN_MS: "1000",
+            AUTODEV_XACPX_ORCHESTRATION_SOCKET: "none",
+            AUTODEV_ROUTER_INITIAL_GENERATION_ID: initial?.id,
+            AUTODEV_ROUTER_INITIAL_WORKER_ENTRY: initial?.entry,
+            CODEX_MODEL_ROUTER_HOST: "127.0.0.1",
+            CODEX_MODEL_ROUTER_PORT: "0"
+        },
+        undefined,
+        hostPressure
+    );
     const address = started.ingress.server.address();
     assert.ok(address && typeof address !== "string");
     return {
@@ -261,6 +268,79 @@ test("XACPX recovery uses authenticated control IPC and never claims an unknown 
         await removeTestDirectory(directory);
     }
 });
+
+test(
+    "one ingress-owned host observation is exposed only through the authenticated private status and survives worker cutover",
+    { timeout: 20_000 },
+    async () => {
+        const directory = await mkdtemp(path.join(tmpdir(), "autodev-ingress-pressure-"));
+        const releases = path.join(directory, "releases");
+        await mkdir(releases);
+        const entry = publishRouterWorker(releases, workerSource());
+        let starts = 0;
+        let stops = 0;
+        let reads = 0;
+        const unknown = { status: "unknown" } as const;
+        const unsupported = { status: "unsupported" } as const;
+        const reading: HostPressureReading = {
+            scope: "host",
+            publisherInstanceId: "fixture-ingress-pressure",
+            sequence: 1,
+            observedAt: "2026-12-28T00:00:00.000Z",
+            sampleDurationMs: 5,
+            snapshot: {
+                platform: "linux",
+                cpuBusyFraction: unknown,
+                memoryAvailableBytes: { status: "observed", value: 204_800 },
+                memoryFreeBytes: unsupported,
+                memoryCompressedBytes: unsupported,
+                swapInPagesPerSecond: unknown,
+                swapOutPagesPerSecond: unknown,
+                swapInBytesPerSecond: unknown,
+                swapOutBytesPerSecond: unknown,
+                cpuStallFraction: unsupported,
+                memoryStallFraction: unsupported,
+                memoryFullStallFraction: unsupported
+            }
+        };
+        const started = await startIngress(directory, releases, {
+            hostPressure: {
+                start: () => {
+                    starts += 1;
+                },
+                stop: async () => {
+                    stops += 1;
+                },
+                read: () => {
+                    reads += 1;
+                    return reading;
+                }
+            }
+        });
+        try {
+            assert.equal(starts, 1);
+            const unauthorized = await controlRequest(started.socket, "GET", "/v1/status");
+            assert.equal(unauthorized.status, 401);
+            assert.equal(reads, 0);
+            const first = await queryIngressStatus(started.socket, TOKEN);
+            assert.deepEqual(first?.hostPressure, reading);
+            const activation = await controlRequest(started.socket, "POST", "/v1/generations", TOKEN, { id: "pressure-a", entry });
+            assert.equal(activation.status, 200);
+            const replacement = await controlRequest(started.socket, "POST", "/v1/generations", TOKEN, { id: "pressure-b", entry });
+            assert.equal(replacement.status, 200);
+            const current = await queryIngressStatus(started.socket, TOKEN);
+            assert.equal(current?.activeGenerationId, "pressure-b");
+            assert.deepEqual(current?.hostPressure, reading);
+            assert.equal(starts, 1);
+            assert.equal(stops, 0);
+        } finally {
+            await started.close();
+            await started.close();
+            await removeTestDirectory(directory);
+        }
+        assert.equal(stops, 1);
+    }
+);
 
 test("private control API spawns verified releases and rejects arbitrary endpoints", { timeout: 20_000 }, async () => {
     const directory = await mkdtemp(path.join(tmpdir(), "autodev-ingress-control-"));

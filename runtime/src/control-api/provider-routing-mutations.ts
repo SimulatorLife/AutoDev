@@ -53,8 +53,6 @@ import { getControlApiProviderModelDiscoverySnapshot } from "./model-catalog.ts"
 import { auditOperatorMutation, buildAppliedMutationReconciliation, type OperatorMutationReconciliation } from "./operation-audit.ts";
 import { CONTROL_API_PROVIDERS_PATH, modelApiView } from "./provider-catalog.ts";
 
-export { ProviderRoutingMutationError } from "../shared/provider-routing-contract.ts";
-
 export const PROVIDER_CONTROL_AUDIT_ACTIONS = {
     check: "check_provider",
     limits: "patch_provider_limits",
@@ -461,7 +459,7 @@ async function updateProviderEnabled<T>(
 Commit an operation through the main Runtime policy and persistence owner,
 then update the XACPX worker's in-memory policy for live routing.
 */
-export function updateProviderRoutingControl<T>(
+function updateProviderRoutingControl<T>(
     input: ProviderRoutingRequest,
     operatorActor: string | null | undefined,
     updateLiveRouting: () => Promise<T>

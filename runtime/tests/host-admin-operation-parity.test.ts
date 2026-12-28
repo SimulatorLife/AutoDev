@@ -9,7 +9,7 @@ import { CONTROL_API_OPERATIONS_PATH, LOCAL_CONTROL_API_ACTOR } from "@simulator
 import { Cli, Mcp, Openapi, Schema, type z } from "incur";
 
 import { createAutoDevelopmentRootCli } from "../src/cli/root.ts";
-import { getOperationHistory, resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
+import { getOperationHistory } from "../src/control-api/operation-audit.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { createAutoDevelopmentControlCli } from "../src/operations/control-api.ts";
@@ -384,7 +384,6 @@ async function runRootCheck(): Promise<unknown> {
 }
 
 test("host workflows use one Incur contract across CLI, host-admin HTTP and host-admin MCP", async () => {
-    resetOperationHistoryForTests();
     const hostCli = createHostAdminOperationsCli({ mcpVisible: true });
     const hostCommands = Cli.toCommands.get(hostCli);
     assert.ok(hostCommands);

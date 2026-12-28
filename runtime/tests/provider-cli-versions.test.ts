@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { captureCliVersion, providerCliCommand, providerCliName, ProviderCliVersionService } from "../src/providers/cli-versions.ts";
+import { ProviderCliVersionService } from "../src/providers/cli-versions.ts";
 
 function nodeCommand(command: string, script: string) {
     return {
@@ -11,88 +11,121 @@ function nodeCommand(command: string, script: string) {
     };
 }
 
-test("a provider's CLI is named by the command an operator would type", () => {
-    // The resolver only reports a CLI that is there to be run, so the paths
-    // point at an executable that exists rather than at one that does not.
-    const environment = {
-        CLAUDE_BIN: process.execPath,
-        AGY_CLI_PATH: process.execPath
-    } as NodeJS.ProcessEnv;
-    assert.equal(providerCliCommand("claude", environment)?.command, "claude");
-    assert.equal(providerCliCommand("claude", environment)?.program, process.execPath);
-    // Every Antigravity provider is served by the one agy CLI.
-    for (const provider of ["antigravity-gemini", "antigravity-claude-gpt"]) {
-        assert.equal(providerCliCommand(provider, environment)?.command, "agy");
-        assert.equal(providerCliCommand(provider, environment)?.program, process.execPath);
-    }
-    // The name of each provider's CLI is known whether or not the CLI is
-    // installed, so a provider whose CLI is missing is still named.
-    assert.equal(providerCliName("codex"), "codex");
-    assert.equal(providerCliName("minimax"), "mcode");
-    assert.equal(providerCliName("copilot"), "copilot");
-    assert.equal(providerCliName("opencli-chatgpt"), "opencli");
-    assert.equal(providerCliName("opencli-gemini"), "opencli");
-    // A provider that is not served by a local CLI has none.
-    assert.equal(providerCliName("not-a-provider"), null);
-    assert.equal(providerCliCommand("not-a-provider", environment), null);
+async function readCliVersion(command: ReturnType<typeof nodeCommand>) {
+    const service = new ProviderCliVersionService({
+        providerIds: () => [command.command],
+        env: process.env,
+        now: () => new Date("2026-11-09T12:00:00.000Z"),
+        locate: () => command
+    });
+    await service.refresh();
+    return service.snapshot().providers[0]?.cli;
+}
+
+test("the service uses the CLI that serves each provider", async () => {
+    const captured: Array<{ command: string; program: string }> = [];
+    const service = new ProviderCliVersionService({
+        providerIds: () => [
+            "claude",
+            "antigravity-gemini",
+            "antigravity-claude-gpt",
+            "codex",
+            "minimax",
+            "copilot",
+            "opencli-chatgpt",
+            "opencli-gemini",
+            "not-a-provider"
+        ],
+        now: () => new Date("2026-11-09T12:00:00.000Z"),
+        locate: (provider) => {
+            if (provider === "claude") return { command: "claude", program: process.execPath, args: [] };
+            if (provider.startsWith("antigravity-")) return { command: "agy", program: process.execPath, args: [] };
+            return null;
+        },
+        capture: (command) => {
+            captured.push({ command: command.command, program: command.program });
+            return Promise.resolve({ ok: true, version: "1.2.3" });
+        }
+    });
+    await service.refresh();
+
+    const providers = service.snapshot().providers;
+    const cliFor = (provider: string) => providers.find((entry) => entry.provider === provider)?.cli;
+    assert.equal(cliFor("claude")?.command, "claude");
+    assert.equal(cliFor("antigravity-gemini")?.command, "agy");
+    assert.equal(cliFor("antigravity-claude-gpt")?.command, "agy");
+    assert.equal(cliFor("codex")?.command, "codex");
+    assert.equal(cliFor("minimax")?.command, "mcode");
+    assert.equal(cliFor("copilot")?.command, "copilot");
+    assert.equal(cliFor("opencli-chatgpt")?.command, "opencli");
+    assert.equal(cliFor("opencli-gemini")?.command, "opencli");
+    assert.equal(cliFor("not-a-provider")?.command, null);
+    assert.equal(captured.find(({ command }) => command === "claude")?.program, process.execPath);
 });
 
-test("a CLI that is not installed has no command to run", () => {
-    // An empty PATH and a home with no install: the CLI is not on this machine.
-    const environment = {
-        PATH: "",
-        HOME: "/nonexistent-home",
-        CLAUDE_BIN: "/nonexistent-home/claude",
-        MCODE_BIN: "/nonexistent-home/mcode",
-        COPILOT_BIN: "/nonexistent-home/copilot"
-    } as NodeJS.ProcessEnv;
-    assert.equal(providerCliCommand("claude", environment), null);
-    assert.equal(providerCliCommand("antigravity-gemini", environment), null);
-    assert.equal(providerCliCommand("minimax", environment), null);
-    assert.equal(providerCliCommand("copilot", environment), null);
+test("the service reports providers whose CLI is not installed", async () => {
+    const service = new ProviderCliVersionService({
+        providerIds: () => ["claude", "antigravity-gemini", "minimax", "copilot"],
+        env: {
+            PATH: "",
+            HOME: "/nonexistent-home",
+            CLAUDE_BIN: "/nonexistent-home/claude",
+            MCODE_BIN: "/nonexistent-home/mcode",
+            COPILOT_BIN: "/nonexistent-home/copilot"
+        } as NodeJS.ProcessEnv
+    });
+    await service.refresh();
+
+    for (const provider of service.snapshot().providers) {
+        assert.equal(provider.cli.status, "unavailable");
+        assert.equal(provider.cli.status === "unavailable" ? provider.cli.kind : "", "not-installed");
+    }
 });
 
 test("the version read is the version the CLI printed", async () => {
-    const capture = await captureCliVersion(nodeCommand("claude", String.raw`process.stdout.write('2.1.280 (Claude Code)\n')`));
-    assert.deepEqual(capture, { ok: true, version: "2.1.280" });
+    const capture = await readCliVersion(nodeCommand("claude", String.raw`process.stdout.write('2.1.280 (Claude Code)\n')`));
+    assert.deepEqual(capture, {
+        status: "observed",
+        command: "claude",
+        version: "2.1.280",
+        observedAt: "2026-11-09T12:00:00.000Z"
+    });
 });
 
 test("the version can be read when a CLI prints it on stderr", async () => {
-    const capture = await captureCliVersion(nodeCommand("claude", "process.stderr.write('2.1.280 (Claude Code)')"));
-    assert.deepEqual(capture, { ok: true, version: "2.1.280" });
+    const capture = await readCliVersion(nodeCommand("claude", "process.stderr.write('2.1.280 (Claude Code)')"));
+    assert.equal(capture?.status, "observed");
+    assert.equal(capture?.status === "observed" ? capture.version : "", "2.1.280");
 });
 
 test("a CLI that prints no version is not read as one", async () => {
-    const capture = await captureCliVersion(nodeCommand("mcode", String.raw`process.stdout.write('command not found\n'); process.exitCode = 127`));
-    assert.equal(capture.ok, false);
-    assert.equal(capture.ok ? "" : capture.reason, "The mcode CLI exited with status 127 without reporting a version.");
+    const capture = await readCliVersion(nodeCommand("mcode", String.raw`process.stdout.write('command not found\n'); process.exitCode = 127`));
+    assert.equal(capture?.status, "unavailable");
+    assert.equal(capture?.status === "unavailable" ? capture.reason : "", "The mcode CLI exited with status 127 without reporting a version.");
 });
 
 test("a CLI that hangs is stopped rather than waited for", async () => {
-    const capture = await captureCliVersion(nodeCommand("codex", "setInterval(() => {}, 1_000)"), 20);
-    assert.equal(capture.ok, false);
-    assert.equal(capture.ok ? "" : capture.reason, "Reading the codex CLI's version timed out.");
+    const capture = await readCliVersion(nodeCommand("codex", "setInterval(() => {}, 1_000)"));
+    assert.equal(capture?.status, "unavailable");
+    assert.equal(capture?.status === "unavailable" ? capture.reason : "", "Reading the codex CLI's version timed out.");
 });
 
 test("a CLI cannot exceed the combined stdout and stderr output bound", async () => {
-    const capture = await captureCliVersion(
-        nodeCommand("copilot", "process.stdout.write('x'.repeat(5_000)); process.stderr.write('x'.repeat(5_000)); setInterval(() => {}, 1_000)"),
-        1000
+    const capture = await readCliVersion(
+        nodeCommand("copilot", "process.stdout.write('x'.repeat(5_000)); process.stderr.write('x'.repeat(5_000)); setInterval(() => {}, 1_000)")
     );
-    assert.equal(capture.ok, false);
-    assert.equal(capture.ok ? "" : capture.reason, "The copilot CLI's version output exceeded the size bound.");
+    assert.equal(capture?.status, "unavailable");
+    assert.equal(capture?.status === "unavailable" ? capture.reason : "", "The copilot CLI's version output exceeded the size bound.");
 });
 
 test("a CLI that cannot start is reported as unavailable", async () => {
-    const capture = await captureCliVersion({
+    const capture = await readCliVersion({
         command: "claude",
         program: "/no/such/autodev-cli",
         args: []
     });
-    assert.deepEqual(capture, {
-        ok: false,
-        reason: "The claude CLI could not be started."
-    });
+    assert.equal(capture?.status, "unavailable");
+    assert.equal(capture?.status === "unavailable" ? capture.reason : "", "The claude CLI could not be started.");
 });
 
 test("the service reports the version it read and the reason for the one it could not", async () => {
@@ -219,25 +252,18 @@ test("every provider gets an entry, including the ones with no CLI", async () =>
 
 test("version capture forwards the service environment without leaking parent env", async () => {
     const customEnvironment = {
-        AUTODEV_VERSION_PROBE_TOKEN: "9.8.7",
+        AUTODEV_VERSION_PROBE_TOKEN: "2.3.4",
         PATH: process.env.PATH ?? ""
     } as NodeJS.ProcessEnv;
     const service = new ProviderCliVersionService({
         providerIds: () => ["claude"],
         env: customEnvironment,
-        locate: () =>
-            nodeCommand("claude", "process.stdout.write((process.env.AUTODEV_VERSION_PROBE_TOKEN || 'missing') + ' ' + (process.env.USER || 'none'))")
+        locate: () => nodeCommand("claude", "process.stdout.write(process.env.USER ? '1.0.0' : process.env.AUTODEV_VERSION_PROBE_TOKEN || 'missing')")
     });
     await service.refresh();
     const entry = service.snapshot().providers.find((candidate) => candidate.provider === "claude");
     assert.equal(entry?.cli.status, "observed");
-    assert.equal(entry?.cli.status === "observed" ? entry.cli.version : "", "9.8.7");
-
-    // Confirm parent variables not present in customEnv were not inherited.
-    const isolatedCapture = await captureCliVersion(nodeCommand("claude", "process.stdout.write(process.env.USER ? '1.0.0' : '2.3.4')"), 2000, {
-        PATH: process.env.PATH ?? ""
-    } as NodeJS.ProcessEnv);
-    assert.deepEqual(isolatedCapture, { ok: true, version: "2.3.4" });
+    assert.equal(entry?.cli.status === "observed" ? entry.cli.version : "", "2.3.4");
 });
 
 test("starting the service reads immediately and stopping cancels the active probe", async () => {

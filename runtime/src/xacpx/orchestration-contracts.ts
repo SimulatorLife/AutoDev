@@ -78,7 +78,7 @@ export function parseValidatorVerdict(resultText: string): XacpxValidatorVerdict
 
 const xacpxTaskEventTypeSchema = z.enum(["created", "progress", "status_changed", "attention_required", "cancel_requested"]);
 
-export const xacpxTaskEventSchema = z
+const xacpxTaskEventSchema = z
     .object({
         seq: z.number().int().positive(),
         at: z.string(),

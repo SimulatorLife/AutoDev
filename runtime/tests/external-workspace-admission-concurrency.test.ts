@@ -7,13 +7,13 @@ import test from "node:test";
 import { admitExternalWorkspace, revokeExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
 import {
     ExternalWorkspaceAdmissionError,
-    externalWorkspacesFile,
     readExternalWorkspaceState,
     recordPendingExternalAdmission,
     resolveExternalWorkspaceGrant
 } from "../src/mcp/external-workspace-state.ts";
 import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { readLocalAdmission } from "../src/shared/local-admission.ts";
+import { externalWorkspacesStorePath } from "./support/external-workspace-store.ts";
 
 const FIRST = "1234567890abcdef12345678";
 const SECOND = "abcdef1234567890abcdef12";
@@ -41,7 +41,7 @@ test("contended external admission mutations cannot overwrite or resurrect a bin
     assert.ok(resolveExternalWorkspaceGrant(codexHome, keys.secret, options));
 
     // Represent the lock held by another process (or an unsettled writer).
-    const lock = externalWorkspacesFile(codexHome) + ".lock";
+    const lock = externalWorkspacesStorePath(codexHome) + ".lock";
     mkdirSync(lock, { mode: 0o700 });
     const before = readExternalWorkspaceState(codexHome);
     assert.throws(
@@ -117,5 +117,5 @@ test("a failed mutation releases the external writer lock", () => {
             }),
         (error) => error instanceof ExternalWorkspaceAdmissionError && error.code === "workspace_refused"
     );
-    assert.equal(existsSync(externalWorkspacesFile(codexHome) + ".lock"), false);
+    assert.equal(existsSync(externalWorkspacesStorePath(codexHome) + ".lock"), false);
 });

@@ -21,7 +21,7 @@ same in both themes and survives a monochrome rendering.
 */
 const CIRCLE_24_PATH = "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z";
 
-export const ICON_PATHS = {
+const ICON_PATHS = {
     Overview: ["M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z", "m16.24 7.76-2.12 6.36-6.36 2.12 2.12-6.36 6.36-2.12z"],
     Agents: [
         "M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2",
@@ -170,13 +170,6 @@ its source is a missing glyph in the sidebar, which reads as a design
 choice rather than a bug -- so both directions are compile errors.
 */
 export type NavIconName = (typeof NAV_ICON_SOURCES)[number];
-
-/**
-Exported so a test can assert the list is exactly the canonical navigation,
-in both directions. A name here that no section uses is a section that was
-renamed or removed while its icon stayed behind.
-*/
-export const NAV_ICONS: readonly NavIconName[] = NAV_ICON_SOURCES;
 
 const NAV_ICON_NAMES: ReadonlySet<string> = new Set<string>(NAV_ICON_SOURCES);
 

@@ -27,13 +27,11 @@ import { fileURLToPath } from "node:url";
 
 import { CONTROL_API_OPERATIONS_PATH, CONTROL_API_PROVIDERS_OPERATION_NAME } from "@simulatorlife/autodev-core";
 
-import { PROVIDER_ROUTING_OPERATION_NAME } from "../runtime/src/operations/autodev.ts";
-
 const repositoryRoot = fileURLToPath(new URL("../", import.meta.url));
 const PATCH2 = join(repositoryRoot, "patches/openlit/02-autodev-pages.patch");
 const OPERATIONS_PROXY_PATH = CONTROL_API_OPERATIONS_PATH.slice("/control/".length);
 const PROVIDERS_OPERATION_PATH = `${OPERATIONS_PROXY_PATH}/${CONTROL_API_PROVIDERS_OPERATION_NAME}`;
-const PROVIDER_ROUTING_OPERATION_PATH = `${OPERATIONS_PROXY_PATH}/${PROVIDER_ROUTING_OPERATION_NAME}`;
+const PROVIDER_ROUTING_OPERATION_PATH = `${OPERATIONS_PROXY_PATH}/update-provider-routing`;
 
 // State-changing methods requiring Origin validation
 const STATE_CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);

@@ -26,7 +26,7 @@ import { NextResponse } from "next/server.js";
 import { withControlFailure } from "../control-failure.ts";
 import type { ControlApiResult } from "./control-api.ts";
 
-export const MUTATION_REJECTION_SCHEMA = "autodev-console-mutation-rejected-v1";
+const MUTATION_REJECTION_SCHEMA = "autodev-console-mutation-rejected-v1";
 
 /**
 Why a mutation route did not forward a change, or what came back.

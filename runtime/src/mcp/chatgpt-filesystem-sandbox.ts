@@ -438,7 +438,7 @@ function workspaceCodeToolSandboxProfile(options: WorkspaceToolSandboxOptions): 
     return rules.join("\n");
 }
 
-export interface FilesystemSandboxProfileOptions {
+interface FilesystemSandboxProfileOptions {
     /**
   When true, deny all workspace writes; when false, permit writes strictly inside `workspace`.
   */
@@ -456,7 +456,7 @@ runtime modules, and system libraries. Writes are denied for read-only roles
 and strictly confined to `workspace` for writable roles. Never exposes `.env*`
 secret files (except workspace `.env.example`) or host credentials.
 */
-export function filesystemSandboxProfile(workspace: string, modules: string, node: string, options: FilesystemSandboxProfileOptions = {}): string {
+function filesystemSandboxProfile(workspace: string, modules: string, node: string, options: FilesystemSandboxProfileOptions = {}): string {
     const readOnly = options.readOnly ?? false;
     const roots = [workspace, ...(options.readOnlyRoots ?? []), modules, "/System", "/usr/lib", "/usr/share", "/Library/Apple/System"];
     const rules = [

@@ -23,7 +23,7 @@ catalog:
     "@types/fs-ext": 2.0.3
     "@types/node": ^26.6.12
     cockatiel: 4.0.0
-    # The pinned native addon both the Runtime and Data lock directories with.
+    # Runtime and Data share this native addon; keep its exact version here.
     fs-ext: 2.1.1
     incur: 0.12.1
     playwright-core: 1.66.1

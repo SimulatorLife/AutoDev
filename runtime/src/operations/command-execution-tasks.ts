@@ -30,7 +30,7 @@ const COMMAND_EXECUTION_TASKS_SERVER = "command-execution-tasks";
 The canonical operation names of this surface. The set is exact: a Commands
 execution is read, listed, cancelled, or none of these.
 */
-export const COMMAND_EXECUTION_TASK_OPERATIONS = ["execution_get", "execution_result", "execution_list", "execution_cancel"] as const;
+const COMMAND_EXECUTION_TASK_OPERATIONS = ["execution_get", "execution_result", "execution_list", "execution_cancel"] as const;
 
 /**
 The longest opaque execution identity one operation accepts. The identity is
@@ -56,7 +56,7 @@ knows about the caller and nothing about the operation: the operation input
 never reaches the resolver, and the resolver never sees a caller-named
 scope.
 */
-export interface CommandExecutionTaskTransportContext {
+interface CommandExecutionTaskTransportContext {
     /**
   The request metadata the transport supplied, when it supplied any.
   */
@@ -79,7 +79,7 @@ does not own -- missing, foreign, expired or still settling -- rejects; it
 never resolves to an empty value, so a caller cannot read one scope's
 absence as another scope's answer.
 */
-export interface CommandExecutionTaskSession {
+interface CommandExecutionTaskSession {
     /**
   Read one execution's native task state.
   */

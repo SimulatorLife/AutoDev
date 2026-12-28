@@ -163,17 +163,19 @@ function goalHistoryContent(goal: GoalHistoryData): React.ReactElement {
     return React.createElement("div", { className: "mt-2 space-y-4", "data-chatgpt-goal-history-content": true }, ...sections);
 }
 
-export function ChatgptGoalHistoryContent({ history }: { readonly history: GoalHistoryData }): React.ReactElement {
-    return goalHistoryContent(history);
-}
-
 /**
 Keep the native disclosure available while mounting its expensive history only
 after the operator opens it. The props contain only the serializable history
 fields, keeping the initial DOM and client boundary smaller.
 */
-export function ChatgptGoalHistory({ history }: { readonly history: GoalHistoryData }): React.JSX.Element | null {
-    const [expanded, setExpanded] = React.useState(false);
+export function ChatgptGoalHistory({
+    history,
+    defaultOpen = false
+}: {
+    readonly history: GoalHistoryData;
+    readonly defaultOpen?: boolean | undefined;
+}): React.JSX.Element | null {
+    const [expanded, setExpanded] = React.useState(defaultOpen);
     const detailsReference = React.useRef<HTMLDetailsElement>(null);
     React.useEffect(() => {
         if (detailsReference.current?.open) setExpanded(true);
@@ -192,6 +194,7 @@ export function ChatgptGoalHistory({ history }: { readonly history: GoalHistoryD
         "details",
         {
             ref: detailsReference,
+            open: defaultOpen || undefined,
             className: "text-sm",
             "data-chatgpt-goal-history": history.recordKey,
             onToggle: (event: React.SyntheticEvent<HTMLDetailsElement>) => {
@@ -199,6 +202,6 @@ export function ChatgptGoalHistory({ history }: { readonly history: GoalHistoryD
             }
         },
         React.createElement("summary", { className: "cursor-pointer font-medium" }, "Goal history"),
-        expanded ? React.createElement(ChatgptGoalHistoryContent, { history }) : null
+        expanded ? goalHistoryContent(history) : null
     );
 }

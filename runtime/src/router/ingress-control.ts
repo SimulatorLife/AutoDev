@@ -11,6 +11,7 @@ import { ConstantBackoff, ExponentialBackoff, handleAll, handleWhen, retry } fro
 
 import { didStopChild } from "../shared/bounded-wait.ts";
 import { errorMessage } from "../shared/error-message.ts";
+import type { HostPressureReading } from "../shared/host-pressure/host-pressure-monitor.ts";
 import { writeErrorLine } from "../shared/output.ts";
 import { controlTokenFileForSocket, privateRead, readControlTokenFile, replaceControlTokenFile } from "../shared/private-service-files.ts";
 import {
@@ -90,6 +91,7 @@ export interface RouterIngressSupervisorOptions {
     sharedStateSocket?: string | null;
     xacpxSocketPath?: string | null;
     managedTransportReadiness?: ManagedTransportReadiness;
+    readHostPressure?: () => HostPressureReading | null;
 }
 
 export interface RouterIngressRecoveryStatus {
@@ -204,6 +206,7 @@ export class RouterIngressSupervisor {
     private ingressLease: number | null = null;
     private readonly startupTimeoutMs: number;
     private readonly stopStartingChild: typeof didStopChild;
+    private readonly readHostPressure: (() => HostPressureReading | null) | undefined;
     private readonly shutdownTimeoutMs: number;
     private readonly healthCheckIntervalMs: number | null;
     private readonly recoveryBackoffMs: readonly number[];
@@ -241,6 +244,7 @@ export class RouterIngressSupervisor {
             throw new Error("Ingress control socket and releases directory must be absolute");
         }
         this.ingress = options.ingress;
+        this.readHostPressure = options.readHostPressure;
         this.controlSocket = options.controlSocket;
         this.generationsStateFile = path.join(path.dirname(options.controlSocket), "generations-state.json");
         this.controlTokenFile = controlTokenFileForSocket(this.controlSocket);
@@ -1407,6 +1411,7 @@ export class RouterIngressSupervisor {
         sharedStateContractVersion: number | null;
         sharedStateCapabilities: readonly string[] | null;
         recovery: RouterIngressRecoveryStatus;
+        hostPressure?: HostPressureReading | null;
     } {
         const status = this.ingress.getStatus();
         return {
@@ -1419,6 +1424,7 @@ export class RouterIngressSupervisor {
             sharedStateCapabilities: this.sharedStateServer ? [...SHARED_ROUTER_STATE_RPC_ACTIONS] : null,
             activeReleaseName: status.activeGenerationId ? (this.releases.get(status.activeGenerationId)?.name ?? null) : null,
             rollbackGenerationId: this.rollbackGenerationId,
+            ...(this.readHostPressure && { hostPressure: this.readHostPressure() }),
             recovery: {
                 recovering: status.activeGenerationId === null && (this.recoveryTimer !== null || this.backgroundRecovery !== null),
                 attempts: this.recoveryAttempts,

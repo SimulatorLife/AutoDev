@@ -84,7 +84,7 @@ async function settle<T>(read: () => Promise<OverviewRead<T>>) {
 /**
 Fold providers into verdict counts using the Providers page's own verdict.
 */
-export function countProviderVerdicts(response: Pick<ControlApiProvidersResponse, "quotaAxi" | "providers">): OverviewProviderVerdicts {
+function countProviderVerdicts(response: Pick<ControlApiProvidersResponse, "quotaAxi" | "providers">): OverviewProviderVerdicts {
     const exhaustion = exhaustedQuotaByProvider(response.quotaAxi);
     let ready = 0;
     let quotaExhausted = 0;

@@ -23,19 +23,19 @@ import {
 } from "@simulatorlife/autodev-core";
 import { Parser, z } from "incur";
 
-import { historyForResource, resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
+import { historyForResource } from "../src/control-api/operation-audit.ts";
 import { didHandleAutoDevelopmentOperationsRequest } from "../src/control-api/operations.ts";
 import { modelApiView, readControlApiProviderCatalogSnapshot } from "../src/control-api/provider-catalog.ts";
 import {
+    createProviderRoutingRpcHandler,
     providerControlOperationAuditResource,
-    ProviderRoutingMutationError,
-    setControlApiProviderCheckSource,
-    updateProviderRoutingControl
+    setControlApiProviderCheckSource
 } from "../src/control-api/provider-routing-mutations.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
-import { createAutoDevelopmentCli, PROVIDER_ROUTING_OPERATION_NAME } from "../src/operations/autodev.ts";
+import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { type RouterPersistence, setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
+import { ProviderRoutingMutationError, type ProviderRoutingUpdateSettings } from "../src/shared/provider-routing-contract.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { XacpxOrchestrationError } from "../src/xacpx/orchestration-client.ts";
@@ -46,6 +46,7 @@ const SERVICE_TOKEN = "provider-reconciliation-secret-token-0123456789abcdef";
 const OPERATOR_ACTOR = "provider-operator";
 const VIEWER_ACTOR = "provider-viewer";
 const PROVIDER = "claude";
+const PROVIDER_ROUTING_OPERATION_NAME = "update-provider-routing";
 
 test("Incur CLI parser coerces numeric literals inside mixed unions", () => {
     const options = z.object({ priority: z.union([z.literal(1), z.literal(2), z.literal("auto")]) });
@@ -232,13 +233,18 @@ function createProviderOperationCli(events: string[], updateWorker?: () => void 
             assert.equal(coordinatorSession, "provider-routing-parity");
             assert.equal(operatorActor, OPERATOR_ACTOR);
             assert.equal(typeof provider, "string");
+            const handleProviderRoutingUpdate = createProviderRoutingRpcHandler(async () => {
+                events.push("worker.update");
+                await updateWorker?.();
+                return PROVIDER_INVENTORY;
+            });
             try {
-                const result = await updateProviderRoutingControl({ provider: String(provider), ...update }, OPERATOR_ACTOR, async () => {
-                    events.push("worker.update");
-                    await updateWorker?.();
-                    return PROVIDER_INVENTORY;
+                return await handleProviderRoutingUpdate({
+                    provider: String(provider),
+                    update: update as ProviderRoutingUpdateSettings,
+                    inventoryRole: "subagent",
+                    operatorActor: OPERATOR_ACTOR
                 });
-                return result.data;
             } catch (error) {
                 if (error instanceof ProviderRoutingMutationError) throw new XacpxOrchestrationError(error.code, error.message);
                 throw error;
@@ -359,16 +365,12 @@ function comparableProviderRoleResult(value: unknown): unknown {
                 desiredGeneration: result.reconciliation.status.desiredGeneration,
                 observedGeneration: result.reconciliation.status.observedGeneration,
                 lastError: result.reconciliation.status.lastError
-            },
-            history: result.reconciliation.history
+            }
         }
     };
 }
 
 test("the providers read carries each provider's own reconciliation view", async () => {
-    // The audit ring is process-wide, so an earlier spec's operation for the
-    // same provider would otherwise decide what this one observes.
-    resetOperationHistoryForTests();
     const h = await harness();
     try {
         const read = await h.call("GET", PROVIDERS_PATH);
@@ -434,15 +436,13 @@ test("provider control operations execute the same contracts through CLI, MCP, a
             readonly observedGeneration: string | null;
             readonly lastError: string | null;
         };
-        readonly history: readonly { readonly action: string; readonly resource: string; readonly outcome: string }[];
     }) => ({
         status: {
             convergence: value.status.convergence,
             desiredGeneration: value.status.desiredGeneration,
             observedGeneration: value.status.observedGeneration,
             lastError: value.status.lastError
-        },
-        history: value.history.map(({ action, resource, outcome }) => ({ action, resource, outcome }))
+        }
     });
 
     const compareBySurface = async <T>(
@@ -465,7 +465,6 @@ test("provider control operations execute the same contracts through CLI, MCP, a
         ];
         for (const invoke of surfaces) {
             ROUTING_POLICY.restoreRuntimeState(baseline);
-            resetOperationHistoryForTests();
             results.push(parse(await invoke()));
         }
         assert.deepEqual(project(results[1]!), project(results[0]!), name + " MCP uses the CLI contract");
@@ -536,7 +535,6 @@ test("provider control operations execute the same contracts through CLI, MCP, a
 });
 
 test("an applied provider write is observed on the next read", async () => {
-    resetOperationHistoryForTests();
     const h = await harness();
     try {
         const before = await readProvider(h.call);
@@ -558,7 +556,7 @@ test("an applied provider write is observed on the next read", async () => {
         assert.equal(status.observedGeneration, status.desiredGeneration);
         assert.ok(status.lastApplyAt);
         assert.equal(status.lastError, null);
-        assert.equal(after.reconciliation.history.length, 1);
+        assert.equal(after.reconciliation.history.length, before.reconciliation.history.length + 1);
         assert.equal(after.reconciliation.history[0]?.action, "patch_provider_limits");
         assert.equal(
             after.reconciliation.history[0]?.resource,
@@ -571,7 +569,6 @@ test("an applied provider write is observed on the next read", async () => {
 });
 
 test("update-provider-routing returns one provider-role mutation across CLI, MCP and Control API HTTP", async () => {
-    resetOperationHistoryForTests();
     const initialState = ROUTING_POLICY.runtimeState();
     ROUTING_POLICY.updateProviderSettings(PROVIDER, { enabled: true });
     const baseline = ROUTING_POLICY.runtimeState();
@@ -584,6 +581,8 @@ test("update-provider-routing returns one provider-role mutation across CLI, MCP
     });
     const cli = operation.cli;
     const input = { provider: PROVIDER, scope: "subagent", priority: 1 as const };
+    const roleResource = `/control/providers/${PROVIDER}/roles/subagent`;
+    const historyBefore = historyForResource(roleResource).length;
 
     try {
         ROUTING_POLICY.restoreRuntimeState(baseline);
@@ -592,13 +591,11 @@ test("update-provider-routing returns one provider-role mutation across CLI, MCP
         assert.deepEqual(events.slice(-2), ["persist", "worker.update"]);
 
         ROUTING_POLICY.restoreRuntimeState(baseline);
-        resetOperationHistoryForTests();
         events.length = 0;
         const mcpData = await callProviderOperationMcp(cli, input);
         assert.deepEqual(events.slice(-2), ["persist", "worker.update"]);
 
         ROUTING_POLICY.restoreRuntimeState(baseline);
-        resetOperationHistoryForTests();
         events.length = 0;
         const http = await runProviderOperationGateway(cli, input);
         assert.equal(http.status, 200);
@@ -608,7 +605,9 @@ test("update-provider-routing returns one provider-role mutation across CLI, MCP
         const expected = comparableProviderRoleResult(cliData);
         assert.deepEqual(comparableProviderRoleResult(mcpData), expected, "MCP executes the same role mutation");
         assert.deepEqual(comparableProviderRoleResult(httpData), expected, "Control API HTTP executes the same role mutation");
-        const [audit] = historyForResource(`/control/providers/${PROVIDER}/roles/subagent`);
+        const historyAfter = historyForResource(roleResource);
+        assert.equal(historyAfter.length, historyBefore + 3);
+        const [audit] = historyAfter;
         assert.equal(audit?.action, "patch_provider_role");
         assert.equal(audit?.actor, OPERATOR_ACTOR);
         assert.equal(audit?.outcome, "ok");
@@ -619,7 +618,6 @@ test("update-provider-routing returns one provider-role mutation across CLI, MCP
 });
 
 test("provider operation admission preserves authorization, body bounds, statuses, rollback and post-commit routing", async () => {
-    resetOperationHistoryForTests();
     const initialState = ROUTING_POLICY.runtimeState();
     ROUTING_POLICY.updateProviderSettings(PROVIDER, { enabled: true });
     const baseline = ROUTING_POLICY.runtimeState();
@@ -671,12 +669,14 @@ test("provider operation admission preserves authorization, body bounds, statuse
         const beforePersistenceFailure = ROUTING_POLICY.runtimeState();
         isFailPersistence = true;
         events.length = 0;
-        resetOperationHistoryForTests();
+        const persistenceHistoryBefore = historyForResource(`/control/providers/${PROVIDER}/roles/subagent`).length;
         const persistenceFailure = await runProviderOperationGateway(cli, roleUpdate);
         assert.equal(persistenceFailure.status, 500);
         assert.deepEqual(ROUTING_POLICY.runtimeState(), beforePersistenceFailure);
         assert.deepEqual(events, ["persist"]);
-        const [failedPersistenceAudit] = historyForResource(`/control/providers/${PROVIDER}/roles/subagent`);
+        const persistenceHistory = historyForResource(`/control/providers/${PROVIDER}/roles/subagent`);
+        assert.equal(persistenceHistory.length, persistenceHistoryBefore + 1);
+        const [failedPersistenceAudit] = persistenceHistory;
         assert.equal(failedPersistenceAudit?.actor, OPERATOR_ACTOR);
         assert.equal(failedPersistenceAudit?.outcome, "error");
         assert.equal(failedPersistenceAudit?.reason, "persistence_failed");
@@ -685,12 +685,14 @@ test("provider operation admission preserves authorization, body bounds, statuse
         isFailWorker = true;
         ROUTING_POLICY.restoreRuntimeState(baseline);
         events.length = 0;
-        resetOperationHistoryForTests();
+        const workerHistoryBefore = historyForResource(`/control/providers/${PROVIDER}/roles/subagent`).length;
         const workerFailure = await runProviderOperationGateway(cli, roleUpdate);
         assert.equal(workerFailure.status, 503);
         assert.deepEqual(events, ["persist", "worker.update"]);
         assert.notDeepEqual(ROUTING_POLICY.runtimeState(), baseline, "the main Runtime commit survives a later worker update failure");
-        const [failedWorkerAudit] = historyForResource(`/control/providers/${PROVIDER}/roles/subagent`);
+        const workerHistory = historyForResource(`/control/providers/${PROVIDER}/roles/subagent`);
+        assert.equal(workerHistory.length, workerHistoryBefore + 1);
+        const [failedWorkerAudit] = workerHistory;
         assert.equal(failedWorkerAudit?.actor, OPERATOR_ACTOR);
         assert.equal(failedWorkerAudit?.outcome, "error");
         assert.equal(failedWorkerAudit?.reason, "live_routing_update_failed");
@@ -701,7 +703,6 @@ test("provider operation admission preserves authorization, body bounds, statuse
 });
 
 test("provider updates revalidate queued mutations after the prior commit", async () => {
-    resetOperationHistoryForTests();
     const initialState = ROUTING_POLICY.runtimeState();
     ROUTING_POLICY.updateProviderSettings(PROVIDER, { enabled: true });
     const events: string[] = [];
@@ -722,14 +723,26 @@ test("provider updates revalidate queued mutations after the prior commit", asyn
     let disable: Promise<unknown> | undefined;
     let roleChange: Promise<unknown> | undefined;
     try {
-        disable = updateProviderRoutingControl({ provider: PROVIDER, enabled: false }, OPERATOR_ACTOR, async () => {
+        const applyDisable = createProviderRoutingRpcHandler(async () => {
             events.push("worker.disable");
             return true;
         });
-        await persistStarted;
-        roleChange = updateProviderRoutingControl({ provider: PROVIDER, scope: "subagent", priority: 1 }, OPERATOR_ACTOR, async () => {
+        const applyRole = createProviderRoutingRpcHandler(async () => {
             events.push("worker.role");
             return true;
+        });
+        disable = applyDisable({
+            provider: PROVIDER,
+            update: { enabled: false },
+            inventoryRole: "subagent",
+            operatorActor: OPERATOR_ACTOR
+        });
+        await persistStarted;
+        roleChange = applyRole({
+            provider: PROVIDER,
+            update: { scope: "subagent", priority: 1 },
+            inventoryRole: "subagent",
+            operatorActor: OPERATOR_ACTOR
         });
         pendingPersist.resolve();
 

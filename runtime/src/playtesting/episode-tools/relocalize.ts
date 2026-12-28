@@ -20,7 +20,7 @@ const PATCH_RADIUS = 12;
 /**
 How far the patch may have moved, in pixels of the frame.
 */
-export const RELOCALIZE_TOLERANCE_PX = 32;
+const RELOCALIZE_TOLERANCE_PX = 32;
 /**
 Mean difference per channel, out of 255, below which two patches are the
 same picture.

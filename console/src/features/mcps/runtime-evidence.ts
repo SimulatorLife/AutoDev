@@ -141,7 +141,7 @@ export function mcpNativeTasksSummaryLabel(
 Per-server retained native Task count from the gateway's source-owned scope
 projection.
 */
-export function mcpNativeTasksLabel(runtime: ControlApiMcpRuntimeResponse | null, server: string): string {
+function mcpNativeTasksLabel(runtime: ControlApiMcpRuntimeResponse | null, server: string): string {
     return mcpNativeTasksSummaryLabel(runtime, (scope) => scope.server === server);
 }
 
@@ -163,7 +163,7 @@ export function McpServerNativeTasks({
 The count is a gateway observation, not a connection or native Task verdict.
 Overflow makes each per-server count a lower bound, including zero.
 */
-export function mcpPendingCallsLabel(runtime: ControlApiMcpRuntimeResponse | null, server: string): string {
+function mcpPendingCallsLabel(runtime: ControlApiMcpRuntimeResponse | null, server: string): string {
     const pending = runtime?.inFlight;
     if (!pending) return NOT_OBSERVED_LABEL;
     const count = pending.scopes.reduce((total, scope) => total + (scope.server === server ? scope.count : 0), 0);

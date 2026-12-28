@@ -22,8 +22,8 @@ Terminal states are read once, then that batch stops being polled.
 */
 const TERMINAL_RUN_STATES = new Set(["completed", "failed", "cancelled", "truncated"]);
 
-export const INITIAL_POLL_INTERVAL_MS = 1500;
-export const MAX_POLL_INTERVAL_MS = 30_000;
+const INITIAL_POLL_INTERVAL_MS = 1500;
+const MAX_POLL_INTERVAL_MS = 30_000;
 const MAX_TRACKED_RUNS = 64;
 
 export type PlaytestingActiveRunsFreshness =

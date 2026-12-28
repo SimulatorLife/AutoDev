@@ -13,7 +13,7 @@ import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { startCodeGraphServer } from "../src/mcp/code-graph-server.ts";
-import { codeGraphCacheDirectory, CodeGraphCallError, CodeGraphService } from "../src/mcp/code-graph-service.ts";
+import { codeGraphCacheRoot, CodeGraphCallError, CodeGraphService } from "../src/mcp/code-graph-service.ts";
 import { compareStrings } from "../src/shared/sorting.ts";
 
 /**
@@ -79,7 +79,9 @@ test("structural queries answer transitive callers, symbols and import blast rad
     assert.match(text, /src\/main\.ts/u);
 
     // The index lives in AutoDev state, never in the workspace.
-    assert.equal(existsSync(codeGraphCacheDirectory(root, environment)), true);
+    const cacheRoot = codeGraphCacheRoot(environment);
+    assert.equal(existsSync(cacheRoot), true, "the index is written into AutoDev state");
+    assert.equal(cacheRoot.startsWith(root), false, "the index is never written into the workspace");
     assert.deepEqual(
         spawnSync("git", ["status", "--porcelain", "--ignored"], { cwd: root, encoding: "utf8" })
             .stdout.split("\n")

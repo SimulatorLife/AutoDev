@@ -59,7 +59,7 @@ const commandsServiceGrantSchema = z
     .refine((grant) => grant.origin.kind !== "discovery" || (grant.hostedRecovery === undefined && grant.taskLifecycleOnly === undefined))
     .refine((grant) => grant.taskLifecycleOnly !== true || grant.hostedRecovery === undefined);
 
-export type CommandsServiceGrant = z.infer<typeof commandsServiceGrantSchema>;
+type CommandsServiceGrant = z.infer<typeof commandsServiceGrantSchema>;
 export type CommandsServiceGrantInput = Omit<CommandsServiceGrant, "audience" | "sessionId">;
 
 interface GrantLease {
@@ -178,7 +178,7 @@ export function issueCommandsServiceGrantToken(
 /**
 Verify a signed, audience-bound, bounded-lifetime Runtime Commands grant.
 */
-export function verifyCommandsServiceGrantToken(
+function verifyCommandsServiceGrantToken(
     secret: string,
     token: unknown,
     authority: CommandsServiceOriginAuthority,

@@ -14,11 +14,12 @@ if (isEntryPoint(import.meta.url)) {
     void (async () => {
         try {
             enableRuntimeCompileCache();
-            const [{ startRouterIngressProcess }, { ManagedTransportReadiness }] = await Promise.all([
+            const [{ startRouterIngressProcess }, { ManagedTransportReadiness }, { HostPressureMonitor }] = await Promise.all([
                 import("./ingress-process.ts"),
-                import("./managed-transport-readiness.ts")
+                import("./managed-transport-readiness.ts"),
+                import("../shared/host-pressure/host-pressure-monitor.ts")
             ]);
-            const handle = await startRouterIngressProcess(process.env, new ManagedTransportReadiness());
+            const handle = await startRouterIngressProcess(process.env, new ManagedTransportReadiness(), new HostPressureMonitor());
             const shutdown = () => {
                 void handle.close().finally(() => process.exit(0));
             };

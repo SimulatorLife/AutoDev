@@ -19,7 +19,6 @@ import { POST as postProviderEnabled } from "../../console/app/api/providers/[pr
 import { readControlApiModelCatalog } from "../../runtime/src/control-api/model-catalog.ts";
 import { readControlApiProviderCatalogSnapshot } from "../../runtime/src/control-api/provider-catalog.ts";
 import { createProviderRoutingRpcHandler } from "../../runtime/src/control-api/provider-routing-mutations.ts";
-import { PROVIDER_ROUTING_OPERATION_NAME } from "../../runtime/src/operations/autodev.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../../runtime/src/shared/short-temporary-directory.ts";
 import { startXacpxOrchestrationIpcServer } from "../../runtime/src/xacpx/orchestration-ipc.ts";
 
@@ -227,7 +226,7 @@ test("a role change that cannot be persisted is not left steering routing", asyn
         if (saved === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
         else process.env.AUTODEV_CONTROL_API_TOKEN = saved;
     });
-    const reply = await fetch(`http://127.0.0.1:${port}${CONTROL_API_OPERATIONS_PATH}/${PROVIDER_ROUTING_OPERATION_NAME}`, {
+    const reply = await fetch(`http://127.0.0.1:${port}${CONTROL_API_OPERATIONS_PATH}/update-provider-routing`, {
         method: "PATCH",
         headers: {
             authorization: `Bearer ${SERVICE_TOKEN}`,

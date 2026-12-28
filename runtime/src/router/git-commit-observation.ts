@@ -126,11 +126,3 @@ export function createRouterWorkspaceGitCommitObserver(didRecordGitCommit: (opti
         }
     };
 }
-
-/**
-Test seam for the bounded process-local observer registry.
-*/
-export function resetRouterWorkspaceGitObserversForTest(): void {
-    observers.clear();
-    reportedFailures.clear();
-}

@@ -13,7 +13,6 @@ import { identifyProject } from "@simulatorlife/autodev-data/workspaces";
 
 import type { AcpProviderLaunchSpec } from "../src/acp/provider-profiles.ts";
 import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
-import { resetRouterWorkspaceGitObserversForTest } from "../src/router/git-commit-observation.ts";
 import {
     flushTelemetryMetrics,
     getFinishedSpans,
@@ -25,11 +24,13 @@ import {
     setTelemetryMetricExporterForTest
 } from "../src/router/telemetry.ts";
 import { gitCommitIdentity, gitCommitIdentityEnvironment } from "../src/shared/git-commit-identity.ts";
-import { createWorkspaceCommitObserver, gitCommitObservationToRecordOptions, type RunGit } from "../src/telemetry/workspace-commit-observer.ts";
+import { createWorkspaceCommitObserver, gitCommitObservationToRecordOptions } from "../src/telemetry/workspace-commit-observer.ts";
 import { XACPX_TURN_OBSERVATION } from "../src/xacpx/http.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { acpAdapterSessionConfig } from "./support/acp-session-config.ts";
 import { createSeededRoutingPolicy } from "./support/xacpx-ipc.ts";
+
+type RunGit = NonNullable<Parameters<typeof createWorkspaceCommitObserver>[0]["runGit"]>;
 
 const metricExporter = new InMemoryMetricExporter(AggregationTemporality.CUMULATIVE);
 setTelemetryMetricExporterForTest(metricExporter);
@@ -562,7 +563,6 @@ test("reset() clears the per-observer cursor", async () => {
 });
 
 test("a workspace boundary emits only commit-identity Git metrics", async () => {
-    resetRouterWorkspaceGitObserversForTest();
     resetTrackedGitCommitsForTest();
     metricExporter.reset();
 
@@ -618,7 +618,6 @@ test("a workspace boundary emits only commit-identity Git metrics", async () => 
 });
 
 test("an XACPX session's turns are each one measured request, and their boundaries measure the commits its agent made", async () => {
-    resetRouterWorkspaceGitObserversForTest();
     resetTrackedGitCommitsForTest();
     resetTelemetryExporter();
     metricExporter.reset();
@@ -746,7 +745,6 @@ test("an XACPX session's turns are each one measured request, and their boundari
 });
 
 test("an XACPX turn whose executor never started is a launch failure, apart from a turn that failed at its work", async () => {
-    resetRouterWorkspaceGitObserversForTest();
     resetTelemetryExporter();
     ensureLocalAdmission(process.env.CODEX_HOME!);
 

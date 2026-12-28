@@ -12,8 +12,6 @@ answer is reported the way the browser reports it -- as a finished request
 for a destination, carrying the marker that says how the answer was carried.
 */
 
-import { setWholePageBrowserForTests, type WholePageBrowser } from "../../src/components/navigation/whole-page-navigation.ts";
-
 interface FakeObserver {
     readonly callback: PerformanceObserverCallback;
     observe(): void;
@@ -58,11 +56,18 @@ requests -- not the record of the request the owner is waiting for. Without
 this, the owner would wait for an answer that never arrives.
 */
 export function installWholePageBrowserForTests(): void {
-    const stand: WholePageBrowser = {
-        address: () => addressState.current,
-        observeAnswers: (callback) => new AnswerObserver(callback) as unknown as PerformanceObserver
-    };
-    setWholePageBrowserForTests(stand);
+    Object.defineProperty(globalThis, "PerformanceObserver", {
+        configurable: true,
+        writable: true,
+        value: AnswerObserver
+    });
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, "window");
+    if (descriptor === undefined || descriptor.configurable) {
+        Object.defineProperty(globalThis, "window", {
+            configurable: true,
+            get: () => (addressState.current === null ? undefined : { location: addressState.current })
+        });
+    }
 }
 
 /**

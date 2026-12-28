@@ -5,8 +5,9 @@ import { tmpdir } from "node:os";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { COMMAND_EXECUTION_TASK_OPERATIONS } from "../runtime/src/operations/command-execution-tasks.ts";
 import { toMultilineBlockComments } from "../scripts/operation-types-formatting.ts";
+
+const COMMAND_EXECUTION_TASK_OPERATIONS = ["execution_get", "execution_result", "execution_list", "execution_cancel"] as const;
 
 const generatorScriptPath = fileURLToPath(new URL("../scripts/generate-operation-types.ts", import.meta.url));
 const generatedTypesPath = fileURLToPath(new URL("../console/src/lib/server/operations-openapi.ts", import.meta.url));

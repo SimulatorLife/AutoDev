@@ -7,10 +7,10 @@ import type { EvaluationResult, UsageTraceDetail, UsageTraceSpan } from "@simula
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { InlineDisplayToggle, nextRepresentationIndex } from "../src/components/ui/InlineDisplayToggle.ts";
+import { InlineDisplayToggle } from "../src/components/ui/InlineDisplayToggle.ts";
 import { instantLabel, isReadableInstant, localInstantText, relativeInstantText } from "../src/components/ui/instant.ts";
 import { InstantDisplay } from "../src/components/ui/InstantDisplay.ts";
-import { measureRepresentations, measureText } from "../src/components/ui/measure.ts";
+import { measureRepresentations } from "../src/components/ui/measure.ts";
 import { EvaluationsView } from "../src/features/evaluations/EvaluationsView.ts";
 import { UsageView } from "../src/features/usage/UsageView.ts";
 
@@ -108,11 +108,7 @@ test("InstantDisplay server-renders the machine value and its storage form, neve
     assert.equal(renderToStaticMarkup(React.createElement(InstantDisplay, { value: "2026-10-07" })), '<time dateTime="2026-10-07">2026-10-07</time>');
 });
 
-test("the inline display toggle cycles representations behind a labelled native button", () => {
-    assert.equal(nextRepresentationIndex(0, 3), 1);
-    assert.equal(nextRepresentationIndex(2, 3), 0);
-    assert.equal(nextRepresentationIndex(0, 0), 0);
-
+test("the inline display toggle exposes the next representation on its labelled native button", () => {
     const markup = renderToStaticMarkup(
         React.createElement(InlineDisplayToggle, {
             label: "Started",
@@ -146,11 +142,23 @@ test("the inline display toggle cycles representations behind a labelled native 
     assert.match(single, />12 bytes<\/span>$/u);
 });
 
-test("a size cycles the measurements its source took, and an unmeasured unit says so", () => {
-    assert.equal(measureText({ id: "bytes", value: 1200 }), "1,200 bytes");
-    assert.equal(measureText({ id: "characters", value: 1 }), "1 character");
-    assert.equal(measureText({ id: "tokens", value: 0 }), "0 tokens");
-    assert.equal(measureText({ id: "tokens", value: null }), "Not observed (tokens)");
+test("a size presents the measurements its source took, and an unmeasured unit says so", () => {
+    assert.deepEqual(
+        measureRepresentations([
+            { id: "bytes", value: 1200 },
+            { id: "bytes", value: 1 },
+            { id: "characters", value: 1 },
+            { id: "tokens", value: 0 },
+            { id: "tokens", value: null }
+        ]),
+        [
+            { id: "bytes", text: "1,200 bytes", name: "bytes" },
+            { id: "bytes", text: "1 byte", name: "bytes" },
+            { id: "characters", text: "1 character", name: "characters" },
+            { id: "tokens", text: "0 tokens", name: "tokens" },
+            { id: "tokens", text: "Not observed (tokens)", name: "tokens" }
+        ]
+    );
     assert.deepEqual(
         measureRepresentations([
             { id: "bytes", value: 1200 },

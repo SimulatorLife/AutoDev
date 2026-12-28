@@ -5,20 +5,31 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import {
-    extractFormData,
-    type FormElementLike,
-    type FormLike,
-    FormNavigationOwner,
-    type FormNavigationOwnerProperties as FormNavigationOwnerProperties,
     type FormNavigationRouter,
     type FormNavigationStatus,
-    type FormSubmissionEvent,
-    handleFormSubmission,
     registerFormNavigation,
     scheduleFeedbackDismissal
-} from "../src/components/navigation/FormNavigationOwner.ts";
+} from "../src/components/navigation/form-navigation.ts";
+import { FormNavigationOwner, type FormNavigationOwnerProperties } from "../src/components/navigation/FormNavigationOwner.ts";
 
-interface MockSubmitter extends FormElementLike {
+interface MockFormElement {
+    readonly disabled?: boolean | undefined;
+    readonly name?: string | undefined;
+    readonly value?: string | undefined;
+    readonly type?: string | undefined;
+    readonly tagName?: string | undefined;
+    readonly checked?: boolean | undefined;
+    readonly formAction?: string | undefined;
+    readonly formMethod?: string | undefined;
+    readonly formEnctype?: string | undefined;
+    readonly formTarget?: string | undefined;
+    readonly formNoValidate?: boolean | undefined;
+    readonly getAttribute?: ((name: string) => string | null) | undefined;
+    readonly hasAttribute?: ((name: string) => boolean) | undefined;
+    readonly options?: Iterable<{ readonly value: string; readonly selected: boolean; readonly disabled?: boolean | undefined }> | undefined;
+}
+
+interface MockSubmitter extends MockFormElement {
     readonly tagName?: string;
     readonly type?: string;
     readonly name?: string;
@@ -34,13 +45,13 @@ interface MockSubmitter extends FormElementLike {
     readonly closest?: (selector: string) => MockSubmitter | null;
 }
 
-interface MockDomForm extends FormLike {
+interface MockDomForm {
     readonly action?: string;
     readonly method?: string;
     readonly target?: string;
     readonly enctype?: string;
     readonly noValidate?: boolean;
-    readonly elements?: Iterable<FormElementLike>;
+    readonly elements?: Iterable<MockFormElement>;
     readonly dataset?: Record<string, string | undefined>;
     readonly checkValidity?: () => boolean;
     readonly reportValidity?: () => boolean;
@@ -104,6 +115,59 @@ function createMockRouter(overrides?: Partial<FormNavigationRouter>): {
             return refreshes;
         }
     };
+}
+
+interface MockSubmissionEvent {
+    readonly defaultPrevented?: boolean | undefined;
+    readonly preventDefault: () => void;
+    readonly target: unknown;
+    readonly submitter?: unknown;
+}
+
+interface RegisteredSubmissionOptions {
+    readonly router: FormNavigationRouter;
+    readonly fetch?: typeof fetch | undefined;
+    readonly currentUrl?: string | undefined;
+    readonly onStatusChange?: ((status: FormNavigationStatus, message: string) => void) | undefined;
+    readonly onMutationCommitted?: (() => void) | undefined;
+    readonly waitForCompletion?: boolean | undefined;
+}
+
+async function submitThroughRegisteredOwner(
+    submission: MockSubmissionEvent,
+    options: RegisteredSubmissionOptions
+): Promise<{ readonly defaultPrevented: boolean; readonly status: FormNavigationStatus | undefined; readonly settled: Promise<void> }> {
+    const target = new EventTarget();
+    const event = new Event("submit", { cancelable: true });
+    Object.defineProperty(event, "target", { value: submission.target });
+    if (submission.submitter !== undefined) Object.defineProperty(event, "submitter", { value: submission.submitter });
+    const preventDefault = event.preventDefault.bind(event);
+    Object.defineProperty(event, "preventDefault", {
+        value: () => {
+            preventDefault();
+            submission.preventDefault();
+        }
+    });
+
+    let status: FormNavigationStatus | undefined;
+    const { promise: settled, resolve: settle } = Promise.withResolvers<void>();
+    const cleanup = registerFormNavigation({
+        router: options.router,
+        target,
+        fetch: options.fetch,
+        currentUrl: options.currentUrl,
+        onMutationCommitted: options.onMutationCommitted,
+        onStatusChange: (nextStatus, message) => {
+            status = nextStatus;
+            options.onStatusChange?.(nextStatus, message);
+            if (nextStatus === "completed" || nextStatus === "error") settle();
+        }
+    });
+    target.dispatchEvent(event);
+    const method = (submission.target as MockDomForm).method?.toUpperCase();
+    if (method === "POST" && event.defaultPrevented && options.waitForCompletion !== false) await settled;
+    cleanup();
+    return { defaultPrevented: event.defaultPrevented, status, settled };
 }
 
 test("FormNavigationOwner renders accessible live region with idle status", () => {
@@ -391,7 +455,7 @@ test("native validation: invalid form prevents default without routing or fetchi
     };
 
     const nativeEvent = new Event("submit", { cancelable: true });
-    const submitEvent: FormSubmissionEvent = {
+    const submitEvent: MockSubmissionEvent = {
         get defaultPrevented() {
             return nativeEvent.defaultPrevented;
         },
@@ -400,7 +464,7 @@ test("native validation: invalid form prevents default without routing or fetchi
     };
 
     const { router, pushes } = createMockRouter();
-    const result = await handleFormSubmission(submitEvent, {
+    const result = await submitThroughRegisteredOwner(submitEvent, {
         router,
         currentUrl: "http://console.test/usage"
     });
@@ -408,8 +472,7 @@ test("native validation: invalid form prevents default without routing or fetchi
     assert.equal(nativeEvent.defaultPrevented, true);
     assert.equal(isReported, true);
     assert.equal(pushes.length, 0);
-    assert.equal(result.intercepted, true);
-    assert.equal(result.bypassedReason, "validation_failed");
+    assert.equal(result.defaultPrevented, true);
 });
 
 test("native validation: novalidate on form or formnovalidate on submitter bypasses constraint check", async () => {
@@ -423,7 +486,7 @@ test("native validation: novalidate on form or formnovalidate on submitter bypas
     };
 
     const event1 = new Event("submit", { cancelable: true });
-    const submitEvent1: FormSubmissionEvent = {
+    const submitEvent1: MockSubmissionEvent = {
         get defaultPrevented() {
             return event1.defaultPrevented;
         },
@@ -432,13 +495,13 @@ test("native validation: novalidate on form or formnovalidate on submitter bypas
     };
 
     const { router: router1, pushes: pushes1 } = createMockRouter();
-    const result1 = await handleFormSubmission(submitEvent1, {
+    const result1 = await submitThroughRegisteredOwner(submitEvent1, {
         router: router1,
         currentUrl: "http://console.test/usage"
     });
 
     assert.equal(event1.defaultPrevented, true);
-    assert.equal(result1.intercepted, true);
+    assert.equal(result1.defaultPrevented, true);
     assert.deepEqual(pushes1, [{ href: "/usage?query=test", options: { scroll: false } }]);
 
     // Submitter with formNoValidate = true
@@ -455,7 +518,7 @@ test("native validation: novalidate on form or formnovalidate on submitter bypas
     };
 
     const event2 = new Event("submit", { cancelable: true });
-    const submitEvent2: FormSubmissionEvent = {
+    const submitEvent2: MockSubmissionEvent = {
         get defaultPrevented() {
             return event2.defaultPrevented;
         },
@@ -465,13 +528,13 @@ test("native validation: novalidate on form or formnovalidate on submitter bypas
     };
 
     const { router: router2, pushes: pushes2 } = createMockRouter();
-    const result2 = await handleFormSubmission(submitEvent2, {
+    const result2 = await submitThroughRegisteredOwner(submitEvent2, {
         router: router2,
         currentUrl: "http://console.test/usage"
     });
 
     assert.equal(event2.defaultPrevented, true);
-    assert.equal(result2.intercepted, true);
+    assert.equal(result2.defaultPrevented, true);
     assert.deepEqual(pushes2, [{ href: "/usage?query=bypass", options: { scroll: false } }]);
 });
 
@@ -483,7 +546,7 @@ test("same-origin/CSRF semantics: external-origin form bypasses interception all
     };
 
     const nativeEvent = new Event("submit", { cancelable: true });
-    const submitEvent: FormSubmissionEvent = {
+    const submitEvent: MockSubmissionEvent = {
         get defaultPrevented() {
             return nativeEvent.defaultPrevented;
         },
@@ -493,7 +556,7 @@ test("same-origin/CSRF semantics: external-origin form bypasses interception all
 
     const { router } = createMockRouter();
     let isFetchCalled = false;
-    const result = await handleFormSubmission(submitEvent, {
+    const result = await submitThroughRegisteredOwner(submitEvent, {
         router,
         currentUrl: "http://console.test/login",
         fetch: async () => {
@@ -504,8 +567,7 @@ test("same-origin/CSRF semantics: external-origin form bypasses interception all
 
     assert.equal(nativeEvent.defaultPrevented, false);
     assert.equal(isFetchCalled, false);
-    assert.equal(result.intercepted, false);
-    assert.equal(result.bypassedReason, "external_origin");
+    assert.equal(result.defaultPrevented, false);
 });
 
 test("GET submission serializes repeated fields, omits disabled controls, and preserves hash", async () => {
@@ -537,7 +599,7 @@ test("GET submission serializes repeated fields, omits disabled controls, and pr
     };
 
     const nativeEvent = new Event("submit", { cancelable: true });
-    const submitEvent: FormSubmissionEvent = {
+    const submitEvent: MockSubmissionEvent = {
         get defaultPrevented() {
             return nativeEvent.defaultPrevented;
         },
@@ -546,13 +608,13 @@ test("GET submission serializes repeated fields, omits disabled controls, and pr
     };
 
     const { router, pushes } = createMockRouter();
-    const result = await handleFormSubmission(submitEvent, {
+    const result = await submitThroughRegisteredOwner(submitEvent, {
         router,
         currentUrl: "http://console.test/explore"
     });
 
     assert.equal(nativeEvent.defaultPrevented, true);
-    assert.equal(result.intercepted, true);
+    assert.equal(result.defaultPrevented, true);
     assert.deepEqual(pushes, [
         {
             href: "/explore?tags=react&tags=typescript&tags=nextjs&flag=active&role=admin&role=owner#section-results",
@@ -569,7 +631,7 @@ test("GET submission refreshes in-place when destination matches current URL", a
     };
 
     const nativeEvent = new Event("submit", { cancelable: true });
-    const submitEvent: FormSubmissionEvent = {
+    const submitEvent: MockSubmissionEvent = {
         get defaultPrevented() {
             return nativeEvent.defaultPrevented;
         },
@@ -584,13 +646,13 @@ test("GET submission refreshes in-place when destination matches current URL", a
         }
     });
 
-    const result = await handleFormSubmission(submitEvent, {
+    const result = await submitThroughRegisteredOwner(submitEvent, {
         router,
         currentUrl: "http://console.test/usage?tab=activity"
     });
 
     assert.equal(nativeEvent.defaultPrevented, true);
-    assert.equal(result.intercepted, true);
+    assert.equal(result.defaultPrevented, true);
     assert.equal(pushes.length, 0);
     assert.equal(refreshes, 1);
 });
@@ -615,7 +677,7 @@ test("POST submission sends application/x-www-form-urlencoded with same-origin c
     };
 
     const nativeEvent = new Event("submit", { cancelable: true });
-    const submitEvent: FormSubmissionEvent = {
+    const submitEvent: MockSubmissionEvent = {
         get defaultPrevented() {
             return nativeEvent.defaultPrevented;
         },
@@ -650,7 +712,7 @@ test("POST submission sends application/x-www-form-urlencoded with same-origin c
     });
 
     const statuses: { status: FormNavigationStatus; message: string }[] = [];
-    const result = await handleFormSubmission(submitEvent, {
+    const result = await submitThroughRegisteredOwner(submitEvent, {
         router,
         fetch: fetchImpl,
         currentUrl: "http://console.test/memory",
@@ -674,7 +736,7 @@ test("POST submission sends application/x-www-form-urlencoded with same-origin c
         }
     ]);
     assert.equal(refreshes, 0, "the write's destination carries the result; a second round trip would race it");
-    assert.equal(result.intercepted, true);
+    assert.equal(result.defaultPrevented, true);
     assert.equal(result.status, "completed");
     assert.deepEqual(statuses, [
         { status: "submitting", message: "Submitting changes..." },
@@ -690,7 +752,7 @@ test("POST submission handles HTTP error by reporting error status and announcem
     };
 
     const nativeEvent = new Event("submit", { cancelable: true });
-    const submitEvent: FormSubmissionEvent = {
+    const submitEvent: MockSubmissionEvent = {
         get defaultPrevented() {
             return nativeEvent.defaultPrevented;
         },
@@ -705,7 +767,7 @@ test("POST submission handles HTTP error by reporting error status and announcem
     const statuses: { status: FormNavigationStatus; message: string }[] = [];
     const mockRouter = createMockRouter();
     const { router, replacements } = mockRouter;
-    const result = await handleFormSubmission(submitEvent, {
+    const result = await submitThroughRegisteredOwner(submitEvent, {
         router,
         fetch: fetchImpl,
         currentUrl: "http://console.test/memory",
@@ -719,9 +781,9 @@ test("POST submission handles HTTP error by reporting error status and announcem
     // The page re-reads the authoritative state after a failed write too, so a
     // control that showed the operator's choice shows the server's again.
     assert.equal(mockRouter.refreshes, 1);
-    assert.equal(result.intercepted, true);
+    assert.equal(result.defaultPrevented, true);
     assert.equal(result.status, "error");
-    assert.match(result.error ?? "", /400/u);
+    assert.match(statuses.at(-1)?.message ?? "", /400/u);
     assert.deepEqual(statuses, [
         { status: "submitting", message: "Submitting changes..." },
         { status: "error", message: "Submission failed (400)" }
@@ -755,7 +817,7 @@ test("POST followed redirects surface provider, model, skill, and prompt failure
                 headers: new Headers()
             }) as Response;
 
-        const result = await handleFormSubmission(
+        const result = await submitThroughRegisteredOwner(
             {
                 defaultPrevented: false,
                 preventDefault: () => {},
@@ -772,7 +834,7 @@ test("POST followed redirects surface provider, model, skill, and prompt failure
         );
 
         assert.equal(result.status, "error", redirectPath);
-        assert.match(result.error ?? "", /rejected/u, redirectPath);
+        assert.equal(statuses.at(-1)?.message, "The server could not save these changes. Review the notice on this page.", redirectPath);
         assert.deepEqual(replacements, [{ href: redirectPath, options: { scroll: false } }]);
         assert.equal(mockRouter.refreshes, 0, "the write's destination carries the result; a second round trip would race it");
         assert.deepEqual(statuses, [
@@ -804,7 +866,7 @@ test("POST followed redirect to same URL with failure refreshes without replace"
             headers: new Headers()
         }) as Response;
 
-    const result = await handleFormSubmission(
+    const result = await submitThroughRegisteredOwner(
         {
             defaultPrevented: false,
             preventDefault: () => {},
@@ -849,7 +911,7 @@ test("race conditions & duplicate submissions: concurrent submit on in-flight fo
     };
 
     const event1 = new Event("submit", { cancelable: true });
-    const submitEvent1: FormSubmissionEvent = {
+    const submitEvent1: MockSubmissionEvent = {
         get defaultPrevented() {
             return event1.defaultPrevented;
         },
@@ -860,15 +922,16 @@ test("race conditions & duplicate submissions: concurrent submit on in-flight fo
     const { router } = createMockRouter();
 
     // First submission starts
-    const submission1Promise = handleFormSubmission(submitEvent1, {
+    const submission1Promise = submitThroughRegisteredOwner(submitEvent1, {
         router,
         fetch: fetchImpl,
-        currentUrl: "http://console.test/memory"
+        currentUrl: "http://console.test/memory",
+        waitForCompletion: false
     });
 
     // Second submission attempted on the same form while first is in-flight
     const event2 = new Event("submit", { cancelable: true });
-    const submitEvent2: FormSubmissionEvent = {
+    const submitEvent2: MockSubmissionEvent = {
         get defaultPrevented() {
             return event2.defaultPrevented;
         },
@@ -876,20 +939,21 @@ test("race conditions & duplicate submissions: concurrent submit on in-flight fo
         target: form
     };
 
-    const submission2Result = await handleFormSubmission(submitEvent2, {
+    const submission2Result = await submitThroughRegisteredOwner(submitEvent2, {
         router,
         fetch: fetchImpl,
-        currentUrl: "http://console.test/memory"
+        currentUrl: "http://console.test/memory",
+        waitForCompletion: false
     });
 
     assert.equal(event2.defaultPrevented, true);
-    assert.equal(submission2Result.intercepted, true);
-    assert.equal(submission2Result.bypassedReason, "already_submitting");
+    assert.equal(submission2Result.defaultPrevented, true);
     assert.equal(fetchCount, 1);
 
     // Complete first submission
     resolveFirstFetch(new Response(null, { status: 200, headers: { location: "/memory" } }));
-    await submission1Promise;
+    const submission1 = await submission1Promise;
+    await submission1.settled;
 
     assert.equal(fetchCount, 1);
 });
@@ -904,7 +968,7 @@ test("unsupported features bypass safely: multipart, file input, unsupported tar
         enctype: "multipart/form-data"
     };
     const event1 = new Event("submit", { cancelable: true });
-    const submissionResult1 = await handleFormSubmission(
+    const submissionResult1 = await submitThroughRegisteredOwner(
         {
             defaultPrevented: false,
             preventDefault: () => event1.preventDefault(),
@@ -913,8 +977,7 @@ test("unsupported features bypass safely: multipart, file input, unsupported tar
         { router, currentUrl: "http://console.test/" }
     );
     assert.equal(event1.defaultPrevented, false);
-    assert.equal(submissionResult1.intercepted, false);
-    assert.equal(submissionResult1.bypassedReason, "multipart_form");
+    assert.equal(submissionResult1.defaultPrevented, false);
 
     // 2. input[type=file]
     const fileForm: MockDomForm = {
@@ -923,7 +986,7 @@ test("unsupported features bypass safely: multipart, file input, unsupported tar
         elements: [{ type: "file", name: "attachment" }]
     };
     const event2 = new Event("submit", { cancelable: true });
-    const submissionResult2 = await handleFormSubmission(
+    const submissionResult2 = await submitThroughRegisteredOwner(
         {
             defaultPrevented: false,
             preventDefault: () => event2.preventDefault(),
@@ -932,8 +995,7 @@ test("unsupported features bypass safely: multipart, file input, unsupported tar
         { router, currentUrl: "http://console.test/" }
     );
     assert.equal(event2.defaultPrevented, false);
-    assert.equal(submissionResult2.intercepted, false);
-    assert.equal(submissionResult2.bypassedReason, "file_input");
+    assert.equal(submissionResult2.defaultPrevented, false);
 
     // 3. target _blank
     const blankForm: MockDomForm = {
@@ -942,7 +1004,7 @@ test("unsupported features bypass safely: multipart, file input, unsupported tar
         target: "_blank"
     };
     const event3 = new Event("submit", { cancelable: true });
-    const submissionResult3 = await handleFormSubmission(
+    const submissionResult3 = await submitThroughRegisteredOwner(
         {
             defaultPrevented: false,
             preventDefault: () => event3.preventDefault(),
@@ -951,8 +1013,7 @@ test("unsupported features bypass safely: multipart, file input, unsupported tar
         { router, currentUrl: "http://console.test/" }
     );
     assert.equal(event3.defaultPrevented, false);
-    assert.equal(submissionResult3.intercepted, false);
-    assert.equal(submissionResult3.bypassedReason, "unsupported_target");
+    assert.equal(submissionResult3.defaultPrevented, false);
 
     // 4. method dialog
     const dialogForm: MockDomForm = {
@@ -960,7 +1021,7 @@ test("unsupported features bypass safely: multipart, file input, unsupported tar
         method: "dialog"
     };
     const event4 = new Event("submit", { cancelable: true });
-    const submissionResult4 = await handleFormSubmission(
+    const submissionResult4 = await submitThroughRegisteredOwner(
         {
             defaultPrevented: false,
             preventDefault: () => event4.preventDefault(),
@@ -969,8 +1030,7 @@ test("unsupported features bypass safely: multipart, file input, unsupported tar
         { router, currentUrl: "http://console.test/" }
     );
     assert.equal(event4.defaultPrevented, false);
-    assert.equal(submissionResult4.intercepted, false);
-    assert.equal(submissionResult4.bypassedReason, "unsupported_method");
+    assert.equal(submissionResult4.defaultPrevented, false);
 
     // 5. data-native-submit opt out
     const optOutForm: MockDomForm = {
@@ -979,7 +1039,7 @@ test("unsupported features bypass safely: multipart, file input, unsupported tar
         dataset: { nativeSubmit: "true" }
     };
     const event5 = new Event("submit", { cancelable: true });
-    const submissionResult5 = await handleFormSubmission(
+    const submissionResult5 = await submitThroughRegisteredOwner(
         {
             defaultPrevented: false,
             preventDefault: () => event5.preventDefault(),
@@ -988,8 +1048,7 @@ test("unsupported features bypass safely: multipart, file input, unsupported tar
         { router, currentUrl: "http://console.test/" }
     );
     assert.equal(event5.defaultPrevented, false);
-    assert.equal(submissionResult5.intercepted, false);
-    assert.equal(submissionResult5.bypassedReason, "native_opt_out");
+    assert.equal(submissionResult5.defaultPrevented, false);
 
     // 6. enctype text/plain on form
     const textPlainForm: MockDomForm = {
@@ -998,7 +1057,7 @@ test("unsupported features bypass safely: multipart, file input, unsupported tar
         enctype: "text/plain"
     };
     const event6 = new Event("submit", { cancelable: true });
-    const submissionResult6 = await handleFormSubmission(
+    const submissionResult6 = await submitThroughRegisteredOwner(
         {
             defaultPrevented: false,
             preventDefault: () => event6.preventDefault(),
@@ -1007,8 +1066,7 @@ test("unsupported features bypass safely: multipart, file input, unsupported tar
         { router, currentUrl: "http://console.test/" }
     );
     assert.equal(event6.defaultPrevented, false);
-    assert.equal(submissionResult6.intercepted, false);
-    assert.equal(submissionResult6.bypassedReason, "text_plain");
+    assert.equal(submissionResult6.defaultPrevented, false);
 
     // 7. formenctype text/plain on submitter
     const urlEncodedForm: MockDomForm = {
@@ -1021,7 +1079,7 @@ test("unsupported features bypass safely: multipart, file input, unsupported tar
         formEnctype: "text/plain"
     };
     const event7 = new Event("submit", { cancelable: true });
-    const submissionResult7 = await handleFormSubmission(
+    const submissionResult7 = await submitThroughRegisteredOwner(
         {
             defaultPrevented: false,
             preventDefault: () => event7.preventDefault(),
@@ -1031,8 +1089,7 @@ test("unsupported features bypass safely: multipart, file input, unsupported tar
         { router, currentUrl: "http://console.test/" }
     );
     assert.equal(event7.defaultPrevented, false);
-    assert.equal(submissionResult7.intercepted, false);
-    assert.equal(submissionResult7.bypassedReason, "text_plain");
+    assert.equal(submissionResult7.defaultPrevented, false);
 
     // 8. GET forms with enctype text/plain are not bypassed; they continue URL-encoded
     const getFormWithTextPlain: MockDomForm = {
@@ -1043,7 +1100,7 @@ test("unsupported features bypass safely: multipart, file input, unsupported tar
     };
     const event8 = new Event("submit", { cancelable: true });
     const getRouter = createMockRouter();
-    const submissionResult8 = await handleFormSubmission(
+    const submissionResult8 = await submitThroughRegisteredOwner(
         {
             defaultPrevented: false,
             preventDefault: () => event8.preventDefault(),
@@ -1052,27 +1109,37 @@ test("unsupported features bypass safely: multipart, file input, unsupported tar
         { router: getRouter.router, currentUrl: "http://console.test/" }
     );
     assert.equal(event8.defaultPrevented, true);
-    assert.equal(submissionResult8.intercepted, true);
+    assert.equal(submissionResult8.defaultPrevented, true);
     assert.deepEqual(getRouter.pushes, [{ href: "/search?q=hello+world", options: { scroll: false } }]);
 });
 
-test("extractFormData extracts synthetic form fields and appends submitter entry accurately", () => {
-    const form: FormLike = {
+test("registered form navigation serializes synthetic fields and the activated submitter", async () => {
+    const form: MockDomForm = {
+        action: "/usage",
+        method: "GET",
         elements: [
             { name: "token", value: "xyz" },
             { name: "option", type: "radio", value: "one", checked: false },
             { name: "option", type: "radio", value: "two", checked: true },
-            { name: "flag", type: "checkbox", checked: true }, // defaults to "on"
+            { name: "flag", type: "checkbox", checked: true },
             { name: "disabled", value: "skip", disabled: true }
         ]
     };
-    const submitter: FormElementLike = {
-        name: "action",
-        value: "save"
-    };
+    const submitter: MockFormElement = { name: "action", value: "save" };
+    const nativeEvent = new Event("submit", { cancelable: true });
+    const { router, pushes } = createMockRouter();
+    const result = await submitThroughRegisteredOwner(
+        {
+            defaultPrevented: false,
+            preventDefault: () => nativeEvent.preventDefault(),
+            target: form,
+            submitter
+        },
+        { router, currentUrl: "http://console.test/usage" }
+    );
 
-    const parameters = extractFormData(form, submitter);
-    assert.equal(parameters.toString(), "token=xyz&option=two&flag=on&action=save");
+    assert.equal(result.defaultPrevented, true);
+    assert.deepEqual(pushes, [{ href: "/usage?token=xyz&option=two&flag=on&action=save", options: { scroll: false } }]);
 });
 
 test("scroll and focus: preserves window scroll position and restores element focus with preventScroll", async () => {
@@ -1132,7 +1199,7 @@ test("scroll and focus: preserves window scroll position and restores element fo
         };
 
         const nativeEvent = new Event("submit", { cancelable: true });
-        const submitEvent: FormSubmissionEvent = {
+        const submitEvent: MockSubmissionEvent = {
             get defaultPrevented() {
                 return nativeEvent.defaultPrevented;
             },
@@ -1141,7 +1208,7 @@ test("scroll and focus: preserves window scroll position and restores element fo
         };
 
         const { router } = createMockRouter();
-        await handleFormSubmission(submitEvent, {
+        await submitThroughRegisteredOwner(submitEvent, {
             router,
             currentUrl: "http://console.test/usage"
         });
@@ -1184,7 +1251,7 @@ test("submitter button overrides: formaction, formmethod, and disabled submitter
     };
 
     const event1 = new Event("submit", { cancelable: true });
-    const submitEvent1: FormSubmissionEvent = {
+    const submitEvent1: MockSubmissionEvent = {
         get defaultPrevented() {
             return event1.defaultPrevented;
         },
@@ -1205,14 +1272,13 @@ test("submitter button overrides: formaction, formmethod, and disabled submitter
     };
 
     const { router, replacements } = createMockRouter();
-    const submissionResult1 = await handleFormSubmission(submitEvent1, {
+    const submissionResult1 = await submitThroughRegisteredOwner(submitEvent1, {
         router,
         fetch: fetchImpl,
         currentUrl: "http://console.test/page"
     });
 
-    assert.equal(submissionResult1.intercepted, true);
-    assert.equal(submissionResult1.method, "POST");
+    assert.equal(submissionResult1.defaultPrevented, true);
     assert.equal(postedUrl, "http://console.test/api/override");
     assert.equal(postedBody, "filter=all&action=execute");
     assert.deepEqual(replacements, [{ href: "/success", options: { scroll: false } }]);
@@ -1233,7 +1299,7 @@ test("submitter button overrides: formaction, formmethod, and disabled submitter
     };
 
     const event2 = new Event("submit", { cancelable: true });
-    const submitEvent2: FormSubmissionEvent = {
+    const submitEvent2: MockSubmissionEvent = {
         get defaultPrevented() {
             return event2.defaultPrevented;
         },
@@ -1243,7 +1309,7 @@ test("submitter button overrides: formaction, formmethod, and disabled submitter
     };
 
     const { router: router2, pushes: pushes2 } = createMockRouter();
-    await handleFormSubmission(submitEvent2, {
+    await submitThroughRegisteredOwner(submitEvent2, {
         router: router2,
         currentUrl: "http://console.test/search"
     });
@@ -1276,7 +1342,7 @@ test("native submitter default properties do not override a POST form", async ()
         getAttribute: () => null
     };
     const nativeEvent = new Event("submit", { cancelable: true });
-    const submitEvent: FormSubmissionEvent = {
+    const submitEvent: MockSubmissionEvent = {
         get defaultPrevented() {
             return nativeEvent.defaultPrevented;
         },
@@ -1299,14 +1365,13 @@ test("native submitter default properties do not override a POST form", async ()
         } as Response;
     };
     const mockRouter = createMockRouter();
-    const result = await handleFormSubmission(submitEvent, {
+    await submitThroughRegisteredOwner(submitEvent, {
         router: mockRouter.router,
         fetch: fetchImpl,
         currentUrl: "http://console.test/providers"
     });
 
     assert.equal(nativeEvent.defaultPrevented, true);
-    assert.equal(result.method, "POST");
     assert.equal(requestUrl, "http://console.test/api/providers/codex/limits");
     assert.equal(requestMethod, "POST");
     assert.equal(requestBody, "provider=codex&perSession=4&acrossSessions=12&setPerSession=3");
@@ -1330,7 +1395,7 @@ test("native submitter default encoding and target defer to the owning form", as
         getAttribute: () => null
     };
     const textPlainEvent = new Event("submit", { cancelable: true });
-    const textPlainResult = await handleFormSubmission(
+    const textPlainResult = await submitThroughRegisteredOwner(
         {
             defaultPrevented: false,
             preventDefault: () => textPlainEvent.preventDefault(),
@@ -1341,8 +1406,7 @@ test("native submitter default encoding and target defer to the owning form", as
     );
 
     assert.equal(textPlainEvent.defaultPrevented, false);
-    assert.equal(textPlainResult.intercepted, false);
-    assert.equal(textPlainResult.bypassedReason, "text_plain");
+    assert.equal(textPlainResult.defaultPrevented, false);
 
     const newWindowForm: MockDomForm = {
         action: "/api/upload",
@@ -1351,7 +1415,7 @@ test("native submitter default encoding and target defer to the owning form", as
         target: "_blank"
     };
     const targetEvent = new Event("submit", { cancelable: true });
-    const targetResult = await handleFormSubmission(
+    const targetResult = await submitThroughRegisteredOwner(
         {
             defaultPrevented: false,
             preventDefault: () => targetEvent.preventDefault(),
@@ -1361,8 +1425,7 @@ test("native submitter default encoding and target defer to the owning form", as
         { router, currentUrl: "http://console.test/providers" }
     );
     assert.equal(targetEvent.defaultPrevented, false);
-    assert.equal(targetResult.intercepted, false);
-    assert.equal(targetResult.bypassedReason, "unsupported_target");
+    assert.equal(targetResult.defaultPrevented, false);
 });
 
 test("same-origin POST followed to external origin never unloads Console and surfaces actionable error", async () => {
@@ -1391,7 +1454,7 @@ test("same-origin POST followed to external origin never unloads Console and sur
         };
 
         const nativeEvent = new Event("submit", { cancelable: true });
-        const submitEvent: FormSubmissionEvent = {
+        const submitEvent: MockSubmissionEvent = {
             get defaultPrevented() {
                 return nativeEvent.defaultPrevented;
             },
@@ -1408,7 +1471,7 @@ test("same-origin POST followed to external origin never unloads Console and sur
 
         const statuses: { status: FormNavigationStatus; message: string }[] = [];
         const mockRouter = createMockRouter();
-        const result = await handleFormSubmission(submitEvent, {
+        const result = await submitThroughRegisteredOwner(submitEvent, {
             router: mockRouter.router,
             fetch: fetchImpl,
             currentUrl: "http://console.test/login",
@@ -1417,10 +1480,9 @@ test("same-origin POST followed to external origin never unloads Console and sur
             }
         });
 
-        assert.equal(result.intercepted, true);
+        assert.equal(result.defaultPrevented, true);
         assert.equal(result.status, "error");
-        assert.equal(result.destination, "https://accounts.google.com/o/oauth2/auth");
-        assert.match(result.error ?? "", /outside the Console|external origin/u);
+        assert.match(statuses.at(-1)?.message ?? "", /outside the Console|external origin/u);
         assert.equal(mockRouter.replacements.length, 0); // No Next router replace for external origin
         assert.equal(mockRouter.refreshes, 0);
         assert.equal(assignedUrl, ""); // Never unloads the Console via window.location.assign
@@ -1448,7 +1510,7 @@ test("a POST that never reaches the server still re-reads the page", async () =>
     };
     const nativeEvent = new Event("submit", { cancelable: true });
     const mockRouter = createMockRouter();
-    const result = await handleFormSubmission(
+    const result = await submitThroughRegisteredOwner(
         {
             get defaultPrevented() {
                 return nativeEvent.defaultPrevented;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { CommandScheduler, REPLACEMENT_NOT_STARTED_MESSAGE, type ScheduledCommand } from "../src/mcp/command-scheduler.ts";
+import { CommandScheduler, type ScheduledCommand } from "../src/mcp/command-scheduler.ts";
 import type { CommandResult } from "../src/mcp/commands-catalogue.ts";
 
 function result(commandId: string, status: CommandResult["status"] = "succeeded"): CommandResult {
@@ -290,11 +290,17 @@ test("a quiescing scheduler finishes running work and launches nothing new", asy
     scheduler.quiesce();
     const notStarted = await queued;
     assert.equal(notStarted.result.status, "infrastructure_error");
-    assert.equal(notStarted.result.stderr, REPLACEMENT_NOT_STARTED_MESSAGE);
+    assert.equal(
+        notStarted.result.stderr,
+        "Command not started: the MCP gateway is being replaced by an installation. Nothing ran; resubmit it once the gateway restarts."
+    );
     assert.equal(notStarted.cleanupVerified, true);
     // A disjoint workspace would otherwise launch at once.
     const disjoint = await scheduler.submit(request("/workspace/b", "build"));
-    assert.equal(disjoint.result.stderr, REPLACEMENT_NOT_STARTED_MESSAGE);
+    assert.equal(
+        disjoint.result.stderr,
+        "Command not started: the MCP gateway is being replaced by an installation. Nothing ran; resubmit it once the gateway restarts."
+    );
     // An equivalent request still joins the running execution.
     const joining = Promise.withResolvers<void>();
     const joined = scheduler.submit(

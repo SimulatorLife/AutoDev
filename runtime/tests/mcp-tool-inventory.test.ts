@@ -7,7 +7,8 @@ import test from "node:test";
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { MCP_TOOL_DESCRIPTION_MAX_CHARS, MCP_TOOL_SCHEMA_MAX_BYTES } from "@simulatorlife/autodev-core";
 
-import { discoverMcpServerTools, projectMcpToolInventory } from "../src/mcp/tool-inventory.ts";
+import { discoverMcpServerTools } from "../src/mcp/tool-inventory.ts";
+import { projectMcpToolInventory } from "../src/mcp/tool-inventory-projection.ts";
 
 function emptyCodexHome(): { readonly codexHome: string; remove(): void } {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-mcp-tools-"));

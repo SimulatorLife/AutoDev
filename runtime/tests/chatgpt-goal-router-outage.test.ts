@@ -17,7 +17,12 @@ import {
 import { createBrowserContinuationCoordinator } from "../src/mcp/chatgpt-browser-continuation.ts";
 import { createBrowserEnrollmentStore, didAcknowledgeBrowserContinuation } from "../src/mcp/chatgpt-browser-enrollments.ts";
 import type { ChatgptBrowserTabDriver, ChatgptTurnState } from "../src/mcp/chatgpt-browser-turns.ts";
-import { type ChatgptGoalScope, chatgptGoalSetInputSchema, chatgptGoalUpdateInputSchema, createChatgptGoalStore } from "../src/mcp/chatgpt-goals.ts";
+import {
+    type ChatgptGoalScope,
+    chatgptGoalSetInputSchema,
+    chatgptGoalUpdateToolInputSchema,
+    createChatgptGoalStore
+} from "../src/mcp/chatgpt-goals.ts";
 import type { WorkspaceControl } from "../src/mcp/workspace-control.ts";
 import { createWorkspaceGoalOperations } from "../src/operations/workspace-goals.ts";
 import { localIpcEndpoint } from "./support/ipc-endpoint.ts";
@@ -434,7 +439,7 @@ test("model-facing guidance directs agents to keep the goal open, set providerWa
     assert.match(updateGoal.description, /server rechecks readiness/u);
     assert.match(updateGoal.description, /Never repeat an operation with an uncertain outcome/u);
 
-    const fieldDescription = chatgptGoalUpdateInputSchema.shape.providerWaitRole.description ?? "";
+    const fieldDescription = chatgptGoalUpdateToolInputSchema.shape.providerWaitRole.description ?? "";
     assert.match(fieldDescription, /unavailable Router generation/u);
     assert.match(fieldDescription, /Keep goal open/u);
     assert.match(fieldDescription, /server checks fresh readiness/u);

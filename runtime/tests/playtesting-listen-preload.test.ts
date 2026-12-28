@@ -11,13 +11,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 
-import {
-    GAME_LISTEN_CONSTRAINT,
-    LISTEN_LOOPBACK_PRELOAD,
-    LISTEN_LOOPBACK_PRELOAD_SHA256,
-    listenLoopbackNodeOptions,
-    writeListenLoopbackPreload
-} from "../src/playtesting/game-session/listen-preload.ts";
+import { GAME_LISTEN_CONSTRAINT, listenLoopbackNodeOptions, writeListenLoopbackPreload } from "../src/playtesting/game-session/listen-preload.ts";
 
 function preload(t: TestContext): string {
     const directory = mkdtempSync(path.join(tmpdir(), "listen-preload-"));
@@ -125,13 +119,15 @@ console.log(JSON.stringify({ child: child.trim() }));
 
 test("the preload Runtime writes is read-only, and the receipt names its digest", (t) => {
     const file = preload(t);
-    assert.equal(readFileSync(file, "utf8"), LISTEN_LOOPBACK_PRELOAD);
+    const written = readFileSync(file);
+    assert.match(written.toString("utf8"), /net\.Server\.prototype\.listen/u, "the file Runtime wrote is the preload");
     assert.equal(statSync(file).mode & 0o777, 0o400);
     assert.equal(statSync(path.dirname(file)).mode & 0o777, 0o500);
-    assert.equal(createHash("sha256").update(LISTEN_LOOPBACK_PRELOAD).digest("hex"), LISTEN_LOOPBACK_PRELOAD_SHA256);
+    const digest = createHash("sha256").update(written).digest("hex");
+    assert.equal(digest, GAME_LISTEN_CONSTRAINT.preloadSha256, "the receipt names the digest of the preload Runtime wrote");
     assert.deepEqual(GAME_LISTEN_CONSTRAINT, {
         mechanism: "node-preload",
-        preloadSha256: LISTEN_LOOPBACK_PRELOAD_SHA256,
+        preloadSha256: digest,
         rewrittenHosts: ["unspecified", "0.0.0.0", "::", "::0"],
         ipv4Loopback: "127.0.0.1",
         ipv6Loopback: "::1",

@@ -19,7 +19,7 @@ export const REQUIRED_XACPX_PEER_TOOLS = [
 // observed, retrieved, peer-delegated, and cancelled.
 const REQUIRED_XACPX_MESSAGE_TOOLS = ["agent_list", "agent_send", "agent_message_get"] as const;
 
-export const REQUIRED_XACPX_TOOLS = [
+const REQUIRED_XACPX_TOOLS = [
     "delegate_request",
     "delegate_batch",
     "provider_eligibility",

@@ -31,7 +31,8 @@ import type { AcpProviderLaunchSpec } from "../src/acp/provider-profiles.ts";
 import { createXacpxRecoveryCommandBackend } from "../src/cli/xacpx-recovery.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
-import { CommandProcessTree, type ProcessRecord, readProcessStartIdentitySync, startProcessTreeObserver } from "../src/mcp/command-process-tree.ts";
+import { type ProcessRecord } from "../src/mcp/command-process-ledger.ts";
+import { CommandProcessTree, readProcessStartIdentitySync, startProcessTreeObserver } from "../src/mcp/command-process-tree.ts";
 import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
 import { createWorkspaceLease, inspectCommandLeases } from "../src/mcp/commands-main.ts";
 import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
@@ -52,7 +53,6 @@ import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import {
     type ExecutorProcessObservation,
     findCoordinatorForPeerRequest,
-    HOST_EXECUTOR_PROCESS_OBSERVATION,
     listCoordinatorJournals,
     openXacpxCoordinatorJournal,
     reconcileUnleasedCoordinatorJournals
@@ -1027,21 +1027,32 @@ test("offline recovery settles ACP tickets only when no process holds the receip
 });
 
 test(
-    "[host] the host observation reports a receipt held only while a process has it open",
+    "[host] unleased reconciliation waits for an open receipt and settles it after close",
     { skip: process.platform === "win32" || !existsSync("/usr/sbin/lsof") },
     async () => {
         const root = makeTemporaryRoot("autodev-receipt-held-");
-        const receipt = path.join(root, "executor.receipt");
-        writeFileSync(receipt, "", { mode: 0o600 });
+        const journalDirectory = path.join(root, "journal");
+        const ws = path.join(root, "ws");
+        mkdirSync(ws);
+        journalWithAcpTicket(journalDirectory, ws, "coord-host-receipt", "", []);
+
+        let descriptor: number | undefined;
         try {
-            const descriptor = openSync(receipt, "a");
-            try {
-                assert.equal(await HOST_EXECUTOR_PROCESS_OBSERVATION.isReceiptHeld(receipt), true);
-            } finally {
-                closeSync(descriptor);
-            }
-            assert.equal(await HOST_EXECUTOR_PROCESS_OBSERVATION.isReceiptHeld(receipt), false);
+            const coordinatorDirectory = path.join(journalDirectory, readdirSync(journalDirectory)[0]!);
+            const receiptName = readdirSync(coordinatorDirectory).find((name) => name.startsWith("executor-") && name.endsWith(".receipt"));
+            assert.ok(receiptName, "the coordinator ticket has a receipt");
+            const receiptPath = path.join(coordinatorDirectory, receiptName);
+            descriptor = openSync(receiptPath, "a");
+
+            const held = await reconcileUnleasedCoordinatorJournals(journalDirectory);
+            assert.deepEqual(held.remainingDirty, ["coord-host-receipt"]);
+
+            closeSync(descriptor);
+            descriptor = undefined;
+            const released = await reconcileUnleasedCoordinatorJournals(journalDirectory);
+            assert.deepEqual(released.reconciled, ["coord-host-receipt"]);
         } finally {
+            if (descriptor !== undefined) closeSync(descriptor);
             rmSync(root, { recursive: true, force: true });
         }
     }

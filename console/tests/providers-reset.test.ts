@@ -6,7 +6,6 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { POST } from "../app/api/providers/reset/route.ts";
-import { PROVIDER_RESET_PRESERVES, PROVIDER_RESET_SCOPE } from "../src/features/providers/ProviderResetDialog.ts";
 import { ProvidersHeaderActions } from "../src/features/providers/ProvidersView.ts";
 import { resetProviderSettings } from "../src/lib/server/control-api.ts";
 
@@ -66,8 +65,16 @@ test("Providers header offers a modal-confirmed reset and no Add provider or inl
     assert.match(markup, /name="confirm" value="true"/u);
     assert.match(markup, />Cancel<\/button>/u);
     assert.match(markup, /type="submit"[^>]*>Reset provider settings<\/button>/u);
-    assert.ok(markup.includes(PROVIDER_RESET_SCOPE));
-    assert.ok(markup.includes(PROVIDER_RESET_PRESERVES));
+    assert.ok(
+        markup.includes(
+            "Runtime provider overrides: role assignments, provider disables, model disables, and provider agent limits, returning to unset operator preferences and neutral automatic allocation."
+        )
+    );
+    assert.ok(
+        markup.includes(
+            "It does not edit config/providers.jsonc and preserves Agent admission, provider discovery snapshots, live health/cooldown, and Runtime concurrency limits."
+        )
+    );
     assert.doesNotMatch(markup, /type="checkbox"/u);
     assert.doesNotMatch(markup, /Add provider|Add a Runtime adapter/u);
 });

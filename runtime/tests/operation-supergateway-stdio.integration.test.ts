@@ -16,13 +16,12 @@ import { CallToolResultSchema, type ContentBlock } from "@modelcontextprotocol/s
 import { CONTROL_API_RUNTIME_SCHEMA_ID, controlApiRuntimeResponseSchema } from "@simulatorlife/autodev-core";
 
 import {
-    chatgptPoolServerKey,
     chatgptSupergatewayEnvironment,
     renderChatgptBackendPoolConfig,
     renderChatgptSupergatewayConfig,
     supergatewayConfigSchema
 } from "../src/config/render-chatgpt-supergateway.ts";
-import { classifyMcpBackendStartupFailure, MCP_STARTUP_STDERR_LIMIT } from "../src/mcp/backend-startup-diagnostics.ts";
+import { describeMcpBackendStartupFailure, MCP_STARTUP_STDERR_LIMIT } from "../src/mcp/backend-startup-diagnostics.ts";
 import { CHATGPT_MCP_POOL_PORT_ENV, CHATGPT_MCP_POOL_TOKEN_ENV, startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { preflightFailureKind, probeSupergateway } from "../src/mcp/chatgpt-supergateway-probe.ts";
 import { admitExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
@@ -157,7 +156,7 @@ async function verifyStagedAutoDevelopmentInventory(
             );
         } catch (error) {
             const name = error instanceof Error ? error.name : "UnknownError";
-            const diagnostic = classifyMcpBackendStartupFailure(stderr);
+            const diagnostic = describeMcpBackendStartupFailure(stderr);
             // Do not attach raw child or transport error messages to startup diagnostics.
             assert.fail(`The staged AutoDev MCP entrypoint failed its stdio inventory check (${name}): ${diagnostic}`);
         }
@@ -204,7 +203,7 @@ createInterface({input: process.stdin}).on("line", (line) => {
             apiKeyFile: keyFile
         })
     );
-    const routeKey = (server: string) => chatgptPoolServerKey(role, server);
+    const routeKey = (server: string) => `${role}.${server}`;
     const poolConfig = {
         version: 1,
         surface: { primaryRole: role, servers: Object.fromEntries(Object.keys(grants).map((server) => [server, { [role]: routeKey(server) }])) },
@@ -393,7 +392,7 @@ test("the production AutoDev MCP inventory is served through pinned Supergateway
     resources.backendPool = backendPool;
 
     const routeClient = new Client({ name: "autodev-role-route-check", version: "1.0.0" });
-    const routeEndpoint = new URL(`http://127.0.0.1:${backendPool.port}/mcp/${chatgptPoolServerKey("orchestrator", MCP_SERVER_AUTODEV)}`);
+    const routeEndpoint = new URL(`http://127.0.0.1:${backendPool.port}/mcp/orchestrator.${MCP_SERVER_AUTODEV}`);
     const routeTransport = new StreamableHTTPClientTransport(routeEndpoint, {
         requestInit: { headers: { authorization: `Bearer ${backendPool.token}` } }
     });

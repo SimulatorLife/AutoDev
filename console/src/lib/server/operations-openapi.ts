@@ -2,7 +2,7 @@
 
 import type { PlaytestJsonValue } from "@simulatorlife/autodev-core";
 
-export type JsonValue = PlaytestJsonValue;
+type JsonValue = PlaytestJsonValue;
 export interface paths {
     "/get-chatgpt-tunnel-status": {
         parameters: {
@@ -2855,8 +2855,7 @@ export interface paths {
         trace?: never;
     };
 }
-export type webhooks = Record<string, never>;
-export interface components {
+interface components {
     schemas: {
         IncurOutput_postPlaytestingActiveRuns_Definition_0: JsonValue;
         IncurOutput_postPlaytestingActiveRuns: {
@@ -3475,7 +3474,6 @@ export interface components {
     headers: never;
     pathItems: never;
 }
-export type $defs = Record<string, never>;
 export interface operations {
     getGetChatgptTunnelStatus: {
         parameters: {

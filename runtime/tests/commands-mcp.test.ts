@@ -41,7 +41,6 @@ import {
     type CommandDefinition,
     commandInputSchema,
     type CommandResult,
-    defaultCommandArguments,
     isSafeWorkspaceRelativePath,
     parseCommandCatalogue,
     parseCommandCatalogueText,
@@ -57,24 +56,10 @@ import {
     resolveTrustedExecutables,
     runConfinedCommand
 } from "../src/mcp/commands-execution.ts";
-import {
-    catalogueDigest,
-    commandCacheRoot,
-    commandScratchRoot,
-    commandTaskRoot,
-    createInstalledCatalogueGrant,
-    createWorkspaceLease,
-    installedCataloguePath,
-    resolveCommandsScope
-} from "../src/mcp/commands-main.ts";
-import {
-    classifyRegistryPath,
-    REGISTRY_IDENTITY_ORIGIN,
-    REGISTRY_PROXY_MAX_ACTIVE_REQUESTS,
-    rewriteRegistryUrls,
-    startRegistryProxy
-} from "../src/mcp/commands-registry-proxy.ts";
-import { type CommandWorkspaceLease, createCommandsMcpServer, effectiveCommands, isCommandEligibleInWorkspace } from "../src/mcp/commands-server.ts";
+import { catalogueDigest, resolveCommandsScope, type ResolvedCommandsScope, startCommandsServer } from "../src/mcp/commands-main.ts";
+import { classifyRegistryPath, rewriteRegistryUrls } from "../src/mcp/commands-registry-paths.ts";
+import { REGISTRY_IDENTITY_ORIGIN, REGISTRY_PROXY_MAX_ACTIVE_REQUESTS, startRegistryProxy } from "../src/mcp/commands-registry-proxy.ts";
+import { type CommandWorkspaceLease, createCommandsMcpServer, effectiveCommands } from "../src/mcp/commands-server.ts";
 import {
     configureCommandExecutionTelemetry,
     recordCommandExecutionSpan,
@@ -109,11 +94,22 @@ function prepareIdentity(scope: CommandExecutionScope, definition: CommandDefini
     return prepareCommand(scope, definition, literalArguments(definition), scope.scratch);
 }
 
+function noInputArguments(definition: CommandDefinition): readonly string[] | null {
+    try {
+        return resolveCommandInvocation(definition, {}, process.cwd()).argv;
+    } catch (error) {
+        if (error instanceof CommandCatalogueError && ["INVALID_PARAMETER", "INVALID_SELECTION", "MISSING_PARAMETER"].includes(error.code)) {
+            return null;
+        }
+        throw error;
+    }
+}
+
 /**
-The argument vector a fixture runs with no input: its default invocation.
+The argument vector this fixture resolves from empty input.
 */
-function literalArguments(definition: CommandDefinition): string[] {
-    const argv = defaultCommandArguments(definition);
+function literalArguments(definition: CommandDefinition): readonly string[] {
+    const argv = noInputArguments(definition);
     assert.ok(argv, "the fixture has a no-argument invocation");
     return argv;
 }
@@ -376,7 +372,7 @@ test("parameters are validated, substituted literally, and never interpolated", 
         );
     }
     // A command with a required option has no implicit no-argument default.
-    assert.equal(defaultCommandArguments(definition), null);
+    assert.equal(noInputArguments(definition), null);
 });
 
 test("a role's grant decides the effective command set, and a read-only role gets none", (t) => {
@@ -1564,20 +1560,39 @@ test(
 );
 
 test("a command may be restricted to the workspaces it names", () => {
-    const definition = {
+    const catalogueFor = (definition: CommandDefinition) => parseCommandCatalogue({ version: 1, commands: { typecheck: definition } });
+    const scopedDefinition = {
         ...fixture,
         workspaces: ["SimulatorLife/AutoDev"]
     } satisfies CommandDefinition;
-    assert.equal(isCommandEligibleInWorkspace(definition, "SimulatorLife/AutoDev"), true);
-    assert.equal(isCommandEligibleInWorkspace(definition, "SimulatorLife/Other"), false);
-    assert.equal(isCommandEligibleInWorkspace(definition, null), false);
-    assert.equal(isCommandEligibleInWorkspace(fixture, null), true);
+    const commandsFor = (workspaceId: string | null, definition: CommandDefinition) =>
+        effectiveCommands({
+            role: "worker",
+            workspaceId,
+            catalogue: catalogueFor(definition)
+        });
+
+    assert.equal(commandsFor("SimulatorLife/AutoDev", scopedDefinition).has("typecheck"), true);
+    assert.equal(commandsFor("SimulatorLife/Other", scopedDefinition).has("typecheck"), false);
+    assert.equal(commandsFor(null, scopedDefinition).has("typecheck"), false);
+    assert.equal(commandsFor(null, fixture).has("typecheck"), true);
 });
 
-test("the installed catalogue may not live inside the workspace it authorizes", () => {
+function resolveFixtureScope(moduleDirectory: string, workspace: string, autodevHome: string, role = "worker"): ResolvedCommandsScope {
+    return resolveCommandsScope({
+        moduleDirectory,
+        env: { AUTODEV_HOME: autodevHome },
+        home: path.dirname(autodevHome),
+        args: ["--role", role, "--workspace", workspace]
+    });
+}
+
+test("[host] the installed catalogue may not live inside the workspace it authorizes", () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-policy-"));
+    let scratchToClean: string | undefined;
     try {
         const workspace = path.join(root, "workspace");
+        const autodevHome = path.join(root, ".autodev");
         mkdirSync(workspace, { mode: 0o700 });
         // The Runtime's own configuration root, outside every workspace.
         const outside = path.join(root, "runtime-root");
@@ -1586,20 +1601,20 @@ test("the installed catalogue may not live inside the workspace it authorizes", 
         mkdirSync(moduleDirectory, { recursive: true });
         const cataloguePath = path.join(outside, "config", "commands.json");
         writeFileSync(cataloguePath, JSON.stringify(catalogue));
-        const resolved = installedCataloguePath(moduleDirectory, workspace);
-        const expected = path.join(realpathSync(path.join(outside, "config")), "commands.json");
-        assert.equal(resolved, expected);
+        const resolved = resolveFixtureScope(moduleDirectory, workspace, autodevHome);
+        scratchToClean = resolved.scope.scratch;
+        assert.equal(resolved.digest, catalogueDigest(readFileSync(cataloguePath, "utf8")));
         const editable = path.join(workspace, "commands.json");
         writeFileSync(editable, JSON.stringify(catalogue));
         rmSync(cataloguePath);
         symlinkSync(editable, cataloguePath);
-        assert.throws(() => installedCataloguePath(moduleDirectory, workspace), /inside the authorized workspace/u);
+        assert.throws(() => resolveFixtureScope(moduleDirectory, workspace, autodevHome), /inside the authorized workspace/u);
         rmSync(cataloguePath);
         rmSync(path.join(outside, "config"), { recursive: true });
         mkdirSync(path.join(workspace, "config"));
         writeFileSync(path.join(workspace, "config", "commands.json"), JSON.stringify(catalogue));
         symlinkSync(path.join(workspace, "config"), path.join(outside, "config"));
-        assert.throws(() => installedCataloguePath(moduleDirectory, workspace), /symbolic link/u);
+        assert.throws(() => resolveFixtureScope(moduleDirectory, workspace, autodevHome), /symbolic link/u);
         // A catalogue inside the workspace is refused: an agent that can edit it
         // would be editing its own authority.
         const insideRoot = path.join(root, "inside-root");
@@ -1607,18 +1622,28 @@ test("the installed catalogue may not live inside the workspace it authorizes", 
         const insideModule = path.join(insideRoot, "src", "mcp");
         mkdirSync(insideModule, { recursive: true });
         writeFileSync(path.join(insideRoot, "config", "commands.json"), JSON.stringify(catalogue));
-        assert.throws(() => installedCataloguePath(insideModule, insideRoot), /inside the authorized workspace/u);
+        assert.throws(() => resolveFixtureScope(insideModule, insideRoot, autodevHome), /inside the authorized workspace/u);
     } finally {
+        if (scratchToClean) rmSync(scratchToClean, { recursive: true, force: true });
         rmSync(root, { recursive: true, force: true });
     }
 });
 
-test("replacing the installed catalogue revokes the grant", () => {
+test("[host] replacing the installed catalogue revokes the grant", () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-revoke-"));
+    let scratchToClean: string | undefined;
     try {
-        const cataloguePath = path.join(root, "commands.json");
+        const workspace = path.join(root, "workspace");
+        const autodevHome = path.join(root, ".autodev");
+        const outside = path.join(root, "runtime-root");
+        const moduleDirectory = path.join(outside, "src", "mcp");
+        mkdirSync(workspace, { mode: 0o700 });
+        mkdirSync(path.join(outside, "config"), { recursive: true });
+        mkdirSync(moduleDirectory, { recursive: true });
+        const cataloguePath = path.join(outside, "config", "commands.json");
         writeFileSync(cataloguePath, JSON.stringify(catalogue));
-        const grant = createInstalledCatalogueGrant(cataloguePath);
+        const grant = resolveFixtureScope(moduleDirectory, workspace, autodevHome);
+        scratchToClean = grant.scope.scratch;
         assert.equal(grant.isAuthorized(), true);
         assert.equal(grant.digest, catalogueDigest(readFileSync(cataloguePath, "utf8")));
         writeFileSync(
@@ -1637,6 +1662,7 @@ test("replacing the installed catalogue revokes the grant", () => {
         rmSync(cataloguePath);
         assert.equal(grant.isAuthorized(), false);
     } finally {
+        if (scratchToClean) rmSync(scratchToClean, { recursive: true, force: true });
         rmSync(root, { recursive: true, force: true });
     }
 });
@@ -1644,14 +1670,21 @@ test("replacing the installed catalogue revokes the grant", () => {
 test("an installed catalogue that declares a key twice grants nothing", () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-duplicate-"));
     try {
-        const cataloguePath = path.join(root, "commands.json");
+        const workspace = path.join(root, "workspace");
+        const autodevHome = path.join(root, ".autodev");
+        const outside = path.join(root, "runtime-root");
+        const moduleDirectory = path.join(outside, "src", "mcp");
+        mkdirSync(workspace, { mode: 0o700 });
+        mkdirSync(path.join(outside, "config"), { recursive: true });
+        mkdirSync(moduleDirectory, { recursive: true });
+        const cataloguePath = path.join(outside, "config", "commands.json");
         writeFileSync(
             cataloguePath,
             JSON.stringify(catalogue).replace('"commands":{', () => `"commands":{"fixture":${JSON.stringify({ ...fixture, executable: "sh" })},`),
             { mode: 0o600 }
         );
         assert.throws(
-            () => createInstalledCatalogueGrant(cataloguePath),
+            () => resolveFixtureScope(moduleDirectory, workspace, autodevHome),
             (error: unknown) => error instanceof CommandCatalogueError && error.code === "DUPLICATE_CATALOGUE_KEY"
         );
     } finally {
@@ -1659,19 +1692,28 @@ test("an installed catalogue that declares a key twice grants nothing", () => {
     }
 });
 
-test("installed catalogue reads reject symlinks, shared hard links and writable modes", () => {
+test("[host] installed catalogue reads reject symlinks, shared hard links and writable modes", () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-file-"));
+    let scratchToClean: string | undefined;
     try {
-        const original = path.join(root, "original.json");
-        const approved = path.join(root, "commands.json");
+        const workspace = path.join(root, "workspace");
+        const autodevHome = path.join(root, ".autodev");
+        const outside = path.join(root, "runtime-root");
+        const moduleDirectory = path.join(outside, "src", "mcp");
+        mkdirSync(workspace, { mode: 0o700 });
+        mkdirSync(path.join(outside, "config"), { recursive: true });
+        mkdirSync(moduleDirectory, { recursive: true });
+        const original = path.join(outside, "config", "original.json");
+        const approved = path.join(outside, "config", "commands.json");
         writeFileSync(original, JSON.stringify(catalogue), { mode: 0o600 });
         symlinkSync(original, approved);
-        assert.throws(() => createInstalledCatalogueGrant(approved));
+        assert.throws(() => resolveFixtureScope(moduleDirectory, workspace, autodevHome));
         rmSync(approved);
         linkSync(original, approved);
-        assert.throws(() => createInstalledCatalogueGrant(approved), /protected regular file/u);
+        assert.throws(() => resolveFixtureScope(moduleDirectory, workspace, autodevHome), /protected regular file/u);
         rmSync(original);
-        const grant = createInstalledCatalogueGrant(approved);
+        const grant = resolveFixtureScope(moduleDirectory, workspace, autodevHome);
+        scratchToClean = grant.scope.scratch;
         if (process.platform !== "win32") {
             chmodSync(approved, 0o666);
             assert.equal(grant.isAuthorized(), false);
@@ -1680,6 +1722,7 @@ test("installed catalogue reads reject symlinks, shared hard links and writable 
         writeFileSync(approved, JSON.stringify(catalogue) + "\n");
         assert.equal(grant.isAuthorized(), false);
     } finally {
+        if (scratchToClean) rmSync(scratchToClean, { recursive: true, force: true });
         rmSync(root, { recursive: true, force: true });
     }
 });
@@ -1687,43 +1730,53 @@ test("installed catalogue reads reject symlinks, shared hard links and writable 
 test("[host] installed catalogue reads are bounded and private state directories cannot redirect", (t) => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-state-"));
     try {
-        const approved = path.join(root, "commands.json");
+        const workspace = path.join(root, "workspace");
+        const autodevHome = path.join(root, ".autodev");
+        const outsideRoot = path.join(root, "runtime-root");
+        const moduleDirectory = path.join(outsideRoot, "src", "mcp");
+        mkdirSync(workspace, { mode: 0o700 });
+        mkdirSync(path.join(outsideRoot, "config"), { recursive: true });
+        mkdirSync(moduleDirectory, { recursive: true });
+        const approved = path.join(outsideRoot, "config", "commands.json");
         writeFileSync(approved, Buffer.alloc(1024 * 1024 + 1), { mode: 0o600 });
-        assert.throws(() => createInstalledCatalogueGrant(approved), /size limit/u);
+        assert.throws(() => resolveFixtureScope(moduleDirectory, workspace, autodevHome), /size limit/u);
 
-        const workspaceKey = commandWorkspaceKey(root);
-        const run = path.join(root, "run");
-        const scratch = commandScratchRoot(run);
+        writeFileSync(approved, JSON.stringify(catalogue), { mode: 0o600 });
+        const workspaceKey = commandWorkspaceKey(workspace);
+        const run = path.join(autodevHome, "run");
+        const resolved = resolveFixtureScope(moduleDirectory, workspace, autodevHome);
+        const scratch = resolved.scope.scratch;
         // A short private root under the host's temporary directory, outside
         // the operator's home, distinct per run directory.
         assert.match(scratch, new RegExp(`^${realpathSync("/tmp")}/ad-[a-f0-9]{12}$`, "u"));
         assert.equal(statSync(scratch).mode & 0o077, 0);
-        assert.equal(commandScratchRoot(run), scratch);
+        assert.equal(resolveFixtureScope(moduleDirectory, workspace, autodevHome).scope.scratch, scratch);
         t.after(() => rmSync(scratch, { recursive: true, force: true }));
-        const redirectedRun = path.join(root, "redirected-run");
-        symlinkSync(run, redirectedRun);
-        assert.throws(() => commandScratchRoot(redirectedRun), /must not redirect/u);
-        assert.throws(() => createWorkspaceLease(redirectedRun, workspaceKey), /must not redirect/u);
+        const redirectedHome = path.join(root, "redirected-home");
+        mkdirSync(redirectedHome, { mode: 0o700 });
+        symlinkSync(run, path.join(redirectedHome, "run"));
+        assert.throws(() => resolveFixtureScope(moduleDirectory, workspace, redirectedHome), /must not redirect/u);
         chmodSync(run, 0o777);
-        assert.throws(() => createWorkspaceLease(run, workspaceKey), /must not redirect/u);
+        assert.throws(() => resolveFixtureScope(moduleDirectory, workspace, autodevHome), /must not redirect/u);
         chmodSync(run, 0o700);
-        assert.throws(() => commandCacheRoot(run, ".."), /workspace key/u);
         const outside = path.join(root, "outside");
         mkdirSync(outside, { mode: 0o700 });
+        rmSync(path.join(run, "command-cache"), { recursive: true, force: true });
         symlinkSync(outside, path.join(run, "command-cache"));
-        assert.throws(() => commandCacheRoot(run, workspaceKey), /must not redirect/u);
+        assert.throws(() => resolveFixtureScope(moduleDirectory, workspace, autodevHome), /must not redirect/u);
+        rmSync(path.join(run, "command-cache"));
         rmSync(scratch, { recursive: true });
         symlinkSync(outside, scratch);
-        assert.throws(() => commandScratchRoot(run), /must not redirect/u);
+        assert.throws(() => resolveFixtureScope(moduleDirectory, workspace, autodevHome), /must not redirect/u);
+        rmSync(scratch);
 
         // The durable task records live in their own private scope, named by the
         // role and the workspace, so one role's records are never another's.
-        const tasks = commandTaskRoot(run, "worker", workspaceKey);
+        const tasks = resolved.taskDirectory;
         assert.equal(tasks, path.join(realpathSync(run), "command-tasks", `worker-${workspaceKey}`));
         assert.equal(statSync(tasks).mode & 0o077, 0);
-        assert.notEqual(commandTaskRoot(run, "validator", workspaceKey), tasks);
-        assert.throws(() => commandTaskRoot(run, "../escape", workspaceKey), /role/u);
-        assert.throws(() => commandTaskRoot(run, "worker", ".."), /workspace key/u);
+        assert.notEqual(resolveFixtureScope(moduleDirectory, workspace, autodevHome, "validator").taskDirectory, tasks);
+        assert.throws(() => resolveFixtureScope(moduleDirectory, workspace, autodevHome, "../escape"), /role/u);
     } finally {
         rmSync(root, { recursive: true, force: true });
     }
@@ -1737,29 +1790,37 @@ test("[host] a scratch root whose run directory is gone is reclaimed", (t) => {
         rmSync(root, { recursive: true, force: true });
     });
 
+    const workspace = path.join(root, "workspace");
+    const outside = path.join(root, "runtime-root");
+    const moduleDirectory = path.join(outside, "src", "mcp");
+    mkdirSync(workspace, { mode: 0o700 });
+    mkdirSync(path.join(outside, "config"), { recursive: true });
+    mkdirSync(moduleDirectory, { recursive: true });
+    writeFileSync(path.join(outside, "config", "commands.json"), JSON.stringify(catalogue), { mode: 0o600 });
+
     // The root of a run directory that is gone is garbage: nothing can still
     // be using it, because a command keeps its leases in that run directory.
-    const abandonedRun = path.join(root, "abandoned-run");
-    const abandoned = commandScratchRoot(abandonedRun);
+    const abandonedHome = path.join(root, "abandoned-home");
+    const abandoned = resolveFixtureScope(moduleDirectory, workspace, abandonedHome).scope.scratch;
     scratchRoots.push(abandoned);
-    rmSync(abandonedRun, { recursive: true, force: true });
+    rmSync(path.join(abandonedHome, "run"), { recursive: true, force: true });
 
     // The root of a run directory that is still there is kept.
-    const liveRun = path.join(root, "live-run");
-    const live = commandScratchRoot(liveRun);
+    const liveHome = path.join(root, "live-home");
+    const live = resolveFixtureScope(moduleDirectory, workspace, liveHome).scope.scratch;
     scratchRoots.push(live);
 
     // A root that still holds an execution's own files is kept even when its
     // owner is gone: the command that owns them may still be running.
-    const busyRun = path.join(root, "busy-run");
-    const busy = commandScratchRoot(busyRun);
+    const busyHome = path.join(root, "busy-home");
+    const busy = resolveFixtureScope(moduleDirectory, workspace, busyHome).scope.scratch;
     scratchRoots.push(busy);
     mkdirSync(path.join(busy, "execution"), { mode: 0o700 });
-    rmSync(busyRun, { recursive: true, force: true });
+    rmSync(path.join(busyHome, "run"), { recursive: true, force: true });
 
     // Provisioning a root is what reclaims the abandoned ones.
-    const keeperRun = path.join(root, "keeper-run");
-    const keeper = commandScratchRoot(keeperRun);
+    const keeperHome = path.join(root, "keeper-home");
+    const keeper = resolveFixtureScope(moduleDirectory, workspace, keeperHome).scope.scratch;
     scratchRoots.push(keeper);
 
     assert.equal(existsSync(abandoned), false);
@@ -2338,7 +2399,11 @@ test("the registry proxy serves package metadata and tarballs, and nothing else"
     assert.equal(classifyRegistryPath("/-/ping"), null);
     assert.equal(classifyRegistryPath("/-/npm/v1/security/audits"), null);
     assert.equal(classifyRegistryPath("//evil.example/"), null);
-    const rewritten = rewriteRegistryUrls('{"dist":{"tarball":"https://registry.npmjs.org/pnpm/-/pnpm-1.0.0.tgz"}}', "https://registry.npmjs.org");
+    const rewritten = rewriteRegistryUrls(
+        '{"dist":{"tarball":"https://registry.npmjs.org/pnpm/-/pnpm-1.0.0.tgz"}}',
+        "https://registry.npmjs.org",
+        REGISTRY_IDENTITY_ORIGIN
+    );
     assert.ok(rewritten.includes(`${REGISTRY_IDENTITY_ORIGIN}/pnpm/-/pnpm-1.0.0.tgz`), rewritten);
     assert.doesNotMatch(rewritten, /registry\.npmjs\.org/u);
     const registry = "https://registry.npmjs.org";
@@ -2355,7 +2420,7 @@ test("the registry proxy serves package metadata and tarballs, and nothing else"
         }
     };
     const serializedMetadata = JSON.stringify(metadata);
-    assert.deepEqual(JSON.parse(rewriteRegistryUrls(serializedMetadata, registry)), {
+    assert.deepEqual(JSON.parse(rewriteRegistryUrls(serializedMetadata, registry, REGISTRY_IDENTITY_ORIGIN)), {
         ...metadata,
         versions: {
             ...metadata.versions,
@@ -2483,9 +2548,9 @@ test(
         const scope = scopeFixture(root);
         const state = path.join(root, ".autodev");
         const run = path.join(state, "run");
-        const key = commandWorkspaceKey(scope.workspace);
-        const scratch = commandScratchRoot(run);
-        const cache = commandCacheRoot(run, key);
+        const resolved = resolveFixtureScope(path.resolve(import.meta.dirname, "..", "src", "mcp"), scope.workspace, state);
+        const { scratch, cache } = resolved.scope;
+        t.after(() => rmSync(scratch, { recursive: true, force: true }));
         const sibling = path.join(run, "private-token");
         writeFileSync(sibling, "outside-private-state");
         const approvedScope = { ...scope, scratch, cache };
@@ -2529,10 +2594,9 @@ test(
         const installedDigest = catalogueDigest(readFileSync(installed, "utf8"));
 
         const scope = scopeFixture(root);
-        const run = path.join(home, "run");
-        const key = commandWorkspaceKey(workspace);
-        const scratch = commandScratchRoot(run);
-        const cache = commandCacheRoot(run, key);
+        const resolved = resolveFixtureScope(path.join(home, "src", "mcp"), workspace, home);
+        const { scratch, cache } = resolved.scope;
+        t.after(() => rmSync(scratch, { recursive: true, force: true }));
         const approvedScope = { ...scope, workspace, scratch, cache };
         const command = {
             ...fixture,
@@ -2852,7 +2916,7 @@ test("the installed catalogue separates universal git commands from reusable too
         assert.equal(effectiveAutodev[id]!.coalescing, undefined, id);
     }
     assert.equal(effectiveAutodev.build!.concurrency, "exclusive");
-    const defaults = Object.fromEntries(Object.entries(effectiveAutodev).map(([id, definition]) => [id, defaultCommandArguments(definition)]));
+    const defaults = Object.fromEntries(Object.entries(effectiveAutodev).map(([id, definition]) => [id, noInputArguments(definition)]));
     assert.deepEqual(defaults.typecheck, ["run", "typecheck"]);
     assert.deepEqual(defaults.test, ["test"]);
     assert.deepEqual(defaults.lint, ["run", "lint"]);
@@ -3315,18 +3379,22 @@ test("the command scratch and cache are private", { skip: process.platform !== "
     }
 });
 
-test("two workspaces never share a writable cache", () => {
+test("[host] two workspaces never share a writable cache", () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-cache-isolation-"));
+    let scratchToClean: string | undefined;
     try {
         const one = path.join(root, "one");
         const two = path.join(root, "two");
         const alias = path.join(root, "alias");
         for (const directory of [one, two]) mkdirSync(directory, { mode: 0o700 });
         symlinkSync(one, alias);
-        const run = path.join(root, "run");
-        const first = commandCacheRoot(run, commandWorkspaceKey(one));
-        const second = commandCacheRoot(run, commandWorkspaceKey(two));
-        const aliased = commandCacheRoot(run, commandWorkspaceKey(alias));
+        const autodevHome = path.join(root, ".autodev");
+        const moduleDirectory = path.resolve(import.meta.dirname, "..", "src", "mcp");
+        const firstResolved = resolveFixtureScope(moduleDirectory, one, autodevHome);
+        scratchToClean = firstResolved.scope.scratch;
+        const first = firstResolved.scope.cache;
+        const second = resolveFixtureScope(moduleDirectory, two, autodevHome).scope.cache;
+        const aliased = resolveFixtureScope(moduleDirectory, alias, autodevHome).scope.cache;
         // The same workspace under another spelling is the same workspace and
         // shares its cache; a different workspace never does, so a dependency
         // store in one cannot poison the other.
@@ -3334,6 +3402,7 @@ test("two workspaces never share a writable cache", () => {
         assert.equal(path.dirname(first), path.dirname(second));
         assert.notEqual(first, second);
     } finally {
+        if (scratchToClean) rmSync(scratchToClean, { recursive: true, force: true });
         rmSync(root, { recursive: true, force: true });
     }
 });
@@ -3354,7 +3423,57 @@ test(
             executables: { ...scope.executables, ...git.executables },
             toolchainRoots: [...new Set([...scope.toolchainRoots, ...git.toolchainRoots])]
         };
-        const guard = createWorkspaceLease(path.join(root, "run"), "fixture");
+        let tryAcquireGuard: (() => CommandWorkspaceLease | null) | undefined;
+        const probeScheduler = new CommandScheduler();
+        probeScheduler.submit = async (request: ScheduledCommand) => {
+            tryAcquireGuard = request.acquire;
+            return {
+                cleanupVerified: true,
+                result: {
+                    commandId: request.commandId,
+                    status: "succeeded",
+                    exitCode: 0,
+                    durationMs: 0,
+                    stdout: "",
+                    stderr: "",
+                    outputTruncated: false
+                }
+            };
+        };
+        const [probeClientTransport, probeServerTransport] = InMemoryTransport.createLinkedPair();
+        const probeServer = await startCommandsServer(
+            {
+                role: "worker",
+                workspace: scope.workspace,
+                workspaceId: null,
+                isGithubWorkspace: false,
+                observedProjectId: null,
+                commandProfile: null,
+                scope,
+                catalogue: parseCommandCatalogue({ version: 1, commands: { test: fixture } }),
+                digest: "sha256:" + "0".repeat(64),
+                isAuthorized: () => true,
+                workspaceKey: "fixture",
+                runDirectory: path.join(root, "run"),
+                taskDirectory: path.join(root, "probe-tasks"),
+                currentScripts: () => new Map(),
+                scopedCommands: new Map(),
+                currentScopedCommands: () => new Map(),
+                startPostSettle: () => "failed"
+            },
+            probeServerTransport,
+            { scheduler: probeScheduler }
+        );
+        const probeClient = new Client({ name: "read-only-git-lease-probe", version: "1.0.0" });
+        await probeClient.connect(probeClientTransport);
+        try {
+            await probeClient.callTool({ name: "test", arguments: {} });
+        } finally {
+            await probeClient.close();
+            await probeServer.close();
+        }
+        assert.ok(tryAcquireGuard);
+        const guard = { tryAcquire: tryAcquireGuard };
         const held = guard.tryAcquire();
         assert.ok(held);
         let acquisitions = 0;

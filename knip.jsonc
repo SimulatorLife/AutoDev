@@ -55,6 +55,10 @@
             "entry": [
                 // Hooks registered in .rulesync/hooks.jsonc.
                 "src/hooks/*.ts!",
+                // Started from child processes or by path-based service declarations.
+                "src/mcp/autodev-main.ts!",
+                "src/platform/install-activation.ts!",
+                "src/platform/verify-deployed-usage.ts!",
                 // Spawned by path: MCP launcher, gateway service, Claude Code telemetry.
                 "src/playtesting/mcp-main.ts!",
                 "src/mcp/code-graph-main.ts!",
@@ -70,7 +74,13 @@
                 "src/cli/mcp-gateway-service.ts!"
             ],
             // Vendored upstream source sits outside the project on purpose.
-            "project": ["src/**/*.ts!", "tests/**/*.{ts,mjs}"],
+            "project": [
+                "src/**/*.ts!",
+                // These scripts are development/release tools invoked by root package scripts.
+                "!src/benchmarks/github-metrics.ts!",
+                "!src/cli/opencli-bridge-build.ts!",
+                "tests/**/*.{ts,mjs}"
+            ],
             // Packages installed for their executables, which the runtime launches
             // by package name (resolveRuntimePackageBin, MCP launcher, gateway).
             "ignoreDependencies": [
@@ -83,6 +93,8 @@
                 "@modelcontextprotocol/server-filesystem",
                 "@openai/codex",
                 "@playwright/mcp",
+                "lsp-mcp-server",
+                "quota-axi",
                 "acpx",
                 "pyright",
                 "supergateway",
@@ -90,9 +102,7 @@
                 // Target-state optional trajectory normalization
                 // (docs/autodev-console-target-state.md, "Experience / trajectories").
                 "@letta-ai/trajectory"
-            ],
-            // Python toolchain the statistics tests require on PATH.
-            "ignoreBinaries": ["uv"]
+            ]
         }
     }
 }

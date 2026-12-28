@@ -8,7 +8,7 @@ Canonical Usage polling intervals mandated by `autodev-console-target-state.md`:
 */
 export const HISTORICAL_USAGE_REFRESH_INTERVAL_MS = 60_000;
 export const ACTIVE_SESSIONS_REFRESH_INTERVAL_MS = 5000;
-export const MAX_USAGE_BACKOFF_INTERVAL_MS = 300_000;
+const MAX_USAGE_BACKOFF_INTERVAL_MS = 300_000;
 
 /**
 Compute the delay before the next automatic Usage refresh.
@@ -18,13 +18,13 @@ aggregations, 5s for live Runtime state). When a source fails or rate-limits,
 successive retries double up to `MAX_USAGE_BACKOFF_INTERVAL_MS` rather than
 creating an unbounded retry loop.
 */
-export function computeUsageRefreshDelayMs(baseIntervalMs: number, consecutiveFailures: number): number {
+function computeUsageRefreshDelayMs(baseIntervalMs: number, consecutiveFailures: number): number {
     if (consecutiveFailures <= 0) return baseIntervalMs;
     const exponent = Math.min(consecutiveFailures, 6);
     return Math.min(baseIntervalMs * 2 ** exponent, MAX_USAGE_BACKOFF_INTERVAL_MS);
 }
 
-export type UsageRefreshScheduler = Pick<typeof globalThis, "setTimeout" | "clearTimeout">;
+type UsageRefreshScheduler = Pick<typeof globalThis, "setTimeout" | "clearTimeout">;
 
 export interface UsageRefreshLoopOptions {
     readonly baseIntervalMs: number;

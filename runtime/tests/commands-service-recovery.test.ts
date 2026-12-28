@@ -12,7 +12,7 @@ import { CallToolResultSchema, ListToolsResultSchema } from "@modelcontextprotoc
 
 import { DurableCommandTaskStore, hostedNativeRequestId } from "../src/mcp/command-task-store.ts";
 import { commandResultSchema } from "../src/mcp/commands-catalogue.ts";
-import { issueCommandsServiceGrantToken, startRuntimeCommandsService, verifyCommandsServiceGrantToken } from "../src/mcp/commands-service.ts";
+import { issueCommandsServiceGrantToken, startRuntimeCommandsService } from "../src/mcp/commands-service.ts";
 import {
     COMMANDS_SERVICE_RECOVERY_ID_PREFIX,
     COMMANDS_SERVICE_RECOVERY_METHOD,
@@ -137,16 +137,26 @@ test(
             );
         }
         const ownerSession = "0123456789abcdef0123456789abcdef";
-        const ownerToken = token(ownerSession);
+        const ownerNow = Date.now();
+        const ownerExpiresAt = ownerNow + 60_000;
+        const ownerToken = token(ownerSession, true, ownerExpiresAt);
         const foreignToken = token("fedcba9876543210fedcba9876543210");
-        const ownerClaims = verifyCommandsServiceGrantToken(FIXTURE_SECRET, ownerToken, originAuthority);
-        assert.ok(ownerClaims);
+        const ownerSessionId = originAuthority.sessionFor(
+            {
+                role: scope.role,
+                workspace: scope.workspace,
+                expiresAt: ownerExpiresAt,
+                origin: fixtureLocalOrigin(scope, ownerSession, ownerExpiresAt, ownerNow)
+            },
+            ownerNow
+        );
+        assert.ok(ownerSessionId);
         // Seed a real reservation under the previous experimental owner-key
         // algorithm. The new owner must not infer that it is entitled to it.
         const oldOwner = createHash("sha256")
             .update(
                 JSON.stringify([
-                    ownerClaims.sessionId,
+                    ownerSessionId,
                     scope.role,
                     scope.workspace,
                     scope.workspaceId,

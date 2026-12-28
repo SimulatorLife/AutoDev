@@ -3,7 +3,6 @@ import test from "node:test";
 
 import { assertPlaytestEpisodeToolEvent, PLAYTEST_EPISODE_TOOL_NAMES } from "@simulatorlife/autodev-core";
 
-import { EPISODE_TOOL_CALLS_PER_SECOND } from "../src/playtesting/episode-tools/episode-tool-session.ts";
 import { harness, LAUNCH } from "./support/playtesting-episode-tools.ts";
 
 test("every call becomes one ordered event with Runtime timestamps, refused and unknown calls included", async () => {
@@ -180,15 +179,27 @@ test("the tool-call budget is the smaller of grant and request and counts every 
     }
 });
 
-test("calls beyond the rate are refused", async () => {
+test("calls beyond the rate are refused, and the rate is a second", async () => {
     const { session, clock, cleanup } = harness({ now: () => clock.now });
     const fixedClock = clock;
     try {
-        const results = [];
-        for (let index = 0; index <= EPISODE_TOOL_CALLS_PER_SECOND; index += 1) results.push(await session.call("playtest.listFiles", {}));
+        const results: Awaited<ReturnType<typeof session.call>>[] = [];
+        while (results.length < 200) {
+            const result = await session.call("playtest.listFiles", {});
+            results.push(result);
+            if (result.refusal !== null) break;
+        }
+        const refused = results.findIndex((result) => result.refusal === "rate-limited");
+        assert.ok(refused > 0, "the first calls of a second are carried out");
+        assert.ok(
+            results.slice(0, refused).every((result) => result.outcome === "completed"),
+            "only the rate refuses the calls before it"
+        );
         assert.equal(results.at(-1)?.refusal, "rate-limited");
-        fixedClock.now += 1000;
-        assert.equal((await session.call("playtest.listFiles", {})).outcome, "completed");
+        fixedClock.now += 999;
+        assert.equal((await session.call("playtest.listFiles", {})).refusal, "rate-limited", "the rate is still in force before the second is over");
+        fixedClock.now += 1;
+        assert.equal((await session.call("playtest.listFiles", {})).outcome, "completed", "the rate lasts a second");
     } finally {
         cleanup();
     }

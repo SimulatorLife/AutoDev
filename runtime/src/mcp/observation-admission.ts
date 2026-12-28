@@ -69,7 +69,7 @@ const DEFAULT_GOAL_SLOTS = 4;
 /**
 The host-wide standard slots.
 */
-export const DEFAULT_COMMAND_SLOTS = 8;
+const DEFAULT_COMMAND_SLOTS = 8;
 
 export type ObservationSlotKind = "goal" | "command";
 
@@ -105,11 +105,20 @@ shared state cannot hold the bound, and the observation does not start.
 export type HostObservationAdmission =
     | {
           readonly admitted: true;
+          /**
+          The shared state that enforced the host's bound.
+          */
+          readonly directory: string;
           readonly release: () => void;
       }
     | {
           readonly admitted: false;
           readonly reason: HostObservationRefusal;
+          /**
+          The shared state that could not be used, or null when there is none
+          to hold the bound in.
+          */
+          readonly directory: string | null;
       };
 
 /**
@@ -231,7 +240,7 @@ it did.
 */
 export function acquireHostObservationSlot(kind: ObservationSlotKind, options: HostObservationAdmissionOptions = {}): HostObservationAdmission {
     const directory = admissionDirectory(options);
-    if (!directory) return { admitted: false, reason: "shared_state_unavailable" };
+    if (!directory) return { admitted: false, reason: "shared_state_unavailable", directory: null };
     const goalSlots = options.goalSlots ?? DEFAULT_GOAL_SLOTS;
     const commandSlots = options.commandSlots ?? DEFAULT_COMMAND_SLOTS;
     const now = options.now ?? Date.now;
@@ -243,7 +252,7 @@ export function acquireHostObservationSlot(kind: ObservationSlotKind, options: H
             descriptor = undefined;
             // The count cannot be read while another process holds the lock.
             // Refuse the observation rather than exceed the host's bound.
-            return { admitted: false, reason: "host_capacity" };
+            return { admitted: false, reason: "host_capacity", directory };
         }
         const goalLive = liveSlots(directory, "goal", now());
         const commandLive = liveSlots(directory, "command", now());
@@ -253,7 +262,7 @@ export function acquireHostObservationSlot(kind: ObservationSlotKind, options: H
             flockSync(descriptor, "un");
             closeSync(descriptor);
             descriptor = undefined;
-            return { admitted: false, reason: "host_capacity" };
+            return { admitted: false, reason: "host_capacity", directory };
         }
         const file = path.join(directory, `${SLOT_PREFIX}${granted}-${process.pid}-${randomBytes(8).toString("hex")}`);
         const slot = openSync(file, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | NO_FOLLOW, 0o600);
@@ -267,6 +276,7 @@ export function acquireHostObservationSlot(kind: ObservationSlotKind, options: H
         descriptor = undefined;
         return {
             admitted: true,
+            directory,
             release: () => {
                 try {
                     unlinkSync(file);
@@ -283,14 +293,6 @@ export function acquireHostObservationSlot(kind: ObservationSlotKind, options: H
                 // The descriptor is already closed.
             }
         }
-        return { admitted: false, reason: "shared_state_unavailable" };
+        return { admitted: false, reason: "shared_state_unavailable", directory: null };
     }
-}
-
-/**
-The shared state directory an admission would use, or null when the state
-cannot be shared.
-*/
-export function hostObservationAdmissionDirectory(options: HostObservationAdmissionOptions = {}): string | null {
-    return admissionDirectory(options);
 }

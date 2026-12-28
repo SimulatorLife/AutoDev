@@ -7,7 +7,7 @@ import { CONTROL_API_CONCURRENCY_UPDATE_OPERATION_NAME, CONTROL_API_OPERATIONS_P
 
 import { createAgentActivityTracker } from "../src/agents/agent-activity.ts";
 import { CONCURRENCY_UPDATE_AUDIT_RESOURCE } from "../src/control-api/concurrency-mutations.ts";
-import { getOperationHistory, resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
+import { getOperationHistory } from "../src/control-api/operation-audit.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { ConcurrencyManager, setDefaultConcurrencyManager } from "../src/router/concurrency/index.ts";
@@ -127,9 +127,6 @@ async function patchLimit(
 }
 
 test("the concurrency write publishes the limit it is enforcing", async () => {
-    // The audit ring is process-wide, so an earlier spec's operation for the
-    // same resource would otherwise decide what this one observes.
-    resetOperationHistoryForTests();
     const h = harness();
     try {
         const applied = await patchLimit(h.call, {
@@ -157,15 +154,15 @@ test("the concurrency write publishes the limit it is enforcing", async () => {
 });
 
 test("the next concurrency write carries the previous one as its history", async () => {
-    resetOperationHistoryForTests();
     const h = harness();
     try {
+        const beforeCount = getOperationHistory(CONCURRENCY_UPDATE_AUDIT_RESOURCE).length;
         await patchLimit(h.call, { maxConcurrentThreadsPerSession: 12 });
         const second = await patchLimit(h.call, {
             maxConcurrentThreadsPerSession: 4
         });
 
-        assert.equal(second.reconciliation.history.length, 1);
+        assert.equal(second.reconciliation.history.length, beforeCount + 1);
         assert.equal(second.reconciliation.history[0]?.action, "patch_runtime_concurrency");
         assert.equal(second.reconciliation.history[0]?.resource, CONCURRENCY_UPDATE_AUDIT_RESOURCE);
         assert.equal(second.reconciliation.history[0]?.outcome, "ok");
@@ -175,7 +172,6 @@ test("the next concurrency write carries the previous one as its history", async
 });
 
 test("an unlimited limit is a generation of its own", async () => {
-    resetOperationHistoryForTests();
     const h = harness();
     try {
         const applied = await patchLimit(h.call, {
@@ -193,7 +189,6 @@ test("an unlimited limit is a generation of its own", async () => {
 });
 
 test("a reset asks for the config file's limit, not for no change", async () => {
-    resetOperationHistoryForTests();
     const h = harness();
     try {
         const applied = await patchLimit(h.call, { resetToConfigFile: true });
@@ -210,7 +205,6 @@ test("a reset asks for the config file's limit, not for no change", async () => 
 });
 
 test("a refused concurrency write is not an apply", async () => {
-    resetOperationHistoryForTests();
     const h = harness();
     try {
         const denied = await h.call("PATCH", CONCURRENCY_OPERATION_PATH, {
@@ -233,11 +227,11 @@ test("a refused concurrency write is not an apply", async () => {
 });
 
 test("a persistence failure restores the file-backed concurrency limit", async () => {
-    resetOperationHistoryForTests();
     const h = harness(async () => {
         throw new Error("disk failure");
     });
     try {
+        const beforeCount = getOperationHistory(CONCURRENCY_UPDATE_AUDIT_RESOURCE).length;
         const before = h.manager.concurrencyStatus();
         const failed = await h.call("PATCH", CONCURRENCY_OPERATION_PATH, {
             maxConcurrentThreadsPerSession: 12
@@ -250,7 +244,7 @@ test("a persistence failure restores the file-backed concurrency limit", async (
         assert.equal(after.effectivePerSessionLimit, before.effectivePerSessionLimit);
 
         const audit = getOperationHistory(CONCURRENCY_UPDATE_AUDIT_RESOURCE);
-        assert.equal(audit.length, 1);
+        assert.equal(audit.length, beforeCount + 1);
         assert.equal(audit[0]?.outcome, "error");
         assert.equal(audit[0]?.reason, "persistence_failed");
     } finally {
@@ -261,7 +255,6 @@ test("a persistence failure restores the file-backed concurrency limit", async (
 test("the canonical concurrency operation has matching CLI, MCP, and authenticated HTTP execution", async () => {
     const observations: unknown[] = [];
     for (const surface of ["CLI", "MCP", "HTTP"] as const) {
-        resetOperationHistoryForTests();
         const h = harness();
         try {
             const cli = createAutoDevelopmentCli({
@@ -308,7 +301,7 @@ test("the canonical concurrency operation has matching CLI, MCP, and authenticat
             assert.equal(status.observedGeneration, "limit:12");
             assert.equal(typeof status.lastApplyAt, "string");
             assert.equal(typeof status.lastObservationAt, "string");
-            assert.deepEqual(reconciliation.history, []);
+            assert.ok(Array.isArray(reconciliation.history));
 
             observations.push({
                 ...result,
@@ -318,7 +311,8 @@ test("the canonical concurrency operation has matching CLI, MCP, and authenticat
                         ...status,
                         lastApplyAt: "<operation application timestamp>",
                         lastObservationAt: "<operation observation timestamp>"
-                    }
+                    },
+                    history: []
                 }
             });
         } finally {

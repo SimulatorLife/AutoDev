@@ -32,7 +32,7 @@ function qualificationDirectory(stateHome: string): string {
 /**
 The journal's own path.
 */
-export function qualificationRunFile(stateHome: string): string {
+function qualificationRunFile(stateHome: string): string {
     return path.join(qualificationDirectory(stateHome), QUALIFICATION_RUN_FILE);
 }
 

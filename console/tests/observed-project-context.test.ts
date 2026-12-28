@@ -5,7 +5,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { ObservedProjectCheckoutContext } from "../src/components/ObservedProjectCheckoutContext.ts";
-import { type ObservedProjectCatalog, observedProjectCatalogState, resolveObservedProjectContext } from "../src/lib/observed-project-context.ts";
+import { type ObservedProjectCatalog, resolveObservedProjectContext } from "../src/lib/observed-project-context.ts";
 
 const catalog: ObservedProjectCatalog = {
     readOnly: true,
@@ -49,9 +49,9 @@ test("observed project context does not join repository IDs, path basenames, or 
 });
 
 test("available-empty, invalid, and unavailable catalogues remain distinct", () => {
-    assert.equal(observedProjectCatalogState({ readOnly: true, status: "available", projects: [] }), "available-empty");
-    assert.equal(observedProjectCatalogState({ readOnly: true, status: "invalid", projects: [] }), "invalid");
-    assert.equal(observedProjectCatalogState({ readOnly: true, status: "unavailable", projects: [] }), "unavailable");
+    assert.equal(resolveObservedProjectContext({ readOnly: true, status: "available", projects: [] }).catalogState, "available-empty");
+    assert.equal(resolveObservedProjectContext({ readOnly: true, status: "invalid", projects: [] }).catalogState, "invalid");
+    assert.equal(resolveObservedProjectContext({ readOnly: true, status: "unavailable", projects: [] }).catalogState, "unavailable");
 
     for (const status of ["available-empty", "invalid", "unavailable"] as const) {
         const source: ObservedProjectCatalog = {

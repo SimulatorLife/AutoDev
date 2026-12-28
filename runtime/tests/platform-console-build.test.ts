@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
-import { buildConsole, computeConsoleBuildFingerprint, type ConsoleBuildDependencies, runConsoleBuildCli } from "../src/platform/console-build.ts";
+import { buildConsole, type ConsoleBuildDependencies } from "../src/platform/console-build.ts";
+
+const CONSOLE_BUILD_CLI = fileURLToPath(new URL("../src/platform/console-build.ts", import.meta.url));
 
 function withTemporaryRepository<T>(run: (repositoryRoot: string) => T): T {
     const repositoryRoot = mkdtempSync(path.join(tmpdir(), "autodev-console-build-"));
@@ -120,9 +124,32 @@ test("a failed Next build leaves the serving artifact intact and removes its sta
         assert.equal(existsSync(path.join(consoleRoot, `.next-staging-${process.pid}`)), false);
     }));
 
+function captureBuildStamp(repositoryRoot: string): string {
+    const consoleRoot = path.join(repositoryRoot, "console");
+    let captured: string | undefined;
+    buildConsole(
+        { repositoryRoot, forceRebuild: true },
+        dependencies({
+            run: (_executable, _arguments, cwd, environment) => {
+                const stagingRoot = path.join(cwd, environment.AUTODEV_CONSOLE_BUILD_DIST_DIR ?? "");
+                mkdirSync(stagingRoot, { recursive: true });
+                writeFileSync(path.join(stagingRoot, "BUILD_ID"), "stamp-probe\n");
+            },
+            writeFile: (filePath, content) => {
+                if (path.basename(filePath) === ".autodev-build-stamp") captured = content.trim();
+                writeFileSync(filePath, content, "utf8");
+            }
+        })
+    );
+    rmSync(path.join(consoleRoot, ".next"), { recursive: true, force: true });
+    assert.ok(captured, "buildConsole must write a build stamp");
+    return captured;
+}
+
 test("real failed Next stderr is retained privately, redacted as complete input, while the served artifact survives", () =>
     withTemporaryRepository((repositoryRoot) => {
         const consoleRoot = createConsoleLayout(repositoryRoot);
+        const fingerprint = captureBuildStamp(repositoryRoot);
         const current = path.join(consoleRoot, ".next");
         mkdirSync(current);
         writeFileSync(path.join(current, "BUILD_ID"), "known-good\n");
@@ -136,7 +163,6 @@ process.stderr.write('Last diagnostic: Type error TS2322\n');
 process.exitCode = 1;
 `
         );
-        const fingerprint = computeConsoleBuildFingerprint(repositoryRoot);
         assert.throws(
             () => buildConsole({ repositoryRoot }),
             (error: unknown) => {
@@ -387,6 +413,7 @@ test("Console build clears a stale build lock from a dead process and releases t
 test("Console build waits for an active lock and reuses the published stamp", () =>
     withTemporaryRepository((repositoryRoot) => {
         const consoleRoot = createConsoleLayout(repositoryRoot);
+        const expectedStamp = captureBuildStamp(repositoryRoot);
         const lockDirectory = path.join(consoleRoot, ".next-build.lock");
         mkdirSync(lockDirectory, { recursive: true });
         writeFileSync(path.join(lockDirectory, "pid"), "424242\n");
@@ -403,7 +430,7 @@ test("Console build waits for an active lock and reuses the published stamp", ()
                     const current = path.join(consoleRoot, ".next");
                     mkdirSync(current, { recursive: true });
                     writeFileSync(path.join(current, "BUILD_ID"), "concurrent-build\n");
-                    writeFileSync(path.join(current, ".autodev-build-stamp"), `${computeConsoleBuildFingerprint(repositoryRoot)}\n`);
+                    writeFileSync(path.join(current, ".autodev-build-stamp"), `${expectedStamp}\n`);
                     rmSync(lockDirectory, { recursive: true, force: true });
                 },
                 run: () => {
@@ -421,5 +448,33 @@ test("console package build routes through the staged runtime builder unless a c
     const repositoryRoot = path.resolve(import.meta.dirname, "..", "..");
     const consolePackage = JSON.parse(readFileSync(path.join(repositoryRoot, "console", "package.json"), "utf8")) as { scripts: { build: string } };
     assert.equal(consolePackage.scripts.build, "node ../runtime/src/platform/console-build.ts");
-    assert.equal(typeof runConsoleBuildCli, "function");
+
+    withTemporaryRepository((temporaryRepositoryRoot) => {
+        const consoleRoot = createConsoleLayout(temporaryRepositoryRoot);
+        const nextCli = path.join(consoleRoot, "node_modules", "next", "dist", "bin", "next");
+        writeFileSync(
+            nextCli,
+            String.raw`
+const fs = require('node:fs');
+const path = require('node:path');
+const distDir = process.env.AUTODEV_CONSOLE_BUILD_DIST_DIR;
+fs.mkdirSync(distDir, { recursive: true });
+fs.writeFileSync(path.join(distDir, 'BUILD_ID'), distDir + '\n');
+`
+        );
+
+        const staged = spawnSync(process.execPath, [CONSOLE_BUILD_CLI], {
+            env: { ...process.env, AUTODEV_REPO_ROOT: temporaryRepositoryRoot },
+            encoding: "utf8"
+        });
+        assert.equal(staged.status, 0, staged.stderr);
+        assert.match(readFileSync(path.join(consoleRoot, ".next", "BUILD_ID"), "utf8"), /^\.next-staging-\d+\n$/u);
+
+        const custom = spawnSync(process.execPath, [CONSOLE_BUILD_CLI], {
+            env: { ...process.env, AUTODEV_REPO_ROOT: temporaryRepositoryRoot, AUTODEV_CONSOLE_BUILD_DIST_DIR: ".next-custom" },
+            encoding: "utf8"
+        });
+        assert.equal(custom.status, 0, custom.stderr);
+        assert.equal(readFileSync(path.join(consoleRoot, ".next-custom", "BUILD_ID"), "utf8"), ".next-custom\n");
+    });
 });

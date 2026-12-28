@@ -3,6 +3,7 @@ import { request as httpRequest } from "node:http";
 import path from "node:path";
 
 import { errorMessage } from "./error-message.ts";
+import type { HostPressureReading } from "./host-pressure/host-pressure-monitor.ts";
 import type { XacpxOperatorRecoveryRequest } from "./xacpx-recovery-contract.ts";
 
 /** Default managed Router lifecycle budgets. The outer launchd job must
@@ -94,6 +95,7 @@ export interface IngressStatusResponse {
     readonly sharedStateSocketPath?: string | null;
     readonly sharedStateContractVersion?: number | null;
     readonly sharedStateCapabilities?: readonly string[] | null;
+    readonly hostPressure?: HostPressureReading | null;
     readonly ready: boolean;
     readonly activeGenerationId: string | null;
     readonly activeReleaseName: string | null;

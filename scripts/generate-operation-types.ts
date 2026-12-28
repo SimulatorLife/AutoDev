@@ -41,7 +41,7 @@ if (!response.ok) {
 }
 
 const jsonValueImport = 'import type { PlaytestJsonValue } from "@simulatorlife/autodev-core";';
-const jsonValueAlias = "export type JsonValue = PlaytestJsonValue;";
+const jsonValueAlias = "type JsonValue = PlaytestJsonValue;";
 const jsonValueType = `${jsonValueImport}\n\n${jsonValueAlias}`;
 const outputPath = fileURLToPath(new URL("../console/src/lib/server/operations-openapi.ts", import.meta.url));
 const specification = (await response.json()) as OpenAPI3;
@@ -53,9 +53,25 @@ const generatedTypes = await openapiTS(specification, {
         return isRecursiveJsonValueSchema(schema, path) ? ts.factory.createTypeReferenceNode("JsonValue") : undefined;
     }
 });
+const privateGeneratedTypeNames = new Set(["JsonValue", "components"]);
+const unusedGeneratedTypeNames = new Set(["webhooks", "$defs"]);
+const generatedTypesWithInternalHelpers = generatedTypes.flatMap((node) => {
+    if (!ts.isTypeAliasDeclaration(node) && !ts.isInterfaceDeclaration(node)) return [node];
+    if (unusedGeneratedTypeNames.has(node.name.text)) return [];
+    if (!privateGeneratedTypeNames.has(node.name.text)) return [node];
+
+    const modifiers = node.modifiers?.filter((modifier) => modifier.kind !== ts.SyntaxKind.ExportKeyword);
+    const privateDeclaration = ts.isTypeAliasDeclaration(node)
+        ? ts.factory.updateTypeAliasDeclaration(node, modifiers, node.name, node.typeParameters, node.type)
+        : ts.factory.updateInterfaceDeclaration(node, modifiers, node.name, node.typeParameters, node.heritageClauses, node.members);
+    return [privateDeclaration];
+});
 // The AST printer drops the blank line the injected block asked for, so the
 // generated file would carry its import straight into the alias it declares.
-const generatedComments = toMultilineBlockComments(astToString(generatedTypes)).replace(`${jsonValueImport}\n${jsonValueAlias}`, () => jsonValueType);
+const generatedComments = toMultilineBlockComments(astToString(generatedTypesWithInternalHelpers)).replace(
+    `${jsonValueImport}\n${jsonValueAlias}`,
+    () => jsonValueType
+);
 const formattingConfig = (await resolveConfig(outputPath)) ?? {};
 const generated = await format(`// Generated from Incur's OpenAPI document. Do not edit directly.\n\n${generatedComments}`, {
     ...formattingConfig,

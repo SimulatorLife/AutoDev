@@ -34,7 +34,7 @@ It is the Console's contract rather than the Runtime's: the Runtime
 publishes `autodev-control-runtime-v3`, and this is what the Console
 projects out of it for the surfaces that only need the live counts.
 */
-export const RUNTIME_LIVE_PROJECTION_SCHEMA_ID = "autodev-console-runtime-live-projection-v1";
+const RUNTIME_LIVE_PROJECTION_SCHEMA_ID = "autodev-console-runtime-live-projection-v1";
 
 /**
 The same-origin endpoint the browser polls for the projection.

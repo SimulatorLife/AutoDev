@@ -9,7 +9,7 @@ import {
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { WorkspaceCodeGraphLoading, WorkspaceCodeGraphSection } from "../src/features/workspaces/WorkspaceCodeGraphSection.ts";
+import { WorkspaceCodeGraphSection } from "../src/features/workspaces/WorkspaceCodeGraphSection.ts";
 import { WorkspaceDetailView } from "../src/features/workspaces/WorkspaceDetailView.ts";
 import { fetchWorkspaceCodeGraphStatus } from "../src/lib/server/control-api.ts";
 
@@ -153,15 +153,6 @@ test("WorkspaceDetailView renders distinct code-graph states and fields without 
     });
     assert.match(controlApiFailureMarkup, /data-code-graph-state="unavailable"/u);
     assert.match(controlApiFailureMarkup, /autodev_unreachable/u);
-});
-
-test("WorkspaceCodeGraphLoading gives the streamed status panel a clear pending state", () => {
-    const markup = renderToStaticMarkup(React.createElement(WorkspaceCodeGraphLoading));
-    assert.match(markup, /data-code-graph-state="loading"/u);
-    assert.match(markup, /aria-busy="true"/u);
-    assert.match(markup, /<h3[^>]*>Code graph<\/h3>/u);
-    assert.doesNotMatch(markup, /<h2[^>]*>Code graph<\/h2>/u);
-    assert.match(markup, /Loading code-graph status/u);
 });
 
 test("fetchWorkspaceCodeGraphStatus validates schema and refuses mismatched workspaceId", async () => {

@@ -27,7 +27,6 @@ import { compareStrings, isRecord } from "@simulatorlife/autodev-core";
 import type { AcpProviderLaunchSpec } from "../src/acp/provider-profiles.ts";
 import {
     CHATGPT_SURFACE_NAME,
-    chatgptPoolServerKey,
     chatgptSupergatewayEnvironment,
     DEFAULT_CHATGPT_SESSION_TIMEOUT_MS,
     renderChatgptBackendPoolConfig,
@@ -47,14 +46,14 @@ import {
     isXacpxUnavailableResponse,
     isXacpxUnavailableText
 } from "../src/mcp/chatgpt-backend-pool-offline-xacpx.ts";
-import { externalMcpBackend, filesystemSandboxProfile, observeGoalFilesystemPaths } from "../src/mcp/chatgpt-filesystem-sandbox.ts";
+import { externalMcpBackend, observeGoalFilesystemPaths } from "../src/mcp/chatgpt-filesystem-sandbox.ts";
 import { GOAL_UI_CLAIM_TOOL, GOAL_UI_HTML, GOAL_UI_MIME, GOAL_UI_STATUS_TOOL, GOAL_UI_TOOL, GOAL_UI_URI } from "../src/mcp/chatgpt-goal-ui.ts";
 import { chatgptGoalSetInputSchema, summarizeGoalEvidence } from "../src/mcp/chatgpt-goals.ts";
 import { probeSupergateway } from "../src/mcp/chatgpt-supergateway-probe.ts";
 import { observeCommandWorkspaceRevision } from "../src/mcp/command-input-revision.ts";
 import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
 import type { CommandInputCoverage } from "../src/mcp/commands-catalogue.ts";
-import { resolveCommandRecoveryScope } from "../src/mcp/commands-main.ts";
+import { resolveCommandsScope } from "../src/mcp/commands-main.ts";
 import { admitExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
 import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { WORKSPACE_CONTROL_TOOLS } from "../src/mcp/workspace-control.ts";
@@ -72,7 +71,7 @@ import {
     validateRuntimeKey
 } from "../src/platform/chatgpt-tunnel-install.ts";
 import { runMcpGatewayDaemon, superviseChild } from "../src/platform/mcp-gateway-daemon.ts";
-import { REQUIRED_XACPX_TOOLS } from "../src/platform/mcp-gateway-policy-review.ts";
+import { missingRequiredXacpxTools } from "../src/platform/mcp-gateway-policy-review.ts";
 import {
     dependencyEnvironment,
     ensureMcpGateway,
@@ -161,6 +160,17 @@ const workspaceToolNames = [
     ...WORKSPACE_GOAL_TOOL_NAMES.map((name) => "workspace_goals__" + name)
 ].sort(compareStrings);
 
+/*
+The gateway refuses to publish a delegation surface that does not expose the
+canonical required inventory, so the fixture offers that inventory rather
+than a copy of it that can drift. The Runtime's own policy review reports the
+inventory it requires as the tools that are missing from a surface that
+offers none.
+*/
+function requiredXacpxTools(): string[] {
+    return missingRequiredXacpxTools(undefined);
+}
+
 function fixtureToolNamesForServer(server: string, role: string): string[] {
     switch (server) {
         case "commands": {
@@ -176,7 +186,7 @@ function fixtureToolNamesForServer(server: string, role: string): string[] {
             // The gateway refuses to publish a delegation surface that does not
             // expose the canonical required inventory, so the fixture offers
             // that inventory rather than a copy of it that can drift.
-            return [...REQUIRED_XACPX_TOOLS];
+            return [...requiredXacpxTools()];
         }
         case "openaiDeveloperDocs": {
             return ["search_openai_docs", "list_openai_docs"];
@@ -908,9 +918,16 @@ test("[host] OS sandbox denies protected file reads and loopback network", { ski
         const addr = server.address();
         assert.ok(addr && typeof addr !== "string");
         const node = realpathSync(process.execPath);
-        const profile = filesystemSandboxProfile(workspace, realpathSync(path.join(repository, "node_modules")), node, { readOnly: true });
+        // The public backend owns the confinement profile the filesystem MCP
+        // server runs under.
+        const backend = externalMcpBackend("filesystem", repository, workspace, node, path.join(root, "home"), path.join(root, "codex-home"), {
+            readOnly: true
+        });
+        assert.equal(backend.command, "/usr/bin/sandbox-exec");
+        const profile = backend.args[1];
+        assert.ok(profile);
         const result = spawnSync(
-            "/usr/bin/sandbox-exec",
+            backend.command,
             [
                 "-p",
                 profile,
@@ -1148,10 +1165,6 @@ test(
                 stable: ["read", "slow", "image", "changed"],
                 conditional: ["read"]
             };
-            const surfaceServers: Record<string, { orchestrator: string }> = {};
-            for (const server of Object.keys(grants)) {
-                surfaceServers[server] = { orchestrator: chatgptPoolServerKey("orchestrator", server) };
-            }
             const catalogue = {
                 stable: {
                     command: process.execPath,
@@ -1164,35 +1177,7 @@ test(
             };
             writeFileSync(
                 path.join(path.dirname(config), "backend-pool.json"),
-                JSON.stringify(
-                    {
-                        version: 1,
-                        surface: {
-                            primaryRole: "orchestrator",
-                            servers: surfaceServers
-                        },
-                        servers: {
-                            "orchestrator.stable": {
-                                kind: "stdio",
-                                server: "stable",
-                                command: process.execPath,
-                                args: [fixture, "stable", marker],
-                                cwd: workspace,
-                                tools: grants.stable
-                            },
-                            "orchestrator.conditional": {
-                                kind: "stdio",
-                                server: "conditional",
-                                command: process.execPath,
-                                args: [fixture, "conditional", marker],
-                                cwd: workspace,
-                                tools: grants.conditional
-                            }
-                        }
-                    },
-                    null,
-                    2
-                ) + "\n",
+                renderChatgptBackendPoolConfig(catalogue, [{ role: "orchestrator", grants, reviewed: grants }], workspace),
                 { mode: 0o600 }
             );
             writeFileSync(
@@ -1941,7 +1926,7 @@ test("gateway rediscovery follows Runtime generation and workspace without widen
         assert.equal(readMcpGatewayState(codexHome), undefined);
         assert.equal(events.length, 0);
 
-        const completeLifecycle = [...REQUIRED_XACPX_TOOLS];
+        const completeLifecycle = [...requiredXacpxTools()];
         setXacpxTools([...completeLifecycle, "provider_list"]);
         const initial = await reconcile();
         assert.deepEqual(initial.reviewed.xacpx, xacpxTools);
@@ -4920,7 +4905,7 @@ test(
             assert.match(JSON.stringify(recovered), /approved-command-completed/u);
             assert.equal(runs(), runsBefore + 1);
 
-            const commandScope = resolveCommandRecoveryScope({
+            const commandScope = resolveCommandsScope({
                 moduleDirectory: path.join(repository, "runtime/src/mcp"),
                 env: environment,
                 home,

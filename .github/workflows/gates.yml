@@ -360,6 +360,9 @@ jobs:
                   pnpm_config_offline: "true"
               run: node --test tests/static-validation.test.ts
 
+            - name: Test low-trust workflow cache ceilings on native host
+              run: node --test --test-name-pattern="low-trust workflow cache ceilings are read-only" tests/workflows.test.ts
+
             - name: Check generated Incur operation types on latest Node 26
               run: pnpm check:operation-types
 

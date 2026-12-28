@@ -1,10 +1,10 @@
 import type { ControlApiWorkspaceRecord, ControlApiWorkspacesResponse } from "@simulatorlife/autodev-core";
 
 export type ObservedProjectCatalog = ControlApiWorkspacesResponse["observedProjectCatalog"];
-export type ObservedProject = ObservedProjectCatalog["projects"][number];
-export type ObservedCheckout = ObservedProject["checkouts"][number];
+type ObservedProject = ObservedProjectCatalog["projects"][number];
+type ObservedCheckout = ObservedProject["checkouts"][number];
 
-export type ObservedProjectCatalogState = "available" | "available-empty" | "invalid" | "unavailable";
+type ObservedProjectCatalogState = "available" | "available-empty" | "invalid" | "unavailable";
 
 export interface ObservedProjectContextMatch {
     readonly project: ObservedProject;
@@ -24,7 +24,7 @@ An available catalogue with no rows is an observed empty result. Invalid and
 unavailable remain separate because neither is evidence that no projects
 were observed.
 */
-export function observedProjectCatalogState(catalog: ObservedProjectCatalog): ObservedProjectCatalogState {
+function observedProjectCatalogState(catalog: ObservedProjectCatalog): ObservedProjectCatalogState {
     if (catalog.status !== "available") return catalog.status;
     return catalog.projects.length === 0 ? "available-empty" : "available";
 }

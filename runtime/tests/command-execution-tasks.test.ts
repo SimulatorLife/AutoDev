@@ -5,13 +5,12 @@ import { type Task } from "@modelcontextprotocol/sdk/types.js";
 import { Cli, Mcp } from "incur";
 
 import { AutoDevelopmentDiagnosticsError } from "../src/operations/autodev-diagnostics.ts";
-import {
-    COMMAND_EXECUTION_TASK_OPERATIONS,
-    type CommandExecutionTaskSession,
-    type CommandExecutionTaskTransportContext,
-    createCommandExecutionTaskOperations
-} from "../src/operations/command-execution-tasks.ts";
+import { type CommandExecutionTaskSessionResolver, createCommandExecutionTaskOperations } from "../src/operations/command-execution-tasks.ts";
 import { AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA } from "../src/operations/policy-metadata.ts";
+
+const COMMAND_EXECUTION_TASK_OPERATIONS = ["execution_get", "execution_result", "execution_list", "execution_cancel"] as const;
+type CommandExecutionTaskTransportContext = Parameters<CommandExecutionTaskSessionResolver>[0];
+type CommandExecutionTaskSession = Awaited<ReturnType<CommandExecutionTaskSessionResolver>>;
 
 const NAME_COLLATOR = new Intl.Collator("en");
 const EXECUTION_ID = "0123456789abcdef0123456789abcdef";

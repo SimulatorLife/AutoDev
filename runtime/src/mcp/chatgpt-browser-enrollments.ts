@@ -43,12 +43,12 @@ import {
     withGoalStoreWriteLock
 } from "./chatgpt-goals.ts";
 
-export const BROWSER_ENROLLMENT_CHALLENGE_TTL_MS = 10 * 60_000;
+const BROWSER_ENROLLMENT_CHALLENGE_TTL_MS = 10 * 60_000;
 /**
 How long a `/goal` request waits for its candidate tab to finish the turn,
 receive the challenge and present it. Past this the request fails closed.
 */
-export const GOAL_ENROLLMENT_ACTIVATION_TTL_MS = 15 * 60_000;
+const GOAL_ENROLLMENT_ACTIVATION_TTL_MS = 15 * 60_000;
 const MAX_ENROLLMENTS = 64;
 const MAX_PENDING_ACTIVATIONS = 8;
 const FAILED_REQUEST_RETENTION_MS = 24 * 60 * 60_000;
@@ -350,7 +350,7 @@ function revokedEnrollment(entry: BrowserTabEnrollment, reason: string, nowIso: 
 A foreign authenticated conversation presented the challenge. The candidate
 must never authorize the original goal request or the foreign conversation.
 */
-export class BrowserEnrollmentIdentityMismatchError extends Error {
+class BrowserEnrollmentIdentityMismatchError extends Error {
     constructor() {
         super(
             "This conversation is not the one that requested the AutoDev goal enrollment; the challenge reached the wrong tab. " +
@@ -360,7 +360,7 @@ export class BrowserEnrollmentIdentityMismatchError extends Error {
     }
 }
 
-export const IDENTITY_MISMATCH_REASON = "The challenge was presented by a different authenticated conversation than the /goal request.";
+const IDENTITY_MISMATCH_REASON = "The challenge was presented by a different authenticated conversation than the /goal request.";
 
 /**
 Settle an automatic dispatch only from its exact authenticated conversation

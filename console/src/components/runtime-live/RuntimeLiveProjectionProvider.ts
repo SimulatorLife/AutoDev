@@ -23,7 +23,7 @@ The context is exported so that a surface can be rendered against a given
 reading. The reading is the state a surface renders -- observed, stale, or
 unavailable -- and a state that cannot be rendered cannot be checked.
 */
-export const RuntimeLiveProjectionContext = React.createContext<RuntimeLiveProjectionReading | null>(null);
+const RuntimeLiveProjectionContext = React.createContext<RuntimeLiveProjectionReading | null>(null);
 
 /**
 The reading the browser has, or `null` when there is no provider.
@@ -40,6 +40,7 @@ export interface RuntimeLiveProjectionProviderProperties {
     does not start from an empty count and fill it in a moment later.
     */
     readonly initial?: RuntimeLiveProjection | undefined;
+    readonly initialReading?: RuntimeLiveProjectionReading | undefined;
     readonly children?: React.ReactNode;
 }
 
@@ -62,9 +63,13 @@ that shows no live counts polls nothing. The children are the surface's own
 server-rendered content: the provider adds the live reading to it rather
 than replacing it.
 */
-export function RuntimeLiveProjectionProvider({ initial, children }: RuntimeLiveProjectionProviderProperties): React.JSX.Element {
-    const [reading, setReading] = React.useState<RuntimeLiveProjectionReading>(() =>
-        initial === undefined ? { status: "pending" } : { status: "observed", projection: initial }
+export function RuntimeLiveProjectionProvider({
+    initial,
+    initialReading,
+    children
+}: RuntimeLiveProjectionProviderProperties): React.JSX.Element {
+    const [reading, setReading] = React.useState<RuntimeLiveProjectionReading>(
+        () => initialReading ?? (initial === undefined ? { status: "pending" } : { status: "observed", projection: initial })
     );
 
     React.useEffect(

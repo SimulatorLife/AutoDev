@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { parseWorkspaceConfig, WORKSPACE_CONFIG_SCHEMA } from "@simulatorlife/autodev-core";
 
-import { workspaceScriptDefinition } from "../src/mcp/command-scripts.ts";
+import { workspaceScriptCommands } from "../src/mcp/command-scripts.ts";
 import { parseCommandCatalogue, parseCommandDefinition } from "../src/mcp/commands-catalogue.ts";
 import { effectiveCommands } from "../src/mcp/commands-server.ts";
 import { setExecutionContractForTests } from "../src/shared/execution-contract.ts";
@@ -32,7 +32,7 @@ test("a repository script cannot declare or inherit a blanket local IPC entitlem
         concurrency: "exclusive",
         allowsLocalListening: true
     });
-    const synthesized = workspaceScriptDefinition(runner, "test:single", entry);
+    const synthesized = workspaceScriptCommands(runner, "/w", () => parseWorkspaceConfig(workspaceConfig(scriptEntry))).get("test:single")!;
     assert.equal(synthesized.allowsLocalListening, undefined);
     assert.equal(synthesized.executionClass, "validation");
     assert.equal(synthesized.parameters.script?.type === "string" && synthesized.parameters.script.enum?.[0], "test:single");

@@ -62,7 +62,7 @@ its parent must already exist: a tool that creates the parent would change
 more than the named path. The caller supplies the tool's own claim about the
 path; this resolves it physically and refuses anything it cannot prove.
 */
-export function confinedMutationTarget(workspace: string, tool: string, paths: readonly string[]): string | null {
+function confinedMutationTarget(workspace: string, tool: string, paths: readonly string[]): string | null {
     if (!CONFINED_FILESYSTEM_MUTATIONS.has(tool) || paths.length !== 1) return null;
     const physicalWorkspace = realpathSync(workspace);
     const target = path.resolve(physicalWorkspace, paths[0]!);
@@ -80,7 +80,7 @@ export function confinedMutationTarget(workspace: string, tool: string, paths: r
 The workspace-relative path of an absolute target, or null when the target
 is not inside this workspace.
 */
-export function workspaceRelativeMutationPath(workspace: string, target: string): string | null {
+function workspaceRelativeMutationPath(workspace: string, target: string): string | null {
     const physicalWorkspace = realpathSync(workspace);
     if (!isPathWithin(physicalWorkspace, target)) return null;
     const relative = path.relative(physicalWorkspace, target);
@@ -497,7 +497,7 @@ started, was cancelled, or failed delivered no verdict at all and is recorded
 only as its execution outcome (`unavailable`, `interrupted`, or `unknown`),
 never as a failed validation.
 */
-export function validatorSettlementOutcome(task: XacpxTaskRecord): "passed" | "failed" | "interrupted" | "unavailable" | "unknown" | null {
+function validatorSettlementOutcome(task: XacpxTaskRecord): "passed" | "failed" | "interrupted" | "unavailable" | "unknown" | null {
     if (!TERMINAL_XACPX_TASK_STATES.has(task.status)) return null;
     if (task.status === "completed") {
         if (task.role !== "validator") return null;

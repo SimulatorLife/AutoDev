@@ -346,7 +346,7 @@ drop the narrowing, so "go back to evaluations" returned an unfiltered page
 that no longer contained the row being read. Every builder now goes through
 this one, so a link states what it keeps.
 */
-export function evaluationsHref(filters: EvaluationsFilters, selection: EvaluationsSelection = NO_SELECTION): string {
+function evaluationsHref(filters: EvaluationsFilters, selection: EvaluationsSelection = NO_SELECTION): string {
     const parameters = filtersParameters(filters);
     if (selection.tab !== DEFAULT_EVALUATIONS_TAB) {
         parameters.set("tab", selection.tab);

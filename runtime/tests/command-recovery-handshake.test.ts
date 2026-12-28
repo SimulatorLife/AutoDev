@@ -1,14 +1,20 @@
 import assert from "node:assert/strict";
 import { execFileSync, fork } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+
 import { SUPERVISED_NOT_STARTED_KEY, SUPERVISED_SETTLED_KEY } from "../src/mcp/command-recovery-record.ts";
-import { createWorkspaceLease, inspectCommandLeases, releaseCommandLease } from "../src/mcp/commands-main.ts";
+import { CommandScheduler, type ScheduledCommand } from "../src/mcp/command-scheduler.ts";
+import { parseCommandCatalogue } from "../src/mcp/commands-catalogue.ts";
+import { inspectCommandLeaseRoots, releaseCommandLease, type ResolvedCommandsScope, startCommandsServer } from "../src/mcp/commands-main.ts";
+import type { CommandWorkspaceLease } from "../src/mcp/commands-server.ts";
 
 const WORKSPACE = "handshake-fixture";
 
@@ -20,20 +26,108 @@ function deadPid(): number {
     );
 }
 
-function fixture() {
-    const directory = mkdtempSync(path.join(tmpdir(), "autodev-recovery-handshake-"));
+async function openWorkspaceLease(
+    runDirectory: string,
+    workspace: string,
+    scratch: string,
+    cache: string,
+    workspaceKey: string
+): Promise<{ tryAcquire: () => CommandWorkspaceLease | null }> {
+    const printf = process.platform === "win32" ? process.execPath : realpathSync("/usr/bin/printf");
+    const resolved: ResolvedCommandsScope = {
+        role: "worker",
+        workspace,
+        workspaceId: null,
+        isGithubWorkspace: false,
+        observedProjectId: null,
+        commandProfile: null,
+        scope: {
+            workspace,
+            scratch,
+            cache,
+            toolchainRoots: [path.dirname(printf)],
+            executables: { printf }
+        },
+        catalogue: parseCommandCatalogue({
+            version: 1,
+            commands: {
+                test: {
+                    description: "Lease probe",
+                    executable: "printf",
+                    args: ["%s", "ok"],
+                    parameters: {},
+                    timeoutMs: 5000,
+                    executionClass: "validation",
+                    concurrency: "exclusive"
+                }
+            }
+        }),
+        digest: "sha256:" + "0".repeat(64),
+        isAuthorized: () => true,
+        workspaceKey,
+        runDirectory,
+        taskDirectory: path.join(runDirectory, "command-tasks", `worker-${workspaceKey}`),
+        currentScripts: () => new Map(),
+        scopedCommands: new Map(),
+        currentScopedCommands: () => new Map(),
+        startPostSettle: () => "failed"
+    };
+    let tryAcquire: (() => CommandWorkspaceLease | null) | undefined;
+    const scheduler = new CommandScheduler();
+    scheduler.submit = async (request: ScheduledCommand) => {
+        tryAcquire = request.acquire;
+        return {
+            cleanupVerified: true,
+            result: {
+                commandId: request.commandId,
+                status: "succeeded",
+                exitCode: 0,
+                durationMs: 0,
+                stdout: "ok",
+                stderr: "",
+                outputTruncated: false
+            }
+        };
+    };
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const running = await startCommandsServer(resolved, serverTransport, { scheduler });
+    const client = new Client({ name: "recovery-handshake-probe", version: "1.0.0" });
+    await client.connect(clientTransport);
+    try {
+        await client.callTool({ name: "test", arguments: {} });
+    } finally {
+        await client.close();
+        await running.close();
+    }
+    assert.ok(tryAcquire);
+    return { tryAcquire };
+}
+
+async function fixture() {
+    const autodevHome = mkdtempSync(path.join(tmpdir(), "autodev-recovery-handshake-"));
+    const directory = path.join(autodevHome, "run");
+    const workspace = path.join(autodevHome, "workspace");
+    const scratch = path.join(autodevHome, "scratch");
+    const cache = path.join(autodevHome, "cache");
+    for (const candidate of [workspace, scratch, cache]) {
+        mkdirSync(candidate, { mode: 0o700 });
+    }
     const guard = path.join(directory, `command-${WORKSPACE}.lock`);
+    const lease = await openWorkspaceLease(directory, workspace, scratch, cache, WORKSPACE);
     return {
         directory,
         guard,
-        lease: createWorkspaceLease(directory, WORKSPACE),
-        inspect: () => inspectCommandLeases(directory)[0],
-        dispose: () => rmSync(directory, { recursive: true, force: true })
+        lease,
+        inspect: () =>
+            inspectCommandLeaseRoots({ AUTODEV_HOME: autodevHome }, autodevHome, autodevHome)
+                .flatMap((root) => root.leases)
+                .find((entry) => entry.workspaceKey === WORKSPACE),
+        dispose: () => rmSync(autodevHome, { recursive: true, force: true })
     };
 }
 
-test("abandoned preparation is recoverable only with explicit no-launch evidence", () => {
-    const f = fixture();
+test("abandoned preparation is recoverable only with explicit no-launch evidence", async () => {
+    const f = await fixture();
     try {
         const held = f.lease.tryAcquire();
         assert.ok(held);
@@ -72,8 +166,8 @@ test("abandoned preparation is recoverable only with explicit no-launch evidence
     }
 });
 
-test("supervisor settlement remains authoritative after broker reply timeout", () => {
-    const f = fixture();
+test("supervisor settlement remains authoritative after broker reply timeout", async () => {
+    const f = await fixture();
     try {
         const prefix = `holder=${deadPid()}\nprepared=1\ncommand=${deadPid()}\n`;
         for (const proof of [SUPERVISED_SETTLED_KEY, SUPERVISED_NOT_STARTED_KEY]) {
@@ -95,7 +189,7 @@ test("supervisor settlement remains authoritative after broker reply timeout", (
 });
 
 test("real supervisor records a closed start gate when IPC disconnects before launch", { timeout: 15_000 }, async () => {
-    const f = fixture();
+    const f = await fixture();
     const held = f.lease.tryAcquire();
     assert.ok(held);
     assert.notEqual(held.supervisorDescriptor, undefined);
@@ -129,8 +223,8 @@ test("real supervisor records a closed start gate when IPC disconnects before la
     }
 });
 
-test("a replaced guard cannot authorize supervisor registration", () => {
-    const f = fixture();
+test("a replaced guard cannot authorize supervisor registration", async () => {
+    const f = await fixture();
     try {
         const held = f.lease.tryAcquire();
         assert.ok(held);

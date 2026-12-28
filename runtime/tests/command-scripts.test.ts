@@ -10,18 +10,15 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { CallToolResultSchema, CreateTaskResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { parseWorkspaceConfig, WORKSPACE_CONFIG_SCHEMA, type WorkspaceScriptEntry } from "@simulatorlife/autodev-core";
 
-import { commandInputCoverage } from "../src/mcp/command-input-revision.ts";
 import { resolveCommandInvocation } from "../src/mcp/command-invocation.ts";
 import {
     RUN_SCRIPT_COMMAND_ID,
     runScriptAdvertisedDefinition,
-    scopedCommandDefinition,
     workspaceScopedCommands,
     workspaceScriptCommands,
-    workspaceScriptDefinition,
     workspaceValidationCommand
 } from "../src/mcp/command-scripts.ts";
-import { type CommandDefinition, parseCommandCatalogue, resolveProfileCommands } from "../src/mcp/commands-catalogue.ts";
+import { type CommandDefinition, commandInputCoverage, parseCommandCatalogue, resolveProfileCommands } from "../src/mcp/commands-catalogue.ts";
 import { type CommandExecutionScope, commandSandboxProfile, commandWorkspaceKey, prepareCommand } from "../src/mcp/commands-execution.ts";
 import { startCommandsServer } from "../src/mcp/commands-main.ts";
 import { createCommandsMcpServer, effectiveCommands, effectiveScriptRunner, profileScriptRunner } from "../src/mcp/commands-server.ts";
@@ -84,29 +81,28 @@ test("the stable script listing refers to the assigned manifest, never a snapsho
 });
 
 test("a declared script runs as the runner's argv plus its own fixed arguments and class", () => {
-    const definition = workspaceScriptDefinition(
-        shellRunner,
-        "install:x",
-        entries({ "install:x": { description: "Install", args: ["--fast"] } })["install:x"]!
-    );
+    const definition = scriptDefinition(shellRunner, "install:x", { description: "Install", args: ["--fast"] })!;
     assert.deepEqual(definition.args, [...shellRunner.args, "--fast"]);
     assert.deepEqual(definition.parameters.script?.type === "string" && definition.parameters.script.enum, ["install:x"]);
     assert.equal(definition.executionClass, "workspace_mutation");
 
-    const host = workspaceScriptDefinition(
-        shellRunner,
-        "install",
-        entries({ install: { description: "Install", executionClass: "host_install", hostWriteRoots: [".x"], postSettle: "service_restart" } })
-            .install!
-    );
+    const host = scriptDefinition(shellRunner, "install", {
+        description: "Install",
+        executionClass: "host_install",
+        hostWriteRoots: [".x"],
+        postSettle: "service_restart"
+    })!;
     assert.deepEqual(host.hostWriteRoots, [".x"]);
     assert.equal(host.postSettle, "service_restart");
     assert.equal(host.requiresPackageRegistry, true);
 });
 
 test("a fixed argument cannot reference an option the runner does not declare, and the catalogue keeps host fields to host_install", () => {
+    // A script whose fixed argument names no declared parameter is never
+    // offered: the catalogue's own rules refuse the definition it would run.
+    assert.equal(scriptDefinition(shellRunner, "build", { description: "Build", args: ["{command}"] }), undefined);
     assert.throws(
-        () => workspaceScriptDefinition(shellRunner, "build", entries({ build: { description: "Build", args: ["{command}"] } }).build!),
+        () => parseCommandCatalogue({ version: 1, commands: { build: { ...shellRunner, args: [...shellRunner.args, "{command}"] } } }),
         /must name a required string parameter/u
     );
     assert.throws(
@@ -139,6 +135,14 @@ const shippedCatalogue = parseCommandCatalogue(JSON.parse(readFileSync(shippedCa
 
 function configReader(scripts: Record<string, unknown>) {
     return () => parseWorkspaceConfig({ schema: WORKSPACE_CONFIG_SCHEMA, commands: { scripts } });
+}
+
+/**
+The definition one declared script runs as, as the workspace's own scripts
+resolve it.
+*/
+function scriptDefinition(runner: CommandDefinition, name: string, entry: Record<string, unknown>): CommandDefinition | undefined {
+    return workspaceScriptCommands(runner, "/w", configReader({ [name]: entry })).get(name);
 }
 
 const vitestScript = {
@@ -208,10 +212,12 @@ test("workspace validation isolation narrows the command and its freshness bound
     assert.deepEqual(commandInputCoverage(selected), { version: 1, roots: ["."], excluded: [{ path: ".claude/worktrees", kind: "isolated" }] });
     assert.equal(workspaceValidationCommand(build, scope.workspace), build);
     const runner = profileScriptRunner({ commandProfile: "pnpm-node", catalogue: shippedCatalogue })!;
-    const scoped = scopedCommandDefinition(testCommand, runner, "test", {
-        ...entries(vitestScript)["test:unit"]!,
-        scope: { command: "test", testNamePatternOption: null }
-    })!;
+    const scoped = workspaceScopedCommands(
+        new Map([["test", testCommand]]),
+        runner,
+        scope.workspace,
+        configReader({ "test:unit": { description: "Vitest unit tests", executionClass: "validation", scope: { command: "test" } } })
+    ).get("test")!;
     const nested = path.join(scope.workspace, ".claude", "worktrees");
     mkdirSync(nested, { recursive: true });
     writeFileSync(path.join(nested, "hidden.test.ts"), "");
@@ -329,13 +335,14 @@ test("a scoped script widens a command only where it matches the command's class
     assert.deepEqual(widened({ "lint:fix": { description: "ESLint fix", scope: { command: "lint_fix" } } }), ["lint_fix"]);
     // AutoDev's own profile scopes its commands itself.
     const autodev = { ...grant, commandProfile: "autodev" };
-    const own = effectiveCommands(autodev).get("test")!;
     assert.equal(
-        scopedCommandDefinition(own, profileScriptRunner(autodev)!, "test:unit", {
-            ...entries(vitestScript)["test:unit"]!,
-            scope: { command: "test", testNamePatternOption: null }
-        }),
-        null
+        workspaceScopedCommands(
+            effectiveCommands(autodev),
+            profileScriptRunner(autodev)!,
+            "/w",
+            configReader({ "test:unit": { description: "Vitest unit tests", executionClass: "validation", scope: { command: "test" } } })
+        ).has("test"),
+        false
     );
 });
 
@@ -412,7 +419,7 @@ test("[host] a host install writes only inside its declared roots, never a prote
     mkdirSync(path.join(home, "denied"));
     mkdirSync(path.join(home, ".ssh"));
     writeFileSync(path.join(home, ".ssh", "id"), "secret");
-    const install = workspaceScriptDefinition(
+    const install = scriptDefinition(
         {
             ...shellRunner,
             args: [
@@ -422,8 +429,8 @@ test("[host] a host install writes only inside its declared roots, never a prote
             ]
         },
         "install",
-        entries({ install: { description: "Install", executionClass: "host_install", hostWriteRoots: ["allowed"] } }).install!
-    );
+        { description: "Install", executionClass: "host_install", hostWriteRoots: ["allowed"] }
+    )!;
     const prepared = prepareCommand(
         { ...scope, hostSearchPath: "/opt/host/bin:relative" },
         install,
@@ -457,11 +464,14 @@ test("[host] run_script runs a declared script, follows its current declaration 
     const createdTasks = mkdtempSync(path.join(tmpdir(), "autodev-run-script-tasks-"));
     const taskDirectory = realpathSync(createdTasks);
     t.after(() => rmSync(taskDirectory, { recursive: true, force: true }));
-    const declared = entries({
-        build: { description: "Build", args: ["--fast"] },
-        install: { description: "Install", executionClass: "host_install", hostWriteRoots: ["allowed"], postSettle: "service_restart" }
-    });
-    const scripts = new Map(Object.entries(declared).map(([name, entry]) => [name, workspaceScriptDefinition(shellRunner, name, entry)]));
+    const scripts = workspaceScriptCommands(
+        shellRunner,
+        "/w",
+        configReader({
+            build: { description: "Build", args: ["--fast"] },
+            install: { description: "Install", executionClass: "host_install", hostWriteRoots: ["allowed"], postSettle: "service_restart" }
+        })
+    );
     let current: ReadonlyMap<string, CommandDefinition> = scripts;
     const started: string[] = [];
     const created = createCommandsMcpServer({
@@ -502,9 +512,7 @@ test("[host] run_script runs a declared script, follows its current declaration 
     const unknown = await client.callTool({ name: RUN_SCRIPT_COMMAND_ID, arguments: { script: "deploy" } });
     assert.equal(unknown.isError, true);
 
-    current = new Map([
-        ["build", workspaceScriptDefinition(shellRunner, "build", entries({ build: { description: "Build", args: ["--slow"] } }).build!)]
-    ]);
+    current = workspaceScriptCommands(shellRunner, "/w", configReader({ build: { description: "Build", args: ["--slow"] } }));
     const changed = await client.callTool({ name: RUN_SCRIPT_COMMAND_ID, arguments: { script: "build" } });
     assert.equal(changed.isError, false, JSON.stringify(changed));
     assert.equal(readFileSync(path.join(scope.workspace, "ran"), "utf8"), "build --slow");

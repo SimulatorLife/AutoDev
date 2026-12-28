@@ -39,7 +39,7 @@ function runnerScriptParameter(runner: CommandDefinition) {
 /**
 The command definition one declared script runs as.
 */
-export function workspaceScriptDefinition(runner: CommandDefinition, name: string, entry: WorkspaceScriptEntry): CommandDefinition {
+function workspaceScriptDefinition(runner: CommandDefinition, name: string, entry: WorkspaceScriptEntry): CommandDefinition {
     const parameter = runnerScriptParameter(runner);
     if (!parameter) throw new Error(`The ${RUN_SCRIPT_COMMAND_ID} runner must declare a required string "${SCRIPT_PARAMETER}" option.`);
     const isHostInstall = entry.executionClass === "host_install";
@@ -133,7 +133,7 @@ null when the two cannot form one command: the profile already scopes the
 command, the runner launches another executable, or the script's class is
 not the command's.
 */
-export function scopedCommandDefinition(
+function scopedCommandDefinition(
     definition: CommandDefinition,
     runner: CommandDefinition,
     name: string,

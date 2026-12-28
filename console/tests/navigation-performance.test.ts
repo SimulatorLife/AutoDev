@@ -5,6 +5,7 @@ import { test } from "node:test";
 const appNavSource = readFileSync(new URL("../src/components/navigation/AppNav.ts", import.meta.url), "utf8");
 const tabsSource = readFileSync(new URL("../src/components/tabs/Tabs.ts", import.meta.url), "utf8");
 const navigationLinkSource = readFileSync(new URL("../src/components/navigation/NavigationLink.ts", import.meta.url), "utf8");
+const navigationIntentSource = readFileSync(new URL("../src/components/navigation/navigation-intent.ts", import.meta.url), "utf8");
 const wholePageNavigationSource = readFileSync(new URL("../src/components/navigation/whole-page-navigation.ts", import.meta.url), "utf8");
 
 test("resource navigation uses Next links instead of full-document anchors", () => {
@@ -45,7 +46,7 @@ test("resource navigation warms the destination it is about to route to, in full
     // for the visit, so a partial answer would have been thrown away, and the
     // request the prefetch saves is one the page has to make anyway.
     assert.match(navigationLinkSource, /prefetch:\s*false/u);
-    assert.match(navigationLinkSource, /warmUpWholePage\(\s*router,\s*destination\s*\)/u, "the warm-up has to ask for the destination's whole page");
+    assert.match(navigationIntentSource, /warmUpWholePage\(\s*router,\s*destination\s*\)/u, "the warm-up has to ask for the destination's whole page");
     assert.match(wholePageNavigationSource, /router\.prefetch\(href\)/u, "the whole-page owner asks for the page Next.js prefetches by default");
     assert.doesNotMatch(wholePageNavigationSource, /kind:\s*["']auto["']/u, "the warm-up must never ask for a partial answer");
     assert.match(
@@ -55,7 +56,7 @@ test("resource navigation warms the destination it is about to route to, in full
     );
     // The warm-up is authorized by a pointer, touch or keyboard intent only, so
     // that opening a page does not start a request for every visible resource.
-    assert.match(navigationLinkSource, /onMouseEnter:\s*onIntent,\s*onTouchStart:\s*onIntent,/u);
+    assert.match(navigationIntentSource, /onMouseEnter:\s*onIntent,\s*onTouchStart:\s*onIntent,/u);
 });
 
 test("a click asks for the destination's whole page and leaves in the same turn", () => {

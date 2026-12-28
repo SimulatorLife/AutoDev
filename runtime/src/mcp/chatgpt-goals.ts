@@ -39,7 +39,7 @@ const MAX_RECENT_IDEMPOTENCY_KEYS = 128;
 const IDEMPOTENCY_RETENTION_MS = 24 * 60 * 60 * 1000;
 const MAX_RECORD_BYTES = 256 * 1024;
 // Leave room for JSON escaping, checkpoints, and receipts within the record cap.
-export const MAX_GOAL_COMMAND_LENGTH = 16 * 1024;
+const MAX_GOAL_COMMAND_LENGTH = 16 * 1024;
 const MAX_GOAL_OBJECTIVE_LENGTH = MAX_GOAL_COMMAND_LENGTH - "/goal ".length;
 const MAX_CHECKPOINTS = 32;
 const MAX_OBSERVED_CHECKS = 64;
@@ -51,7 +51,7 @@ export const GOAL_PROBE_PERMIT_TTL_MS = 60_000;
 const GOAL_PROBE_BRIDGE_WINDOW_MS = 60_000;
 const PROBE_RECEIPT_RETENTION_MS = 10 * 60_000;
 const MAX_PROBE_RECEIPTS = 256;
-export const CONTINUATION_PERMIT_TTL_MS = 15 * 60_000;
+const CONTINUATION_PERMIT_TTL_MS = 15 * 60_000;
 export const CONTINUATION_SETTLEMENT_WINDOW_MS = 60_000;
 export const GOAL_CONTINUATION_PERMIT_LIMIT = "The goal continuation permit limit is reached.";
 const MAX_CONTINUATION_PERMITS = 256;
@@ -66,9 +66,9 @@ const LEADING_WHITESPACE_PATTERN = /^\s/u;
 Canonical prefix for app/gateway-generated continuation messages so they are
 never misinterpreted as user-submitted `/goal` commands.
 */
-export const CONTINUATION_PROMPT_PREFIX = "[AutoDev goal continuation]";
+const CONTINUATION_PROMPT_PREFIX = "[AutoDev goal continuation]";
 
-export type ParsedChatgptGoalCommand =
+type ParsedChatgptGoalCommand =
     | { readonly kind: "none" }
     | { readonly kind: "status" }
     | { readonly kind: "pause" }
@@ -81,7 +81,7 @@ Strictly parse an explicitly submitted user `/goal` command.
 Rejects leading indentation, quoted/blockquoted/code-fenced examples,
 assistant/tool prefixes, generated continuation prompts, and NUL bytes.
 */
-export function parseChatgptGoalCommand(raw: string): ParsedChatgptGoalCommand {
+function parseChatgptGoalCommand(raw: string): ParsedChatgptGoalCommand {
     if (
         typeof raw !== "string" ||
         raw.length > MAX_GOAL_COMMAND_LENGTH ||
@@ -223,12 +223,12 @@ const observationIdSchema = z.string().uuid();
 // either completes the goal or leaves it open with the reason it held it.
 const goalInputStatusSchema = z.enum(["open", "paused", "blocked", "completion_requested", "cancelled"]);
 export const goalPersistedStatusSchema = z.enum(["open", "paused", "blocked", "completed", "cancelled"]);
-export type ChatgptGoalStatus = z.infer<typeof goalPersistedStatusSchema>;
+type ChatgptGoalStatus = z.infer<typeof goalPersistedStatusSchema>;
 
 const continuationRequestSchema = z.enum(["not_requested", "requested"]);
 const checklistSchema = z.array(evidenceItemSchema).max(MAX_CRITERIA);
 
-export const goalStopCodeSchema = z.enum([
+const goalStopCodeSchema = z.enum([
     "user_paused",
     "user_cancelled",
     "completed_verified",
@@ -244,7 +244,6 @@ export const goalStopCodeSchema = z.enum([
     "operator_cancelled",
     "browser_turn_cancelled"
 ]);
-export type ChatgptGoalStopCode = z.infer<typeof goalStopCodeSchema>;
 
 const stopReasonSchema = z.strictObject({
     code: goalStopCodeSchema,
@@ -256,7 +255,7 @@ const stopReasonSchema = z.strictObject({
         .refine((value) => !value.includes("\0")),
     recordedAt: z.iso.datetime()
 });
-export type ChatgptGoalStopReason = z.infer<typeof stopReasonSchema>;
+type ChatgptGoalStopReason = z.infer<typeof stopReasonSchema>;
 
 const executionIdSchema = z
     .string()
@@ -339,7 +338,7 @@ const observationReferenceSchema = z.strictObject({
     freshness: observationFreshnessSchema,
     executionId: executionIdSchema.optional()
 });
-export type ChatgptGoalObservationReference = z.infer<typeof observationReferenceSchema>;
+type ChatgptGoalObservationReference = z.infer<typeof observationReferenceSchema>;
 
 /**
 The latest gateway observation of each distinct check (source, name and
@@ -385,7 +384,7 @@ const completionReportSchema = z.strictObject({
     failures: z.array(reportedFailureSchema).max(MAX_OBSERVED_CHECKS).default([]),
     limitations: z.array(evidenceItemSchema).max(8).default([])
 });
-export type ChatgptGoalCompletionReport = z.infer<typeof completionReportSchema>;
+type ChatgptGoalCompletionReport = z.infer<typeof completionReportSchema>;
 
 const recordedCriterionSchema = z.strictObject({
     criterion: evidenceItemSchema,
@@ -410,7 +409,7 @@ const completionRecordSchema = z.strictObject({
     limitations: z.array(evidenceItemSchema).max(8),
     observations: goalEvidenceSummarySchema
 });
-export type ChatgptGoalCompletionRecord = z.infer<typeof completionRecordSchema>;
+type ChatgptGoalCompletionRecord = z.infer<typeof completionRecordSchema>;
 
 const checkpointSchema = z.strictObject({
     revision: revisionSchema,
@@ -422,10 +421,10 @@ const checkpointSchema = z.strictObject({
     passedCheckCount: z.number().int().nonnegative(),
     fingerprint: z.string().regex(/^[0-9a-f]{16}$/u)
 });
-export type ChatgptGoalCheckpoint = z.infer<typeof checkpointSchema>;
+type ChatgptGoalCheckpoint = z.infer<typeof checkpointSchema>;
 
-export const continuationDispatchOutcomeSchema = z.enum(["pending", "claimed", "acknowledged", "ambiguous", "denied", "expired", "cancelled"]);
-export type ChatgptGoalDispatchStatus = z.infer<typeof continuationDispatchOutcomeSchema>;
+const continuationDispatchOutcomeSchema = z.enum(["pending", "claimed", "acknowledged", "ambiguous", "denied", "expired", "cancelled"]);
+type ChatgptGoalDispatchStatus = z.infer<typeof continuationDispatchOutcomeSchema>;
 
 const dispatchAttemptSchema = z.strictObject({
     dispatchId: z.string().uuid(),
@@ -469,7 +468,7 @@ const progressBreakdownSchema = z.strictObject({
 type ProgressBreakdown = z.infer<typeof progressBreakdownSchema>;
 
 const progressEvaluationSchema = chatgptGoalProgressEvaluationSchema.strict();
-export type ChatgptGoalProgressEvaluation = z.infer<typeof progressEvaluationSchema>;
+type ChatgptGoalProgressEvaluation = z.infer<typeof progressEvaluationSchema>;
 
 const providerWaitSchema = z.strictObject({
     role: z.string().regex(ROLE_PATTERN).max(80),
@@ -479,7 +478,7 @@ const providerWaitSchema = z.strictObject({
     state: z.enum(["pending", "waiting", "available", "unobservable"])
 });
 type GoalProviderWait = z.infer<typeof providerWaitSchema>;
-export const PROVIDER_WAIT_RECHECK_MS = 30_000;
+const PROVIDER_WAIT_RECHECK_MS = 30_000;
 
 function nextProviderWait(
     previous: GoalProviderWait | null,
@@ -513,7 +512,7 @@ const continuationLivenessSchema = z.strictObject({
     nextRecoveryAction: z.string().trim().min(1).max(80).nullable().default(null),
     overdue: z.boolean().default(false)
 });
-export type ChatgptGoalContinuationLiveness = z.infer<typeof continuationLivenessSchema>;
+type ChatgptGoalContinuationLiveness = z.infer<typeof continuationLivenessSchema>;
 
 const observedUsageSchema = z.strictObject({
     continuationsDispatched: z.number().int().nonnegative().default(0),
@@ -530,7 +529,7 @@ const observedUsageSchema = z.strictObject({
         .optional(),
     lastDispatchAt: z.iso.datetime().nullable().default(null)
 });
-export type ChatgptGoalObservedUsage = z.infer<typeof observedUsageSchema>;
+type ChatgptGoalObservedUsage = z.infer<typeof observedUsageSchema>;
 
 const defaultObservedUsage = (): ChatgptGoalObservedUsage => observedUsageSchema.parse({});
 
@@ -599,7 +598,7 @@ const externalBlockerEvidenceSchema = z.strictObject({
     requiredAction: evidenceItemSchema.max(110)
 });
 
-export const chatgptGoalUpdateInputSchema = z
+const chatgptGoalUpdateInputSchema = z
     .strictObject({
         expectedRevision: revisionSchema,
         idempotencyKey: idempotencyKeySchema,
@@ -651,7 +650,7 @@ export const chatgptGoalUpdateInputSchema = z
         (input) => (input.status === "completion_requested") === (input.completionReport !== undefined),
         "Request completion with status completion_requested and a completionReport together."
     );
-export type ChatgptGoalUpdateInput = z.infer<typeof chatgptGoalUpdateInputSchema>;
+type ChatgptGoalUpdateInput = z.infer<typeof chatgptGoalUpdateInputSchema>;
 
 export const chatgptGoalUpdateToolInputSchema = chatgptGoalUpdateInputSchema
     .safeExtend({ rawCommand: rawGoalCommandSchema.optional() })
@@ -661,11 +660,11 @@ export const chatgptGoalUpdateToolInputSchema = chatgptGoalUpdateInputSchema
         return (command === "pause" && status === "paused") || (command === "resume" && status === "open");
     }, "Use the exact /goal pause or /goal resume command for the corresponding status.");
 
-export const chatgptGoalMutationInputSchema = z.strictObject({
+const chatgptGoalMutationInputSchema = z.strictObject({
     expectedRevision: revisionSchema,
     idempotencyKey: idempotencyKeySchema
 });
-export type ChatgptGoalMutationInput = z.infer<typeof chatgptGoalMutationInputSchema>;
+type ChatgptGoalMutationInput = z.infer<typeof chatgptGoalMutationInputSchema>;
 
 export const chatgptGoalClearToolInputSchema = chatgptGoalMutationInputSchema.extend({
     enrollmentId: z.string().uuid().optional(),
@@ -900,7 +899,7 @@ export const chatgptGoalOperatorClearReceiptSchema = z.strictObject({
         .refine((value) => !value.includes("\0")),
     goal: goalSchema
 });
-export type ChatgptGoalOperatorClearReceipt = z.infer<typeof chatgptGoalOperatorClearReceiptSchema>;
+type ChatgptGoalOperatorClearReceipt = z.infer<typeof chatgptGoalOperatorClearReceiptSchema>;
 
 const storedGoalV1Schema = z.strictObject({
     version: z.literal(1),
@@ -1135,7 +1134,7 @@ function liveContinuationPermit(record: StoredGoalV2): { readonly expiresAt: num
         record.goal.inFlightDispatch.revision === permit.revision;
     return isLive && permit !== undefined ? permit : undefined;
 }
-export type MutationResponse = z.infer<typeof chatgptGoalMutationOutputSchema>;
+type MutationResponse = z.infer<typeof chatgptGoalMutationOutputSchema>;
 
 const CROSS_BINDING_GOAL_ERROR = "An active goal for this conversation belongs to a different role, workspace, or session binding.";
 const UNATTRIBUTED_V1_GOAL_ERROR =
@@ -1200,7 +1199,7 @@ export interface ChatgptGoalBrowserOwnership {
     readonly message: string;
 }
 
-export interface ChatgptGoalContinuationContext {
+interface ChatgptGoalContinuationContext {
     readonly mode: "user_confirmed" | "automatic";
     readonly expectedRevision: number;
     readonly transportState: "unqualified" | "user_confirmed_only" | "qualified" | "unavailable";
@@ -1228,7 +1227,7 @@ export interface ChatgptGoalContinuationContext {
     readonly now?: number;
 }
 
-export interface ChatgptGoalAutomaticReadiness {
+interface ChatgptGoalAutomaticReadiness {
     readonly enrollmentId: string;
     readonly turnKey: string;
     readonly observedAt: number;
@@ -1239,7 +1238,7 @@ Automatic readiness older than this is not current-turn evidence.
 */
 export const AUTOMATIC_READINESS_MAX_AGE_MS = 15_000;
 
-export type ChatgptGoalContinuationDispatchResult =
+type ChatgptGoalContinuationDispatchResult =
     | {
           readonly dispatched: true;
           readonly dispatchId: string;
@@ -1258,7 +1257,7 @@ export type ChatgptGoalContinuationDispatchResult =
           readonly remainingBudget: ChatgptGoalRemainingBudget;
       };
 
-export interface ChatgptGoalBindingReference {
+interface ChatgptGoalBindingReference {
     readonly conversationKey: string;
     readonly role: string;
     readonly workspace: string;
@@ -1305,7 +1304,7 @@ const commandMutationSchema = z.strictObject({
 const commandMutationsSchema = z.array(commandMutationSchema).max(MAX_SCOPES);
 type PendingCommandMutation = z.infer<typeof commandMutationSchema>;
 
-export interface ChatgptGoalContinuationPermitStore {
+interface ChatgptGoalContinuationPermitStore {
     hasCapacity(binding: ChatgptGoalScope, now?: number): boolean;
     hasUnclaimed(binding: ChatgptGoalScope, dispatchId: string, revision: number, now?: number): boolean;
     issue(binding: ChatgptGoalScope, dispatchId: string, revision: number, prompt: string, now?: number): string;
@@ -1313,7 +1312,7 @@ export interface ChatgptGoalContinuationPermitStore {
     invalidate(binding: ChatgptGoalScope, attempt: { readonly dispatchId: string } | { readonly revision: number }): void;
 }
 
-export type GoalCheckObservation = {
+type GoalCheckObservation = {
     readonly source: "gateway_command" | "gateway_xacpx_validator";
     readonly name: string;
     /**
@@ -1482,7 +1481,7 @@ function isGoalExecutionActive(status: ChatgptGoalStatus | "completion_requested
     return status === "open" || status === "completion_requested";
 }
 
-export function computeGoalActiveElapsedMs(
+function computeGoalActiveElapsedMs(
     goal: Pick<ChatgptGoal, "status" | "observedUsage" | "createdAt" | "updatedAt">,
     now: number = Date.now()
 ): number {
@@ -4107,9 +4106,10 @@ export function createChatgptGoalStore(
                     };
                 }
 
+                type StopCode = z.infer<typeof goalStopCodeSchema>;
                 const persistStop = (
                     nextStatus: "paused" | "blocked",
-                    code: ChatgptGoalStopCode,
+                    code: StopCode,
                     message: string,
                     sourceGoal = goal
                 ): ChatgptGoalContinuationDispatchResult => {

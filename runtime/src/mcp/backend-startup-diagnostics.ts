@@ -21,7 +21,7 @@ const STARTUP_PATTERNS = [
 
 export type McpBackendStartupFailure = (typeof STARTUP_PATTERNS)[number][0] | "unclassified";
 
-export function classifyMcpBackendStartupFailure(stderr: string): McpBackendStartupFailure {
+function classifyMcpBackendStartupFailure(stderr: string): McpBackendStartupFailure {
     return STARTUP_PATTERNS.find(([, pattern]) => pattern.test(stderr))?.[0] ?? "unclassified";
 }
 

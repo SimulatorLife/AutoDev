@@ -3,6 +3,7 @@ The facts Runtime offers for launch discovery, and how it reads a started
 process and serves files.
 */
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { symlinkSync } from "node:fs";
 import { request } from "node:http";
 import path from "node:path";
@@ -13,7 +14,7 @@ import { compareStrings } from "@simulatorlife/autodev-core";
 import { gameSandboxAvailability } from "../src/playtesting/game-session/index.ts";
 import { readGameLaunchDeclarations } from "../src/playtesting/game-session/launch-declarations.ts";
 import { announcedAddresses, gameAddressCandidates, probeHtml } from "../src/playtesting/game-session/readiness.ts";
-import { parseHostProcesses, parseListeners, parsePhysicalFootprint } from "../src/playtesting/game-session/session-processes.ts";
+import { inspectHost, SESSION_MARKER_ENV, type SessionListener, SessionProcesses } from "../src/playtesting/game-session/session-processes.ts";
 import { openGameFileServer } from "../src/playtesting/game-session/static-server.ts";
 import { type FixtureFiles, packageManifest, temporaryDirectory, writeFixtureFiles } from "./support/game-session.ts";
 
@@ -74,7 +75,11 @@ test("an address counts only when a loopback socket of the game matches it", () 
         `Network: http://192.168.1.4:5173/\n${ESCAPE}[32mLocal${ESCAPE}[0m: http://localhost:${ESCAPE}[1m5173${ESCAPE}[22m/play/\n`
     );
     assert.deepEqual(announced, [{ port: 5173, path: "/play/" }]);
-    const listeners = parseListeners("p10\nf12\nn127.0.0.1:24678\nn[::1]:5173\nn*:9000\n");
+    const listeners: readonly SessionListener[] = [
+        { host: "127.0.0.1", port: 24_678 },
+        { host: "[::1]", port: 5173 },
+        { host: "*", port: 9000 }
+    ];
     assert.deepEqual(gameAddressCandidates(listeners, announced), [
         { origin: "http://[::1]:5173", entryPath: "/play/", addressSource: "announced" },
         { origin: "http://127.0.0.1:24678", entryPath: "/", addressSource: "listening-socket" }
@@ -82,21 +87,48 @@ test("an address counts only when a loopback socket of the game matches it", () 
     assert.deepEqual(gameAddressCandidates([], announced), []);
 });
 
-test("host inspection output is read strictly", () => {
-    const processes = parseHostProcesses("  7 1 7 501 Ss 1:02:03.50 Mon Dec 21 08:00:00 2026    \n");
-    assert.deepEqual(processes.get(7), {
-        pid: 7,
-        parent: 1,
-        group: 7,
-        user: 501,
-        state: "Ss",
-        cpuMs: 3_723_500,
-        started: "Mon Dec 21 08:00:00 2026"
+test("host inspection output that cannot be read is refused, not read as nothing", async () => {
+    await assert.rejects(() => inspectHost("/nonexistent/host-tool", []), /Host process inspection failed/u);
+});
+
+/**
+A game process of the session's own: it listens on loopback and keeps
+running until the test ends.
+*/
+async function startedProcess(t: TestContext): Promise<{ readonly port: number; readonly marker: string }> {
+    const marker = "fixture-session-marker";
+    const child = spawn(
+        process.execPath,
+        [
+            "-e",
+            'const server = require("node:http").createServer(() => {}); server.listen(0, "127.0.0.1", () => { console.log("PORT " + server.address().port); setInterval(() => {}, 60000); });'
+        ],
+        { detached: true, env: { ...process.env, [SESSION_MARKER_ENV]: marker }, stdio: ["ignore", "pipe", "ignore"] }
+    );
+    t.after(() => child.kill("SIGKILL"));
+    const port = await new Promise<number>((resolve, reject) => {
+        child.stdout?.once("data", (chunk: Buffer) => {
+            const match = /PORT (\d+)/u.exec(String(chunk));
+            if (match !== null) resolve(Number(match[1]));
+        });
+        child.once("error", reject);
+        child.once("exit", () => reject(new Error("The game process ended before it listened.")));
     });
-    assert.throws(() => parseHostProcesses("7 1 7 501 Ss"), /unreadable line/u);
-    assert.equal(
-        parsePhysicalFootprint("node [1]: 64-bit\n    phys_footprint: 100 B\n    phys_footprint_peak: 900 B\n    phys_footprint: 20 B\n"),
-        120
+    return { port, marker };
+}
+
+test("[host] a session's processes are measured and their listening sockets are read", { skip: process.platform !== "darwin" }, async (t) => {
+    const started = await startedProcess(t);
+    const processes = new SessionProcesses({ marker: started.marker, directory: temporaryDirectory(t), startedAtMs: Date.now() });
+    processes.addSupervisor(process.pid);
+    const usage = await processes.measure();
+    assert.equal(usage.processCount, 1, "the process the session started is the session's");
+    assert.ok(usage.memoryBytes > 0, "the session's process has a physical footprint");
+    assert.ok(Number.isFinite(usage.cpuMs) && usage.cpuMs >= 0, "the session's process has a CPU time");
+    assert.deepEqual(
+        await processes.listeners(),
+        [{ host: "127.0.0.1", port: started.port }],
+        "the socket the game listens on belongs to the session"
     );
 });
 

@@ -4,16 +4,18 @@ import test from "node:test";
 import { compareStrings } from "@simulatorlife/autodev-core";
 
 import { listPaginatedMcpTools } from "../src/mcp/tool-discovery.ts";
-import { REQUIRED_XACPX_TOOLS } from "../src/platform/mcp-gateway-policy-review.ts";
+import { missingRequiredXacpxTools } from "../src/platform/mcp-gateway-policy-review.ts";
 import { compareGatewayToolInventory, type GatewayXacpxReport, requireGatewayXacpxReady } from "../src/platform/mcp-gateway-task-listing.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../src/shared/xacpx-socket-path.ts";
 
 const role = "orchestrator";
 const filesystem = "filesystem__read_text_file";
-const tools = [filesystem, ...REQUIRED_XACPX_TOOLS.map((tool) => "xacpx__" + tool)];
+const requiredXacpxTools = missingRequiredXacpxTools(undefined);
+const tools = [filesystem, ...requiredXacpxTools.map((tool) => "xacpx__" + tool)];
 const servers = ["filesystem", "xacpx"];
 
 test("live inventory distinguishes stale gateway grants from unavailable delegation", () => {
+    assert.ok(requiredXacpxTools.length > 0);
     const healthy = compareGatewayToolInventory(role, servers, tools, tools);
     assert.equal(healthy.status, "ok");
     assert.deepEqual(healthy.missingDelegationTools, []);
@@ -24,7 +26,7 @@ test("live inventory distinguishes stale gateway grants from unavailable delegat
     const narrowed = compareGatewayToolInventory(role, servers, [filesystem], [filesystem]);
     assert.equal(narrowed.status, "delegation-unavailable");
     assert.deepEqual(narrowed.missingTools, []);
-    assert.deepEqual(narrowed.missingDelegationTools, REQUIRED_XACPX_TOOLS);
+    assert.deepEqual(narrowed.missingDelegationTools, requiredXacpxTools);
     const incomplete = compareGatewayToolInventory(role, [...servers, "lsp"], tools, tools);
     assert.equal(incomplete.status, "contract-incomplete");
     assert.deepEqual(incomplete.unpublishedContractServers, ["lsp"]);

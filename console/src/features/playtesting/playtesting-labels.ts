@@ -52,7 +52,7 @@ const LIMIT_TERMINATION_REASONS = {
     "wall-time-limit": "Time limit reached"
 } as const;
 
-export type PlaytestingLimitTerminationReason = keyof typeof LIMIT_TERMINATION_REASONS;
+type PlaytestingLimitTerminationReason = keyof typeof LIMIT_TERMINATION_REASONS;
 
 /**
 What a label says about a value it does not recognise.
@@ -122,7 +122,7 @@ const GAP_TONE: PlaytestingLabelTone = "unavailable";
 /**
 The termination reason, when it names a limit that cut an episode short.
 */
-export function limitTerminationReason(reason: string | null | undefined): PlaytestingLimitTerminationReason | null {
+function limitTerminationReason(reason: string | null | undefined): PlaytestingLimitTerminationReason | null {
     if (reason === null || reason === undefined) return null;
     return Object.hasOwn(LIMIT_TERMINATION_REASONS, reason) ? (reason as PlaytestingLimitTerminationReason) : null;
 }

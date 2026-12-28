@@ -7,7 +7,6 @@ import type { AgentEnablementState, AgentKind, AgentStatus } from "../src/agents
 import {
     type agentEnablementStateSchema,
     type agentKindSchema,
-    agentKnownStatusSchema,
     agentStatusSchema,
     CONTROL_API_AGENT_DETAIL_SCHEMA_ID,
     CONTROL_API_AGENT_ENABLEMENT_SCHEMA_ID,
@@ -135,7 +134,7 @@ const AGENT_TYPE_PARITY: [
 
 test("agent domain types match their canonical Control API schemas", () => {
     assert.deepEqual(AGENT_TYPE_PARITY, [true, true, true]);
-    assert.deepEqual(agentKnownStatusSchema.options, ["configured", "valid", "invalid", "ready", "unavailable"]);
+    assert.deepEqual(agentStatusSchema.options[0].options, ["configured", "valid", "invalid", "ready", "unavailable"]);
     assert.equal(agentStatusSchema.safeParse("ready").success, true);
     assert.equal(agentStatusSchema.safeParse("custom-future-state").success, true);
     assert.equal(agentStatusSchema.safeParse(42).success, false);

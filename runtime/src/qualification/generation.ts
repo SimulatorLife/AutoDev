@@ -15,7 +15,7 @@ It is a distinct value rather than an empty one so that a report about an
 absent installation cannot be read as a report about an installed one whose
 generation was simply not recorded.
 */
-export const QUALIFICATION_UNINSTALLED_GENERATION = "uninstalled";
+const QUALIFICATION_UNINSTALLED_GENERATION = "uninstalled";
 
 /**
 The generation the installation currently publishes.

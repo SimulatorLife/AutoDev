@@ -8,13 +8,7 @@ import path from "node:path";
 import test, { type TestContext } from "node:test";
 
 import { parseCommandCatalogue, parseCommandCatalogueText, parseCommandInput } from "../src/mcp/commands-catalogue.ts";
-import {
-    commandSandboxProfile,
-    createGitHubPushGitInvocation,
-    gitConfigEnvironment,
-    prepareCommand,
-    resolveTrustedExecutables
-} from "../src/mcp/commands-execution.ts";
+import { commandSandboxProfile, createGitHubPushGitInvocation, prepareCommand, resolveTrustedExecutables } from "../src/mcp/commands-execution.ts";
 import {
     type GitHubRepositoryIdentity,
     hasCanonicalGitHubOrigin,
@@ -22,6 +16,7 @@ import {
     parseGitHubRepositoryIdentity
 } from "../src/mcp/commands-github-push-policy.ts";
 import { startGitHubPushProxy } from "../src/mcp/commands-github-push-proxy.ts";
+import { gitConfigEnvironment } from "../src/mcp/git-config-environment.ts";
 
 const OWNER = "AutoDev";
 const REPOSITORY = "commands-fixture";

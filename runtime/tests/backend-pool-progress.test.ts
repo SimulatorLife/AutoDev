@@ -8,7 +8,8 @@ import { setImmediate } from "node:timers/promises";
 
 import { ProgressNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 
-import { commandRequestTimeout, startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
+import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
+import { commandRequestTimeout } from "../src/mcp/chatgpt-backend-pool-hosted-command.ts";
 import { createChatgptSessionObserver } from "../src/mcp/chatgpt-session-observation.ts";
 import type { NativeSessionObservation } from "../src/shared/native-session-observation.ts";
 import { assertJsonRpcError, readJsonRpcReply } from "./support/json-rpc-reply.ts";

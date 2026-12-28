@@ -7,14 +7,11 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
-    doesWorkspaceAdmitRole,
     ensureWorkspaceCatalogFile,
     listEnabled,
     loadWorkspaceCatalog,
-    parseWorkspaceCatalog,
     readWorkspaceCatalogFile,
     removeWorkspaceCatalogEntry,
-    resolvePrompt,
     resolveTarget,
     upsertWorkspaceCatalogEntry,
     WORKSPACE_CATALOG_SCHEMA,
@@ -154,7 +151,7 @@ test("the owner rejects malformed entries, duplicates, and missing files", () =>
 
 test("a local path that carries a control character is refused", () => {
     const parseLocalPath = (localPath: string) =>
-        parseWorkspaceCatalog({ schema: WORKSPACE_CATALOG_SCHEMA, workspaces: [makeWorkspace({ kind: "local", localPath })] });
+        loadWorkspaceCatalog("", JSON.stringify({ schema: WORKSPACE_CATALOG_SCHEMA, workspaces: [makeWorkspace({ kind: "local", localPath })] }));
     const root = path.resolve(tmpdir(), "game");
     assert.equal(parseLocalPath(root).workspaces.get("SimulatorLife/AutoDev")?.localPath, root);
     for (const code of [0, 0x09, 0x0a, 0x1f, 0x7f]) {
@@ -268,49 +265,47 @@ test("a workspace with no role scope admits every agent", () => {
     // declared a role scope, so every agent may work there. The scheduler and
     // the runtime's configuration health already read it that way; the owner
     // has to say the same thing, or the CI refuses every unscoped workspace.
-    const unscoped = makeWorkspace({ id: "SimulatorLife/Open" });
-    assert.equal(doesWorkspaceAdmitRole(unscoped, "codex"), true);
-    const scoped = makeWorkspace({
-        id: "SimulatorLife/Scoped",
-        agentRoles: ["codex"]
-    });
-    assert.equal(doesWorkspaceAdmitRole(scoped, "codex"), true);
-    assert.equal(doesWorkspaceAdmitRole(scoped, "gemini"), false);
-
-    const file = writeCatalog("unscoped", {
+    const file = writeCatalog("role-scope", {
         schema: "autodev-workspaces-v1",
-        workspaces: [makeWorkspace({ id: "SimulatorLife/Open" })]
+        workspaces: [makeWorkspace({ id: "SimulatorLife/Open" }), makeWorkspace({ id: "SimulatorLife/Scoped", agentRoles: ["codex"] })]
     });
-    const catalog = loadWorkspaceCatalog(file);
-    const resolved = resolveTarget(catalog, "SimulatorLife/Open", {
-        agentRole: "codex"
-    });
-    assert.equal(resolved.ok, true);
-    rmSync(file, { force: true });
+    try {
+        const catalog = loadWorkspaceCatalog(file);
+        assert.equal(resolveTarget(catalog, "SimulatorLife/Open", { agentRole: "codex" }).ok, true);
+        assert.equal(resolveTarget(catalog, "SimulatorLife/Scoped", { agentRole: "codex" }).ok, true);
+        assert.equal(resolveTarget(catalog, "SimulatorLife/Scoped", { agentRole: "gemini" }).ok, false);
+    } finally {
+        rmSync(file, { force: true });
+    }
 });
 
-test("resolvePrompt requires an enabled workspace", () => {
+test("resolve-prompt CLI requires an enabled workspace", () => {
     const file = writeCatalog("prompt-enabled", {
         schema: "autodev-workspaces-v1",
         workspaces: [makeWorkspace({ id: "alice/prompts" })]
     });
-    const catalog = loadWorkspaceCatalog(file);
-    const allowed = resolvePrompt(catalog, "alice/prompts");
-    assert.equal(allowed.ok, true);
-    const missing = resolvePrompt(catalog, "alice/Ghost");
-    assert.equal(missing.ok, false);
-    if (!missing.ok) assert.match(missing.reason, /not present in the canonical workspace catalog/);
-    rmSync(file, { force: true });
+    try {
+        const allowed = runCli(["resolve-prompt", file, "alice/prompts"]);
+        assert.equal(allowed.status, 0);
+        assert.equal((JSON.parse(allowed.stdout) as WorkspaceCatalogEntry).id, "alice/prompts");
+        const missing = runCli(["resolve-prompt", file, "alice/Ghost"]);
+        assert.equal(missing.status, 1);
+        assert.match(missing.stderr, /not present in the canonical workspace catalog/);
+    } finally {
+        rmSync(file, { force: true });
+    }
 
     const disabledFile = writeCatalog("prompt-disabled", {
         schema: "autodev-workspaces-v1",
         workspaces: [makeWorkspace({ id: "SimulatorLife/Auto", enabled: false })]
     });
-    const disabledCatalog = loadWorkspaceCatalog(disabledFile);
-    const disabled = resolvePrompt(disabledCatalog, "SimulatorLife/Auto");
-    assert.equal(disabled.ok, false);
-    if (!disabled.ok) assert.match(disabled.reason, /not enabled in the canonical workspace catalog/);
-    rmSync(disabledFile, { force: true });
+    try {
+        const disabled = runCli(["resolve-prompt", disabledFile, "SimulatorLife/Auto"]);
+        assert.equal(disabled.status, 1);
+        assert.match(disabled.stderr, /not enabled in the canonical workspace catalog/);
+    } finally {
+        rmSync(disabledFile, { force: true });
+    }
 });
 
 test("listEnabled returns only the enabled workspace ids", () => {
@@ -347,13 +342,16 @@ test("the tolerant reader distinguishes missing, broken, and valid catalogs", ()
     assert.deepEqual(valid.workspaces, []);
 });
 
-test("parseWorkspaceCatalog validates a document it is handed", () => {
-    const catalog = parseWorkspaceCatalog({
-        schema: "autodev-workspaces-v1",
-        workspaces: [makeWorkspace({ id: "SimulatorLife/AutoDev" })]
-    });
+test("loadWorkspaceCatalog validates an inline environment catalog document", () => {
+    const catalog = loadWorkspaceCatalog(
+        "",
+        JSON.stringify({
+            schema: "autodev-workspaces-v1",
+            workspaces: [makeWorkspace({ id: "SimulatorLife/AutoDev" })]
+        })
+    );
     assert.equal(catalog.list.length, 1);
-    assert.throws(() => parseWorkspaceCatalog({ schema: "other", workspaces: [] }), WorkspaceCatalogError);
+    assert.throws(() => loadWorkspaceCatalog("", JSON.stringify({ schema: "other", workspaces: [] })), WorkspaceCatalogError);
 });
 
 test("the CLI surfaces success JSON and fail-closed exit codes", () => {

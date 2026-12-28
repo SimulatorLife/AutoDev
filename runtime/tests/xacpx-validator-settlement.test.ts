@@ -4,10 +4,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { didRecordGoalValidatorSettlements, validatorSettlementOutcome } from "../src/mcp/chatgpt-backend-pool-attribution.ts";
+import { didRecordGoalValidatorSettlements } from "../src/mcp/chatgpt-backend-pool-attribution.ts";
 import {
     chatgptGoalSetInputSchema,
-    chatgptGoalUpdateInputSchema,
+    chatgptGoalUpdateToolInputSchema,
     createChatgptGoalStore,
     goalBindingDigests,
     summarizeGoalEvidence
@@ -78,36 +78,73 @@ test("parseValidatorVerdict parses only the exact final non-empty marker line", 
     }
 });
 
-test("a validator settlement separates structured verdict from execution outcome", () => {
-    // Completed validator tasks map their structured verdict directly; inconclusive
-    // or missing verdicts become unknown rather than passed or failed.
-    assert.equal(validatorSettlementOutcome(taskRecord({ status: "completed", verdict: "passed" })), "passed");
-    assert.equal(validatorSettlementOutcome(taskRecord({ status: "completed", verdict: "failed" })), "failed");
-    assert.equal(validatorSettlementOutcome(taskRecord({ status: "completed", verdict: "inconclusive" })), "unknown");
-    assert.equal(
-        validatorSettlementOutcome(
-            taskRecord({
-                status: "completed",
-                resultText: "Everything looks good and all tests passed."
-            })
-        ),
-        "unknown"
+test("validator settlement outcomes are recorded through goal evidence", () => {
+    using directory = mkdtempDisposableSync(path.join(tmpdir(), "autodev-validator-outcomes-"));
+    const scope = {
+        conversationKey: "1234567890abcdef12345678",
+        role: "orchestrator",
+        workspace: "/tmp/workspace",
+        session: "session-outcomes"
+    };
+    const goals = createChatgptGoalStore(path.join(directory.path, "goals"));
+    goals.set(
+        scope,
+        chatgptGoalSetInputSchema.parse({
+            expectedRevision: 0,
+            idempotencyKey: "validator-settlement-outcomes",
+            title: "Verify validator settlement outcomes"
+        })
     );
-    assert.equal(validatorSettlementOutcome(taskRecord({ role: "worker", status: "completed" })), null);
-    assert.equal(validatorSettlementOutcome(taskRecord({ status: "running" })), null);
-
-    // Failed and cancelled tasks ignore any partial verdict marker in resultText
-    // and record only their execution outcome.
+    const goal = goals.get(scope).goal!;
+    const startedAt = goal.createdAt;
+    const provenance = {
+        operationId: "00000000-0000-4000-8000-000000000001",
+        operationIndex: 0,
+        admittedAt: startedAt,
+        conversation: "a".repeat(64),
+        goal: { id: goal.id, revision: 1 }
+    };
     const partialMarker = "Partial output\nAUTODEV_VALIDATOR_VERDICT: passed";
-    assert.equal(validatorSettlementOutcome(taskRecord({ failureKind: "startup", resultText: partialMarker })), "unavailable");
-    assert.equal(validatorSettlementOutcome(taskRecord({ status: "cancelled", resultText: partialMarker })), "interrupted");
-    assert.equal(validatorSettlementOutcome(taskRecord({ failureKind: "cancelled", resultText: partialMarker })), "interrupted");
-    assert.equal(validatorSettlementOutcome(taskRecord({ cancelRequestedAt: "2026-12-01T12:00:02.000Z", resultText: partialMarker })), "interrupted");
-    for (const failureKind of ["cleanup", "turn", "generation_lost"] as const) {
-        assert.equal(validatorSettlementOutcome(taskRecord({ failureKind, resultText: partialMarker })), "unknown");
-    }
-    // A record that predates the failure kind cannot say more than that.
-    assert.equal(validatorSettlementOutcome(taskRecord({ resultText: partialMarker })), "unknown");
+    const outcomes = [
+        taskRecord({ taskId: "v-passed", status: "completed", verdict: "passed" }),
+        taskRecord({ taskId: "v-failed", status: "completed", verdict: "failed" }),
+        taskRecord({ taskId: "v-inconclusive", status: "completed", verdict: "inconclusive" }),
+        taskRecord({ taskId: "v-missing", status: "completed", resultText: "Everything looks good and all tests passed." }),
+        taskRecord({ taskId: "v-worker", role: "worker", status: "completed" }),
+        taskRecord({ taskId: "v-running", status: "running" }),
+        taskRecord({ taskId: "v-startup", failureKind: "startup", resultText: partialMarker }),
+        taskRecord({ taskId: "v-cancelled", status: "cancelled", resultText: partialMarker }),
+        taskRecord({ taskId: "v-failure-cancelled", failureKind: "cancelled", resultText: partialMarker }),
+        taskRecord({ taskId: "v-cancel-requested", cancelRequestedAt: startedAt, resultText: partialMarker }),
+        ...(["cleanup", "turn", "generation_lost"] as const).map((failureKind) =>
+            taskRecord({ taskId: `v-${failureKind}`, failureKind, resultText: partialMarker })
+        ),
+        taskRecord({ taskId: "v-unclassified", resultText: partialMarker })
+    ].map((task, index) => ({
+        ...task,
+        createdAt: startedAt,
+        updatedAt: new Date(Date.parse(startedAt) + index + 1).toISOString(),
+        provenance
+    }));
+
+    assert.equal(didRecordGoalValidatorSettlements(goals, scope, goal.id, outcomes), true);
+    assert.deepEqual(
+        goals.get(scope).goal?.observedChecks.map(({ name, outcome }) => [name, outcome]),
+        [
+            ["validator:v-passed", "passed"],
+            ["validator:v-failed", "failed"],
+            ["validator:v-inconclusive", "unknown"],
+            ["validator:v-missing", "unknown"],
+            ["validator:v-startup", "unavailable"],
+            ["validator:v-cancelled", "interrupted"],
+            ["validator:v-failure-cancelled", "interrupted"],
+            ["validator:v-cancel-requested", "interrupted"],
+            ["validator:v-cleanup", "unknown"],
+            ["validator:v-turn", "unknown"],
+            ["validator:v-generation_lost", "unknown"],
+            ["validator:v-unclassified", "unknown"]
+        ]
+    );
 });
 
 test("completed validator verdicts stay unverified and do not replace gateway_command evidence", () => {
@@ -209,30 +246,27 @@ test("completed validator verdicts stay unverified and do not replace gateway_co
     const failedCommand = updated.observedChecks.find(({ source, name }) => source === "gateway_command" && name === "test");
     assert.ok(missingValidator);
     assert.ok(failedCommand);
-    goals.update(
-        scope,
-        chatgptGoalUpdateInputSchema.parse({
-            expectedRevision: 1,
-            idempotencyKey: "validator-cannot-waive-command",
-            status: "completion_requested",
-            completionReport: {
-                summary: "Attempting completion with validator verdict alone.",
-                criteria: [
-                    {
-                        criterion: "Tests pass",
-                        status: "met",
-                        evidence: "The validator reported a pass.",
-                        observations: [passedValidator.id]
-                    }
-                ],
-                failures: [
-                    { observation: missingValidator.id, explanation: "The second validator did not return a structured verdict." },
-                    { observation: failedCommand.id, explanation: "The independent gateway test command failed." }
-                ]
-            }
-        }),
-        { hasActiveWork: false, inputRevisions: {} }
-    );
+    const { rawCommand: _rawCommand, ...completionUpdate } = chatgptGoalUpdateToolInputSchema.parse({
+        expectedRevision: 1,
+        idempotencyKey: "validator-cannot-waive-command",
+        status: "completion_requested",
+        completionReport: {
+            summary: "Attempting completion with validator verdict alone.",
+            criteria: [
+                {
+                    criterion: "Tests pass",
+                    status: "met",
+                    evidence: "The validator reported a pass.",
+                    observations: [passedValidator.id]
+                }
+            ],
+            failures: [
+                { observation: missingValidator.id, explanation: "The second validator did not return a structured verdict." },
+                { observation: failedCommand.id, explanation: "The independent gateway test command failed." }
+            ]
+        }
+    });
+    goals.update(scope, completionUpdate, { hasActiveWork: false, inputRevisions: {} });
     const completed = goals.get(scope).goal!;
     assert.equal(completed.completion?.criteria[0]?.basis, "asserted");
     assert.deepEqual(

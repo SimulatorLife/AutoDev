@@ -108,7 +108,7 @@ what is actually true: the collection has rows, this page does not.
 */
 const EN_DASH = "\u{2013}";
 
-export function pageRangeLabel(page: PagePosition): string {
+function pageRangeLabel(page: PagePosition): string {
     if (page.total === 0) return "No rows";
     if (page.offset >= page.total) return "No rows on this page";
     const first = page.offset + 1;
@@ -119,7 +119,7 @@ export function pageRangeLabel(page: PagePosition): string {
 /**
 How many pages the collection holds.
 */
-export function pageCount(page: PagePosition): number {
+function pageCount(page: PagePosition): number {
     if (page.limit <= 0) return 0;
     return Math.ceil(page.total / page.limit);
 }
@@ -154,7 +154,7 @@ function pageDirections(page: PagePosition): {
 /**
 One entry in the page strip: a page, or a gap where pages are skipped.
 */
-export type PageStripEntry = { readonly kind: "page"; readonly page: number } | { readonly kind: "gap" };
+type PageStripEntry = { readonly kind: "page"; readonly page: number } | { readonly kind: "gap" };
 
 /**
 The pages the strip shows.
@@ -163,7 +163,7 @@ A short collection shows every page. A long one shows the first, the last,
 and a window around the page the operator is on -- so the strip is a way
 into the collection, not the collection itself.
 */
-export function pageStrip(page: PagePosition): PageStripEntry[] {
+function pageStrip(page: PagePosition): PageStripEntry[] {
     const count = pageCount(page);
     if (count <= 0) return [];
     if (count <= 5) {
@@ -188,7 +188,7 @@ export function pageStrip(page: PagePosition): PageStripEntry[] {
 /**
 The page the operator is on, counted from one.
 */
-export function currentPageNumber(page: PagePosition): number {
+function currentPageNumber(page: PagePosition): number {
     if (page.limit <= 0) return 1;
     return Math.floor(page.offset / page.limit) + 1;
 }

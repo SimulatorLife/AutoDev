@@ -137,7 +137,7 @@ export interface CommandSchedulerQuiescence {
 Admission ends a request that would need a new execution while the gateway
 is being replaced. Nothing ran, so resubmitting it is safe.
 */
-export const REPLACEMENT_NOT_STARTED_MESSAGE =
+const REPLACEMENT_NOT_STARTED_MESSAGE =
     "Command not started: the MCP gateway is being replaced by an installation. Nothing ran; resubmit it once the gateway restarts.";
 
 /**

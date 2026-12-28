@@ -67,7 +67,7 @@ The shortest time between two vendor reads of one provider, for vendors
 whose quota endpoint cannot be read on every poll tick. A provider absent
 here is read on every tick.
 */
-export const QUOTA_READ_INTERVAL_MS: Readonly<Record<string, number>> = Object.freeze({ claude: 5 * 60_000 });
+const QUOTA_READ_INTERVAL_MS: Readonly<Record<string, number>> = Object.freeze({ claude: 5 * 60_000 });
 
 /**
 What one poll tick should ask quota-axi for.
@@ -98,7 +98,7 @@ weekly windows. That spends a tiny amount of Claude quota per read, which
 is why Claude has its own read interval. quota-axi rejects the flag on a
 read that does not include Claude, so it rides only on reads that do.
 */
-export function quotaAxiArguments(plan: QuotaPollPlan): string[] {
+function quotaAxiArguments(plan: QuotaPollPlan): string[] {
     const arguments_ = ["--json", "--full", "--no-credential-refresh"];
     if (plan.providers !== null) arguments_.push(`--provider=${plan.providers.join(",")}`);
     if (plan.providers === null || plan.providers.includes("claude")) arguments_.push("--allow-claude-inference");

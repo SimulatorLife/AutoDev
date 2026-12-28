@@ -4,6 +4,7 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { readJsonRpcReply } from "./support/json-rpc-reply.ts";
@@ -43,7 +44,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       send({ id: request.id, result: { content: [{ type: "text", text: "released" }] } });
     } else if (name === "task") {
       const now = new Date().toISOString();
-      const task = { taskId: "task-" + args.label, status: "working", ttl: 600000, createdAt: now, lastUpdatedAt: now };
+      const task = {
+        taskId: "task-" + args.label,
+        status: args.status ?? "working",
+        ttl: args.ttl ?? 600000,
+        createdAt: now,
+        lastUpdatedAt: now
+      };
       tasks.set(task.taskId, task);
       send({ id: request.id, result: { task } });
     }
@@ -72,6 +79,7 @@ interface PoolClient {
 
 const FIXTURE_ROUTE = "/mcp/fixture";
 const SHARED_SURFACE_ROUTE = "/mcp/chatgpt.fixture";
+const BETA_ROLE_ROUTE = "/mcp/beta.fixture";
 
 async function startFixturePool(directory: string, isSharedSurface = false) {
     const fixture = {
@@ -410,3 +418,309 @@ test("the shared surface retains its transport sessions on the session owner's r
         temporary.remove();
     }
 });
+
+function startChunkedPost(
+    port: number,
+    token: string,
+    route: string,
+    sessionId: string,
+    firstChunk: string
+): {
+    readonly finish: (rest: string) => Promise<{ readonly statusCode: number; readonly body: string }>;
+    readonly destroy: () => void;
+} {
+    const completion = Promise.withResolvers<{ readonly statusCode: number; readonly body: string }>();
+    const request = http.request({
+        host: "127.0.0.1",
+        port,
+        path: route,
+        method: "POST",
+        agent: false,
+        headers: {
+            authorization: `Bearer ${token}`,
+            "content-type": "application/json",
+            "mcp-session-id": sessionId,
+            "transfer-encoding": "chunked"
+        }
+    });
+    request.on("error", (error) => completion.reject(error));
+    request.on("response", (response) => {
+        const chunks: string[] = [];
+        response.setEncoding("utf8");
+        response.on("data", (chunk: string) => {
+            chunks.push(chunk);
+        });
+        response.on("end", () => {
+            completion.resolve({ statusCode: response.statusCode ?? 0, body: chunks.join("") });
+        });
+    });
+    request.write(firstChunk);
+    return {
+        finish: (rest: string) => {
+            request.end(rest);
+            return completion.promise;
+        },
+        destroy: () => {
+            request.destroy();
+        }
+    };
+}
+
+test(
+    "an authenticated HTTP POST for an existing no-SSE session protects it during pre-forward body reading while retiring the oldest idle session",
+    { timeout: 120_000 },
+    async (t) => {
+        const temporary = mkdtempDisposableSync(path.join(tmpdir(), "autodev-pool-retention-preforward-"));
+        writeFileSync(path.join(temporary.path, "backend.mjs"), FIXTURE_BACKEND);
+        const abort = new AbortController();
+        const signal = AbortSignal.any([abort.signal, t.signal]);
+        let pool: Awaited<ReturnType<typeof startChatgptBackendPool>> | undefined;
+        let chunked: ReturnType<typeof startChunkedPost> | undefined;
+        try {
+            pool = await startFixturePool(temporary.path);
+            const client = createClient(pool.port, pool.token, FIXTURE_ROUTE);
+
+            // Oldest session has no SSE stream and no backend RPC yet.
+            const active = await client.open(signal);
+            const idle: string[] = [];
+            for (let index = 0; index < RETAINED_SESSION_CAP - 1; index += 1) {
+                idle.push(await client.open(signal));
+            }
+            assert.equal(pool.stats().fixture?.sessions, RETAINED_SESSION_CAP);
+
+            // Hold an authenticated POST for `active` in its pre-forward body-reading window.
+            chunked = startChunkedPost(pool.port, pool.token, FIXTURE_ROUTE, active, '{"jsonrpc":"2.0","id":7,');
+            await delay(50);
+
+            // Admit one more session at the 256-session cap: `active` must survive and `idle[0]` must be evicted.
+            await client.open(signal);
+            assert.equal(pool.stats().fixture?.sessions, RETAINED_SESSION_CAP);
+
+            const retired = await client.post(idle[0]!, { jsonrpc: "2.0", id: 2, method: "ping" }, signal);
+            assert.equal(retired.status, 404, "the oldest proven-idle session must be the eviction target");
+            const keptIdle = await client.post(idle[1]!, { jsonrpc: "2.0", id: 2, method: "ping" }, signal);
+            assert.equal(keptIdle.status, 200);
+
+            // Completing the held chunked POST succeeds against the surviving active session.
+            const completed = await chunked.finish('"method":"ping"}');
+            chunked = undefined;
+            assert.equal(completed.statusCode, 200, completed.body);
+            const parsed = JSON.parse(completed.body) as { readonly id?: number; readonly result?: unknown };
+            assert.equal(parsed.id, 7);
+            assert.ok(parsed.result !== undefined);
+
+            // Explicit HTTP DELETE still terminates a session immediately.
+            const deleted = await fetch(`http://127.0.0.1:${pool.port}${FIXTURE_ROUTE}`, {
+                method: "DELETE",
+                headers: { authorization: `Bearer ${pool.token}`, "mcp-session-id": active },
+                signal
+            });
+            assert.equal(deleted.status, 204);
+            assert.equal((await client.post(active, { jsonrpc: "2.0", id: 8, method: "ping" }, signal)).status, 404);
+        } finally {
+            chunked?.destroy();
+            abort.abort();
+            await pool?.close();
+            temporary.remove();
+        }
+    }
+);
+
+test(
+    "shared-surface pre-forward HTTP POST marks the session owner's shared activity record at the 256-session cap",
+    { timeout: 120_000 },
+    async (t) => {
+        const temporary = mkdtempDisposableSync(path.join(tmpdir(), "autodev-pool-retention-surface-preforward-"));
+        writeFileSync(path.join(temporary.path, "backend.mjs"), FIXTURE_BACKEND);
+        const abort = new AbortController();
+        const signal = AbortSignal.any([abort.signal, t.signal]);
+        let pool: Awaited<ReturnType<typeof startChatgptBackendPool>> | undefined;
+        let chunked: ReturnType<typeof startChunkedPost> | undefined;
+        try {
+            pool = await startFixturePool(temporary.path, true);
+            const client = createClient(pool.port, pool.token, SHARED_SURFACE_ROUTE);
+
+            const active = await client.open(signal);
+            const idle: string[] = [];
+            for (let index = 0; index < RETAINED_SESSION_CAP - 1; index += 1) {
+                idle.push(await client.open(signal));
+            }
+            assert.equal(pool.stats()["alpha.fixture"]?.sessions, RETAINED_SESSION_CAP);
+
+            chunked = startChunkedPost(pool.port, pool.token, SHARED_SURFACE_ROUTE, active, '{"jsonrpc":"2.0","id":9,');
+            await delay(50);
+
+            await client.open(signal);
+            assert.equal(pool.stats()["alpha.fixture"]?.sessions, RETAINED_SESSION_CAP);
+            assert.equal((await client.post(idle[0]!, { jsonrpc: "2.0", id: 2, method: "ping" }, signal)).status, 404);
+
+            const completed = await chunked.finish('"method":"ping"}');
+            chunked = undefined;
+            assert.equal(completed.statusCode, 200, completed.body);
+            assert.equal((JSON.parse(completed.body) as { readonly id?: number }).id, 9);
+        } finally {
+            chunked?.destroy();
+            abort.abort();
+            await pool?.close();
+            temporary.remove();
+        }
+    }
+);
+
+test(
+    "expiring a terminal task receipt releases transport-session retention so the session can be retired when idle",
+    { timeout: 120_000 },
+    async (t) => {
+        const temporary = mkdtempDisposableSync(path.join(tmpdir(), "autodev-pool-retention-expiry-"));
+        writeFileSync(path.join(temporary.path, "backend.mjs"), FIXTURE_BACKEND);
+        const abort = new AbortController();
+        const signal = AbortSignal.any([abort.signal, t.signal]);
+        let pool: Awaited<ReturnType<typeof startChatgptBackendPool>> | undefined;
+        try {
+            pool = await startFixturePool(temporary.path);
+            const client = createClient(pool.port, pool.token, FIXTURE_ROUTE);
+
+            // Oldest session owns a terminal task receipt with a short 40ms TTL.
+            const expiring = await client.open(signal);
+            const created = await client.post(
+                expiring,
+                {
+                    jsonrpc: "2.0",
+                    id: 1,
+                    method: "tools/call",
+                    params: { name: "task", arguments: { label: "short", status: "completed", ttl: 40 }, task: {} }
+                },
+                signal
+            );
+            assert.equal((await readJsonRpcReply(created)).result.task.taskId, "task-short");
+
+            const idle: string[] = [];
+            for (let index = 0; index < RETAINED_SESSION_CAP - 1; index += 1) {
+                idle.push(await client.open(signal));
+            }
+            // Wait past the 40ms receipt TTL without calling stats() first so
+            // createSession()/idleTransportSession() itself prunes the expired receipt.
+            await delay(80);
+            await client.open(signal);
+            assert.equal(pool.stats().fixture?.sessions, RETAINED_SESSION_CAP);
+            assert.equal(
+                (await client.post(expiring, { jsonrpc: "2.0", id: 2, method: "ping" }, signal)).status,
+                404,
+                "once its task receipt expires, the oldest idle session must be eligible for eviction"
+            );
+            assert.equal((await client.post(idle[0]!, { jsonrpc: "2.0", id: 2, method: "ping" }, signal)).status, 200);
+        } finally {
+            abort.abort();
+            await pool?.close();
+            temporary.remove();
+        }
+    }
+);
+
+test(
+    "non-primary shared role task receipt keeps its shared transport session from eviction at the 256-session cap",
+    { timeout: 120_000 },
+    async (t) => {
+        const temporary = mkdtempDisposableSync(path.join(tmpdir(), "autodev-pool-retention-beta-pin-"));
+        writeFileSync(path.join(temporary.path, "backend.mjs"), FIXTURE_BACKEND);
+        const abort = new AbortController();
+        const signal = AbortSignal.any([abort.signal, t.signal]);
+        let pool: Awaited<ReturnType<typeof startChatgptBackendPool>> | undefined;
+        try {
+            pool = await startFixturePool(temporary.path, true);
+            const surface = createClient(pool.port, pool.token, SHARED_SURFACE_ROUTE);
+            const beta = createClient(pool.port, pool.token, BETA_ROLE_ROUTE);
+
+            const protectedSession = await surface.open(signal);
+            const created = await beta.post(
+                protectedSession,
+                {
+                    jsonrpc: "2.0",
+                    id: 1,
+                    method: "tools/call",
+                    params: { name: "task", arguments: { label: "beta-held" }, task: {} }
+                },
+                signal
+            );
+            assert.equal(created.status, 200);
+            assert.equal((await readJsonRpcReply(created)).result.task.taskId, "task-beta-held");
+            assert.equal(pool.stats()["beta.fixture"]?.retainedTasks, 1);
+            assert.equal(pool.stats()["alpha.fixture"]?.retainedTasks, 0);
+
+            const idle: string[] = [];
+            for (let index = 0; index < RETAINED_SESSION_CAP - 1; index += 1) {
+                idle.push(await surface.open(signal));
+            }
+            assert.equal(pool.stats()["alpha.fixture"]?.sessions, RETAINED_SESSION_CAP);
+
+            await surface.open(signal);
+            assert.equal(pool.stats()["alpha.fixture"]?.sessions, RETAINED_SESSION_CAP);
+            assert.equal((await surface.post(idle[0]!, { jsonrpc: "2.0", id: 2, method: "ping" }, signal)).status, 404);
+
+            const fetched = await beta.post(
+                protectedSession,
+                { jsonrpc: "2.0", id: 3, method: "tasks/get", params: { taskId: "task-beta-held" } },
+                signal
+            );
+            assert.equal(fetched.status, 200);
+            assert.equal((await readJsonRpcReply(fetched)).result.taskId, "task-beta-held");
+        } finally {
+            abort.abort();
+            await pool?.close();
+            temporary.remove();
+        }
+    }
+);
+
+test(
+    "expiring a non-primary shared role terminal task receipt releases its shared transport session on the next admission",
+    { timeout: 120_000 },
+    async (t) => {
+        const temporary = mkdtempDisposableSync(path.join(tmpdir(), "autodev-pool-retention-beta-expiry-"));
+        writeFileSync(path.join(temporary.path, "backend.mjs"), FIXTURE_BACKEND);
+        const abort = new AbortController();
+        const signal = AbortSignal.any([abort.signal, t.signal]);
+        let pool: Awaited<ReturnType<typeof startChatgptBackendPool>> | undefined;
+        try {
+            pool = await startFixturePool(temporary.path, true);
+            const surface = createClient(pool.port, pool.token, SHARED_SURFACE_ROUTE);
+            const beta = createClient(pool.port, pool.token, BETA_ROLE_ROUTE);
+
+            const expiring = await surface.open(signal);
+            const created = await beta.post(
+                expiring,
+                {
+                    jsonrpc: "2.0",
+                    id: 1,
+                    method: "tools/call",
+                    params: { name: "task", arguments: { label: "beta-short", status: "completed", ttl: 40 }, task: {} }
+                },
+                signal
+            );
+            assert.equal(created.status, 200);
+            assert.equal((await readJsonRpcReply(created)).result.task.taskId, "task-beta-short");
+
+            const idle: string[] = [];
+            for (let index = 0; index < RETAINED_SESSION_CAP - 1; index += 1) {
+                idle.push(await surface.open(signal));
+            }
+            // Wait past the 40ms receipt TTL without calling stats() or another
+            // beta task operation so ConversationRoleRoute.createSession() prunes
+            // beta's expired task pin before sessionOwner admits at capacity.
+            await delay(80);
+            await surface.open(signal);
+            assert.equal(pool.stats()["alpha.fixture"]?.sessions, RETAINED_SESSION_CAP);
+            assert.equal(pool.stats()["beta.fixture"]?.retainedTasks, 0);
+            assert.equal(
+                (await surface.post(expiring, { jsonrpc: "2.0", id: 2, method: "ping" }, signal)).status,
+                404,
+                "once beta's task receipt expires, the oldest idle shared session must be evicted"
+            );
+            assert.equal((await surface.post(idle[0]!, { jsonrpc: "2.0", id: 2, method: "ping" }, signal)).status, 200);
+        } finally {
+            abort.abort();
+            await pool?.close();
+            temporary.remove();
+        }
+    }
+);

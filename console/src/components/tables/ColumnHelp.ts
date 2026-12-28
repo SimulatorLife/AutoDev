@@ -122,7 +122,7 @@ export function ColumnHelp({ columnId, headerText, explanation }: ColumnHelpProp
             ref: triggerReference,
             type: "button",
             className:
-                "inline-flex min-h-6 min-w-6 shrink-0 cursor-help items-center justify-center rounded-full border border-border-strong px-1 text-micro normal-case leading-none text-fg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current",
+                "inline-flex min-h-6 min-w-6 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border-strong px-1 text-micro normal-case leading-none text-fg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current",
             "aria-label": `Help for ${headerText}`,
             "aria-expanded": isOpen,
             "aria-controls": isOpen ? tooltipId : undefined,

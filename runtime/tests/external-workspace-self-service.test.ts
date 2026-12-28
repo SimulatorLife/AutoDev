@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdirSync, mkdtempDisposableSync, readFileSync, realpathSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempDisposableSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -24,13 +24,13 @@ import {
     GOAL_UI_TOOL,
     GOAL_UI_URI
 } from "../src/mcp/chatgpt-goal-ui.ts";
-import { chatgptGoalSetInputSchema, chatgptGoalUpdateInputSchema, createChatgptGoalStore, goalBindingDigests } from "../src/mcp/chatgpt-goals.ts";
+import { chatgptGoalSetInputSchema, chatgptGoalUpdateToolInputSchema, createChatgptGoalStore, goalBindingDigests } from "../src/mcp/chatgpt-goals.ts";
 import { observeCommandWorkspaceRevision } from "../src/mcp/command-input-revision.ts";
 import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
 import { hostedNativeRequestId } from "../src/mcp/command-task-store.ts";
 import { type CommandInputCoverage, parseCommandCatalogue } from "../src/mcp/commands-catalogue.ts";
 import { commandWorkspaceKey } from "../src/mcp/commands-execution.ts";
-import { commandTaskRoot, createWorkspaceLease, resolveCommandRecoveryScope } from "../src/mcp/commands-main.ts";
+import { resolveCommandsScope } from "../src/mcp/commands-main.ts";
 import { issueCommandsServiceGrantToken, startRuntimeCommandsService } from "../src/mcp/commands-service.ts";
 import { createCommandsServiceOriginAuthority } from "../src/mcp/commands-service-origin.ts";
 import { CommandsServiceClientTransport } from "../src/mcp/commands-service-transport.ts";
@@ -44,8 +44,10 @@ import { createWorkspaceGoalOperations, type WorkspaceGoalOperationsContext } fr
 import { autodevRunDirectory } from "../src/shared/autodev-home.ts";
 import { createChatgptConversationRoleStore } from "../src/shared/chatgpt-conversation-roles.ts";
 import { mcpGatewayDirectory, readLocalAdmission } from "../src/shared/local-admission.ts";
+import { createShortTemporaryDirectory } from "../src/shared/short-temporary-directory.ts";
 import { WORKSPACE_GOAL_TOOL_NAMES } from "../src/shared/tool-names.ts";
 import { openXacpxCoordinatorJournal, xacpxCoordinatorJournalDirectory } from "../src/xacpx/coordinator-journal.ts";
+import { createWorkspaceLeaseFixture } from "./support/command-workspace-lease.ts";
 import { createProcessFixtureScope, sendHostedFixtureTask } from "./support/commands-service-process-fixture.ts";
 import { localIpcEndpoint } from "./support/ipc-endpoint.ts";
 
@@ -1596,12 +1598,19 @@ test("a restarted gateway reconciles an uncollected hosted Commands result only 
     const owner = `external:${conversationKey}:${binding.session}`;
     const now = Date.now();
     const provision = admission.provision("commands", ROLE, f.projectA, undefined, "external");
-    const resolved = resolveCommandRecoveryScope({
+    const scopeOptions = {
         moduleDirectory: path.resolve(import.meta.dirname, "../src/mcp"),
         env: { ...environment, ...provision.env },
         args: ["--role", ROLE, "--workspace", f.projectA]
-    });
-    assert.equal(resolved.taskDirectory, commandTaskRoot(path.join(f.codexHome, "run"), ROLE, commandWorkspaceKey(f.projectA)));
+    };
+    const resolved = resolveCommandsScope(scopeOptions);
+    assert.equal(resolved.runDirectory, path.join(f.codexHome, "run"));
+    assert.equal(resolved.workspaceKey, commandWorkspaceKey(f.projectA));
+    // A scope's durable task records live in the Runtime's own run
+    // directory, and one role's records are never another role's.
+    assert.ok(resolved.taskDirectory.startsWith(`${resolved.runDirectory}${path.sep}`));
+    const otherRoleScope = resolveCommandsScope({ ...scopeOptions, args: ["--role", "worker", "--workspace", f.projectA] });
+    assert.notEqual(resolved.taskDirectory, otherRoleScope.taskDirectory);
     const commandScopeBase = createProcessFixtureScope(path.join(f.home, "commands-service-scope"));
     const commandScope = {
         ...commandScopeBase,
@@ -1647,7 +1656,10 @@ test("a restarted gateway reconciles an uncollected hosted Commands result only 
         taskDirectory: resolved.taskDirectory,
         workspaceKey: commandWorkspaceKey(f.projectA)
     };
-    const serviceSocketPath = localIpcEndpoint(root.path, "commands.sock");
+    // The service's Unix socket has to fit in a sun_path, so it lives in a
+    // directory short enough for one, not in the test's own temporary root.
+    const serviceSocketDirectory = createShortTemporaryDirectory("adws-", Buffer.byteLength("/commands.sock"));
+    const serviceSocketPath = localIpcEndpoint(serviceSocketDirectory, "commands.sock");
     const serviceSecret = "c".repeat(64);
     const serviceGeneration = "hosted-goal-recovery-fixture";
     const serviceOriginAuthority = createCommandsServiceOriginAuthority({
@@ -1951,6 +1963,7 @@ test("a restarted gateway reconciles an uncollected hosted Commands result only 
         }
     } finally {
         await Promise.allSettled([taskClient.close(), taskTransport.close(), service.close()]);
+        rmSync(serviceSocketDirectory, { recursive: true, force: true });
     }
 });
 
@@ -2016,8 +2029,7 @@ test("a restarted gateway verifies a budget-paused goal after unfinished Command
     assert.equal(recordPass(goals), true);
     const nested = path.join(f.projectA, "another-worker");
     mkdirSync(nested);
-    const lease = createWorkspaceLease(path.join(f.codexHome, "run"), commandWorkspaceKey(nested));
-    const execution = lease.tryAcquire();
+    const execution = createWorkspaceLeaseFixture(path.join(f.codexHome, "run"), commandWorkspaceKey(nested)).tryAcquire();
     assert.ok(execution);
     // The workspace command is registered before launch. Only the lease
     // settles, as it can independently of a broker that stopped mid-command.
@@ -2655,12 +2667,12 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
         assert.match(JSON.stringify(blockedClear), /peer request is waiting for approval/u);
         activity = "idle";
         const runDirectory = path.join(f.codexHome, "run");
-        const rootLease = createWorkspaceLease(runDirectory, commandWorkspaceKey(f.projectA));
+        const rootLease = createWorkspaceLeaseFixture(runDirectory, commandWorkspaceKey(f.projectA));
         for (const runRoot of [runDirectory, autodevRunDirectory()]) {
-            const unrelatedLease = createWorkspaceLease(runRoot, commandWorkspaceKey(f.projectB)).tryAcquire();
+            const unrelatedLease = createWorkspaceLeaseFixture(runRoot, commandWorkspaceKey(f.projectB)).tryAcquire();
             assert.ok(unrelatedLease);
             try {
-                const scopedLease = createWorkspaceLease(runRoot, commandWorkspaceKey(f.projectA));
+                const scopedLease = createWorkspaceLeaseFixture(runRoot, commandWorkspaceKey(f.projectA));
                 const leasePrepared = await reserve();
                 assert.ok(isRecord(leasePrepared.structuredContent));
                 assert.equal(leasePrepared.structuredContent.continuationReady, true);
@@ -2715,7 +2727,7 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
         } finally {
             journal.close();
         }
-        const nestedLease = createWorkspaceLease(runDirectory, commandWorkspaceKey(nested)).tryAcquire();
+        const nestedLease = createWorkspaceLeaseFixture(runDirectory, commandWorkspaceKey(nested)).tryAcquire();
         assert.ok(nestedLease);
         try {
             assert.partialDeepStrictEqual((await reserve()).structuredContent, {
@@ -3526,28 +3538,26 @@ test("[host] only a signed ACP worker running for the goal can contribute scoped
             assert.partialDeepStrictEqual(reopenedStore.get(unrelated).goal?.observedChecks, [{ stale: true }]);
             assert.partialDeepStrictEqual(reopenedStore.get(independent).goal?.observedChecks, [{ stale: false }]);
             const latestCheck = () => reopenedStore.get(parent).goal!.observedChecks.at(-1)!.id;
-            const completion = (observation: string) =>
-                reopenedStore.update(
-                    parent,
-                    chatgptGoalUpdateInputSchema.parse({
-                        expectedRevision: 1,
-                        idempotencyKey: "after-shared-write",
-                        status: "completion_requested",
-                        evidence: ["Ran the canonical test command"],
-                        completionReport: {
-                            summary: "The suite passes",
-                            criteria: [
-                                {
-                                    criterion: "The suite passes",
-                                    status: "met",
-                                    evidence: "The validator's test run passed",
-                                    observations: [observation]
-                                }
-                            ]
-                        }
-                    }),
-                    { hasActiveWork: false }
-                );
+            const completion = (observation: string) => {
+                const { rawCommand: _rawCommand, ...update } = chatgptGoalUpdateToolInputSchema.parse({
+                    expectedRevision: 1,
+                    idempotencyKey: "after-shared-write",
+                    status: "completion_requested",
+                    evidence: ["Ran the canonical test command"],
+                    completionReport: {
+                        summary: "The suite passes",
+                        criteria: [
+                            {
+                                criterion: "The suite passes",
+                                status: "met",
+                                evidence: "The validator's test run passed",
+                                observations: [observation]
+                            }
+                        ]
+                    }
+                });
+                return reopenedStore.update(parent, update, { hasActiveWork: false });
+            };
             // The shared write made the validator's pass stale: it cannot back the criterion.
             assert.throws(() => completion(latestCheck()), /which is stale/u);
             await verify("root-validator", f.projectA, coordinator);

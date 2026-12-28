@@ -25,7 +25,7 @@ import type { PlaytestLaunchListenConstraint } from "@simulatorlife/autodev-core
 The preload's source, as Node loads it with `--require`. CommonJS, so it runs
 before an ES module entry as well as a CommonJS one.
 */
-export const LISTEN_LOOPBACK_PRELOAD = String.raw`"use strict";
+const LISTEN_LOOPBACK_PRELOAD = String.raw`"use strict";
 /*
 Runtime's listen constraint for a game's Node processes.
 
@@ -93,7 +93,7 @@ dgram.Socket.prototype.bind = function bind(...args) {
 };
 `;
 
-export const LISTEN_LOOPBACK_PRELOAD_SHA256 = createHash("sha256").update(LISTEN_LOOPBACK_PRELOAD).digest("hex");
+const LISTEN_LOOPBACK_PRELOAD_SHA256 = createHash("sha256").update(LISTEN_LOOPBACK_PRELOAD).digest("hex");
 
 export const GAME_LISTEN_CONSTRAINT: PlaytestLaunchListenConstraint = {
     mechanism: "node-preload",

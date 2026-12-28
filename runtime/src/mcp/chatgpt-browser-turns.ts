@@ -28,7 +28,7 @@ import { withGoalStoreWriteLock } from "./chatgpt-goals.ts";
 Seconds a settled page must stay unchanged before its turn counts as finished.
 Mirrors OpenCLI's `CHATGPT_STABLE_SECONDS`; the driver checks they agree.
 */
-export const CHATGPT_TURN_STABLE_MS = 6000;
+const CHATGPT_TURN_STABLE_MS = 6000;
 
 /**
 The only host an enrolled ChatGPT tab may live on.
@@ -185,18 +185,6 @@ export function classifyChatgptPendingTurnResume(
 }
 
 /**
-Whether the tab is in the middle of a turn: generating, or settled on a user
-prompt or a non-final assistant step (ChatGPT hides its stop control while a
-turn waits on a tool). The conversation that is calling a gateway tool right
-now always satisfies this; an idle tab showing a finished turn never does, so
-it can never be a `/goal` request's originating tab.
-*/
-export function isChatgptTurnInProgress(state: ChatgptTurnState): boolean {
-    if (state.generating || state.journal.generating) return true;
-    return state.lastRole === "user" || (state.lastRole === "assistant" && !state.lastAssistantFinal);
-}
-
-/**
 Why an enrollment challenge cannot be typed into the candidate tab yet, or
 null when it can: the tab shows the candidate conversation, its last turn
 ended on a final assistant response and stayed settled, and the human is not
@@ -232,7 +220,7 @@ export function chatgptHumanActivity(state: ChatgptTurnState, now = state.observ
 /**
 An enrolled tab as the OpenCLI Browser Bridge addresses it.
 */
-export interface ChatgptBrowserTabTarget {
+interface ChatgptBrowserTabTarget {
     readonly openCliSession: string;
     readonly contextId: string | null;
     /**
@@ -245,8 +233,6 @@ export interface ChatgptBrowserTabTarget {
 export interface ChatgptTabGoneResult {
     readonly kind: "tab_gone";
 }
-
-export const CHATGPT_TAB_GONE: ChatgptTabGoneResult = Object.freeze({ kind: "tab_gone" });
 
 export function isChatgptTabGone(value: unknown): value is ChatgptTabGoneResult {
     return typeof value === "object" && value !== null && "kind" in value && value.kind === "tab_gone";
@@ -357,7 +343,7 @@ const boundConversationDataSchema = z.object({
 });
 const PROOF_DIGEST = /^[a-f0-9]{64}$/u;
 
-export function conversationScopedBrowserEvaluation(code: string, expectedConversationId: string): string {
+function conversationScopedBrowserEvaluation(code: string, expectedConversationId: string): string {
     return String.raw`(() => {
         const match = location.pathname.match(/^\/(?:g\/g-p-[^/]+\/)?c\/([A-Za-z0-9_-]{8,})$/);
         if (location.origin !== "https://chatgpt.com" || match?.[1] !== ${JSON.stringify(expectedConversationId)}) {
@@ -367,7 +353,7 @@ export function conversationScopedBrowserEvaluation(code: string, expectedConver
     })()`;
 }
 
-export function oneShotPage<T extends object>(page: T, expectedConversationId: string, isSubmissionCurrent?: () => boolean): T {
+function oneShotPage<T extends object>(page: T, expectedConversationId: string, isSubmissionCurrent?: () => boolean): T {
     return new Proxy(page, {
         get(target, property, receiver): unknown {
             let value: unknown;

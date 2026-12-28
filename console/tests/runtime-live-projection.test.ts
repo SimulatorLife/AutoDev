@@ -20,24 +20,22 @@ import { renderToStaticMarkup } from "react-dom/server";
 import * as liveProjectionRoute from "../app/api/runtime/live-projection/route.ts";
 import {
     createLiveProjectionContract,
-    LIVE_POLL_INTERVAL_MS,
     liveProjectionReading,
     requestLiveRevalidation,
     startLivePoll
 } from "../src/components/live-poll/live-poll.ts";
-import { MCP_LIVE_PROJECTION_CONTRACT, MCP_LIVE_PROJECTION_SCHEMA_ID } from "../src/components/mcp-live/mcp-live-projection.ts";
+import { MCP_LIVE_PROJECTION_CONTRACT } from "../src/components/mcp-live/mcp-live-projection.ts";
 import type { VisibilitySource } from "../src/components/navigation/visibility.ts";
 import { readRuntimeLiveProjectionFromEndpoint } from "../src/components/runtime-live/runtime-live-client.ts";
 import {
     RUNTIME_LIVE_PROJECTION_CONTRACT,
     RUNTIME_LIVE_PROJECTION_ENDPOINT,
-    RUNTIME_LIVE_PROJECTION_SCHEMA_ID,
     runtimeLiveCountState,
     type RuntimeLiveProjection,
     type RuntimeLiveProjectionReading,
     type RuntimeLiveProjectionResponse
 } from "../src/components/runtime-live/runtime-live-projection.ts";
-import { RuntimeLiveProjectionContext } from "../src/components/runtime-live/RuntimeLiveProjectionProvider.ts";
+import { RuntimeLiveProjectionProvider } from "../src/components/runtime-live/RuntimeLiveProjectionProvider.ts";
 import { LiveAgentCount } from "../src/features/runtime-live/LiveAgentCount.ts";
 
 const RUNTIME_STATUS: ControlApiRuntimeResponse = {
@@ -77,7 +75,7 @@ const OBSERVED_AT = "2026-02-01T00:00:00.000Z";
 
 function projectionFixture(): RuntimeLiveProjection {
     return {
-        schema: RUNTIME_LIVE_PROJECTION_SCHEMA_ID,
+        schema: "autodev-console-runtime-live-projection-v1",
         observedAt: OBSERVED_AT,
         runtime: RUNTIME_STATUS,
         activeSessions: ACTIVE_SESSIONS
@@ -85,7 +83,7 @@ function projectionFixture(): RuntimeLiveProjection {
 }
 
 function okResponse(): RuntimeLiveProjectionResponse {
-    return { schema: RUNTIME_LIVE_PROJECTION_SCHEMA_ID, status: "ok", projection: projectionFixture() };
+    return { schema: "autodev-console-runtime-live-projection-v1", status: "ok", projection: projectionFixture() };
 }
 
 function unavailableResponse(message = "The Runtime could not be read."): RuntimeLiveProjectionResponse {
@@ -422,15 +420,18 @@ test("the endpoint's answer is read, and an answer the Console does not recognis
         null,
         "another contract's answer is not this one's"
     );
-    assert.equal(RUNTIME_LIVE_PROJECTION_CONTRACT.parseResponse({ schema: RUNTIME_LIVE_PROJECTION_SCHEMA_ID, status: "something-else" }), null);
     assert.equal(
-        RUNTIME_LIVE_PROJECTION_CONTRACT.parseResponse({ schema: RUNTIME_LIVE_PROJECTION_SCHEMA_ID, status: "ok" }),
+        RUNTIME_LIVE_PROJECTION_CONTRACT.parseResponse({ schema: "autodev-console-runtime-live-projection-v1", status: "something-else" }),
+        null
+    );
+    assert.equal(
+        RUNTIME_LIVE_PROJECTION_CONTRACT.parseResponse({ schema: "autodev-console-runtime-live-projection-v1", status: "ok" }),
         null,
         "an answer with no projection is not an observation"
     );
     assert.equal(
         RUNTIME_LIVE_PROJECTION_CONTRACT.parseResponse({
-            schema: RUNTIME_LIVE_PROJECTION_SCHEMA_ID,
+            schema: "autodev-console-runtime-live-projection-v1",
             status: "ok",
             projection: { ...projectionFixture(), runtime: {} }
         }),
@@ -484,14 +485,15 @@ test("Runtime and MCP projections share envelope handling and retain source-spec
         message: "The live projection could not be read."
     });
 
-    const mcpProjection = { schema: MCP_LIVE_PROJECTION_SCHEMA_ID, observedAt: "2026-12-21T00:00:00.000Z", runtime: {} } as const;
+    const mcpProjection = { schema: "autodev-console-mcp-live-projection-v1", observedAt: "2026-12-21T00:00:00.000Z", runtime: {} } as const;
     assert.equal(
-        MCP_LIVE_PROJECTION_CONTRACT.parseResponse({ schema: MCP_LIVE_PROJECTION_SCHEMA_ID, status: "ok", projection: mcpProjection })?.status,
+        MCP_LIVE_PROJECTION_CONTRACT.parseResponse({ schema: "autodev-console-mcp-live-projection-v1", status: "ok", projection: mcpProjection })
+            ?.status,
         "ok"
     );
     assert.equal(
         MCP_LIVE_PROJECTION_CONTRACT.parseResponse({
-            schema: MCP_LIVE_PROJECTION_SCHEMA_ID,
+            schema: "autodev-console-mcp-live-projection-v1",
             status: "ok",
             projection: { ...mcpProjection, runtime: null }
         }),
@@ -517,8 +519,7 @@ test("the live projection is read on the Console's live-count cadence", () => {
         visibility: fakeVisibility(true)
     });
 
-    assert.equal(interval, LIVE_POLL_INTERVAL_MS);
-    assert.equal(LIVE_POLL_INTERVAL_MS, 5000, "the canonical target state asks for live Runtime state at least every five seconds");
+    assert.equal(interval, 5000, "the shared live poller reads the Runtime every five seconds");
     cleanup();
 });
 
@@ -745,8 +746,8 @@ test("a live count shows a retained value as stale, never as current", () => {
 
     const markup = renderToStaticMarkup(
         React.createElement(
-            RuntimeLiveProjectionContext.Provider,
-            { value: stale },
+            RuntimeLiveProjectionProvider,
+            { initialReading: stale },
             React.createElement(LiveAgentCount, { dimension: "byRole", countKey: "orchestrator" })
         )
     );
@@ -758,8 +759,8 @@ test("a live count shows a retained value as stale, never as current", () => {
 test("an observed live count says it is observed", () => {
     const markup = renderToStaticMarkup(
         React.createElement(
-            RuntimeLiveProjectionContext.Provider,
-            { value: { status: "observed", projection: projectionFixture() } },
+            RuntimeLiveProjectionProvider,
+            { initial: projectionFixture() },
             React.createElement(LiveAgentCount, { dimension: "byRole", countKey: "orchestrator" })
         )
     );
@@ -770,8 +771,8 @@ test("an observed live count says it is observed", () => {
 test("a count with no live-agent source says it is unobserved", () => {
     const markup = renderToStaticMarkup(
         React.createElement(
-            RuntimeLiveProjectionContext.Provider,
-            { value: { status: "observed", projection: { ...projectionFixture(), runtime: { ...RUNTIME_STATUS, liveAgents: null } } } },
+            RuntimeLiveProjectionProvider,
+            { initial: { ...projectionFixture(), runtime: { ...RUNTIME_STATUS, liveAgents: null } } },
             React.createElement(LiveAgentCount, { dimension: "byRole", countKey: "orchestrator" })
         )
     );

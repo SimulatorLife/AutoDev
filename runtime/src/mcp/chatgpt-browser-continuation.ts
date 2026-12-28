@@ -63,13 +63,13 @@ import type { InspectWorkspaceScopeActivity, WorkspaceScopeActivity } from "./wo
 How long after submission a new accepted prompt must appear. Shorter than the
 store's settlement window so the coordinator, not expiry, records ambiguity.
 */
-export const BROWSER_DELIVERY_WINDOW_MS = Math.min(45_000, CONTINUATION_SETTLEMENT_WINDOW_MS - 10_000);
+const BROWSER_DELIVERY_WINDOW_MS = Math.min(45_000, CONTINUATION_SETTLEMENT_WINDOW_MS - 10_000);
 const BROWSER_CONTINUATION_INTERVAL_MS = 2000;
 const BROWSER_RECOVERY_WINDOW_MS = 5 * 60_000;
 const BROWSER_OVERDUE_CONTINUATION_MS = 30_000;
 const BROWSER_RECOVERY_BASE_BACKOFF_MS = 2000;
 const BROWSER_RECOVERY_MAX_BACKOFF_MS = 30_000;
-export const BROWSER_TAB_CLOSED_REASON = "The enrolled browser page was confirmed closed; waiting for the original conversation to reopen.";
+const BROWSER_TAB_CLOSED_REASON = "The enrolled browser page was confirmed closed; waiting for the original conversation to reopen.";
 const BROWSER_TRANSPORT_SUSPENDED_REASON =
     "Browser transport has been unavailable beyond the recovery window; automatic recovery continues, and re-opening the original conversation tab restores it.";
 
@@ -117,7 +117,7 @@ export interface BrowserContinuationCoordinator {
 
 const ENROLLMENT_PROMPT_PREFIX = "[AutoDev browser enrollment]";
 
-export function browserEnrollmentPrompt(challenge: string): string {
+function browserEnrollmentPrompt(challenge: string): string {
     return `${ENROLLMENT_PROMPT_PREFIX} Call ${MOUNTED_GET_GOAL_TOOL} with {"enrollmentChallenge":"${challenge}"} to confirm that this conversation is the enrolled AutoDev browser tab. Do not start or change any work. Then reply only with AUTODEV_TAB_ENROLLED.`;
 }
 

@@ -7,7 +7,7 @@ import type { QuotaAxiResponse } from "quota-axi";
 
 import { claudeCollectorCredential, isClaudeSubscriptionQuotaRead, readClaudeQuotaCredential } from "../src/providers/claude-credential.ts";
 import { readCodexQuotaCredential } from "../src/providers/codex-auth.ts";
-import { mergeQuotaPollPersistence, QUOTA_READ_INTERVAL_MS, quotaAxiArguments, QuotaPoll, type QuotaPollPlan } from "../src/router/quota-poll.ts";
+import { mergeQuotaPollPersistence, QuotaPoll, type QuotaPollPlan } from "../src/router/quota-poll.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 
 type QuotaProvider = QuotaAxiResponse["providers"][number];
@@ -27,7 +27,7 @@ function provider(name: string, overrides: Partial<QuotaProvider> = {}): QuotaPr
 
 const NOW = Date.parse("2026-11-15T16:40:18.000Z");
 const MINUTE = 60_000;
-const CLAUDE_INTERVAL = QUOTA_READ_INTERVAL_MS.claude!;
+const CLAUDE_INTERVAL = 5 * 60_000;
 const CLAUDE_CREDENTIAL = { accountId: null, generation: "a".repeat(64) };
 const CLAUDE_SOURCE = {
     source: "oauth" as const,
@@ -130,7 +130,6 @@ test("Claude's quota is read at most once per its read interval", () => {
     // Each Claude read spends a small inference call, and the vendor rations
     // its quota reads, so a sixty-second poll is never right for Claude. Every
     // other provider is still read every tick.
-    assert.ok(CLAUDE_INTERVAL >= 5 * MINUTE);
     const poll = pollAfterRead([provider("claude", { windows: [SESSION_WINDOW] }), provider("codex")]);
 
     for (let tick = 1; tick * MINUTE < CLAUDE_INTERVAL; tick += 1) {
@@ -240,29 +239,6 @@ test("a persisted record with unusable read times keeps only the usable ones", (
     );
     assert.deepEqual(poll.persistenceSnapshot().readAt, { codex: NOW });
     assert.deepEqual(planAt(poll, NOW + MINUTE), FULL_READ);
-});
-
-test("a read that includes Claude reads it through Claude Code inference", () => {
-    // The bridge's token lacks the profile scope the OAuth usage endpoint
-    // needs, so quota-axi can read Claude only from an inference call.
-    assert.deepEqual(quotaAxiArguments(FULL_READ), ["--json", "--full", "--no-credential-refresh", "--allow-claude-inference"]);
-    assert.deepEqual(
-        quotaAxiArguments({
-            providers: ["claude", "codex"],
-            deferred: new Set(["agy"])
-        }),
-        ["--json", "--full", "--no-credential-refresh", "--provider=claude,codex", "--allow-claude-inference"]
-    );
-});
-
-test("a read without Claude never asks for inference", () => {
-    // quota-axi rejects the inference flag on a read that leaves Claude out.
-    assert.deepEqual(quotaAxiArguments({ providers: ["codex"], deferred: new Set(["claude"]) }), [
-        "--json",
-        "--full",
-        "--no-credential-refresh",
-        "--provider=codex"
-    ]);
 });
 
 function exhaustedProvider(

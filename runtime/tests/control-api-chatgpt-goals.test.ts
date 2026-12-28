@@ -20,15 +20,15 @@ import { didHandleControlApiRequest } from "../src/control-api/request-handler.t
 import { createBrowserEnrollmentStore } from "../src/mcp/chatgpt-browser-enrollments.ts";
 import { applyGatewayOperatorGoalAction, listGatewayOperatorGoals } from "../src/mcp/chatgpt-goal-operator.ts";
 import { createGoalProbePermits, GOAL_UI_URI } from "../src/mcp/chatgpt-goal-ui.ts";
-import { chatgptGoalSetInputSchema, chatgptGoalUpdateInputSchema, createChatgptGoalStore } from "../src/mcp/chatgpt-goals.ts";
+import { chatgptGoalSetInputSchema, createChatgptGoalStore } from "../src/mcp/chatgpt-goals.ts";
 import { commandWorkspaceKey } from "../src/mcp/commands-execution.ts";
-import { createWorkspaceLease } from "../src/mcp/commands-main.ts";
 import { admitExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
 import { ensureLocalAdmission, gatewayXacpxCoordinatorSession } from "../src/mcp/gateway-admission.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { autodevRunDirectory } from "../src/shared/autodev-home.ts";
 import { mcpGatewayDirectory } from "../src/shared/local-admission.ts";
 import { openXacpxCoordinatorJournal, xacpxCoordinatorJournalDirectory } from "../src/xacpx/coordinator-journal.ts";
+import { createWorkspaceLeaseFixture } from "./support/command-workspace-lease.ts";
 import { installControlApiCredential } from "./support/control-api-harness.ts";
 
 const GOAL_TITLE_COLLATOR = new Intl.Collator();
@@ -693,14 +693,11 @@ test("goal delegation exposes exact-session task metadata from the Router journa
             title: "Goal with delegated work"
         })
     );
-    store.update(
-        binding,
-        chatgptGoalUpdateInputSchema.parse({
-            expectedRevision: 1,
-            idempotencyKey: "control-api-goal-task-pause",
-            status: "paused"
-        })
-    );
+    store.update(binding, {
+        expectedRevision: 1,
+        idempotencyKey: "control-api-goal-task-pause",
+        status: "paused"
+    });
     const { goal } = store.get(binding);
     assert.ok(goal);
     const journalRoot = xacpxCoordinatorJournalDirectory(codexHome);
@@ -883,13 +880,13 @@ test("goal delegation exposes exact-session task metadata from the Router journa
 
             const run = path.join(codexHome, "run");
             for (const runRoot of [run, autodevRunDirectory()]) {
-                const otherLease = createWorkspaceLease(runRoot, commandWorkspaceKey(unrelated)).tryAcquire();
+                const otherLease = createWorkspaceLeaseFixture(runRoot, commandWorkspaceKey(unrelated)).tryAcquire();
                 assert.ok(otherLease);
                 try {
                     // The same root's other coordinator does not give access to its
                     // task directory or its lease.
                     assert.equal((await read())?.commandsRecovery, "idle");
-                    const lease = createWorkspaceLease(runRoot, commandWorkspaceKey(nested)).tryAcquire();
+                    const lease = createWorkspaceLeaseFixture(runRoot, commandWorkspaceKey(nested)).tryAcquire();
                     assert.ok(lease);
                     try {
                         assert.equal((await read())?.commandsRecovery, "busy");
@@ -1008,7 +1005,7 @@ test("operator clear waits for pending nested Commands and archives invalidated 
                 headers,
                 body: JSON.stringify({ recordKey: action.recordKey, expectedRevision: action.expectedRevision, reason: action.reason })
             });
-        const lease = createWorkspaceLease(path.join(codexHome, "run"), commandWorkspaceKey(nested)).tryAcquire();
+        const lease = createWorkspaceLeaseFixture(path.join(codexHome, "run"), commandWorkspaceKey(nested)).tryAcquire();
         assert.ok(lease);
         try {
             // Leave the command intent pending to simulate a broker that stopped before settlement.

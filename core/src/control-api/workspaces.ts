@@ -66,7 +66,7 @@ export const controlApiWorkspaceRecordSchema = z
     })
     .readonly();
 
-export const controlApiObservedProjectCheckoutSchema = z
+const controlApiObservedProjectCheckoutSchema = z
     .strictObject({
         checkoutId: z.string().min(1).max(128),
         checkoutRoot: z.string().min(1).max(4096),
@@ -76,7 +76,7 @@ export const controlApiObservedProjectCheckoutSchema = z
     })
     .readonly();
 
-export const controlApiObservedProjectSchema = z
+const controlApiObservedProjectSchema = z
     .strictObject({
         projectId: z.string().min(1).max(128),
         configuredRepositoryId: z.string().min(1).max(256).exactOptional(),
@@ -85,7 +85,7 @@ export const controlApiObservedProjectSchema = z
     })
     .readonly();
 
-export const controlApiObservedProjectCatalogSchema = z
+const controlApiObservedProjectCatalogSchema = z
     .strictObject({
         readOnly: z.literal(true),
         status: z.enum(["available", "invalid", "unavailable"]),
@@ -375,9 +375,6 @@ export type WorkspacePlaytestingGrantApproveInput = z.input<typeof workspacePlay
 export type WorkspacePlaytestingGrantRevokeInput = z.input<typeof workspacePlaytestingGrantRevokeInputSchema>;
 
 export type ControlApiWorkspaceRecord = z.infer<typeof controlApiWorkspaceRecordSchema>;
-export type ControlApiObservedProjectCheckout = z.infer<typeof controlApiObservedProjectCheckoutSchema>;
-export type ControlApiObservedProject = z.infer<typeof controlApiObservedProjectSchema>;
-export type ControlApiObservedProjectCatalog = z.infer<typeof controlApiObservedProjectCatalogSchema>;
 export type ControlApiWorkspacesResponse = z.infer<typeof controlApiWorkspacesResponseSchema>;
 export type WorkspaceCatalogUpdateInput = z.infer<typeof workspaceCatalogUpdateInputSchema>;
 export type ControlApiWorkspacePatchResponse = z.infer<typeof controlApiWorkspacePatchResponseSchema>;

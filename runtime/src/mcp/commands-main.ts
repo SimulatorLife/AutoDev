@@ -115,7 +115,7 @@ rather than implied: when AutoDev itself is the workspace, the checkout's
 copy of the catalogue is editable by the very agent it authorizes, and the
 only safe answer is to refuse.
 */
-export function installedCataloguePath(moduleDirectory: string, workspace: string): string {
+function installedCataloguePath(moduleDirectory: string, workspace: string): string {
     const root = resolveRuntimeSourceRoot(moduleDirectory);
     const configDirectory = path.join(root, "config");
     // Both paths are compared in their physical form: a symlinked spelling of
@@ -217,7 +217,7 @@ The installed catalogue is re-read on every check. Replacement or removal
 revokes this grant permanently once observed. The command server checks
 active executions periodically as well as at lifecycle requests.
 */
-export function createInstalledCatalogueGrant(cataloguePath: string): {
+function createInstalledCatalogueGrant(cataloguePath: string): {
     readonly digest: string;
     readonly catalogue: CommandCatalogue;
     isAuthorized(): boolean;
@@ -677,7 +677,7 @@ time: an install and a test would race over the same build outputs. The
 lease is a file in the Runtime's own run directory, so it is shared by every
 session's server process and never by the workspace itself.
 */
-export function createWorkspaceLease(
+function createWorkspaceLease(
     runDirectory: string,
     workspaceKey: string
 ): {
@@ -873,7 +873,7 @@ function inspectCommandLeaseActivity(lockPath: string, requiresSettlement: boole
 Check the exact durable recovery guards without taking a lease or changing
 the run directory. A detached command can outlive its request and gateway.
 */
-export function inspectCommandWorkspaceActivity(
+function inspectCommandWorkspaceActivity(
     runDirectory: string,
     workspaces: readonly string[],
     quarantined: ReadonlySet<string> = new Set()
@@ -1010,13 +1010,6 @@ function readCommandLeaseDirectory(runDirectory: string): Extract<CommandLeaseRo
 }
 
 /**
-Read an existing directory without creating, reclaiming, or changing it.
-*/
-export function inspectCommandLeases(runDirectory: string): CommandLeaseReport[] {
-    return [...(readCommandLeaseDirectory(runDirectory)?.leases ?? [])];
-}
-
-/**
 Observe each canonical run root once, preserving unreadable versus absent.
 An unreadable or redirected root never establishes that no work was retained.
 */
@@ -1126,7 +1119,7 @@ owner. A run directory that is gone takes its root with it: the Runtime
 reclaims the roots whose owner has gone, so a host's temporary directory does
 not collect them.
 */
-export function commandScratchRoot(runDirectory: string): string {
+function commandScratchRoot(runDirectory: string): string {
     const run = ensureCommandRunDirectory(runDirectory);
     const root = privateDirectory(commandScratchRootPath(run));
     writeScratchRootOwner(root, run);
@@ -1143,7 +1136,7 @@ without provisioning anything itself -- asks here. The root is named by a
 digest of the run directory, so every process that serves the same run
 directory finds the same root.
 */
-export function commandScratchRootPath(runDirectory: string): string {
+function commandScratchRootPath(runDirectory: string): string {
     const digest = createHash("sha256").update(commandRunDirectoryPath(runDirectory)).digest("hex").slice(0, COMMAND_SCRATCH_DIGEST_LENGTH);
     return path.join(realpathSync(COMMAND_SCRATCH_PARENT), `ad-${digest}`);
 }
@@ -1227,19 +1220,8 @@ function reclaimAbandonedScratchRoots(currentRoot: string): void {
 /**
 The private, per-workspace cache root one scope's commands may write.
 */
-export function commandCacheRoot(runDirectory: string, workspaceKey: string): string {
+function commandCacheRoot(runDirectory: string, workspaceKey: string): string {
     return privateCommandRoot(runDirectory, "command-cache", workspaceKey);
-}
-
-/**
-The path the private cache root has, before the Runtime provisions it.
-
-The cache is one scope's own directory under the Runtime's run directory, and
-it is named by the workspace it belongs to: one workspace's cache is never
-another's.
-*/
-export function commandCacheRootPath(runDirectory: string, workspaceKey: string): string {
-    return privateCommandRootPath(runDirectory, "command-cache", workspaceKey);
 }
 
 /**
@@ -1272,7 +1254,7 @@ The private directory one scope's durable task records live in.
 The records outlive the backend process, so they are kept in the Runtime's
 own run directory, never in the workspace and never in a shared cache.
 */
-export function commandTaskRoot(runDirectory: string, role: string, workspaceKey: string): string {
+function commandTaskRoot(runDirectory: string, role: string, workspaceKey: string): string {
     return privateCommandRoot(runDirectory, "command-tasks", commandScopeKey(role, workspaceKey));
 }
 
@@ -1281,10 +1263,6 @@ type PrivateCommandRootKind = "command-cache" | "command-tasks" | "command-depen
 function privateCommandRoot(runDirectory: string, kind: PrivateCommandRootKind, scopeKey: string): string {
     const key = commandScopeKeyValue(scopeKey);
     return privateDirectory(path.join(privateCommandDirectory(runDirectory, kind), key));
-}
-
-function privateCommandRootPath(runDirectory: string, kind: PrivateCommandRootKind, scopeKey: string): string {
-    return path.join(privateCommandDirectoryPath(runDirectory, kind), commandScopeKeyValue(scopeKey));
 }
 
 function commandScopeKeyValue(scopeKey: string): string {
@@ -1296,10 +1274,6 @@ function commandScopeKeyValue(scopeKey: string): string {
 
 function privateCommandDirectory(runDirectory: string, kind: PrivateCommandRootKind): string {
     return privateDirectory(path.join(ensureCommandRunDirectory(runDirectory), kind));
-}
-
-function privateCommandDirectoryPath(runDirectory: string, kind: PrivateCommandRootKind): string {
-    return path.join(commandRunDirectoryPath(runDirectory), kind);
 }
 
 /**
@@ -1483,7 +1457,7 @@ Every value here comes from the Runtime's own configuration, the Runtime's
 own environment and the installed catalogue. Nothing is taken
 from the workspace, and nothing is taken from the MCP request.
 */
-export function resolveCommandRecoveryScope(
+function resolveCommandRecoveryScope(
     options: CommandsServerOptions
 ): Omit<
     ResolvedCommandsScope,

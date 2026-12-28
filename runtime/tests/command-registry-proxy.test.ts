@@ -4,11 +4,8 @@ import { createServer, ServerResponse } from "node:http";
 import { type AddressInfo, createConnection } from "node:net";
 import test from "node:test";
 
-import {
-    REGISTRY_PROXY_RESPONSE_IDLE_TIMEOUT_MS,
-    REGISTRY_PROXY_UPSTREAM_DEADLINE_MS,
-    startRegistryProxy
-} from "../src/mcp/commands-registry-proxy.ts";
+import { REGISTRY_PROXY_RESPONSE_IDLE_TIMEOUT_MS, REGISTRY_PROXY_UPSTREAM_DEADLINE_MS } from "../src/mcp/commands-registry-paths.ts";
+import { startRegistryProxy } from "../src/mcp/commands-registry-proxy.ts";
 import { requestThroughRegistryProxy } from "./support/registry-proxy-request.ts";
 
 test("registry proxy keeps the client idle timeout beyond its upstream deadline", async (t) => {

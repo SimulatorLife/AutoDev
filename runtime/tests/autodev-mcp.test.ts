@@ -38,7 +38,6 @@ import {
     readControlApiModelCatalog,
     setControlApiProviderModelDiscoverySource
 } from "../src/control-api/model-catalog.ts";
-import { resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
 import { readControlApiProviderCatalogSnapshot } from "../src/control-api/provider-catalog.ts";
 import { createProviderRoutingRpcHandler } from "../src/control-api/provider-routing-mutations.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
@@ -2866,7 +2865,6 @@ test("workspace catalog writes preserve CLI and MCP parity while authenticated D
         assert.notEqual(seed?.isError, true, "MCP seeds the workspace catalog before updating its canonical configuration");
         const seededWorkspace = objectResult(seed);
         assert.equal(typeof seededWorkspace.revision, "string");
-        resetOperationHistoryForTests();
         const input = {
             workspaceId: "owner/parity",
             expectedRevision: seededWorkspace.revision as string,

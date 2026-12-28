@@ -503,7 +503,7 @@ export interface ExecutorProcessObservation {
     readonly isProcessAlive: (pid: number, start: string | null) => boolean;
 }
 
-export const HOST_EXECUTOR_PROCESS_OBSERVATION: ExecutorProcessObservation = {
+const HOST_EXECUTOR_PROCESS_OBSERVATION: ExecutorProcessObservation = {
     async isReceiptHeld(receiptPath) {
         if (process.platform === "win32") return null;
         // lsof walks every process; never run it on the event loop.
@@ -558,13 +558,6 @@ Existing journal directories must never be routed to a pre-journal worker.
 */
 export function hasXacpxCoordinatorJournal(root: string, session: string): boolean {
     return lstatSync(directory(root, session), { throwIfNoEntry: false }) !== undefined;
-}
-
-/**
-Check for recoverable, owner-scoped history without acquiring ownership.
-*/
-export function hasXacpxCoordinatorCheckpoint(root: string, session: string, workspace: string): boolean {
-    return xacpxCheckpointRequiredVersion(root, session, workspace) !== null;
 }
 
 export function xacpxCheckpointRequiredVersion(root: string, session: string, workspace: string): 1 | 2 | null {

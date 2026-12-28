@@ -11,8 +11,8 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { DIAGNOSTICS_SESSION_ID, fleetScanResponse, sessionDiagnosticsReport } from "../e2e/session-diagnostics-fixture.ts";
-import { InlineDisplayToggle, nextRepresentationIndex } from "../src/components/ui/InlineDisplayToggle.ts";
-import { measureRepresentations, measureText } from "../src/components/ui/measure.ts";
+import { InlineDisplayToggle } from "../src/components/ui/InlineDisplayToggle.ts";
+import { measureRepresentations } from "../src/components/ui/measure.ts";
 import {
     SessionDiagnosticsView,
     type SessionDiagnosticsViewState,
@@ -490,22 +490,23 @@ test("the initial developer prompt is a keyboard-operable inline toggle starting
     assert.match(markup, /Activate to show characters\./);
 });
 
-test("the inline toggle cycles bytes, characters, tokens and never invents a missing count", () => {
-    assert.equal(nextRepresentationIndex(0, 3), 1);
-    assert.equal(nextRepresentationIndex(1, 3), 2);
-    assert.equal(nextRepresentationIndex(2, 3), 0);
+test("the inline toggle renders measured values and names the next representation", () => {
     const bytes = { id: "bytes", value: 1200 } as const;
     const chars = { id: "characters", value: null } as const;
-    assert.equal(measureText(bytes), "1,200 bytes");
-    assert.equal(measureText({ ...bytes, value: 1 }), "1 byte");
-    assert.equal(measureText(chars), "Not observed (characters)");
+    assert.deepEqual(measureRepresentations([bytes, { ...bytes, value: 1 }, chars]), [
+        { id: "bytes", text: "1,200 bytes", name: "bytes" },
+        { id: "bytes", text: "1 byte", name: "bytes" },
+        { id: "characters", text: "Not observed (characters)", name: "characters" }
+    ]);
     const markup = renderToStaticMarkup(
         React.createElement(InlineDisplayToggle, {
             label: "Size",
             representations: measureRepresentations([bytes, chars])
         })
     );
-    assert.doesNotMatch(markup, /characters<\//);
+    assert.match(markup, /data-representation="bytes"/u);
+    assert.match(markup, /aria-label="Size: 1,200 bytes\. Activate to show characters\."/u);
+    assert.match(markup, />1,200 bytes<\/button>$/u);
 });
 
 test("each thread lists the skills it read and the session lists which threads used each skill", () => {

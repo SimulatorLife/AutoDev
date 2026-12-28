@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { readControlApiProviderVersionsView, setControlApiProviderCliVersionSource } from "../src/control-api/provider-catalog.ts";
+import { readControlApiProviderCatalogSnapshot, setControlApiProviderCliVersionSource } from "../src/control-api/provider-catalog.ts";
 import { ProviderCliVersionService } from "../src/providers/cli-versions.ts";
 
 interface ProviderVersionEntry {
@@ -17,7 +17,7 @@ interface ProviderVersionEntry {
 }
 
 function readVersions() {
-    return readControlApiProviderVersionsView();
+    return readControlApiProviderCatalogSnapshot().versions;
 }
 
 test("a Runtime that has not read the versions says so for every provider", () => {

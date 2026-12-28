@@ -54,7 +54,7 @@ const COMMIT_SHA_PATTERN = /^[0-9a-f]{40}$/iu;
 /**
 A single read-only git invocation. Injected for tests.
 */
-export type RunGit = (
+type RunGit = (
     repositoryRoot: string,
     arguments_: readonly string[]
 ) => Promise<{

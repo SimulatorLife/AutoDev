@@ -11,7 +11,6 @@ import { recoveryDiagnosticsReportSchema } from "@simulatorlife/autodev-core";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { createBrowserEnrollmentStore } from "../src/mcp/chatgpt-browser-enrollments.ts";
 import { createChatgptConversationAliasStore } from "../src/mcp/chatgpt-conversation-aliases.ts";
-import { createWorkspaceLease } from "../src/mcp/commands-main.ts";
 import { setRouterStatusSource } from "../src/router/status-client.ts";
 import { mcpGatewayDirectory } from "../src/shared/local-admission.ts";
 import { chatgptConversationDigest } from "../src/shared/native-session-observation.ts";
@@ -168,15 +167,15 @@ test("recovery operation observes both configured roots and retains held recover
     const gatewayRun = path.join(codexHome, "run");
     const previous = process.env.AUTODEV_HOME;
     process.env.AUTODEV_HOME = runtimeHome;
-    const runtimeLease = createWorkspaceLease(runtimeRun, "same-key").tryAcquire();
-    const gatewayLease = createWorkspaceLease(gatewayRun, "same-key").tryAcquire();
+    const runtimeFile = path.join(runtimeRun, "command-same-key.lock");
+    const gatewayFile = path.join(gatewayRun, "command-same-key.lock");
+    mkdirSync(runtimeRun, { recursive: true, mode: 0o700 });
+    mkdirSync(gatewayRun, { recursive: true, mode: 0o700 });
+    writeFileSync(runtimeFile, `holder=${process.pid}\nprepared=1\n`, { mode: 0o600 });
+    writeFileSync(gatewayFile, `holder=${process.pid}\nprepared=1\n`, { mode: 0o600 });
     const guard = path.join(runtimeRun, "command-same-key.lock.recovery");
     try {
-        assert.ok(runtimeLease);
-        assert.ok(gatewayLease);
         mkdirSync(guard, { mode: 0o700 });
-        const runtimeFile = path.join(runtimeRun, "command-same-key.lock");
-        const gatewayFile = path.join(gatewayRun, "command-same-key.lock");
         const beforeRuntime = readFileSync(runtimeFile);
         const beforeGateway = readFileSync(gatewayFile);
         const read = async (isDirtyOnly: boolean) => {
@@ -221,8 +220,8 @@ test("recovery operation observes both configured roots and retains held recover
         assert.deepEqual(readFileSync(gatewayFile), beforeGateway);
     } finally {
         if (existsSync(guard)) rmSync(guard, { recursive: true });
-        runtimeLease?.release();
-        gatewayLease?.release();
+        rmSync(runtimeFile, { force: true });
+        rmSync(gatewayFile, { force: true });
         if (previous === undefined) delete process.env.AUTODEV_HOME;
         else process.env.AUTODEV_HOME = previous;
         cleanup();

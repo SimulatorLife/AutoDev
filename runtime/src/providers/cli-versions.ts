@@ -187,7 +187,7 @@ The name is known whether or not the CLI is installed: an operator asking
 whose CLI is missing is still served by that CLI in every sense but the
 one where it is on this machine.
 */
-export function providerCliName(provider: string): string | null {
+function providerCliName(provider: string): string | null {
     return PROVIDER_CLIS[provider]?.command ?? null;
 }
 
@@ -195,7 +195,7 @@ export function providerCliName(provider: string): string | null {
 The CLI a provider is served by, or null when the provider has no CLI or
 the CLI is not installed.
 */
-export function providerCliCommand(provider: string, environment: NodeJS.ProcessEnv = process.env): ProviderCliCommand | null {
+function providerCliCommand(provider: string, environment: NodeJS.ProcessEnv = process.env): ProviderCliCommand | null {
     return PROVIDER_CLIS[provider]?.locate(environment) ?? null;
 }
 
@@ -213,7 +213,7 @@ refresh waiting forever, and one that prints without end would fill memory
 with a version string. The shared runner owns the process lifecycle; this
 function translates its result into the provider-version contract.
 */
-export async function captureCliVersion(
+async function captureCliVersion(
     command: ProviderCliCommand,
     timeoutMs: number = CLI_VERSION_TIMEOUT_MS,
     environment?: NodeJS.ProcessEnv,

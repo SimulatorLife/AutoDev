@@ -41,7 +41,7 @@ tell them apart is to stop the clock -- so a wait on a timer would stop
 with it.
 */
 
-export type WholePageNavigationMode = "push" | "replace";
+type WholePageNavigationMode = "push" | "replace";
 
 export interface WholePageNavigationOptions {
     readonly mode?: WholePageNavigationMode | undefined;
@@ -62,59 +62,16 @@ export interface WholePageRouter {
     readonly replace: (href: string, options?: { readonly scroll?: boolean }) => void;
 }
 
-/**
-The two facts the owner reads from the browser: where the address bar is, and
-the browser's own record of the request that carries an answer.
-
-The owner reads them through this seam. In the browser the seam is the
-browser; a unit test has no browser to read either from, and stands in for
-one here.
-*/
-export interface WholePageBrowser {
-    /**
-  Where the address bar is now, or nothing when there is no browser to ask.
-  */
-    readonly address: () => { readonly href: string; readonly pathname: string; readonly search: string } | null;
-    /**
-  Watch the requests that carry the answers, or nothing when the browser
-  keeps no such record.
-  */
-    readonly observeAnswers: (callback: PerformanceObserverCallback) => PerformanceObserver | null;
+function browserAddress(): { readonly href: string; readonly pathname: string; readonly search: string } | null {
+    const view = globalThis.window;
+    if (view === undefined) return null;
+    const current = view.location;
+    return { href: current.href, pathname: current.pathname, search: current.search };
 }
 
-/**
-The browser itself.
-*/
-const browser: WholePageBrowser = {
-    address: () => {
-        const view = globalThis.window;
-        if (view === undefined) return null;
-        const current = view.location;
-        return { href: current.href, pathname: current.pathname, search: current.search };
-    },
-    observeAnswers: (callback) => {
-        if (typeof PerformanceObserver === "undefined") return null;
-        return new PerformanceObserver(callback);
-    }
-};
-
-/**
-The browser the tests stand in for; the browser itself when there is none.
-*/
-const browserState: { forTests: WholePageBrowser | null } = { forTests: null };
-
-/**
-Stand in for the browser the owner reads.
-
-A unit test has no address bar to read and no observer to watch the requests
-that carry an answer with, so the tests stand in for both here.
-*/
-export function setWholePageBrowserForTests(stand: WholePageBrowser | null): void {
-    browserState.forTests = stand;
-}
-
-function currentBrowser(): WholePageBrowser {
-    return browserState.forTests ?? browser;
+function observeBrowserAnswers(callback: PerformanceObserverCallback): PerformanceObserver | null {
+    if (typeof PerformanceObserver === "undefined") return null;
+    return new PerformanceObserver(callback);
 }
 
 /**
@@ -156,7 +113,7 @@ The address bar is the only place a committed navigation shows itself, and
 it is the one thing the owner can read without a clock.
 */
 function isAtDestination(href: string): boolean {
-    const current = currentBrowser().address();
+    const current = browserAddress();
     if (current === null) return false;
     const url = new URL(href, current.href);
     return current.pathname === url.pathname && current.search === url.search;
@@ -195,7 +152,7 @@ event rather than a question, so it does not need a clock to ask it with.
 */
 function installAnswerObserver(): void {
     if (navigationState.answerObserver !== null) return;
-    const observer = currentBrowser().observeAnswers((list) => {
+    const observer = observeBrowserAnswers((list) => {
         for (const entry of list.getEntries()) {
             const key = destinationKeyOf(entry.name);
             if (key === null || navigationState.activeWaiter === null || navigationState.activeWaiter.key !== key) continue;
@@ -306,15 +263,4 @@ read without a clock.
 export function isWholePageNavigationPending(): boolean {
     if (navigationState.activeDestination === null) return false;
     return !isAtDestination(navigationState.activeDestination);
-}
-
-/**
-Forget the navigation the owner was on; the tests need a clean slate.
-*/
-export function clearWholePageNavigationForTests(): void {
-    navigationState.activeWaiter = null;
-    navigationState.activeDestination = null;
-    navigationState.pendingNavigation = 0;
-    navigationState.answerObserver?.disconnect();
-    navigationState.answerObserver = null;
 }
