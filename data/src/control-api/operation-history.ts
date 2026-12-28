@@ -14,25 +14,26 @@ the audit envelope already strips those, and this adapter asserts the
 shape before forwarding.
 */
 
-import { isRecord, type OperationHistoryEntry, type ReconciliationDiff } from "@simulatorlife/autodev-core";
+import { CONTROL_API_OPERATION_HISTORY_OUTCOMES, isRecord, type OperationHistoryEntry, type ReconciliationDiff } from "@simulatorlife/autodev-core";
 
 const AUDIT_SCHEMA = "autodev-control-api-audit-v1";
 const RESOURCE_MAX_LEN = 200;
 const REASON_MAX_LEN = 80;
 const SUMMARY_MAX_LEN = 160;
 const ERROR_MAX_LEN = 160;
-const OUTCOMES = new Set(["ok", "denied", "error"]);
+type ControlApiOperationHistoryOutcome = OperationHistoryEntry["outcome"];
+const OUTCOMES: ReadonlySet<string> = new Set(CONTROL_API_OPERATION_HISTORY_OUTCOMES);
 
 function bound(value: string | null, max: number): string | null {
     if (value === null) return null;
     return value.length > max ? value.slice(0, max) : value;
 }
 
-function isOutcome(value: string): value is "ok" | "denied" | "error" {
+function isOutcome(value: string): value is ControlApiOperationHistoryOutcome {
     return OUTCOMES.has(value);
 }
 
-function readOutcome(value: unknown): "ok" | "denied" | "error" | null {
+function readOutcome(value: unknown): ControlApiOperationHistoryOutcome | null {
     return typeof value === "string" && isOutcome(value) ? value : null;
 }
 
@@ -51,7 +52,7 @@ export interface ControlApiAuditEnvelope {
     readonly action: string;
     readonly resource: string;
     readonly actor: string | null;
-    readonly outcome: "ok" | "denied" | "error";
+    readonly outcome: ControlApiOperationHistoryOutcome;
     readonly reason?: string;
     readonly desiredGeneration: string | null;
     readonly observedGeneration: string | null;

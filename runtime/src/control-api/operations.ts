@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { Writable } from "node:stream";
 
 import { type Span, SpanKind, SpanStatusCode } from "@opentelemetry/api";
-import { CONTROL_API_OPERATIONS_PATH, isRecord } from "@simulatorlife/autodev-core";
+import { CONTROL_API_OPERATIONS_PATH, type ControlApiActor, isRecord, type OperationHistoryEntry } from "@simulatorlife/autodev-core";
 import { Cli as IncurCli, Mcp as IncurMcp, Openapi as IncurOpenapi, type z as IncurZod } from "incur";
 
 import { AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA, type AutoDevelopmentOperationPolicyMetadata } from "../operations/policy-metadata.ts";
@@ -13,17 +13,19 @@ import { PLAYTEST_PROCESS_SESSION_HEADER } from "./playtesting-session-context.t
 
 type AutoDevelopmentOperationsFetch = (request: Request) => Response | Promise<Response>;
 
-export interface AutoDevelopmentOperationActor {
-    readonly actor: string;
-    readonly role: "viewer" | "operator";
-    readonly hostAdmin?: true;
-}
+/**
+The actor identity the operations gateway reads.
+
+Core owns the Control API actor contract, so the gateway names the narrower
+slice it needs instead of restating the actor, role and host-admin fields.
+*/
+export type AutoDevelopmentOperationActor = Pick<ControlApiActor, "actor" | "role" | "hostAdmin">;
 
 export interface AutoDevelopmentOperationAudit {
     readonly actor: AutoDevelopmentOperationActor;
     readonly operation: string;
     readonly action?: string;
-    readonly outcome: "ok" | "denied" | "error";
+    readonly outcome: OperationHistoryEntry["outcome"];
     readonly changes?: Record<string, unknown> | null;
     readonly workspaceId?: string;
     readonly resource?: string;

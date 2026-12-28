@@ -16,6 +16,26 @@ import { createExternalProjectPolicy, type ExternalProjectPolicyContext } from "
 import { resolveCurrentExternalWorkspace } from "./external-workspace-state.ts";
 import { admitWorkspace, verifySessionGrant, workspaceAdmissionBoundaries } from "./session-grant.ts";
 
+const DISCOVERY_LIFETIME_MS = 60_000;
+export const OPERATOR_ORIGIN_MAX_LIFETIME_MS = 60_000;
+
+function hasControlCharacter(value: string): boolean {
+    for (let index = 0; index < value.length; index += 1) {
+        const code = value.charCodeAt(index);
+        if (code === 0x7f || code <= 0x1f) return true;
+    }
+    return false;
+}
+
+export const operatorOriginActorSchema = z
+    .string()
+    .min(1)
+    .max(128)
+    .refine(
+        (value) => value === value.trim() && !hasControlCharacter(value),
+        "Commands service operator actor must be a trimmed single-line identifier."
+    );
+
 export const commandsServiceOriginSchema = z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("local"), grant: z.string().min(1).max(4096) }),
     z.strictObject({
@@ -23,11 +43,10 @@ export const commandsServiceOriginSchema = z.discriminatedUnion("kind", [
         conversationKey: z.string().refine(isChatgptConversationDigest),
         session: z.string().regex(/^[A-Za-z0-9_.:-]{8,128}$/u)
     }),
-    z.strictObject({ kind: z.literal("discovery"), nonce: z.string().uuid() })
+    z.strictObject({ kind: z.literal("discovery"), nonce: z.string().uuid() }),
+    z.strictObject({ kind: z.literal("operator"), actor: operatorOriginActorSchema })
 ]);
-type CommandsServiceOrigin = z.infer<typeof commandsServiceOriginSchema>;
-
-const DISCOVERY_LIFETIME_MS = 60_000;
+export type CommandsServiceOrigin = z.infer<typeof commandsServiceOriginSchema>;
 
 interface OriginScope {
     readonly role: string;
@@ -68,6 +87,9 @@ export function createCommandsServiceOriginAuthority(context: CommandsServiceOri
                 if (origin.kind === "discovery") {
                     if (workspace !== catalogueWorkspace || expiresAt - now > DISCOVERY_LIFETIME_MS) return null;
                     identity = [origin.kind, origin.nonce];
+                } else if (origin.kind === "operator") {
+                    if (expiresAt - now > OPERATOR_ORIGIN_MAX_LIFETIME_MS) return null;
+                    identity = [origin.kind, origin.actor];
                 } else {
                     const source =
                         origin.kind === "local"

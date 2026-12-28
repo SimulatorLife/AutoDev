@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { hostedCommandOutcome } from "../src/mcp/chatgpt-backend-pool.ts";
-import { classifyGoalCommandResult, type GoalCommandEvidenceOutcome } from "../src/mcp/chatgpt-backend-pool-attribution.ts";
-import type { CommandResult } from "../src/mcp/commands-catalogue.ts";
+import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
+
+import { hostedCommandOutcome, hostedCommandSettledReceiptResult } from "../src/mcp/chatgpt-backend-pool.ts";
+import { classifyGoalCommandResult, type GoalCommandEvidenceOutcome, isTaskPinActiveWork } from "../src/mcp/chatgpt-backend-pool-attribution.ts";
+import { type CommandResult, commandResultSchema } from "../src/mcp/commands-catalogue.ts";
 
 const succeeded: CommandResult = {
     commandId: "test",
@@ -40,12 +42,28 @@ test("goal command results keep process, freshness, and infrastructure outcomes 
         [{ ...succeeded, status: "startup_failure", exitCode: null }, false, "unavailable"],
         [{ ...succeeded, status: "infrastructure_error", exitCode: null }, false, "blocked"],
         [{ ...succeeded, status: "running", exitCode: null }, false, "pending"],
+        [{ ...succeeded, status: "settled", exitCode: null }, false, "unknown"],
         [null, false, "unknown"],
         [succeeded, true, "unknown"]
     ];
 
     for (const [command, hasToolError, expected] of cases) {
-        assert.equal(classifyGoalCommandResult(command, hasToolError), expected);
+        assert.equal(classifyGoalCommandResult("test", command, hasToolError), expected);
+    }
+    assert.equal(classifyGoalCommandResult("format_check", { ...succeeded, status: "failed", exitCode: 2 }, true), "unavailable");
+    assert.equal(classifyGoalCommandResult("format_check", { ...succeeded, status: "failed", exitCode: 1 }, true), "failed");
+});
+
+test("terminal task pins do not hold active work after command settlement", () => {
+    const goalCommand = {
+        attempt: { expectedGoalId: "goal-1", startedAt: "2026-12-27T00:00:00.000Z" },
+        scope: { conversationKey: "conversation", role: "worker", workspace: "/workspace", session: "session" },
+        isGoalWorkspaceRoot: true
+    };
+    assert.equal(isTaskPinActiveWork({ status: "working", goalCommand }), true);
+    assert.equal(isTaskPinActiveWork({ status: "terminal_unknown", goalCommand }), true);
+    for (const status of ["completed", "failed", "cancelled"] as const) {
+        assert.equal(isTaskPinActiveWork({ status, goalCommand }), false);
     }
 });
 
@@ -99,4 +117,57 @@ test("hosted command results include visible status when structured output has n
         result: { isError: true, content: [], structuredContent: { ...failed, status: "exploded" } }
     };
     assert.equal(hostedCommandOutcome(malformed), malformed);
+});
+
+test("hosted settled resubmission receipts are schema-valid, truthful, and omit terminal outcomes", () => {
+    const createdAt = 1_700_000_000_000;
+    const cases = [
+        { flags: {}, expectedDetail: /has already settled/u },
+        { flags: { notAdmitted: true as const }, expectedDetail: /did not start before native admission/u },
+        { flags: { uncertain: true as const }, expectedDetail: /ended with an uncertain outcome/u },
+        { flags: { resultExpired: true as const }, expectedDetail: /terminal result expired/u }
+    ] as const;
+
+    for (const { flags, expectedDetail } of cases) {
+        const receipt = hostedCommandSettledReceiptResult("test", "sub-key-1", { status: "settled", taskId: "task-123", createdAt }, 4200.6, flags);
+        const callToolResult = CallToolResultSchema.parse(receipt);
+        const structured = commandResultSchema.parse(callToolResult.structuredContent);
+
+        assert.equal(callToolResult.isError, undefined);
+        assert.deepEqual(structured, {
+            commandId: "test",
+            status: "settled",
+            exitCode: null,
+            durationMs: 4201,
+            stdout: "",
+            stderr: "",
+            outputTruncated: false,
+            ...("resultExpired" in flags && flags.resultExpired && { resultExpired: true }),
+            executionId: "task-123"
+        });
+        assert.equal(structured.cleanupVerified, undefined);
+        assert.equal(structured.settledAt, undefined);
+        assert.equal(structured.inputFreshness, undefined);
+        assert.equal(structured.workspaceMayHaveChanged, undefined);
+        assert.deepEqual(callToolResult._meta?.["autodev/hosted-command"], {
+            status: "settled",
+            taskId: "task-123",
+            idempotencyKey: "sub-key-1",
+            createdAt,
+            elapsedMs: 4201
+        });
+        const text = callToolResult.content[0]?.type === "text" ? callToolResult.content[0].text : "";
+        assert.match(text, expectedDetail);
+        assert.match(text, /task-123/u);
+        assert.match(text, /"sub-key-1"/u);
+        if ("resultExpired" in flags && flags.resultExpired) {
+            assert.match(text, /result is no longer available and no second run was started/u);
+            assert.match(text, /new idempotencyKey/u);
+        } else {
+            assert.match(text, /execution_result or tasks\/result/u);
+        }
+
+        const envelope = { jsonrpc: "2.0", id: 7, result: receipt };
+        assert.equal(hostedCommandOutcome(envelope), envelope);
+    }
 });

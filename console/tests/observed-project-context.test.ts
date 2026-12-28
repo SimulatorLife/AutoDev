@@ -4,12 +4,8 @@ import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import {
-    type ObservedProjectCatalog,
-    observedProjectCatalogState,
-    resolveObservedProjectContext
-} from "../src/features/projects/observed-project-context.ts";
-import { ObservedProjectCheckoutContext } from "../src/features/projects/ObservedProjectCheckoutContext.ts";
+import { ObservedProjectCheckoutContext } from "../src/components/ObservedProjectCheckoutContext.ts";
+import { type ObservedProjectCatalog, observedProjectCatalogState, resolveObservedProjectContext } from "../src/lib/observed-project-context.ts";
 
 const catalog: ObservedProjectCatalog = {
     readOnly: true,

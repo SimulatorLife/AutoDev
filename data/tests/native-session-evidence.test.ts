@@ -941,3 +941,73 @@ test("OpenLITUsageClient does not fabricate $0 cost when total is 0 or no span c
     assert.equal(nullCostResult.kind, "ok");
     if (nullCostResult.kind === "ok") assert.equal(nullCostResult.data.estimatedCostUsd, null);
 });
+
+test("verified hosted binding unknown identity survives history replay and binding-label fallback", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "native-binding-unknown-"));
+    const log = path.join(root.path, "router.log");
+    const digest = "e".repeat(24);
+    const id = "native:chatgpt:" + digest;
+    const event = (timestamp: string, workspace: string | null, isWorkspaceBindingObserved?: true) =>
+        JSON.stringify({
+            schema: "autodev-router-event-v1",
+            phase: "native_session",
+            origin: "native_session",
+            timestamp,
+            thread: id,
+            outcome: "tool_start",
+            clientSurface: "chatgpt",
+            provider: "opencli-chatgpt",
+            model: null,
+            workspace,
+            ...(isWorkspaceBindingObserved && { workspaceBindingObserved: true })
+        });
+    writeFileSync(
+        log,
+        [
+            event("2026-12-01T12:00:00.000Z", "project-original", true),
+            event("2026-12-01T12:01:00.000Z", null, true),
+            event("2026-12-01T12:00:30.000Z", "project-original", true),
+            event("2026-12-01T12:02:00.000Z", null),
+            event("2026-12-01T12:03:00.000Z", "project-original")
+        ].join("\n") + "\n"
+    );
+    const gateway = path.join(root.path, "mcp-gateway");
+    mkdirSync(gateway, { mode: 0o700 });
+    writeFileSync(
+        path.join(gateway, "external-workspaces.json"),
+        JSON.stringify({
+            bindings: [
+                {
+                    conversationKey: digest,
+                    role: "orchestrator",
+                    workspaceLabel: "legacy-fallback",
+                    session: "binding-current",
+                    admittedAt: "2026-12-01T12:01:00.000Z"
+                }
+            ]
+        }),
+        { mode: 0o600 }
+    );
+    const observed = readNativeSessionEvidence(log)[0];
+    assert.equal(observed?.workspace, null);
+    assert.equal(observed?.workspaceBindingObserved, true);
+    assert.deepEqual(observed?.workspaceHistory, ["project-original"]);
+    const recent = listRecentSessionsResponse(rolloutRoots(root.path), 10, log, root.path);
+    assert.equal(recent.sessions.find((entry) => entry.id === id)?.cwd, null);
+    const report = await buildSessionDiagnosticsReport({
+        id,
+        codexHome: root.path,
+        routerLog: log,
+        offline: true,
+        includeEfficiency: false,
+        includeEvents: false,
+        includeItems: false,
+        eventsLimit: 10,
+        eventsOffset: 0,
+        itemsLimit: 10,
+        itemsOffset: 0
+    });
+    assert.equal(report.nativeSession?.workspaceBindingObserved, true);
+    assert.equal(report.nativeSession?.workspace, null);
+    assert.ok(report.nativeSession?.workspaceHistory?.includes("project-original"));
+});

@@ -5,11 +5,11 @@ import { type ControlApiProviderRecord, type ControlApiProvidersResponse, exhaus
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import type { ObservedProjectCatalog } from "../src/features/projects/observed-project-context.ts";
 import type { ProviderModelDiscoveryState } from "../src/features/providers/provider-model-discovery.ts";
 import { ProviderDetailView } from "../src/features/providers/ProviderDetailView.ts";
 import { providerQuotaView } from "../src/features/providers/ProviderQuota.ts";
 import { ProvidersView } from "../src/features/providers/ProvidersView.ts";
+import type { ObservedProjectCatalog } from "../src/lib/observed-project-context.ts";
 import { fetchProviders } from "../src/lib/server/control-api.ts";
 
 const emptyDiscovery: ProviderModelDiscoveryState = {
@@ -1315,10 +1315,44 @@ test("a prior request quota cooldown stays distinct from fresh available Antigra
     assert.match(geminiRow, />Quota cooldown</u);
     assert.match(geminiRow, /holding this route until 2026-12-28T03:25:44.932Z/u);
     assert.match(geminiRow, /Latest recorded quota failure: 2026-12-22T07:13:24.941Z/u);
-    assert.match(geminiRow, /Current Runtime quota evidence does not exclude the configured models/u);
+    assert.match(geminiRow, /current allocation snapshot reports no quota exclusion for the configured models/u);
     assert.match(geminiRow, /account or profile recovered/u);
     assert.doesNotMatch(geminiRow, />Quota exhausted<|>Ready</u);
     const claudeRow = rowFor(markup, "antigravity-claude-gpt");
     assert.match(claudeRow, />Quota exhausted</u);
     assert.doesNotMatch(claudeRow, />Quota cooldown</u);
+});
+
+test("provider detail visibly distinguishes a retained quota hold from absent exclusion evidence", () => {
+    const ready = healthyProviderRecord("antigravity-gemini");
+    const blocked: ControlApiProviderRecord = {
+        ...ready,
+        health: {
+            ...ready.health!,
+            cooldown: { kind: "hard", failureClass: "quota_exhausted", until: "2026-12-28T03:25:44.932Z", resetsAt: null, lastResortEligible: false }
+        },
+        routingQuota: { models: [{ model: "gemini-high", exclusion: null }] }
+    };
+    const detail = (provider: ControlApiProviderRecord) =>
+        renderToStaticMarkup(
+            React.createElement(ProviderDetailView, {
+                provider,
+                tiers: [],
+                orchestratorTier: "orchestrator",
+                models: [],
+                modelDiscovery: emptyDiscovery,
+                usagePanel: null,
+                observedProjectCatalog: EMPTY_OBSERVED_PROJECT_CATALOG
+            })
+        );
+    const explanation = (markup: string) => /<p[^>]*data-quota-cooldown-explanation="true"[^>]*>([^<]+)<\/p>/u.exec(markup)?.[1];
+    const held = explanation(detail(blocked));
+    assert.ok(held, "the explanation must be visible text, not only a tooltip");
+    assert.match(held, /holding this route until 2026-12-28T03:25:44.932Z/u);
+    assert.match(held, /not evidence of available quota/u);
+    assert.match(held, /account or profile recovered/u);
+    const unobserved = explanation(detail({ ...ready, health: blocked.health }));
+    assert.ok(unobserved);
+    assert.doesNotMatch(unobserved, /reports no quota exclusion/u);
+    assert.equal(explanation(detail(ready)), undefined);
 });

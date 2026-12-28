@@ -20,6 +20,7 @@ import {
     playtestPlayerDebriefSchema,
     playtestPlayerIdentitySchema,
     playtestRecordedLaunchSourceSchema,
+    PLAYTESTS_ANALYST_ROLE,
     PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA,
     PLAYTESTS_DISCOVERY_OMISSION_REASONS,
     PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
@@ -39,8 +40,6 @@ import {
     type PlaytestRunStartReceipt,
     type PlaytestRunStatus
 } from "./run-control.ts";
-
-const PLAYTEST_ANALYST_ROLE = "playtest-analyst" as const;
 
 const nonEmptyStringSchema = z.string().min(1);
 const nonNegativeIntegerSchema = z.number().int().nonnegative();
@@ -279,7 +278,7 @@ export const playtestDiscoverySessionReviewOutputSchema = z
         episodes: readonlyArray(z.object({ batchId: nonEmptyStringSchema, episodeId: nonEmptyStringSchema })),
         supersedes: z.string().nullable(),
         evidencePacket: z.object({ packetId: nonEmptyStringSchema, artifact: playtestArtifactReferenceSchema }),
-        authorRole: z.literal(PLAYTEST_ANALYST_ROLE),
+        authorRole: z.literal(PLAYTESTS_ANALYST_ROLE),
         authorId: nonEmptyStringSchema,
         measurementVersion: nonEmptyStringSchema,
         chronologicalSummary: z.string(),

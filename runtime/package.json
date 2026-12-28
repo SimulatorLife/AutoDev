@@ -11,6 +11,7 @@
         "./agents/read-only-policy": "./src/agents/read-only-policy.ts",
         "./cli": "./src/cli/index.ts",
         "./cli/autodev": "./src/cli/autodev.ts",
+        "./cli/commands-service": "./src/cli/commands-service.ts",
         "./cli/development": "./src/cli/development.ts",
         "./cli/opencli-version": "./src/cli/opencli-version.ts",
         "./cli/provider-agent": "./src/cli/provider-agent.ts",
@@ -160,7 +161,7 @@
         "@simulatorlife/autodev-data": "workspace:*",
         "acpx": "0.27.1",
         "cockatiel": "catalog:",
-        "fs-ext": "2.1.1",
+        "fs-ext": "catalog:",
         "incur": "catalog:",
         "lsp-mcp-server": "^1.1.28",
         "p-queue": "^10.0.0",
@@ -176,7 +177,7 @@
         "zod": "catalog:"
     },
     "devDependencies": {
-        "@types/fs-ext": "2.0.3",
+        "@types/fs-ext": "catalog:",
         "@types/node": "catalog:",
         "@types/semver": "7.8.0",
         "typescript7": "catalog:"

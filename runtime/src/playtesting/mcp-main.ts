@@ -1,5 +1,5 @@
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { PLAYTESTS_MAX_ANALYSIS_SESSIONS } from "@simulatorlife/autodev-core";
+import { PLAYTESTS_ANALYST_ROLE, PLAYTESTS_MAX_ANALYSIS_SESSIONS } from "@simulatorlife/autodev-core";
 import { ConfigRepository, type WorkspaceCatalogRead } from "@simulatorlife/autodev-data";
 import { PlaytestRepository } from "@simulatorlife/autodev-data/playtesting";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
@@ -34,7 +34,7 @@ export function assertPlaytestStdioSessionBinding(
     configuredRoles: ReadonlySet<string>
 ): void {
     if (
-        config.role === ANALYST_ROLE &&
+        config.role === PLAYTESTS_ANALYST_ROLE &&
         (!config.analysisId || !SESSION_VALUE_PATTERN.test(config.analysisId) || !isValidSelectedEpisodeIds(config.selectedEpisodeIds))
     ) {
         throw new Error(ANALYST_SELECTION_ERROR);
@@ -58,7 +58,6 @@ export function assertPlaytestStdioSessionBinding(
 const WORKSPACE_ID_PATTERN = /^[^/\s]+\/[^/\s]+$/u;
 const SESSION_VALUE_PATTERN = /^[A-Za-z0-9@._:-]{1,256}$/u;
 const EPISODE_ID_PATTERN = /^[A-Za-z0-9._:-]{1,256}$/u;
-const ANALYST_ROLE = "playtest-analyst" as const;
 const ANALYST_SELECTION_ERROR = "The trusted analyst session selection is missing or invalid.";
 const PRIVILEGED_CONTROL_ROLES = new Set(["root", "operator"]);
 
@@ -112,8 +111,8 @@ export function playtestStdioConfig(environment: NodeJS.ProcessEnv = process.env
     const taskId = requiredSessionValue(environment, "AUTODEV_PLAYTEST_TASK_ID");
     const runId = requiredSessionValue(environment, "AUTODEV_PLAYTEST_RUN_ID");
     const repositoryRoot = environment.AUTODEV_PLAYTEST_REPOSITORY_ROOT?.trim() || null;
-    const analysisId = role === ANALYST_ROLE ? requiredSessionValue(environment, "AUTODEV_PLAYTEST_ANALYSIS_ID") : undefined;
-    const selectedEpisodeIds = role === ANALYST_ROLE ? selectedEpisodeIdsFromEnvironment(environment) : undefined;
+    const analysisId = role === PLAYTESTS_ANALYST_ROLE ? requiredSessionValue(environment, "AUTODEV_PLAYTEST_ANALYSIS_ID") : undefined;
+    const selectedEpisodeIds = role === PLAYTESTS_ANALYST_ROLE ? selectedEpisodeIdsFromEnvironment(environment) : undefined;
 
     return {
         workspaceId,

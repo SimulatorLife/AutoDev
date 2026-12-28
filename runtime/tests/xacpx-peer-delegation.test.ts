@@ -420,6 +420,133 @@ test("internal goal resource readiness uses the current Router allocation verdic
     }
 });
 
+test("goal provider readiness rechecks exact coordinator activity after awaiting the Router", { timeout: 20_000 }, async (t) => {
+    const root = realpathSync(createShortTemporaryDirectory("adpw-", DAEMON_SOCKET_RESERVED_BYTES));
+    const other = path.join(root, "other");
+    mkdirSync(other);
+    const socketPath = path.join(root, "ipc.sock");
+    const policy = createSeededRoutingPolicy();
+    for (const provider of policy.providerIds()) {
+        policy.setProviderAssignment(provider, "subagent", {
+            priority: provider === "claude" ? 1 : "disabled",
+            model: provider === "claude" ? "sonnet" : null
+        });
+    }
+    policy.setProviderLimits("claude", { acrossSessions: null, perSession: null });
+    const tasks = new Map<
+        string,
+        { started: ReturnType<typeof Promise.withResolvers<void>>; finish: ReturnType<typeof Promise.withResolvers<void>> }
+    >();
+    const manager = createScriptedAcpManager(
+        async (prompt) => {
+            const held = [...tasks].find(([marker]) => prompt.includes(marker))?.[1];
+            if (held) {
+                held.started.resolve();
+                await held.finish.promise;
+            }
+            return "READY";
+        },
+        { policy }
+    );
+    const coordinator = "provider-wait-local";
+    const another = "provider-wait-other";
+    let pendingReadiness: { started: ReturnType<typeof Promise.withResolvers<void>>; finish: ReturnType<typeof Promise.withResolvers<void>> } | null =
+        null;
+    const readinessReleases: (() => void)[] = [];
+    const readEligibility = manager.hasEligibleProviderForRole.bind(manager);
+    t.mock.method(manager, "hasEligibleProviderForRole", async (role: string, session: string) => {
+        const eligible = await readEligibility(role, session);
+        const held = session === coordinator ? pendingReadiness : null;
+        if (held) {
+            pendingReadiness = null;
+            held.started.resolve();
+            await held.finish.promise;
+        }
+        return eligible;
+    });
+    const ipc = await startXacpxOrchestrationIpcServer({
+        socketPath,
+        manager,
+        authorizedWorkspaceRoot: root,
+        repositoryRoot: REPO_ROOT,
+        coordinatorJournalDirectory: path.join(root, "journal")
+    });
+    const probe = { coordinatorSession: coordinator, workspace: root, activityOnly: true, providerWaitRole: "worker" };
+    const holdReadiness = () => {
+        const held = { started: Promise.withResolvers<void>(), finish: Promise.withResolvers<void>() };
+        pendingReadiness = held;
+        readinessReleases.push(held.finish.resolve);
+        return { ...held, reply: rpcOk(socketPath, "task.list", probe) };
+    };
+    const heldTask = async (session: string, cwd: string, marker: string) => {
+        const held = { started: Promise.withResolvers<void>(), finish: Promise.withResolvers<void>() };
+        tasks.set(marker, held);
+        const task = await rpcOk<{ taskId: string; workerSession: string }>(socketPath, "delegate.request", {
+            sourceHandle: session,
+            targetAgent: "worker",
+            cwd,
+            task: marker,
+            executionContext: issueTestDelegationContext(session, cwd)
+        });
+        await held.started.promise;
+        return {
+            ...task,
+            async finish() {
+                held.finish.resolve();
+                const settled = await rpcOk<{ status: string; task: { status: string } }>(socketPath, "task.watch", {
+                    coordinatorSession: session,
+                    taskId: task.taskId,
+                    mode: "until_attention_or_terminal",
+                    timeoutMs: 5000
+                });
+                assert.equal(settled.status, "terminal");
+                assert.equal(settled.task.status, "completed");
+            }
+        };
+    };
+    try {
+        await rpcOk(socketPath, "coordinator.register_external", { coordinatorSession: coordinator, workspace: root });
+        await rpcOk(socketPath, "coordinator.register_external", { coordinatorSession: another, workspace: other });
+        assert.deepEqual(await rpcOk(socketPath, "task.list", probe), { activity: "idle", providerReady: true });
+
+        const busyProbe = holdReadiness();
+        await busyProbe.started.promise;
+        const localTask = await heldTask(coordinator, root, "HOLD_LOCAL_PROVIDER_READINESS");
+        assert.equal(await rpcOk(socketPath, "task.list", { ...probe, providerWaitRole: undefined }), "busy");
+        busyProbe.finish.resolve();
+        assert.deepEqual(await busyProbe.reply, { activity: "busy", providerReady: false });
+        await localTask.finish();
+
+        const independentProbe = holdReadiness();
+        await independentProbe.started.promise;
+        const foreignTask = await heldTask(another, other, "HOLD_FOREIGN_PROVIDER_READINESS");
+        independentProbe.finish.resolve();
+        assert.deepEqual(await independentProbe.reply, { activity: "idle", providerReady: true });
+        await foreignTask.finish();
+
+        const target = await spawnWorker(socketPath, coordinator, "validator", root);
+        const approvalProbe = holdReadiness();
+        await approvalProbe.started.promise;
+        const peer = await rpcOk<XacpxPeerRequestRecord>(socketPath, "peer.delegate", {
+            originatorAlias: localTask.workerSession,
+            targetAlias: target.workerSession,
+            task: "review the fixture",
+            requestId: "provider-wait-peer-approval",
+            coordinatorSession: coordinator,
+            executionContext: issueTestDelegationContext(coordinator, root)
+        });
+        assert.equal(peer.status, "needs_confirmation");
+        approvalProbe.finish.resolve();
+        assert.deepEqual(await approvalProbe.reply, { activity: "approval_required", providerReady: false });
+    } finally {
+        for (const release of readinessReleases) release();
+        for (const held of tasks.values()) held.finish.resolve();
+        await ipc.close();
+        await manager.closeAllSessions();
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
 test("peer RPC enforces coordinator/worker authorization, isolation, queueing, bounding, and error sanitization", async () => {
     const root = realpathSync(createShortTemporaryDirectory("adpa-", DAEMON_SOCKET_RESERVED_BYTES));
     const socketPath = path.join(root, "ipc.sock");

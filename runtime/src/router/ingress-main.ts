@@ -8,12 +8,16 @@ Worker code is loaded only in independently spawned child processes.
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
-import { startRouterIngressProcess } from "./ingress-process.ts";
-import { ManagedTransportReadiness } from "./managed-transport-readiness.ts";
+import { enableRuntimeCompileCache } from "../shared/compile-cache.ts";
 
 if (isEntryPoint(import.meta.url)) {
     void (async () => {
         try {
+            enableRuntimeCompileCache();
+            const [{ startRouterIngressProcess }, { ManagedTransportReadiness }] = await Promise.all([
+                import("./ingress-process.ts"),
+                import("./managed-transport-readiness.ts")
+            ]);
             const handle = await startRouterIngressProcess(process.env, new ManagedTransportReadiness());
             const shutdown = () => {
                 void handle.close().finally(() => process.exit(0));

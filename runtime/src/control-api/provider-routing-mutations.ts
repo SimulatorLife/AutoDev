@@ -31,6 +31,7 @@ import {
     isAntigravityProvider,
     isProviderRolePriority,
     isSelectableProviderModelDiscovery,
+    type OperationHistoryEntry,
     type ProviderRole,
     type ProviderRoleAssignment
 } from "@simulatorlife/autodev-core";
@@ -166,7 +167,7 @@ function invalidRoleAssignmentMessage(): string {
 }
 
 type ProviderRoutingAudit = (
-    outcome: "ok" | "denied" | "error",
+    outcome: OperationHistoryEntry["outcome"],
     changes: Record<string, unknown> | null,
     options?: ProviderRoutingAuditOptions
 ) => void;

@@ -46,6 +46,7 @@ import {
     playtestFindingSchema,
     type PlaytestGroundedDiscoveryReviewClaims,
     playtestLaunchRequestSchema,
+    PLAYTESTS_ANALYST_ROLE,
     PLAYTESTS_BATCH_STATES,
     PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
     PLAYTESTS_EPISODE_STATES,
@@ -130,10 +131,10 @@ import {
     type PlaytestRunControlOptions,
     PlaytestSessionContextError,
     readPreparedReviewPacket,
-    REVIEWER_ROLE,
     RUN_STATUS_READER_ROLES,
     RUNTIME_VERSION
 } from "./run-control.ts";
+import { PLAYTEST_CONTROL_VIEWER_ROLE } from "./session-roles.ts";
 
 const PLAYTEST_READ_ONLY_ANNOTATIONS = { readOnlyHint: true, destructiveHint: false } as const;
 const PLAYTEST_MUTATION_ANNOTATIONS = { readOnlyHint: false, destructiveHint: false } as const;
@@ -312,7 +313,7 @@ function assertPlaytestStepRange(fromStep: number, toStep: number): void {
     }
 }
 const FINDING_READER_ROLES = new Set(["root", "orchestrator", "validator", "operator"]);
-const PLAYTEST_PAGE_READER_ROLES = new Set([...FINDING_READER_ROLES, "control-viewer"]);
+const PLAYTEST_PAGE_READER_ROLES = new Set([...FINDING_READER_ROLES, PLAYTEST_CONTROL_VIEWER_ROLE]);
 const PLAYTEST_PAGE_HTTP_ERROR_STATUSES = {
     autodev_control_playtesting_session_required: 401,
     autodev_control_playtesting_workspace_catalog_unavailable: 503,
@@ -344,8 +345,8 @@ const PLAYTEST_RUN_HTTP_ERROR_STATUSES = {
 } as const;
 const REVIEW_NARRATIVE_WORD_SEPARATOR_PATTERN = /\s+/u;
 
-function isReviewerRole(role: string): role is typeof REVIEWER_ROLE {
-    return role === REVIEWER_ROLE;
+function isReviewerRole(role: string): role is typeof PLAYTESTS_ANALYST_ROLE {
+    return role === PLAYTESTS_ANALYST_ROLE;
 }
 
 /**
@@ -1419,7 +1420,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                     alternativeExplanations,
                     crossSessionContext,
                     experiments,
-                    authorRole: "playtest-analyst"
+                    authorRole: PLAYTESTS_ANALYST_ROLE
                 };
                 let grounded: PlaytestGroundedDiscoveryReviewClaims;
                 try {
@@ -1498,7 +1499,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                         packetId: prepared.packet.packetId,
                         artifact: prepared.artifact
                     },
-                    authorRole: "playtest-analyst",
+                    authorRole: PLAYTESTS_ANALYST_ROLE,
                     authorId: session.actor,
                     measurementVersion: prepared.packet.measurementVersion,
                     chronologicalSummary: arguments_.chronologicalSummary,

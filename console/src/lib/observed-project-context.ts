@@ -13,7 +13,7 @@ export interface ObservedProjectContextMatch {
 
 export interface ObservedProjectContextResolution {
     readonly catalogState: ObservedProjectCatalogState;
-    readonly identityState: "available" | "matched" | "unmatched";
+    readonly identityState: "available" | "matched" | "unmatched" | "unobserved";
     readonly matches: readonly ObservedProjectContextMatch[];
 }
 
@@ -41,7 +41,10 @@ export function resolveObservedProjectContext(catalog: ObservedProjectCatalog, i
         return { catalogState, identityState: "available", matches: [] };
     }
 
-    if (identityValue === undefined || identityValue === null || identityValue.length === 0) {
+    if (identityValue === null) {
+        return { catalogState, identityState: "unobserved", matches: [] };
+    }
+    if (identityValue === undefined || identityValue.length === 0) {
         return {
             catalogState,
             identityState: "available",

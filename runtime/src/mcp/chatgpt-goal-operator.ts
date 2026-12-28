@@ -12,7 +12,6 @@ import {
 } from "@simulatorlife/autodev-core";
 import { readInstalledMcpGatewayConfig, readMcpGatewayState } from "@simulatorlife/autodev-runtime/platform";
 
-import { autodevRunDirectory } from "../shared/autodev-home.ts";
 import { taskGoalAttribution } from "../shared/execution-context.ts";
 import { mcpGatewayDirectory } from "../shared/local-admission.ts";
 import { type XacpxCoordinatorCheckpoint, xacpxCoordinatorJournalDirectory } from "../xacpx/coordinator-journal.ts";
@@ -27,7 +26,7 @@ import {
     goalBindingDigests,
     summarizeGoalProgressEvidence
 } from "./chatgpt-goals.ts";
-import { inspectCommandWorkspaceActivity } from "./commands-main.ts";
+import { inspectCommandWorkspaceActivityAcrossRoots } from "./commands-main.ts";
 import { readExternalWorkspaceState } from "./external-workspace-state.ts";
 import { readGatewayGoalCoordinatorCheckpoint } from "./gateway-admission.ts";
 import { createGatewayGoalStore } from "./gateway-goal-store.ts";
@@ -108,8 +107,7 @@ function observeGoalWork(codexHome: string, binding: ChatgptGoalScope, goals: Ch
         ...(checkpoint?.tasks.map((task) => task.cwd) ?? []),
         ...pendingCommands.map((command) => command.workspace)
     ]);
-    // The managed gateway gives its Commands backend this Codex home.
-    const commandsRecovery = inspectCommandWorkspaceActivity(autodevRunDirectory({ CODEX_HOME: codexHome }), [...workspaces]);
+    const commandsRecovery = inspectCommandWorkspaceActivityAcrossRoots([...workspaces], { gatewayHome: codexHome });
     let clearBlockedReason: string | null = null;
     if (commandsRecovery === "busy") {
         clearBlockedReason = "A Commands recovery lease still protects active work.";

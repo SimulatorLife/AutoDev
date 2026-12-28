@@ -11,6 +11,7 @@ import {
     type ControlApiGithubSchedulingPolicy,
     type ControlApiGithubWorkflowEnablementPatchRequest,
     type ControlApiGithubWorkflowEnablementPatchResponse,
+    type ControlApiRole,
     type GithubActionsRuntimeStatus,
     type GithubWorkflowCatalogStatus,
     type GithubWorkflowDefinition,
@@ -131,7 +132,7 @@ export interface GithubWorkflowsViewOptions {
     readonly actionsAdapter?: GithubActionsAdapter;
     readonly token?: string;
     readonly repository?: string;
-    readonly actorRole?: "viewer" | "operator";
+    readonly actorRole?: ControlApiRole;
 }
 
 export type GithubMutationResult<T> =
@@ -162,7 +163,7 @@ function buildGithubCapabilities({
     hasToken,
     scheduling
 }: {
-    readonly actorRole: "viewer" | "operator";
+    readonly actorRole: ControlApiRole;
     readonly catalogValid: boolean;
     readonly runtimeFactsAvailable: boolean;
     readonly runtimeMessage: string | null;

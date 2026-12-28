@@ -127,6 +127,17 @@ const architectureFiles = [
         pattern: "console/src/lib/routes.ts"
     },
     {
+        // The observed-project resolver is a pure shared contract, like the
+        // route builders: it resolves identities out of a catalogue the
+        // Runtime already published, and it reads no server state.
+        category: "console-observed-project",
+        pattern: "console/src/lib/observed-project-context.ts"
+    },
+    {
+        category: "console-generated-operations",
+        pattern: "console/src/lib/server/operations-openapi.ts"
+    },
+    {
         category: "runtime-router-status",
         pattern: "runtime/src/router/status.ts"
     },
@@ -318,6 +329,21 @@ const architecturePolicies = [
     {
         from: { element: { type: "console-features" } },
         allow: { to: { file: { categories: "console-routes" } } }
+    },
+    // The observed-project resolver is the same kind of pure shared contract:
+    // a feature reads observed identities out of the catalogue the Runtime
+    // published, and never reaches for the server layer itself.
+    {
+        from: { element: { type: "console-features" } },
+        allow: { to: { file: { categories: "console-observed-project" } } }
+    },
+    // The generated operation types are declarations without runtime code, so a
+    // feature may read a contract type from them: the dependency is type-only
+    // and nothing of the server layer reaches the browser bundle.
+    {
+        from: { element: { type: "console-features" } },
+        dependency: { kind: "type" },
+        allow: { to: { file: { categories: "console-generated-operations" } } }
     },
     allowOnly("console-lib", ["core", "data"]),
     {

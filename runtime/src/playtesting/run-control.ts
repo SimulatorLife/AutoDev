@@ -51,6 +51,7 @@ import {
     playtestReproductionOutcome,
     type PlaytestReproductionSymptom,
     type PlaytestRunAssignmentOutcome,
+    PLAYTESTS_ANALYST_ROLE,
     PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA,
     PLAYTESTS_BATCH_SCHEMA,
     PLAYTESTS_EPISODE_SCHEMA,
@@ -87,7 +88,7 @@ import { PlaytestEpisodeToolRegistry } from "./episode-tools/episode-tool-regist
 import { type GameSession, GameSessionSandbox, type OpenGameSessionResult } from "./game-session/index.ts";
 import type { PlaytestPlayerLauncher } from "./player-process.ts";
 import { createPlaytestReplayLauncher, playtestReplayPlayerIdentity, type PlaytestReplayProgress, replayedPlaytestCalls } from "./replay-player.ts";
-import type { PlaytestingSessionRole } from "./session-roles.ts";
+import { PLAYTEST_CONTROL_VIEWER_ROLE, type PlaytestRunControlRole } from "./session-roles.ts";
 import {
     isPlaytestVisualBrowserDriverAvailable,
     PlaytestVisualBrowserDriver,
@@ -210,7 +211,7 @@ Trusted Runtime identity accepted by the reusable playtesting run owner.
 */
 export interface PlaytestRunControlActor {
     readonly workspaceId: string;
-    readonly role: PlaytestingSessionRole;
+    readonly role: PlaytestRunControlRole;
     readonly actor: string;
     readonly taskId?: string;
     readonly runId?: string;
@@ -431,11 +432,10 @@ Roles that may start and cancel a run. The player is not one: Runtime
 dispatches it, and it reaches nothing but its own episode's tools.
 */
 const RUNNER_ROLES = new Set(["root", "orchestrator", "operator"]);
-export const REVIEWER_ROLE = "playtest-analyst" as const;
-export const RUN_STATUS_READER_ROLES = new Set([...RUNNER_ROLES, REVIEWER_ROLE, "validator", "control-viewer"]);
-const ANALYSIS_READER_ROLES = new Set([REVIEWER_ROLE, "root", "orchestrator", "validator", "operator"]);
+export const RUN_STATUS_READER_ROLES = new Set([...RUNNER_ROLES, PLAYTESTS_ANALYST_ROLE, "validator", PLAYTEST_CONTROL_VIEWER_ROLE]);
+const ANALYSIS_READER_ROLES = new Set([PLAYTESTS_ANALYST_ROLE, "root", "orchestrator", "validator", "operator"]);
 export const PLAYTEST_OWNER_ROLES = new Set(["root", "operator"]);
-const ANALYST_STATUS_READER_ROLES = new Set([...ANALYSIS_READER_ROLES, "control-viewer"]);
+const ANALYST_STATUS_READER_ROLES = new Set([...ANALYSIS_READER_ROLES, PLAYTEST_CONTROL_VIEWER_ROLE]);
 const RUN_SHUTDOWN_GRACE_MS = 2000;
 const MAX_ACTIVE_ANALYST_RUNS = 4;
 const MAX_RETAINED_ANALYST_RUNS = 64;
@@ -631,7 +631,7 @@ function authorizeExistingRunWorkspace(
 }
 
 function assertSessionWorkspaceRole(session: PlaytestRunControlActor, workspace: WorkspaceCatalogRead["workspaces"][number]): void {
-    if (["operator", "root", "orchestrator", "control-viewer"].includes(session.role)) return;
+    if (["operator", "root", "orchestrator", PLAYTEST_CONTROL_VIEWER_ROLE].includes(session.role)) return;
     if (workspace.agentRoles !== null && !workspace.agentRoles.includes(session.role)) {
         throw new PlaytestMcpAuthorizationError("The trusted session role is not enabled for this workspace.");
     }

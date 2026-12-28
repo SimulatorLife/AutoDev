@@ -3,6 +3,8 @@ export * from "./chatgpt-tunnel-install.ts";
 export * from "./claude-desktop-mcp.ts";
 export * from "./codex-permissions-source.ts";
 export * from "./command-catalogue-install.ts";
+export * from "./commands-service-host.ts";
+export * from "./commands-service-task-adapter.ts";
 export * from "./console-ensure.ts";
 export * from "./dependencies.ts";
 export * from "./health-probe.ts";

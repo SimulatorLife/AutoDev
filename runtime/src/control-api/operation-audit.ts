@@ -1,5 +1,5 @@
 import { SpanStatusCode } from "@opentelemetry/api";
-import { buildReconciliationView, type ControlApiRole } from "@simulatorlife/autodev-core";
+import { buildReconciliationView, type ControlApiRole, type OperationHistoryEntry } from "@simulatorlife/autodev-core";
 import { auditEnvelopesToHistory } from "@simulatorlife/autodev-data";
 
 import { ROUTER_INSTANCE_ID } from "../router/proxy.ts";
@@ -13,7 +13,7 @@ export interface ControlApiMutationRecord {
     readonly hostAdmin?: boolean;
     readonly action: string;
     readonly resource: string;
-    readonly outcome: "ok" | "denied" | "error";
+    readonly outcome: OperationHistoryEntry["outcome"];
     readonly changes: Record<string, unknown> | null;
     readonly reason?: string;
     readonly desiredGeneration?: string | null;

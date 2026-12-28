@@ -8,6 +8,7 @@ import {
     isNativeSessionClient,
     isNativeSessionEvent,
     isRecord,
+    mergeNativeWorkspaceObservation,
     type NativeSessionEvidence,
     safeAutoDevelopmentSessionId
 } from "@simulatorlife/autodev-core";
@@ -33,6 +34,7 @@ interface ParsedNativeEvent {
     readonly provider: string | null;
     readonly model: string | null;
     readonly workspace: string | null;
+    readonly workspaceBindingObserved?: true;
 }
 
 interface CachedNativeLog {
@@ -58,7 +60,21 @@ function nativeEvent(line: string): ParsedNativeEvent | null {
         const provider = typeof raw.provider === "string" && OBSERVED_LABEL_PATTERN.test(raw.provider) ? raw.provider : null;
         const model = typeof raw.model === "string" && OBSERVED_LABEL_PATTERN.test(raw.model) ? raw.model : null;
         const workspace = typeof raw.workspace === "string" && WORKSPACE_NAME_PATTERN.test(raw.workspace) ? raw.workspace : null;
-        return { id, client, event, at, provider, model, workspace };
+        return {
+            id,
+            client,
+            event,
+            at,
+            provider,
+            model,
+            workspace,
+            ...(client === "chatgpt" &&
+                (event === "tool_start" || event === "tool_stop") &&
+                raw.workspaceBindingObserved === true &&
+                (raw.workspace === null || workspace !== null) && {
+                    workspaceBindingObserved: true
+                })
+        };
     } catch {
         return null;
     }
@@ -104,6 +120,7 @@ interface MutableObservedNativeSession {
     provider: string | null;
     model: string | null;
     workspace: string | null;
+    workspaceBindingObserved?: true;
     workspaceHistory: string[];
 }
 
@@ -133,7 +150,7 @@ function applyObservedNativeEvent(sessions: Map<string, MutableObservedNativeSes
         lastEvent: observed.event,
         provider: observed.provider ?? previousSession?.provider ?? null,
         model: observed.model ?? previousSession?.model ?? null,
-        workspace: observed.workspace ?? previousSession?.workspace ?? null,
+        ...mergeNativeWorkspaceObservation(previousSession, observed),
         workspaceHistory
     });
 }
@@ -168,6 +185,7 @@ export function readNativeSessionEvidence(routerLog: string): ObservedNativeSess
             ...(entry.provider !== null && { provider: entry.provider }),
             model: entry.model,
             workspace: entry.workspace,
+            ...(entry.workspaceBindingObserved && { workspaceBindingObserved: true as const }),
             ...(entry.workspaceHistory.length > 0 && { workspaceHistory: entry.workspaceHistory })
         }))
         .toArray();

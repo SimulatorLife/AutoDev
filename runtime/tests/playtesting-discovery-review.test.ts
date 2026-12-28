@@ -14,6 +14,7 @@ import {
     type PlaytestDiscoveryEvidencePacket,
     type PlaytestDiscoverySessionReview,
     type PlaytestEpisode,
+    PLAYTESTS_ANALYST_ROLE,
     PLAYTESTS_DISCOVERY_CONTROL_NAME_MAX_LENGTH,
     PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MEDIA_TYPE
 } from "@simulatorlife/autodev-core";
@@ -22,7 +23,7 @@ import type { WorkspaceCatalogRead } from "@simulatorlife/autodev-data";
 import type { PlaytestAnalystProcess, PlaytestAnalystProcessInput, PlaytestAnalystProcessResult } from "../src/playtesting/analyst-process.ts";
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import { preparePlaytestDiscoveryEvidencePacket } from "../src/playtesting/discovery-review.ts";
-import { createPlaytestRunControl, type PlaytestingRepositoryOps } from "../src/playtesting/run-control.ts";
+import { createPlaytestRunControl, type PlaytestingRepositoryOps, type PlaytestMcpSession } from "../src/playtesting/run-control.ts";
 import { createPlaytestMcpServer } from "./support/playtesting-mcp.ts";
 import { visualBatchRecord, visualEpisodeRecord } from "./support/playtesting-visual-records.ts";
 
@@ -187,7 +188,7 @@ test("visual discovery dispatch prepares one packet and stores only hypothesis r
     });
 
     try {
-        const operatorSession = {
+        const operatorSession: PlaytestMcpSession = {
             workspaceId: WORKSPACE,
             role: "operator",
             actor: "operator-1"
@@ -204,7 +205,7 @@ test("visual discovery dispatch prepares one packet and stores only hypothesis r
 
         const analystSession = {
             workspaceId: WORKSPACE,
-            role: "playtest-analyst",
+            role: PLAYTESTS_ANALYST_ROLE,
             actor: "analyst-1",
             taskId: "analysis-task",
             runId: "analysis-run",
@@ -362,7 +363,7 @@ test("one analyst reviews sibling sessions as one packet and cites them together
         }
     });
     try {
-        const operatorSession = { workspaceId: WORKSPACE, role: "operator", actor: "operator-1" };
+        const operatorSession: PlaytestMcpSession = { workspaceId: WORKSPACE, role: "operator", actor: "operator-1" };
         const requested = [second.episode.episodeId, reviewed.episode.episodeId, first.episode.episodeId];
         const dispatch = await runControl.dispatchAnalystReview(operatorSession, WORKSPACE, requested);
         assert.ok(dispatch.run);
@@ -394,7 +395,7 @@ test("one analyst reviews sibling sessions as one packet and cites them together
             sessionProvider: {
                 current: () => ({
                     workspaceId: WORKSPACE,
-                    role: "playtest-analyst",
+                    role: PLAYTESTS_ANALYST_ROLE,
                     actor: "analyst-1",
                     taskId: "analysis-task",
                     runId: "analysis-run",
@@ -488,13 +489,13 @@ test("analyst dispatch authorizes the caller and workspace before it reads the s
     const tooMany = ["ep-1", "ep-2", "ep-3", "ep-4", "ep-5"];
     const repeated = ["ep-1", "ep-1"];
     const countError = /between 1 and 4 distinct sessions/u;
-    const operator = { workspaceId: WORKSPACE, role: "operator", actor: "operator-1" };
+    const operator: PlaytestMcpSession = { workspaceId: WORKSPACE, role: "operator", actor: "operator-1" };
 
     // The run owner: a caller that is not an owner, or whose trusted session
     // identity is invalid, is refused for that, whatever it selected.
     for (const selection of [tooMany, repeated, []]) {
         await assert.rejects(
-            async () => runControl.dispatchAnalystReview({ ...operator, role: "playtest-analyst" }, WORKSPACE, selection),
+            async () => runControl.dispatchAnalystReview({ ...operator, role: PLAYTESTS_ANALYST_ROLE }, WORKSPACE, selection),
             /not available to the trusted session role/u
         );
         await assert.rejects(
@@ -519,7 +520,7 @@ test("analyst dispatch authorizes the caller and workspace before it reads the s
         return String(result.content?.[0]?.text);
     };
     for (const selection of [tooMany, repeated]) {
-        assert.match(await dispatchThrough({ ...operator, role: "playtest-analyst" }, WORKSPACE, selection), /"code":"playtest_forbidden"/u);
+        assert.match(await dispatchThrough({ ...operator, role: PLAYTESTS_ANALYST_ROLE }, WORKSPACE, selection), /"code":"playtest_forbidden"/u);
         assert.match(
             await dispatchThrough(operator, "SimulatorLife/MissingGame", selection),
             /"code":"autodev_control_playtesting_workspace_not_found"/u
@@ -630,7 +631,7 @@ test("an analyst that submits no review reports its own words in the failure", a
     });
 
     try {
-        const operatorSession = {
+        const operatorSession: PlaytestMcpSession = {
             workspaceId: WORKSPACE,
             role: "operator",
             actor: "operator-1"

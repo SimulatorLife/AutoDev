@@ -5,7 +5,7 @@ goal browser-continuation setup for the ChatGPT backend pool.
 import { isRecord } from "@simulatorlife/autodev-core";
 
 import { settleEnrolledGoalRegistration } from "../operations/workspace-goals.ts";
-import { autodevRunDirectory } from "../shared/autodev-home.ts";
+import { autodevStateHome } from "../shared/autodev-home.ts";
 import { XACPX_WORKSPACE_RETIRE_METHOD } from "../shared/xacpx-coordinator-session.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 import { requestXacpxOrchestration } from "../xacpx/orchestration-client.ts";
@@ -16,11 +16,10 @@ import {
     xacpxTaskStatusSchema
 } from "../xacpx/orchestration-contracts.ts";
 import {
+    didRecordGoalValidatorSettlements,
     goalTasks,
     latestGoalTaskSettlement,
-    latestTaskAllocationBlocker,
-    latestTerminalValidatorTask,
-    recordGoalValidatorSettlement
+    latestTaskAllocationBlocker
 } from "./chatgpt-backend-pool-attribution.ts";
 import { loadSharedPoolTelemetry } from "./chatgpt-backend-pool-transport.ts";
 import { createBrowserContinuationCoordinator } from "./chatgpt-browser-continuation.ts";
@@ -140,12 +139,37 @@ export interface ScopeActivityInspectorOptions {
     readonly delegatedCommandWorkspaces: (scope: ChatgptGoalScope) => readonly string[] | null | undefined;
 }
 
+function classifyCoordinatorActivity(
+    activity: ReturnType<typeof xacpxScopeActivitySchema.parse> | null,
+    settlement: { readonly lastSettlementAt: string; readonly lastSettlementSummary: string } | null = null
+): WorkspaceScopeActivity | null {
+    if (activity === null || activity === "unavailable") {
+        return { busy: true, summary: "The gateway could not verify the workspace's delegated work." };
+    }
+    if (activity === "approval_required") {
+        return {
+            busy: true,
+            requiresHumanInput: true,
+            summary: "An XACPX peer request is waiting for approval.",
+            ...settlement
+        };
+    }
+    if (activity === "busy") {
+        return {
+            busy: true,
+            summary: "The XACPX coordinator still has active work.",
+            ...settlement
+        };
+    }
+    return null;
+}
+
 async function inspectCoordinatorActivity(
     environment: Record<string, string>,
     coordinator: string,
     workspace: string,
     settlement: { readonly lastSettlementAt: string; readonly lastSettlementSummary: string } | null
-): Promise<WorkspaceScopeActivity | "unavailable" | null> {
+): Promise<WorkspaceScopeActivity | null> {
     const observed = xacpxScopeActivitySchema.safeParse(
         await requestWorkspaceCoordinator(
             resolveXacpxOrchestrationSocketPath(undefined, environment),
@@ -156,23 +180,7 @@ async function inspectCoordinatorActivity(
             5000
         )
     );
-    if (!observed.success || observed.data === "unavailable") return "unavailable";
-    if (observed.data === "approval_required") {
-        return {
-            busy: true,
-            requiresHumanInput: true,
-            summary: "An XACPX peer request is waiting for approval.",
-            ...settlement
-        };
-    }
-    if (observed.data === "busy") {
-        return {
-            busy: true,
-            summary: "The XACPX coordinator still has active work.",
-            ...settlement
-        };
-    }
-    return null;
+    return classifyCoordinatorActivity(observed.success ? observed.data : null, settlement);
 }
 
 function classifyXacpxTasksSummary(
@@ -258,7 +266,7 @@ export function createScopeActivityInspector(options: ScopeActivityInspectorOpti
     }
 
     async function inspectGoalWorkspaceActivity(scope: ChatgptGoalScope, isReadOnly: boolean): Promise<WorkspaceScopeActivity | null> {
-        const { inspectCommandWorkspaceActivity } = await import("./commands-main.ts");
+        const { inspectCommandWorkspaceActivityAcrossRoots } = await import("./commands-main.ts");
         if (options.hasActiveFilesystemMutation(scope.workspace) || !options.isScopeIdle(scope.conversationKey, scope.session, true)) {
             return {
                 busy: true,
@@ -282,7 +290,11 @@ export function createScopeActivityInspector(options: ScopeActivityInspectorOpti
             ...pendingCommands.map((command) => command.workspace),
             ...quarantined
         ]);
-        const activity = inspectCommandWorkspaceActivity(autodevRunDirectory(options.gatewayEnv), [...workspaces], quarantined);
+        const activity = inspectCommandWorkspaceActivityAcrossRoots([...workspaces], {
+            gatewayHome: autodevStateHome(options.gatewayEnv),
+            home: options.gatewayEnv.HOME?.trim(),
+            quarantined
+        });
         if (activity === "idle") {
             return reconcileGoalWorkspaceActivity(scope, isReadOnly, goals, pendingCommands);
         }
@@ -322,7 +334,11 @@ export function createScopeActivityInspector(options: ScopeActivityInspectorOpti
         let state: "waiting" | "available" | "unobservable" = "unobservable";
         try {
             const verdict = xacpxScopeProviderReadinessSchema.safeParse(await requestReadiness());
-            if (verdict.success && verdict.data.activity === "idle") state = verdict.data.providerReady ? "available" : "waiting";
+            if (verdict.success) {
+                const active = classifyCoordinatorActivity(verdict.data.activity);
+                if (active) return active;
+                state = verdict.data.providerReady ? "available" : "waiting";
+            }
         } catch {
             // The policy owner is unreachable; lack of evidence never releases the wait.
         }
@@ -346,8 +362,7 @@ export function createScopeActivityInspector(options: ScopeActivityInspectorOpti
         coordinator: string,
         settlement: { readonly lastSettlementAt: string; readonly lastSettlementSummary: string } | null
     ): Promise<WorkspaceScopeActivity | null> {
-        const latestValidator = latestTerminalValidatorTask(tasks, scope.workspace, goal.id);
-        if (latestValidator) recordGoalValidatorSettlement(goals, scope, goal.id, latestValidator);
+        didRecordGoalValidatorSettlements(goals, scope, goal.id, tasks);
         reconcileGoalMutationReceipts(goals, scope, goal.id, options.codexHome);
         const role = goal.providerWait?.role;
         if (!role) return null;
@@ -392,7 +407,6 @@ export function createScopeActivityInspector(options: ScopeActivityInspectorOpti
             const coordinator = environment.AUTODEV_XACPX_COORDINATOR_SESSION;
             if (!coordinator) return unavailable;
             const coordinatorVerdict = await inspectCoordinatorActivity(environment, coordinator, scope.workspace, summary.settlement);
-            if (coordinatorVerdict === "unavailable") return unavailable;
             if (coordinatorVerdict) return coordinatorVerdict;
 
             const commandsAfterDelegation = await inspectGoalWorkspaceActivity(scope, isReadOnly);

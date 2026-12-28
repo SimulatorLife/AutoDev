@@ -198,6 +198,25 @@ end was not observed, not one still running.
 */
 export const NATIVE_TOOL_HEARTBEAT_MS = 15_000;
 
+export interface NativeWorkspaceObservation {
+    readonly workspace: string | null;
+    readonly workspaceBindingObserved?: true;
+}
+
+/**
+A verified current binding can explicitly observe unknown identity. Ordinary
+lifecycle enrichment cannot replace that fact, including a later bare null
+or legacy heartbeat. Only another verified binding snapshot supersedes it.
+*/
+export function mergeNativeWorkspaceObservation(
+    previous: NativeWorkspaceObservation | undefined,
+    observed: NativeWorkspaceObservation
+): NativeWorkspaceObservation {
+    if (observed.workspaceBindingObserved) return { workspace: observed.workspace, workspaceBindingObserved: true };
+    if (previous?.workspaceBindingObserved) return { workspace: previous.workspace, workspaceBindingObserved: true };
+    return { workspace: observed.workspace ?? previous?.workspace ?? null };
+}
+
 /**
 Whether a native session's last observation says a tool call is in flight
 at `now`: its last event is a `tool_start` recent enough that the gateway's

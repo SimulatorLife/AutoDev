@@ -219,7 +219,7 @@ const getWorkspaceOutputSchema = z.strictObject({
     workspace: z.string().optional()
 });
 
-const assignWorkspaceOutputSchema = z.strictObject({
+export const assignWorkspaceOutputSchema = z.strictObject({
     status: z.literal("assigned"),
     workspace: z.string()
 });

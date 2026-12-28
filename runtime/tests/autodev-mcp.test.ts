@@ -25,6 +25,7 @@ import {
     CONTROL_API_SKILLS_OPERATION_NAME,
     CONTROL_API_WORKSPACE_CATALOG_REMOVE_OPERATION_NAME,
     CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME,
+    PLAYTESTS_ANALYST_ROLE,
     playtestVisualEpisodeRecordId,
     SESSION_EVENTS_PAGE_DEFAULT,
     SESSION_ITEMS_PAGE_DEFAULT,
@@ -2184,9 +2185,11 @@ test("defaultable read-only handlers execute with parity through CLI, MCP, and t
     const globalSchema = Cli.toGlobals.get(cli)?.schema;
     const mappings = canonicalOperationMappings(cli);
     // Findings requires a registered workspace fixture, covered by the Playtesting operation parity suite.
+    // The execution list is defaultable by schema, but it requires an authenticated owner fixture supplied by the dedicated lifecycle parity suite.
     const executableReadOperations = mappings.filter(
         (mapping) =>
             mapping.mcpName !== "playtest.findings" &&
+            mapping.mcpName !== "execution_list" &&
             mapping.mcpTool.annotations?.readOnlyHint === true &&
             operationInputSchemas(mapping.command, mapping.mcpName, globalSchema).every((schema) => schema.safeParse({}).success)
     );
@@ -2391,7 +2394,7 @@ test("Playtesting run lifecycle and review handlers execute with parity across C
                 taskId: "task-operation-parity",
                 runId: "run-operation-parity",
                 repositoryRoot: REPOSITORY_ROOT,
-                ...(activeRole === "playtest-analyst" && {
+                ...(activeRole === PLAYTESTS_ANALYST_ROLE && {
                     analysisId: "analysis-operation-parity",
                     selectedEpisodeIds: [episodeId]
                 })
@@ -2475,7 +2478,7 @@ test("Playtesting run lifecycle and review handlers execute with parity across C
     const specification = (await openApiResponse.json()) as {
         readonly paths?: Record<string, Record<string, unknown>>;
     };
-    activeRole = "playtest-analyst";
+    activeRole = PLAYTESTS_ANALYST_ROLE;
     activeSurface = "fixture";
     const preparedPacketResult = await mcpToolCall(client, "playtest.prepareReview", { episodeIds: [episodeId] });
     assert.notEqual(preparedPacketResult?.isError, true, "the visual fixture prepares a discovery packet");
@@ -2608,7 +2611,7 @@ test("Playtesting run lifecycle and review handlers execute with parity across C
             const input = operationInputs[mapping.mcpName];
             assert.ok(input, mapping.mcpName + " has a canonical execution fixture");
             activeOperation = mapping.mcpName;
-            activeRole = PLAYTEST_ANALYST_OPERATIONS.has(mapping.mcpName) ? "playtest-analyst" : "root";
+            activeRole = PLAYTEST_ANALYST_OPERATIONS.has(mapping.mcpName) ? PLAYTESTS_ANALYST_ROLE : "root";
 
             activeSurface = "MCP";
             const mcpResult = await mcpToolCall(client, mapping.mcpName, input);

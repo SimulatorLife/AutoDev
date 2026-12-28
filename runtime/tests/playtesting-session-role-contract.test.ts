@@ -6,25 +6,28 @@ them.
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { CONTROL_API_PLAYTESTING_SERVICE_ROLES } from "@simulatorlife/autodev-core";
+import { type AgentRole, CONTROL_API_PLAYTESTING_SERVICE_ROLES, PLAYTESTS_ANALYST_ROLE } from "@simulatorlife/autodev-core";
 
 import { resolvePlaytestingSessionContext } from "../src/control-api/playtesting-session-context.ts";
 import type { PlaytestControlApiRunClientOptions } from "../src/playtesting/control-api-run-control-client.ts";
+import { type PlaytestMcpSession, type PlaytestRunControlActor, PlaytestSessionContextError } from "../src/playtesting/run-control.ts";
 import {
     PLAYTEST_CONTROL_API_CLIENT_ROLES,
-    PLAYTESTING_SESSION_ROLES,
+    PLAYTEST_CONTROL_VIEWER_ROLE,
     type PlaytestControlApiClientRole,
+    PLAYTESTING_SESSION_ROLES,
     type PlaytestingSessionRole,
+    type PlaytestRunControlRole,
     RUNTIME_PLAYTESTING_SESSION_ROLES
 } from "../src/playtesting/session-roles.ts";
-import { type PlaytestMcpSession, type PlaytestRunControlActor, PlaytestSessionContextError } from "../src/playtesting/run-control.ts";
 
 const WORKSPACE_ID = "fixture/session-roles";
 const SESSION_ACTOR = "agent-1";
 
 type AreMutuallyAssignable<Left, Right> = [Left] extends [Right] ? ([Right] extends [Left] ? true : false) : false;
 
-const runControlActorRoleParity: AreMutuallyAssignable<PlaytestRunControlActor["role"], PlaytestingSessionRole> = true;
+const runControlActorRoleParity: AreMutuallyAssignable<PlaytestRunControlActor["role"], PlaytestRunControlRole> = true;
+const runControlRoleHasCoreAgentRole: AgentRole extends PlaytestRunControlRole ? true : false = true;
 const clientSessionRoleParity: AreMutuallyAssignable<PlaytestControlApiRunClientOptions["sessionRole"], PlaytestControlApiClientRole> = true;
 
 function sessionHeader(session: Record<string, unknown>): string {
@@ -61,16 +64,17 @@ function matchesSessionError(status: number, code: string): (error: unknown) => 
 }
 
 test("the Runtime session vocabulary is Core's service roles plus the Runtime's own session roles", () => {
-    assert.deepEqual([...RUNTIME_PLAYTESTING_SESSION_ROLES], ["orchestrator", "control-viewer"]);
+    assert.deepEqual([...RUNTIME_PLAYTESTING_SESSION_ROLES], ["orchestrator", PLAYTEST_CONTROL_VIEWER_ROLE]);
     assert.deepEqual([...PLAYTESTING_SESSION_ROLES], [...CONTROL_API_PLAYTESTING_SERVICE_ROLES, ...RUNTIME_PLAYTESTING_SESSION_ROLES]);
     assert.equal(PLAYTESTING_SESSION_ROLES.length, 5);
     assert.deepEqual(new Set(PLAYTESTING_SESSION_ROLES), new Set(["control-viewer", "operator", "orchestrator", "root", "validator"]));
 });
 
-test("the run-control actor and API client role types derive from their Runtime-owned vocabularies", () => {
+test("the run-control actor derives from Core agent roles and the Runtime viewer role", () => {
     assert.equal(runControlActorRoleParity, true);
+    assert.equal(runControlRoleHasCoreAgentRole, true);
     assert.equal(clientSessionRoleParity, true);
-    assert.deepEqual([...PLAYTEST_CONTROL_API_CLIENT_ROLES], ["playtest-analyst", ...CONTROL_API_PLAYTESTING_SERVICE_ROLES]);
+    assert.deepEqual([...PLAYTEST_CONTROL_API_CLIENT_ROLES], [PLAYTESTS_ANALYST_ROLE, ...CONTROL_API_PLAYTESTING_SERVICE_ROLES]);
 });
 
 test("Core's service-role contract is not widened to the Runtime's session roles", () => {

@@ -1394,6 +1394,468 @@ test("an authenticated recovery challenge cannot link an unrelated or unobserved
     }
 });
 
+for (const outcome of ["acknowledged", "not_sent", "unknown", "replaced_goal", "cleared_goal"] as const) {
+    test(`a delayed recovery challenge result preserves authoritative enrollment and goal state (${outcome})`, { timeout: 5000 }, async () => {
+        const h = harness();
+        using _root = h.root;
+        setGoal(h.goals, SCOPE_A);
+        const originalTab = h.addTab("autodev-goal-00000000000a", BROWSER_A);
+        const original = verify(h.enrollments, BROWSER_A, SCOPE_A, "autodev-goal-00000000000a");
+        h.setActivity({ busy: true });
+        await h.coordinator().tick();
+        const goal = h.goals.get(SCOPE_A).goal!;
+        const pending = goal.liveness?.pendingTurnKey;
+        assert.ok(pending);
+
+        originalTab.unavailable = { kind: "tab_missing", reason: "Lost tab binding" };
+        const reopened = h.addTab("recovery-delayed-result", BROWSER_A);
+        originalTab.reboundTab = { tab: reopened, pageId: "RECOVERY-DELAYED" };
+
+        const driver = fakeDriver(h.tabs);
+        const entered = Promise.withResolvers<string>();
+        const release = Promise.withResolvers<boolean>();
+        let sends = 0;
+        let unbinds = 0;
+        const coordinator = h.coordinator({
+            driver: {
+                ...driver,
+                async send(_target, text, _expectedConversationId, isSubmissionCurrent) {
+                    assert.equal(isSubmissionCurrent?.(), true);
+                    sends += 1;
+                    entered.resolve(text);
+                    return release.promise;
+                },
+                async unbind() {
+                    unbinds += 1;
+                }
+            }
+        });
+        const tick = coordinator.tick();
+        try {
+            const text = await entered.promise;
+            const challenge = /"enrollmentChallenge":"([^"]+)"/u.exec(text)?.[1];
+            assert.ok(challenge);
+            const linked = h.enrollments.list().find((entry) => entry.id === original.id);
+            assert.ok(linked?.recoveryTurn);
+
+            if (outcome === "replaced_goal" || outcome === "cleared_goal") {
+                h.goals.clear(SCOPE_A, {
+                    expectedRevision: h.goals.get(SCOPE_A).revision,
+                    idempotencyKey: "clear-during-recovery-result"
+                });
+                if (outcome === "replaced_goal")
+                    h.goals.set(
+                        SCOPE_A,
+                        chatgptGoalSetInputSchema.parse({
+                            expectedRevision: h.goals.get(SCOPE_A).revision,
+                            idempotencyKey: "replace-during-recovery-result",
+                            title: "Replacement goal",
+                            acceptanceCriteria: ["Done"],
+                            remainingWork: ["New work"]
+                        })
+                    );
+                const replacement = h.goals.get(SCOPE_A);
+                assert.notEqual(replacement.goal?.id, goal.id);
+                release.resolve(true);
+                await tick;
+                assert.deepEqual(h.goals.get(SCOPE_A), replacement);
+                assert.equal(sends, 1);
+                assert.equal(unbinds, 0);
+                return;
+            }
+
+            if (outcome === "unknown") {
+                release.reject(new Error("Bridge acknowledgement lost"));
+                await tick;
+                const retained = h.enrollments.list().find((entry) => entry.id === original.id);
+                assert.equal(retained?.status, "challenging");
+                assert.equal(retained?.recovery?.state, "re_verifying");
+                assert.equal(h.goals.get(SCOPE_A).goal?.liveness?.waitReason, "re_verifying_enrollment");
+                await coordinator.tick();
+                assert.equal(sends, 1);
+                assert.equal(unbinds, 0);
+                return;
+            }
+
+            // A real authenticated receipt arrives before the bridge call
+            // returns. Even a contradictory late transport result must not
+            // withdraw or release this already verified binding.
+            const link = linked.recoveryTurn;
+            reopened.state = {
+                ...reopened.state,
+                lastUserPromptId: "confirmed-before-bridge-result",
+                userUnitCount: link.baselineUserUnitCount + 1,
+                generating: true,
+                lastAssistantFinal: false,
+                observedAt: h.clock.now,
+                journal: { ...reopened.state.journal, generationStartedAt: Date.parse(link.issuedAt), generating: true }
+            };
+            const confirmed = h.enrollments.confirm(challenge, {
+                conversationKey: SCOPE_A.conversationKey,
+                role: SCOPE_A.role,
+                conversationIdentity: `raw-${SCOPE_A.session}`,
+                recoveryGoalId: goal.id,
+                recoveryObservation: reopened.state,
+                now: h.clock.now
+            });
+            assert.equal(confirmed?.status, "verified");
+            assert.equal(confirmed?.recoveryTurn?.confirmedPromptId, reopened.state.lastUserPromptId);
+            const before = h.goals.get(SCOPE_A);
+            release.resolve(outcome === "acknowledged");
+            await tick;
+            assert.deepEqual(
+                h.enrollments.list().find((entry) => entry.id === original.id),
+                confirmed
+            );
+            assert.deepEqual(h.goals.get(SCOPE_A), before);
+            assert.equal(sends, 1);
+            assert.equal(unbinds, 0);
+            await coordinator.tick();
+            assert.equal(sends, 1);
+            assert.equal(h.goals.get(SCOPE_A).goal?.observedUsage.continuationsDispatched, 0);
+        } finally {
+            release.resolve(false);
+            await tick;
+        }
+    });
+}
+
+test("a late tab-closure result cannot revoke an already activated /goal enrollment", { timeout: 5000 }, async () => {
+    const h = harness();
+    using _root = h.root;
+    setGoal(h.goals, SCOPE_A);
+    const session = "autodev-goal-00000000000a";
+    h.addTab(session, BROWSER_A);
+    const goal = h.goals.get(SCOPE_A).goal!;
+    const candidate = h.enrollments.beginForGoal({
+        browserConversationId: BROWSER_A,
+        openCliSession: session,
+        contextId: "test-profile",
+        pageId: `PAGE-${session}`,
+        activation: {
+            conversationKey: SCOPE_A.conversationKey,
+            role: SCOPE_A.role,
+            conversationIdentity: `raw-${SCOPE_A.session}`,
+            input: { expectedRevision: 0, idempotencyKey: "initial-browser-goal", title: goal.title },
+            registeredGoalId: goal.id,
+            registeredWorkspace: SCOPE_A.workspace
+        },
+        now: h.clock.now
+    });
+    const entered = Promise.withResolvers<string>();
+    const release = Promise.withResolvers<typeof CHATGPT_TAB_GONE>();
+    const coordinator = h.coordinator({
+        driver: {
+            ...fakeDriver(h.tabs),
+            async send(_target, text) {
+                entered.resolve(text);
+                return release.promise;
+            }
+        }
+    });
+    const tick = coordinator.tick();
+    try {
+        const challenge = /"enrollmentChallenge":"([^"]+)"/u.exec(await entered.promise)?.[1];
+        assert.ok(challenge);
+        const confirmed = h.enrollments.confirm(challenge, {
+            conversationKey: SCOPE_A.conversationKey,
+            role: SCOPE_A.role,
+            conversationIdentity: `raw-${SCOPE_A.session}`,
+            now: h.clock.now
+        });
+        assert.equal(confirmed?.status, "verified");
+        const activated = h.enrollments.settleActivation(candidate.enrollment.id, {
+            state: "activated",
+            reason: "The registered goal is already associated.",
+            now: h.clock.now
+        });
+        assert.equal(activated?.activation?.state, "activated");
+        release.resolve(CHATGPT_TAB_GONE);
+        await tick;
+        assert.deepEqual(h.enrollments.verifiedFor(SCOPE_A.conversationKey, SCOPE_A.role), activated);
+        assert.equal(h.goals.get(SCOPE_A).goal?.id, goal.id);
+    } finally {
+        release.resolve(CHATGPT_TAB_GONE);
+        await tick;
+    }
+});
+
+for (const kind of ["binding_unavailable", "replaced_goal", "cleared_goal", "identity_only"] as const) {
+    test(`an outstanding recovery challenge is scoped to its original goal (${kind})`, async () => {
+        const h = harness();
+        using _root = h.root;
+        setGoal(h.goals, SCOPE_A);
+        const originalTab = h.addTab("autodev-goal-00000000000a", BROWSER_A);
+        const original = verify(h.enrollments, BROWSER_A, SCOPE_A, "autodev-goal-00000000000a");
+        const goal = h.goals.get(SCOPE_A).goal!;
+        if (kind !== "identity_only") {
+            h.setActivity({ busy: true });
+            await h.coordinator().tick();
+            assert.ok(h.goals.get(SCOPE_A).goal?.liveness?.pendingTurnKey);
+        }
+
+        originalTab.unavailable = { kind: "tab_missing", reason: "Lost tab binding" };
+        const reopened = h.addTab("recovery-goal-scope", BROWSER_A);
+        originalTab.reboundTab = { tab: reopened, pageId: "RECOVERY-GOAL-SCOPE" };
+        await h.coordinator().tick();
+        assert.equal(reopened.sent.length, 1);
+        const challenge = /"enrollmentChallenge":"([^"]+)"/u.exec(reopened.sent[0]!)?.[1];
+        assert.ok(challenge);
+        const pending = h.enrollments.list().find((entry) => entry.id === original.id);
+        assert.ok(pending?.challengeExpiresAt);
+        assert.equal(pending?.status, "challenging");
+        if (kind === "identity_only") assert.equal(pending.recoveryTurn, null);
+        else assert.equal(pending.recoveryTurn?.goalId, goal.id);
+
+        if (kind === "binding_unavailable") {
+            h.bindings.delete(SCOPE_A.conversationKey);
+        } else {
+            h.goals.clear(SCOPE_A, {
+                expectedRevision: h.goals.get(SCOPE_A).revision,
+                idempotencyKey: "clear-outstanding-recovery"
+            });
+            if (kind !== "cleared_goal") {
+                h.goals.set(
+                    SCOPE_A,
+                    chatgptGoalSetInputSchema.parse({
+                        expectedRevision: h.goals.get(SCOPE_A).revision,
+                        idempotencyKey: "replace-outstanding-recovery",
+                        title: "Replacement goal",
+                        acceptanceCriteria: ["Done"],
+                        remainingWork: ["New work"]
+                    })
+                );
+            }
+        }
+
+        const before = h.goals.get(SCOPE_A);
+        h.clock.now = Date.parse(pending.challengeExpiresAt) + 1000;
+        const restarted = h.coordinator();
+        await restarted.tick();
+        assert.deepEqual(h.goals.get(SCOPE_A), before, "a stale challenge must not write another goal's liveness");
+        assert.equal(reopened.sent.length, 1);
+        const retained = h.enrollments.list().find((entry) => entry.id === original.id);
+        if (kind === "cleared_goal") {
+            assert.equal(retained?.status, "revoked", "a currently bound, definitively cleared goal remains revocable");
+            return;
+        }
+        assert.equal(retained?.status, "challenging");
+        assert.equal(retained?.challengeDigest, pending.challengeDigest);
+        assert.equal(retained?.challengeExpiresAt, pending.challengeExpiresAt);
+
+        if (kind === "binding_unavailable") {
+            h.bindings.add(SCOPE_A.conversationKey);
+            await restarted.tick();
+            assert.equal(h.goals.get(SCOPE_A).goal?.liveness?.waitReason, "recovery_challenge_overdue");
+            const link = pending.recoveryTurn!;
+            reopened.state = {
+                ...reopened.state,
+                lastUserPromptId: "late-recovery-original-goal",
+                userUnitCount: link.baselineUserUnitCount + 1,
+                generating: true,
+                lastAssistantFinal: false,
+                observedAt: h.clock.now,
+                journal: { ...reopened.state.journal, generationStartedAt: Date.parse(link.issuedAt), generating: true }
+            };
+            const confirmed = h.enrollments.confirm(challenge, {
+                conversationKey: SCOPE_A.conversationKey,
+                role: SCOPE_A.role,
+                conversationIdentity: `raw-${SCOPE_A.session}`,
+                recoveryGoalId: goal.id,
+                recoveryObservation: reopened.state,
+                now: h.clock.now
+            });
+            assert.equal(confirmed?.status, "verified");
+            assert.equal(confirmed?.recoveryTurn?.confirmedPromptId, reopened.state.lastUserPromptId);
+            await restarted.tick();
+            assert.equal(h.goals.get(SCOPE_A).goal?.observedUsage.continuationsDispatched, 0);
+        } else {
+            await restarted.tick();
+            assert.deepEqual(h.goals.get(SCOPE_A), before);
+        }
+        assert.equal(reopened.sent.length, 1);
+    });
+}
+
+for (const goalCleared of [false, true]) {
+    test(
+        `a held earlier enrollment cannot make a later recovery tick overwrite verified proof (goal cleared: ${goalCleared})`,
+        { timeout: 5000 },
+        async () => {
+            const h = harness();
+            using _root = h.root;
+            setGoal(h.goals, SCOPE_A);
+            setGoal(h.goals, SCOPE_B);
+            const sessionA = "autodev-goal-00000000000a";
+            const sessionB = "autodev-goal-00000000000b";
+            h.addTab(sessionA, BROWSER_A);
+            const originalTab = h.addTab(sessionB, BROWSER_B);
+            verify(h.enrollments, BROWSER_A, SCOPE_A, sessionA);
+            const original = verify(h.enrollments, BROWSER_B, SCOPE_B, sessionB);
+            const goal = h.goals.get(SCOPE_B).goal!;
+            h.setActivity({ busy: true });
+            await h.coordinator().tick();
+            assert.ok(h.goals.get(SCOPE_B).goal?.liveness?.pendingTurnKey);
+
+            originalTab.unavailable = { kind: "tab_missing", reason: "Lost tab binding" };
+            const reopened = h.addTab("later-recovery-tick", BROWSER_B);
+            originalTab.reboundTab = { tab: reopened, pageId: "LATER-RECOVERY-TICK" };
+            await h.coordinator().tick();
+            const challenge = /"enrollmentChallenge":"([^"]+)"/u.exec(reopened.sent[0]!)?.[1];
+            const pending = h.enrollments.list().find((entry) => entry.id === original.id);
+            assert.ok(challenge && pending?.recoveryTurn && pending.challengeExpiresAt);
+
+            const driver = fakeDriver(h.tabs);
+            const entered = Promise.withResolvers<void>();
+            const release = Promise.withResolvers<void>();
+            const coordinator = h.coordinator({
+                driver: {
+                    ...driver,
+                    async observe(target) {
+                        if (target.openCliSession === sessionA) {
+                            entered.resolve();
+                            await release.promise;
+                        }
+                        return driver.observe(target);
+                    }
+                }
+            });
+            const tick = coordinator.tick();
+            try {
+                await entered.promise;
+                // B was challenging when the tick took its list, but the exact
+                // authenticated receipt verifies it before B's turn in that list.
+                const link = pending.recoveryTurn;
+                reopened.state = {
+                    ...reopened.state,
+                    lastUserPromptId: "proof-during-earlier-enrollment",
+                    userUnitCount: link.baselineUserUnitCount + 1,
+                    generating: true,
+                    lastAssistantFinal: false,
+                    observedAt: h.clock.now,
+                    journal: { ...reopened.state.journal, generationStartedAt: Date.parse(link.issuedAt), generating: true }
+                };
+                const confirmed = h.enrollments.confirm(challenge, {
+                    conversationKey: SCOPE_B.conversationKey,
+                    role: SCOPE_B.role,
+                    conversationIdentity: `raw-${SCOPE_B.session}`,
+                    recoveryGoalId: goal.id,
+                    recoveryObservation: reopened.state,
+                    now: h.clock.now
+                });
+                assert.equal(confirmed?.status, "verified");
+                assert.equal(confirmed?.recoveryTurn?.confirmedPromptId, reopened.state.lastUserPromptId);
+                if (goalCleared) {
+                    h.goals.clear(SCOPE_B, {
+                        expectedRevision: h.goals.get(SCOPE_B).revision,
+                        idempotencyKey: "clear-confirmed-recovery-while-held"
+                    });
+                }
+                const before = h.goals.get(SCOPE_B);
+                h.clock.now = Date.parse(pending.challengeExpiresAt) + 1000;
+                release.resolve();
+                await tick;
+                assert.deepEqual(h.goals.get(SCOPE_B), before);
+                assert.deepEqual(h.enrollments.verifiedFor(SCOPE_B.conversationKey, SCOPE_B.role), confirmed);
+                assert.equal(reopened.sent.length, 1);
+            } finally {
+                release.resolve();
+                await tick;
+            }
+        }
+    );
+}
+
+for (const hasProof of [true, false]) {
+    test(`a held earlier enrollment only expires a later initial goal without confirmed proof (proof: ${hasProof})`, { timeout: 5000 }, async () => {
+        const h = harness();
+        using _root = h.root;
+        setGoal(h.goals, SCOPE_A);
+        setGoal(h.goals, SCOPE_B);
+        const sessionA = "autodev-goal-00000000000a";
+        const sessionB = "autodev-goal-00000000000b";
+        h.addTab(sessionA, BROWSER_A);
+        const tabB = h.addTab(sessionB, BROWSER_B);
+        verify(h.enrollments, BROWSER_A, SCOPE_A, sessionA);
+        const goal = h.goals.get(SCOPE_B).goal!;
+        const candidate = h.enrollments.beginForGoal({
+            browserConversationId: BROWSER_B,
+            openCliSession: sessionB,
+            contextId: "test-profile",
+            pageId: `PAGE-${sessionB}`,
+            activation: {
+                conversationKey: SCOPE_B.conversationKey,
+                role: SCOPE_B.role,
+                conversationIdentity: `raw-${SCOPE_B.session}`,
+                input: { expectedRevision: 0, idempotencyKey: "initial-browser-goal-later-tick", title: goal.title },
+                registeredGoalId: goal.id,
+                registeredWorkspace: SCOPE_B.workspace
+            },
+            now: h.clock.now
+        });
+        h.setActivity({ busy: true });
+        await h.coordinator().tick();
+        assert.equal(tabB.sent.length, 1);
+        const challenge = /"enrollmentChallenge":"([^"]+)"/u.exec(tabB.sent[0]!)?.[1];
+        const pending = h.enrollments.list().find((entry) => entry.id === candidate.enrollment.id);
+        assert.ok(challenge && pending?.challengeExpiresAt);
+        assert.equal(pending.activation?.state, "challenge_submitted");
+
+        const entered = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        const driver = fakeDriver(h.tabs);
+        const coordinator = h.coordinator({
+            driver: {
+                ...driver,
+                async observe(target) {
+                    if (target.openCliSession === sessionA) {
+                        entered.resolve();
+                        await release.promise;
+                    }
+                    return driver.observe(target);
+                }
+            }
+        });
+        const tick = coordinator.tick();
+        try {
+            await entered.promise;
+            if (!hasProof) {
+                const before = h.goals.get(SCOPE_B);
+                h.clock.now = Date.parse(pending.challengeExpiresAt) + 1000;
+                release.resolve();
+                await tick;
+                assert.equal(h.enrollments.list().find((entry) => entry.id === candidate.enrollment.id)?.status, "revoked");
+                assert.deepEqual(h.goals.get(SCOPE_B), before);
+                assert.equal(tabB.sent.length, 1);
+                return;
+            }
+            const verified = h.enrollments.confirm(challenge, {
+                conversationKey: SCOPE_B.conversationKey,
+                role: SCOPE_B.role,
+                conversationIdentity: `raw-${SCOPE_B.session}`,
+                now: h.clock.now
+            });
+            assert.equal(verified?.status, "verified");
+            const activated = h.enrollments.settleActivation(candidate.enrollment.id, {
+                state: "activated",
+                reason: "The registered goal is already associated.",
+                now: h.clock.now
+            });
+            assert.equal(activated?.activation?.state, "activated");
+            const before = h.goals.get(SCOPE_B);
+            h.clock.now = Date.parse(pending.challengeExpiresAt) + 1000;
+            release.resolve();
+            await tick;
+            assert.deepEqual(h.enrollments.verifiedFor(SCOPE_B.conversationKey, SCOPE_B.role), activated);
+            assert.deepEqual(h.goals.get(SCOPE_B), before);
+            assert.equal(tabB.sent.length, 1);
+        } finally {
+            release.resolve();
+            await tick;
+        }
+    });
+}
+
 test("expired recovery challenge retains its fence and accepts only exact late proof for the original goal", async () => {
     const h = harness();
     using _root = h.root;

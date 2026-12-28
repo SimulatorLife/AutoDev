@@ -1220,9 +1220,13 @@ export const commandResultSchema = z.strictObject({
     commandId: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/u),
     status: z.enum([
         // Not a settlement: a hosted ChatGPT call answers with this snapshot
-        // when its command outlives the tunnel's request deadline. The run
-        // continues and an identical call returns its terminal result.
+        // when its command outlives the short response budget. The run
+        // continues and terminal outcome retrieval uses the native task API.
         "running",
+        // Not a terminal command outcome: a repeated hosted submission key
+        // answers with this receipt after its original native task settled.
+        // Terminal outcome retrieval uses execution_result or native tasks/result.
+        "settled",
         "succeeded",
         "failed",
         "cancelled",
@@ -1265,6 +1269,12 @@ export const commandResultSchema = z.strictObject({
     cleanupVerified: z.boolean().optional(),
     workspaceMayHaveChanged: z.boolean().optional(),
     settledAt: z.iso.datetime().optional(),
+    /**
+  A repeated submission is still bound to its original execution, but the
+  native terminal result passed its retention deadline and is no longer
+  available. This receipt is not a new command outcome.
+  */
+    resultExpired: z.literal(true).optional(),
     /**
   Stable native task identifier for a hosted command execution, carried on both
   `running` receipts and the matching settled result so hosted clients that drop

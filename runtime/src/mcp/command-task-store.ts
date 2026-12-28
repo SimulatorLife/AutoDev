@@ -68,6 +68,7 @@ const PENDING_RECORD_FILE = /^[a-f0-9]{32}\.json\.(\d+)\.\d+\.tmp$/u;
 The status a task that outlived its backend is reconciled to.
 */
 const INTERRUPTED_TASK_STATUS_MESSAGE = "The command's backend process ended before the task completed.";
+const HOSTED_PREPARATION_SESSION_KEY = "hosted-preparation";
 
 /**
 One task's durable record.
@@ -168,7 +169,7 @@ function readRecord(value: unknown): TaskRecord | null {
             typeof record.hostedRecoveryOwner !== "string" ||
             !record.hostedRecoveryOwner.startsWith("session:") ||
             !SERVICE_SESSION_ID_PATTERN.test(record.hostedRecoveryOwner.slice("session:".length)) ||
-            (record.sessionKey !== "hosted-preparation" && record.sessionKey !== record.hostedRecoveryOwner))
+            (record.sessionKey !== HOSTED_PREPARATION_SESSION_KEY && record.sessionKey !== record.hostedRecoveryOwner))
     )
         return null;
     if (record.result !== undefined && !ResultSchema.safeParse(record.result).success) return null;
@@ -277,9 +278,6 @@ function cancelledResult(commandId: string, task: Task): Result {
 }
 
 function isExpired(record: TaskRecord): boolean {
-    // The native task is the recovery authority until the hosted index
-    // durably records the outcome. Never expire an unacknowledged receipt.
-    if (record.hostedSubmissionId !== undefined && record.resultDeliveredAt === undefined) return false;
     return record.expiresAt !== null && record.expiresAt <= Date.now();
 }
 
@@ -318,6 +316,7 @@ export class DurableCommandTaskStore implements TaskStore {
     private readonly hostedSubmissions = new Map<RequestId, string>();
     private readonly hostedRecoveryOwner: string | undefined;
     private readonly ownedPreparations = new Set<string>();
+    private readonly pendingCancellations = new Map<string, Promise<void>>();
 
     constructor(options: DurableCommandTaskStoreOptions) {
         this.directory = path.resolve(options.directory);
@@ -430,12 +429,29 @@ export class DurableCommandTaskStore implements TaskStore {
     }
 
     /**
-  Reconcile the records a backend that is gone left behind.
+    Identify an expired terminal result for its exact task owner.
+    */
+    private expiredOwnedResult(taskId: string, sessionId?: string): number | null {
+        if (!TASK_ID.test(taskId)) return null;
+        const record = this.read(this.recordPath(taskId));
+        if (
+            !record ||
+            record.task.taskId !== taskId ||
+            record.admissionPending ||
+            record.sessionKey !== this.sessionKey(sessionId) ||
+            !isExpired(record) ||
+            !isTerminal(record.task.status) ||
+            record.result === undefined
+        ) {
+            return null;
+        }
+        return record.expiresAt;
+    }
 
-  A record whose owner is still running belongs to a live sibling process
-  and is left alone. A record whose owner is gone was interrupted: it is
-  reported as failed, with the reason, and never as completed.
-  */
+    /**
+    Reconcile records a backend that is gone left behind without changing
+    records owned by live sibling processes.
+    */
     private reconcile(): void {
         // A backend that died between writing a record's replacement and
         // renaming it leaves the temporary file behind. It holds a result body,
@@ -550,6 +566,24 @@ export class DurableCommandTaskStore implements TaskStore {
         return { submissionId, taskId, reserved };
     }
 
+    private async runCancellationCleanup(taskId: string): Promise<void> {
+        if (!this.cancel) return;
+        const existing = this.pendingCancellations.get(taskId);
+        if (existing) {
+            await existing;
+            return;
+        }
+        const cleanup = this.cancel(taskId);
+        this.pendingCancellations.set(taskId, cleanup);
+        try {
+            await cleanup;
+        } finally {
+            if (this.pendingCancellations.get(taskId) === cleanup) {
+                this.pendingCancellations.delete(taskId);
+            }
+        }
+    }
+
     prepareHostedSubmission(submissionId: string, commandId: string): void {
         this.authorize();
         if (!SUBMISSION_ID.test(submissionId) || !COMMAND_ID_PATTERN.test(commandId)) throw new Error("Invalid hosted submission reservation.");
@@ -566,7 +600,7 @@ export class DurableCommandTaskStore implements TaskStore {
                 createdAt,
                 lastUpdatedAt: createdAt
             },
-            sessionKey: "hosted-preparation",
+            sessionKey: HOSTED_PREPARATION_SESSION_KEY,
             ownerPid: process.pid,
             ...(this.ownerStart !== null && { ownerStart: this.ownerStart }),
             commandId,
@@ -653,30 +687,52 @@ export class DurableCommandTaskStore implements TaskStore {
         if (submissionId) this.rejectHostedSubmission(submissionId);
     }
 
-    recoverHostedTask(submissionId: string, commandId: string): { task: Task; result?: Result; admissionPending?: true; notAdmitted?: true } | null {
+    recoverHostedTask(submissionId: string, commandId: string): HostedNativeTaskReceipt | null {
         this.authorize();
         if (!SUBMISSION_ID.test(submissionId)) throw new Error("Invalid hosted submission identity.");
         const record = this.read(this.recordPath(submissionId.replaceAll("-", "")));
         if (!record || record.hostedRecoveryOwner !== this.hostedRecoveryOwner) return null;
         if (record.hostedSubmissionId !== submissionId || record.commandId !== commandId) throw new Error("Hosted task recovery identity mismatch.");
+        // A record past its retention window never serves its terminal output
+        // again. The expiry is reported as an observed fact; it is never
+        // inferred from a missing, foreign or unreadable record.
+        if (isExpired(record)) {
+            if (!isTerminal(record.task.status) || record.result === undefined) return null;
+            return {
+                task: record.task,
+                expired: true,
+                ...(record.expiresAt !== null && { expiresAt: record.expiresAt }),
+                ...(record.sessionKey === HOSTED_PREPARATION_SESSION_KEY && { notAdmitted: true })
+            };
+        }
         const current = this.reconcileRecord(record);
         return current
             ? {
                   task: current.task,
                   ...(current.result && { result: current.result }),
                   ...(current.admissionPending && { admissionPending: true }),
-                  ...(!current.admissionPending && current.sessionKey === "hosted-preparation" && { notAdmitted: true })
+                  ...(!current.admissionPending && current.sessionKey === HOSTED_PREPARATION_SESSION_KEY && { notAdmitted: true }),
+                  // The deadline a retained terminal result stops being served
+                  // at. A caller that holds this receipt outliving the record
+                  // learns that the result expired instead of guessing.
+                  ...(isTerminal(current.task.status) &&
+                      current.result !== undefined &&
+                      current.expiresAt !== null && { expiresAt: current.expiresAt })
               }
             : null;
     }
 
-    acknowledgeHostedTask(submissionId: string, commandId: string): void {
-        const recovered = this.recoverHostedTask(submissionId, commandId);
-        if (!recovered) return; // A previously acknowledged and expired native record need not be recreated.
-        if (!isTerminal(recovered.task.status)) throw new Error("Hosted task has no terminal receipt.");
-        const record = this.read(this.recordPath(recovered.task.taskId));
-        if (!record || record.resultDeliveredAt !== undefined) return;
-        this.write({ ...record, resultDeliveredAt: Date.now(), expiresAt: terminalExpiry(record.task.ttl) });
+    /**
+    Whether this session still holds active hosted admission or execution work
+    that only a connected owner may settle. Terminal native receipts stay
+    durable on disk for their retention window without pinning an idle session.
+    */
+    hasPendingHostedRecovery(): boolean {
+        if (this.hostedRecoveryOwner === undefined) return false;
+        return this.records().some(
+            (record) =>
+                record.hostedRecoveryOwner === this.hostedRecoveryOwner && (record.admissionPending === true || !isTerminal(record.task.status))
+        );
     }
 
     createTask(taskParameters: CreateTaskOptions, requestId: RequestId, request: Request, sessionId?: string): Promise<Task> {
@@ -733,10 +789,12 @@ export class DurableCommandTaskStore implements TaskStore {
     getTaskResult(taskId: string, sessionId?: string): Promise<Result> {
         return asPromise(() => {
             this.authorize();
+            const expired = this.expiredOwnedResult(taskId, sessionId);
+            if (expired !== null) throw new Error(`Task ${taskId} result expired at ${new Date(expired).toISOString()}`);
             const record = this.find(taskId, sessionId);
             if (!record) throw new Error(`Task ${taskId} not found`);
             if (!record.result) throw new Error(`Task ${taskId} has no result stored`);
-            if (isTerminal(record.task.status) && record.resultDeliveredAt === undefined && record.hostedSubmissionId === undefined) {
+            if (isTerminal(record.task.status) && record.resultDeliveredAt === undefined) {
                 try {
                     this.write({
                         ...record,
@@ -776,6 +834,48 @@ export class DurableCommandTaskStore implements TaskStore {
             this.ownedTasks.delete(taskId);
             this.notifyTerminal(task);
         });
+    }
+
+    /**
+    Idempotently cancel a task for its owning session.
+
+    Missing, invalid, expired, pending-admission, and foreign-session IDs are
+    indistinguishable and reject as not found. A task that is already terminal
+    (including one that reached a terminal state while cleanup was running)
+    returns its durable terminal record without rerunning cleanup or
+    overwriting its state. An active cancellation awaits cleanup settlement
+    before recording or reporting terminal cancellation.
+    */
+    async cancelTask(taskId: string, sessionId?: string, statusMessage = "Client cancelled task execution."): Promise<Task> {
+        this.authorize();
+        const record = this.find(taskId, sessionId);
+        if (!record) throw new Error(`Task ${taskId} not found`);
+        if (isTerminal(record.task.status)) return { ...record.task };
+        this.assertOwner(taskId, record);
+        await this.runCancellationCleanup(taskId);
+        // Cleanup may have interleaved with completion, interruption,
+        // concurrent cancellation, expiry, or revocation. Re-check authority
+        // and return any observed terminal state without overwriting it.
+        this.authorize();
+        const current = this.find(taskId, sessionId);
+        if (!current) throw new Error(`Task ${taskId} not found`);
+        if (isTerminal(current.task.status)) return { ...current.task };
+        this.assertOwner(taskId, current);
+        const task: Task = {
+            ...current.task,
+            status: "cancelled",
+            ...(statusMessage && { statusMessage }),
+            lastUpdatedAt: new Date().toISOString()
+        };
+        this.write({
+            ...current,
+            task,
+            ...(this.cancel && current.commandId && { result: cancelledResult(current.commandId, task) }),
+            expiresAt: terminalExpiry(task.ttl)
+        });
+        this.ownedTasks.delete(taskId);
+        this.notifyTerminal(task);
+        return { ...task };
     }
 
     async updateTaskStatus(taskId: string, status: Task["status"], statusMessage?: string, sessionId?: string): Promise<void> {
@@ -868,6 +968,22 @@ export class DurableCommandTaskStore implements TaskStore {
 }
 
 /**
+One hosted submission's authoritative native receipt.
+
+A retained terminal record carries the moment its result stops being served.
+A record past that moment reports the expiry instead of its terminal output,
+which is never served again.
+*/
+export interface HostedNativeTaskReceipt {
+    readonly task: Task;
+    readonly result?: Result;
+    readonly admissionPending?: true;
+    readonly notAdmitted?: true;
+    readonly expired?: true;
+    readonly expiresAt?: number;
+}
+
+/**
 The gateway's transport-independent private recovery capability. The local
 store still owns synchronous atomic mutations; clients await the same contract
 whether that owner is local or behind an authenticated service connection.
@@ -878,7 +994,6 @@ export interface HostedRecovery {
     registerHostedSubmission(requestId: RequestId, submissionId: string): Promise<void>;
     forgetHostedSubmission(requestId: RequestId): Promise<void>;
     recoverHostedTask(submissionId: string, commandId: string): Promise<ReturnType<DurableCommandTaskStore["recoverHostedTask"]>>;
-    acknowledgeHostedTask(submissionId: string, commandId: string): Promise<void>;
 }
 
 export function createLocalHostedRecovery(store: DurableCommandTaskStore): HostedRecovery {
@@ -887,7 +1002,6 @@ export function createLocalHostedRecovery(store: DurableCommandTaskStore): Hoste
         rejectHostedSubmission: (submissionId) => asPromise(() => store.rejectHostedSubmission(submissionId)),
         registerHostedSubmission: (requestId, submissionId) => asPromise(() => store.registerHostedSubmission(requestId, submissionId)),
         forgetHostedSubmission: (requestId) => asPromise(() => store.forgetHostedSubmission(requestId)),
-        recoverHostedTask: (submissionId, commandId) => asPromise(() => store.recoverHostedTask(submissionId, commandId)),
-        acknowledgeHostedTask: (submissionId, commandId) => asPromise(() => store.acknowledgeHostedTask(submissionId, commandId))
+        recoverHostedTask: (submissionId, commandId) => asPromise(() => store.recoverHostedTask(submissionId, commandId))
     };
 }

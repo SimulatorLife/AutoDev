@@ -12,6 +12,7 @@ import {
     CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME
 } from "@simulatorlife/autodev-core";
 
+import { COMMAND_EXECUTION_TASK_OPERATIONS } from "../../src/operations/command-execution-tasks.ts";
 import { WORKSPACE_GOAL_TOOL_NAMES } from "../../src/shared/tool-names.ts";
 
 export const EXECUTION_PARITY_FIXTURE_GROUPS: Readonly<Record<string, readonly string[]>> = {
@@ -36,6 +37,7 @@ export const EXECUTION_PARITY_FIXTURE_GROUPS: Readonly<Record<string, readonly s
         "search"
     ],
     "Usage operation parity": ["get-usage"],
+    "Commands execution lifecycle": COMMAND_EXECUTION_TASK_OPERATIONS,
     "workspace catalog and config import": [
         CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME,
         CONTROL_API_WORKSPACE_CATALOG_REMOVE_OPERATION_NAME,

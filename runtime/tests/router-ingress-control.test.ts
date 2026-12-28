@@ -18,12 +18,18 @@ import { ingressControlSocketPath } from "../src/platform/install-state.ts";
 import { GENERATION_RETENTION_MS, materializeRuntimeSourceGeneration } from "../src/platform/runtime-source-generation.ts";
 import { configuredControlApiListener } from "../src/router/control-plane-config.ts";
 import { type RouterGenerationEndpoint, RouterIngress, type RouterIngressEvent } from "../src/router/ingress.ts";
-import { RouterIngressSupervisor } from "../src/router/ingress-control.ts";
+import {
+    BACKGROUND_STARTUP_DEADLINE_CAP_MS,
+    backgroundStartupDeadlineMs,
+    nextBackgroundListenerDeadlineStreak,
+    RouterIngressSupervisor
+} from "../src/router/ingress-control.ts";
 import { startRouterIngressProcess } from "../src/router/ingress-process.ts";
 import { getFinishedSpans, resetTelemetryExporter, setTelemetryExporter } from "../src/router/telemetry.ts";
 import { didStopChild, didWaitForProbe } from "../src/shared/bounded-wait.ts";
-import { queryIngressStatus, uniqueGenerationId } from "../src/shared/router-ingress-client.ts";
+import { queryIngressStatus, ROUTER_WORKER_STARTUP_TIMEOUT_MS, uniqueGenerationId } from "../src/shared/router-ingress-client.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
+import { compileCacheEntries } from "./support/compile-cache.ts";
 import { publishRouterWorker, routerWorkerTree } from "./support/router-worker-release.ts";
 
 const TOKEN = "isolated-ingress-management-secret-0123456789";
@@ -697,8 +703,10 @@ test("three overlapping releases stay protected until the oldest worker exits", 
     }
 });
 
-test("the installed ingress keeps its release after its initial worker retires", { timeout: 20_000 }, async (t) => {
+test("the installed ingress uses a compile cache and keeps its release after its initial worker retires", { timeout: 20_000 }, async (t) => {
     const home = await realpath(createShortTemporaryDirectory("adi-", DAEMON_SOCKET_RESERVED_BYTES));
+    const cacheDirectory = path.join(home, "compile-cache");
+    await mkdir(cacheDirectory, { recursive: true, mode: 0o700 });
     t.after(() => removeTestDirectory(home));
     const socket = ingressControlSocketPath(home);
     const repositoryRoot = path.resolve(import.meta.dirname, "../..");
@@ -736,7 +744,10 @@ test("the installed ingress keeps its release after its initial worker retires",
             AUTODEV_ROUTER_INITIAL_GENERATION_ID: "initial",
             AUTODEV_ROUTER_INITIAL_WORKER_ENTRY: path.join(initialDirectory, "server.ts"),
             AUTODEV_ROUTER_INGRESS_WORKER_SHUTDOWN_MS: "1000",
-            AUTODEV_XACPX_ORCHESTRATION_SOCKET: "none"
+            AUTODEV_XACPX_ORCHESTRATION_SOCKET: "none",
+            TMPDIR: cacheDirectory,
+            TMP: cacheDirectory,
+            TEMP: cacheDirectory
         }
     });
     const exited = once(child, "exit");
@@ -788,6 +799,7 @@ test("the installed ingress keeps its release after its initial worker retires",
             clearTimeout(stop);
         }
     }
+    assert.ok(compileCacheEntries(cacheDirectory).length > 0, "the installed ingress compiles its imported Runtime modules through its cache");
 });
 
 test("an invalid Control API listener is refused before the ingress listens on anything", async () => {
@@ -1296,7 +1308,15 @@ test("startup phase reports do not renew the bounded candidate deadline", { time
         await supervisor.close();
         await removeTestDirectory(directory);
     });
-    await assert.rejects(supervisor.activate("never-ready", entry), /Worker listener announcement timed out \(last stage: module_load_started\)/u);
+    let reportedStageDurationMs = 0;
+    await assert.rejects(supervisor.activate("never-ready", entry), (error: unknown) => {
+        if (!(error instanceof Error)) return false;
+        const match = /Worker listener announcement timed out \(last stage: module_load_started; stage duration: (\d+) ms\)/u.exec(error.message);
+        if (!match) return false;
+        reportedStageDurationMs = Number(match[1]);
+        return true;
+    });
+    assert.ok(reportedStageDurationMs >= 500, `repeated phase reports retain one stage start: ${reportedStageDurationMs} ms`);
     assert.equal(ingress.getStatus().activeGenerationId, null);
 });
 
@@ -1444,6 +1464,137 @@ test("only background recovery extends repeated listener deadlines, then recover
     assert.equal(supervisor.getStatus().recovery.attempts, 0);
     assert.equal(supervisor.getStatus().recovery.recovering, false);
 });
+
+test("the background startup ladder clamps at the fixed deadline cap and saturates", () => {
+    assert.equal(BACKGROUND_STARTUP_DEADLINE_CAP_MS, 120_000, "the background ladder has a fixed ceiling");
+    assert.equal(ROUTER_WORKER_STARTUP_TIMEOUT_MS, 30_000, "the normal activation deadline is unchanged");
+    // The normal activation deadline is the ladder's floor.
+    assert.equal(backgroundStartupDeadlineMs(ROUTER_WORKER_STARTUP_TIMEOUT_MS, 0), 30_000);
+    assert.equal(backgroundStartupDeadlineMs(ROUTER_WORKER_STARTUP_TIMEOUT_MS, 1), 30_000);
+    // Two unchanged deadlines, then double, then the ceiling.
+    assert.equal(backgroundStartupDeadlineMs(ROUTER_WORKER_STARTUP_TIMEOUT_MS, 2), 60_000);
+    assert.equal(backgroundStartupDeadlineMs(ROUTER_WORKER_STARTUP_TIMEOUT_MS, 3), 120_000);
+    // The ladder saturates at the ceiling however long the outage lasts.
+    assert.equal(backgroundStartupDeadlineMs(ROUTER_WORKER_STARTUP_TIMEOUT_MS, 4), 120_000);
+    assert.equal(backgroundStartupDeadlineMs(ROUTER_WORKER_STARTUP_TIMEOUT_MS, 12), 120_000);
+    for (let streak = 0; streak <= 12; streak += 1) {
+        const deadline = backgroundStartupDeadlineMs(ROUTER_WORKER_STARTUP_TIMEOUT_MS, streak);
+        assert.ok(deadline <= BACKGROUND_STARTUP_DEADLINE_CAP_MS, `streak ${streak} extended past the cap`);
+        assert.ok(deadline >= ROUTER_WORKER_STARTUP_TIMEOUT_MS, `streak ${streak} shortened the normal deadline`);
+    }
+    // A larger base never lifts the ladder past the ceiling.
+    assert.equal(backgroundStartupDeadlineMs(40_000, 3), 120_000);
+    // The scaled deadline the integration fixtures use runs the same ladder.
+    assert.equal(backgroundStartupDeadlineMs(600, 0), 600);
+    assert.equal(backgroundStartupDeadlineMs(600, 1), 600);
+    assert.equal(backgroundStartupDeadlineMs(600, 2), 1200);
+    assert.equal(backgroundStartupDeadlineMs(600, 3), 2400);
+    assert.equal(backgroundStartupDeadlineMs(600, 4), 2400);
+});
+
+test("a non-listener failure and a healthy active generation reset the background extension", () => {
+    // Only an unattended listener deadline extends the ladder.
+    assert.equal(nextBackgroundListenerDeadlineStreak(0, { isListenerDeadline: true, hasActiveGeneration: false }), 1);
+    assert.equal(nextBackgroundListenerDeadlineStreak(3, { isListenerDeadline: true, hasActiveGeneration: false }), 4);
+    // The streak saturates with the ladder.
+    assert.equal(nextBackgroundListenerDeadlineStreak(4, { isListenerDeadline: true, hasActiveGeneration: false }), 4);
+    // A failure that was not a listener deadline resets the extension.
+    assert.equal(nextBackgroundListenerDeadlineStreak(4, { isListenerDeadline: false, hasActiveGeneration: false }), 0);
+    // A healthy active generation resets the extension too.
+    assert.equal(nextBackgroundListenerDeadlineStreak(3, { isListenerDeadline: true, hasActiveGeneration: true }), 0);
+    // After a reset the next unattended attempt starts from the normal deadline again.
+    const resetStreak = nextBackgroundListenerDeadlineStreak(4, { isListenerDeadline: false, hasActiveGeneration: false });
+    assert.equal(backgroundStartupDeadlineMs(ROUTER_WORKER_STARTUP_TIMEOUT_MS, resetStreak), ROUTER_WORKER_STARTUP_TIMEOUT_MS);
+});
+
+test(
+    "repeated background listener deadlines keep structured recovery evidence while the Router stays unavailable",
+    { timeout: 30_000 },
+    async (t) => {
+        const { supervisor, attemptsPath } = await adaptiveRecoveryFixture(t, "never", 400);
+        // The normal resume deadlines are already spent, so the Router has no
+        // generation and only the background ladder is left to try.
+        assert.equal(supervisor.getStatus().activeGenerationId, null);
+        assert.equal(supervisor.getStatus().ready, false);
+
+        const backgroundAttempts = async (): Promise<number> =>
+            (await recoveryAttempts(attemptsPath)).filter((attempt) => attempt.id.includes(".recover-")).length;
+
+        const firstObservations: Array<ReturnType<RouterIngressSupervisor["getStatus"]>> = [];
+        const observed = await didWaitForProbe(
+            {
+                probe: async () => {
+                    const status = supervisor.getStatus();
+                    // The failure belongs to an unattended background candidate.
+                    if (status.recovery.lastFailure === null || status.recovery.nextRetryAt === null || (await backgroundAttempts()) < 1)
+                        return false;
+                    firstObservations.push(status);
+                    return true;
+                },
+                sleep: delay,
+                intervalMs: 10
+            },
+            15_000
+        );
+        assert.ok(observed, "a failed background attempt published its evidence and scheduled a retry");
+        const observedStatus = firstObservations.at(-1);
+        assert.ok(observedStatus !== undefined);
+        const failure = observedStatus.recovery.lastFailure;
+        assert.ok(failure !== null);
+        assert.equal(typeof failure.generationId, "string");
+        assert.ok(failure.generationId.length > 0);
+        assert.equal(typeof failure.releaseName, "string");
+        assert.match(failure.message, /Worker listener announcement timed out/u);
+        assert.ok(Number.isFinite(Date.parse(failure.at)), "the failure carries a timestamp");
+        const nextRetryAt = observedStatus.recovery.nextRetryAt;
+        assert.ok(nextRetryAt !== null);
+        assert.ok(Number.isFinite(Date.parse(nextRetryAt)), "the scheduled retry carries a timestamp");
+        assert.ok(Date.parse(nextRetryAt) >= Date.parse(failure.at), "the scheduled retry answers the failure it recorded");
+        // The Router stays unavailable while it retries.
+        assert.equal(observedStatus.activeGenerationId, null);
+        assert.equal(observedStatus.ready, false);
+        assert.equal(observedStatus.recovery.recovering, true);
+
+        // The next background attempt fails again: the evidence is refreshed, the
+        // Router is still unavailable and the retries keep coming.
+        const attemptsBefore = await backgroundAttempts();
+        const retriesBefore = observedStatus.recovery.attempts;
+        const secondObservations: Array<ReturnType<RouterIngressSupervisor["getStatus"]>> = [];
+        const refreshed = await didWaitForProbe(
+            {
+                probe: async () => {
+                    const status = supervisor.getStatus();
+                    const lastFailure = status.recovery.lastFailure;
+                    // The refreshed failure belongs to a later background candidate.
+                    if (
+                        lastFailure === null ||
+                        lastFailure.at === failure.at ||
+                        status.recovery.nextRetryAt === null ||
+                        (await backgroundAttempts()) < 2
+                    )
+                        return false;
+                    secondObservations.push(status);
+                    return true;
+                },
+                sleep: delay,
+                intervalMs: 10
+            },
+            20_000
+        );
+        assert.ok(refreshed, "the next background attempt failed again and scheduled another retry");
+        const refreshedStatus = secondObservations.at(-1);
+        assert.ok(refreshedStatus !== undefined);
+        const refreshedFailure = refreshedStatus.recovery.lastFailure;
+        assert.ok(refreshedFailure !== null);
+        assert.notStrictEqual(refreshedFailure.at, failure.at, "the failure evidence was refreshed");
+        assert.match(refreshedFailure.message, /Worker listener announcement timed out/u);
+        assert.equal(refreshedStatus.activeGenerationId, null, "the Router stayed unavailable");
+        assert.equal(refreshedStatus.ready, false);
+        assert.ok(refreshedStatus.recovery.attempts > retriesBefore, "another retry was scheduled");
+        const attemptsAfter = await backgroundAttempts();
+        assert.ok(attemptsAfter > attemptsBefore, "another candidate was spawned");
+    }
+);
 
 for (const action of ["operator", "shutdown"] as const) {
     test(`an extended background startup yields promptly to ${action} and cleans its exact candidate`, { timeout: 15_000 }, async (t) => {

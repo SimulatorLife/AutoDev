@@ -180,6 +180,43 @@ function relativeImports(workspace: { readonly directory: string; readonly roots
     );
 }
 
+/**
+The repository-root path a relative import reaches.
+
+The path is written with forward slashes so it can be compared with a
+repository-root path rather than with a platform-specific separator.
+*/
+function resolvedTarget(file: string, specifier: string): string {
+    return path
+        .normalize(path.join(path.dirname(file), specifier))
+        .split(path.sep)
+        .join("/");
+}
+
+/**
+The one cross-workspace import the testing conventions permit.
+
+`docs/testing-conventions.md` gives the temporary-directory owner in Runtime
+test support to every suite that owns a temporary directory: "The owner lives
+in Runtime test support, and a suite in another package may import it
+directly when that suite owns a temporary directory." That documented
+exception is the only one: a cross-workspace implementation import, and any
+other test-support escape, still crosses a boundary it may not cross.
+*/
+const SHARED_TEST_SUPPORT_IMPORT = "runtime/tests/support/temporary-directory.ts";
+
+/**
+Whether one cross-workspace import is the documented shared test-support
+exception.
+
+The exception is narrow on purpose: the importer is a suite, and the only
+path it may reach for is the one shared owner the conventions name.
+*/
+function isDocumentedTestSupportImport(entry: Import): boolean {
+    if (resolvedTarget(entry.file, entry.specifier) !== SHARED_TEST_SUPPORT_IMPORT) return false;
+    return /(^|\/)tests\//u.test(entry.file);
+}
+
 const NODE_BUILTINS = new Set([...builtinModules, ...builtinModules.map((name) => `node:${name}`)]);
 
 /**
@@ -254,7 +291,37 @@ test("relative imports stay within their owning workspace", () => {
     // Root-level tests are a repository harness, not one of the four code
     // workspaces; they may import implementation files directly to test them.
     const actualImports = codeWorkspaces.flatMap(relativeImports);
-    assert.deepEqual(crossWorkspaceRelativeImports(actualImports, WORKSPACES), []);
+    const crossWorkspace = crossWorkspaceRelativeImports(actualImports, WORKSPACES);
+    assert.deepEqual(
+        crossWorkspace.filter((entry) => !isDocumentedTestSupportImport(entry)),
+        [],
+        "a workspace may not import another workspace's implementation"
+    );
+});
+
+test("only the documented shared test-support owner crosses a workspace boundary", () => {
+    // The temporary-directory owner lives in Runtime test support, and the
+    // testing conventions let a suite in another package import it when that
+    // suite owns a temporary directory. No other escape is allowed: a suite
+    // that reaches into another workspace's test support, or into an
+    // implementation file, reads across a boundary it may not cross.
+    const codeWorkspaces = WORKSPACES.filter((workspace) => workspace.directory !== "");
+    const crossWorkspace = crossWorkspaceRelativeImports(codeWorkspaces.flatMap(relativeImports), WORKSPACES);
+
+    const testSupportEscapes = crossWorkspace.filter((entry) => /(^|\/)tests\/support\//u.test(resolvedTarget(entry.file, entry.specifier)));
+    assert.deepEqual(
+        testSupportEscapes.filter((entry) => !isDocumentedTestSupportImport(entry)),
+        [],
+        "no other workspace's test support may be imported"
+    );
+
+    // Every permitted exception names the one shared owner, and only a suite
+    // may import it.
+    const permitted = crossWorkspace.filter((candidate) => isDocumentedTestSupportImport(candidate));
+    for (const entry of permitted) {
+        assert.equal(resolvedTarget(entry.file, entry.specifier), SHARED_TEST_SUPPORT_IMPORT);
+        assert.match(entry.file, /(^|\/)tests\//u, "only a suite may import the shared test-support owner");
+    }
 });
 
 test("a cross-workspace import reaches for an export the target declares", () => {

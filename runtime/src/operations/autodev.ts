@@ -40,7 +40,12 @@ import {
 } from "@simulatorlife/autodev-core";
 import { EvaluationRepository } from "@simulatorlife/autodev-data";
 import { runCommand } from "@simulatorlife/autodev-data/subprocess";
-import { chatgptTunnelStatus, dependencyEnvironment } from "@simulatorlife/autodev-runtime/platform";
+import {
+    chatgptTunnelStatus,
+    type CommandsServiceTaskAdapter,
+    createCommandsServiceTaskAdapter,
+    dependencyEnvironment
+} from "@simulatorlife/autodev-runtime/platform";
 import { Cli, z } from "incur";
 
 import {
@@ -93,6 +98,7 @@ import {
     sessionDiagnosticsOptionsSchema
 } from "./autodev-telemetry-ops.ts";
 import { registerWorkspaceAndGithubOperations } from "./autodev-workspaces.ts";
+import { type CommandExecutionTaskSessionResolver, createCommandExecutionTaskOperations } from "./command-execution-tasks.ts";
 import { registerAutoDevelopmentOperationPolicy } from "./policy-metadata.ts";
 import { createUsageOperationDefinition } from "./usage.ts";
 import { createWorkspaceGoalOperations, type WorkspaceGoalOperationsContext } from "./workspace-goals.ts";
@@ -154,6 +160,7 @@ export interface AutoDevelopmentOperationsOptions {
     };
     readonly workspaceGoals?: WorkspaceGoalOperationsContext;
     readonly playtestingOptions?: NonNullable<Parameters<typeof createAutoDevelopmentPlaytestingOperations>[0]["overrides"]>;
+    readonly commandExecutionTaskAdapter?: CommandsServiceTaskAdapter;
 }
 
 const nullableString = z.string().nullable();
@@ -227,6 +234,40 @@ const providerInventorySchema = z
     })
     .strict();
 const providerRoutingUpdateOutputSchema = z.union([providerInventorySchema, controlApiProviderRoutingUpdateResponseSchema]);
+
+function createCommandExecutionTaskSessionResolver(
+    environment: NodeJS.ProcessEnv,
+    operatorActor: string | null | undefined,
+    suppliedAdapter?: CommandsServiceTaskAdapter
+): CommandExecutionTaskSessionResolver {
+    let adapter = suppliedAdapter;
+    return ({ metadata, signal }) => {
+        const scope = resolveAutoDevelopmentMcpScope(environment);
+        adapter ??= createCommandsServiceTaskAdapter({
+            repositoryRoot: scope.workspace,
+            catalogueWorkspace: scope.workspace,
+            home: environment.HOME?.trim() || homedir(),
+            codexHome: resolveAutoDevelopmentCodexHome(environment),
+            environment
+        });
+        if (adapter.forTransportContext) {
+            return adapter.forTransportContext({
+                role: "orchestrator",
+                workspace: scope.workspace,
+                actor: operatorActor,
+                metadata,
+                ...(signal !== undefined && { signal })
+            });
+        }
+        const actor = requireOperatorActor(operatorActor, "Reading or cancelling a Commands execution requires an operator.");
+        return adapter.forScope({
+            role: "orchestrator",
+            workspace: scope.workspace,
+            actor,
+            ...(signal !== undefined && { signal })
+        });
+    };
+}
 
 async function runProviderControlOperation<T>(
     environment: NodeJS.ProcessEnv,
@@ -327,7 +368,8 @@ export function createAutoDevelopmentCli({
     chatgptTunnel,
     mcpToolInventory,
     workspaceGoals,
-    playtestingOptions
+    playtestingOptions,
+    commandExecutionTaskAdapter
 }: AutoDevelopmentOperationsOptions = {}) {
     const readTunnelStatus = chatgptTunnel?.status ?? chatgptTunnelStatus;
     const runTunnelCommand = chatgptTunnel?.runCommand ?? runCommand;
@@ -373,7 +415,7 @@ export function createAutoDevelopmentCli({
 
     const readDiagnostics = createSessionDiagnosticsReader(environment, diagnostics);
 
-    const operations = Cli.create("operations", {
+    let operations = Cli.create("operations", {
         description: "AutoDev first-party operations.",
         version: "1.0.0",
         config: { flag: "config", files: [] },
@@ -806,6 +848,10 @@ export function createAutoDevelopmentCli({
                     }
                 })
         });
+
+    operations = operations.command(
+        createCommandExecutionTaskOperations(createCommandExecutionTaskSessionResolver(environment, operatorActor, commandExecutionTaskAdapter))
+    );
 
     registerTelemetryAndStatusOperations(operations, { environment, diagnostics });
     registerCatalogOperations(operations, {

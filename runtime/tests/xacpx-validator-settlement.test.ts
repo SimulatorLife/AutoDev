@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
-import { mkdtempDisposableSync } from "node:fs";
+import { mkdtempDisposableSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { recordGoalValidatorSettlement, validatorSettlementOutcome } from "../src/mcp/chatgpt-backend-pool-attribution.ts";
-import { chatgptGoalSetInputSchema, chatgptGoalUpdateInputSchema, createChatgptGoalStore, summarizeGoalEvidence } from "../src/mcp/chatgpt-goals.ts";
+import { didRecordGoalValidatorSettlements, validatorSettlementOutcome } from "../src/mcp/chatgpt-backend-pool-attribution.ts";
+import {
+    chatgptGoalSetInputSchema,
+    chatgptGoalUpdateInputSchema,
+    createChatgptGoalStore,
+    goalBindingDigests,
+    summarizeGoalEvidence
+} from "../src/mcp/chatgpt-goals.ts";
 import { OpencliRoleTurnRejected } from "../src/providers/opencli-role.ts";
 import { OpencliCommandError } from "../src/providers/opencli-turn.ts";
 import { AcpConfigRejected, AcpSessionCleanupFailure, AcpStartupRejected, AcpTurnFailure } from "../src/xacpx/acp-errors.ts";
@@ -142,10 +148,7 @@ test("completed validator verdicts stay unverified and do not replace gateway_co
         detail: "The gateway observed the test command fail."
     });
 
-    recordGoalValidatorSettlement(
-        goals,
-        scope,
-        goal.id,
+    didRecordGoalValidatorSettlements(goals, scope, goal.id, [
         taskRecord({
             taskId: "v-passed",
             status: "completed",
@@ -155,11 +158,8 @@ test("completed validator verdicts stay unverified and do not replace gateway_co
             updatedAt: observedAt,
             provenance
         })
-    );
-    recordGoalValidatorSettlement(
-        goals,
-        scope,
-        goal.id,
+    ]);
+    didRecordGoalValidatorSettlements(goals, scope, goal.id, [
         taskRecord({
             taskId: "v-missing",
             status: "completed",
@@ -168,12 +168,9 @@ test("completed validator verdicts stay unverified and do not replace gateway_co
             updatedAt: observedAt,
             provenance
         })
-    );
+    ]);
     // Wrong workspace or non-validator must be ignored.
-    recordGoalValidatorSettlement(
-        goals,
-        scope,
-        goal.id,
+    didRecordGoalValidatorSettlements(goals, scope, goal.id, [
         taskRecord({
             taskId: "v-other-workspace",
             workspace: "/tmp/other",
@@ -183,7 +180,7 @@ test("completed validator verdicts stay unverified and do not replace gateway_co
             updatedAt: observedAt,
             provenance
         })
-    );
+    ]);
 
     const updated = goals.get(scope).goal!;
     assert.deepEqual(
@@ -291,4 +288,60 @@ test("an OpenCLI failure names the execution reason that ended the task", () => 
         ),
         "turn"
     );
+});
+
+test("validator batch retains bounded outcomes and does not rewrite an unchanged snapshot", () => {
+    using directory = mkdtempDisposableSync(path.join(tmpdir(), "autodev-validator-batch-"));
+    const goals = createChatgptGoalStore(path.join(directory.path, "goals"));
+    const scope = { conversationKey: "1234567890abcdef12345678", role: "orchestrator", workspace: "/tmp/workspace", session: "session-1" };
+    goals.set(
+        scope,
+        chatgptGoalSetInputSchema.parse({ expectedRevision: 0, idempotencyKey: "validator-batch-retention", title: "Verify retained outcomes" })
+    );
+    const goal = goals.get(scope).goal!;
+    const start = Date.parse(goal.createdAt);
+    const tasks = Array.from({ length: 80 }, (_, index) =>
+        taskRecord({
+            taskId: `validator-batch-${index}`,
+            status: index % 2 === 0 ? "cancelled" : "completed",
+            ...(index % 2 === 0 ? { failureKind: "cancelled" } : { verdict: "passed" }),
+            createdAt: goal.createdAt,
+            updatedAt: new Date(start + index + 1).toISOString(),
+            provenance: {
+                operationId: "00000000-0000-4000-8000-000000000001",
+                operationIndex: 0,
+                admittedAt: goal.createdAt,
+                conversation: "a".repeat(64),
+                goal: { id: goal.id, revision: 1 }
+            }
+        })
+    );
+    // A direct result can be observed before the retained task list is polled.
+    assert.equal(didRecordGoalValidatorSettlements(goals, scope, goal.id, [tasks[0]!]), true);
+    const directId = goals.get(scope).goal?.observedChecks[0]?.id;
+    assert.ok(directId);
+    assert.equal(didRecordGoalValidatorSettlements(goals, scope, goal.id, tasks.toReversed()), true);
+    const first = goals.get(scope);
+    assert.equal(first.goal?.observedChecks.length, 64);
+    assert.equal(first.goal?.observedChecks.filter(({ outcome }) => outcome === "interrupted").length, 40);
+    assert.equal(first.goal?.observedChecks.find(({ name }) => name === "validator:validator-batch-0")?.id, directId);
+    const goalFile = path.join(directory.path, "goals", `${goalBindingDigests(scope).conversation}.json`);
+    const inode = statSync(goalFile).ino;
+    assert.equal(didRecordGoalValidatorSettlements(goals, scope, goal.id, [...tasks, tasks[0]!]), false);
+    assert.deepEqual(goals.get(scope), first);
+    assert.equal(statSync(goalFile).ino, inode, "an unchanged retained snapshot must not replace the durable file");
+    const foreign = { ...tasks[0]!, provenance: { ...tasks[0]!.provenance!, goal: { id: "00000000-0000-4000-8000-000000000002", revision: 1 } } };
+    assert.equal(
+        didRecordGoalValidatorSettlements(goals, scope, goal.id, [
+            foreign,
+            { ...tasks[2]!, taskId: "foreign-workspace", workspace: "/tmp/other" },
+            { ...tasks[2]!, taskId: "malformed-date", updatedAt: "invalid" },
+            { ...tasks[2]!, taskId: "before-start", updatedAt: new Date(start - 1).toISOString() },
+            { ...tasks[2]!, taskId: "nonterminal", status: "running", failureKind: undefined },
+            { ...tasks[2]!, taskId: "unavailable-allocation", allocationUnavailable: true }
+        ]),
+        false
+    );
+    assert.deepEqual(goals.get(scope), first);
+    assert.equal(statSync(goalFile).ino, inode);
 });

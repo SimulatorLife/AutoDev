@@ -289,6 +289,82 @@ export interface paths {
         patch: operations["patchUpdateProviderRouting"];
         trace?: never;
     };
+    "/command-execution-tasks/execution_get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Read the state of one Commands native task execution the caller owns.
+        */
+        post: operations["postCommandExecutionTasksExecutionGet"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/command-execution-tasks/execution_result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Read the native result of one Commands native task execution the caller owns.
+        */
+        post: operations["postCommandExecutionTasksExecutionResult"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/command-execution-tasks/execution_list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        List one bounded page of the Commands native task executions the caller owns.
+        */
+        post: operations["postCommandExecutionTasksExecutionList"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/command-execution-tasks/execution_cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Cancel one Commands native task execution the caller owns and settle it.
+        */
+        post: operations["postCommandExecutionTasksExecutionCancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/get-router-status": {
         parameters: {
             query?: never;
@@ -6276,6 +6352,566 @@ export interface operations {
             };
         };
     };
+    postCommandExecutionTasksExecutionGet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                    @description The opaque identity of one Commands native task execution.
+                    */
+                    executionId: string;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            taskId: string;
+                            /**
+                            @enum {string}
+                            */
+                            status: "working" | "input_required" | "completed" | "failed" | "cancelled";
+                            ttl: number | null;
+                            createdAt: string;
+                            lastUpdatedAt: string;
+                            pollInterval?: number;
+                            statusMessage?: string;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postCommandExecutionTasksExecutionResult: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                    @description The opaque identity of one Commands native task execution.
+                    */
+                    executionId: string;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            _meta?: {
+                                progressToken?: string | number;
+                                "io.modelcontextprotocol/related-task"?: {
+                                    taskId: string;
+                                };
+                            } & {
+                                [key: string]: unknown;
+                            };
+                            /**
+                            @default []
+                            */
+                            content: (
+                                | {
+                                      /**
+                                @constant
+                                */
+                                      type: "text";
+                                      text: string;
+                                      annotations?: {
+                                          audience?: ("user" | "assistant")[];
+                                          priority?: number;
+                                          /**
+                                    Format: date-time
+                                    */
+                                          lastModified?: string;
+                                      };
+                                      _meta?: {
+                                          [key: string]: unknown;
+                                      };
+                                  }
+                                | {
+                                      /**
+                                @constant
+                                */
+                                      type: "image";
+                                      data: string;
+                                      mimeType: string;
+                                      annotations?: {
+                                          audience?: ("user" | "assistant")[];
+                                          priority?: number;
+                                          /**
+                                    Format: date-time
+                                    */
+                                          lastModified?: string;
+                                      };
+                                      _meta?: {
+                                          [key: string]: unknown;
+                                      };
+                                  }
+                                | {
+                                      /**
+                                @constant
+                                */
+                                      type: "audio";
+                                      data: string;
+                                      mimeType: string;
+                                      annotations?: {
+                                          audience?: ("user" | "assistant")[];
+                                          priority?: number;
+                                          /**
+                                    Format: date-time
+                                    */
+                                          lastModified?: string;
+                                      };
+                                      _meta?: {
+                                          [key: string]: unknown;
+                                      };
+                                  }
+                                | {
+                                      name: string;
+                                      title?: string;
+                                      icons?: {
+                                          src: string;
+                                          mimeType?: string;
+                                          sizes?: string[];
+                                          /**
+                                    @enum {string}
+                                    */
+                                          theme?: "light" | "dark";
+                                      }[];
+                                      uri: string;
+                                      description?: string;
+                                      mimeType?: string;
+                                      size?: number;
+                                      annotations?: {
+                                          audience?: ("user" | "assistant")[];
+                                          priority?: number;
+                                          /**
+                                    Format: date-time
+                                    */
+                                          lastModified?: string;
+                                      };
+                                      _meta?: {
+                                          [key: string]: unknown;
+                                      };
+                                      /**
+                                @constant
+                                */
+                                      type: "resource_link";
+                                  }
+                                | {
+                                      /**
+                                @constant
+                                */
+                                      type: "resource";
+                                      resource:
+                                          | {
+                                                uri: string;
+                                                mimeType?: string;
+                                                _meta?: {
+                                                    [key: string]: unknown;
+                                                };
+                                                text: string;
+                                            }
+                                          | {
+                                                uri: string;
+                                                mimeType?: string;
+                                                _meta?: {
+                                                    [key: string]: unknown;
+                                                };
+                                                blob: string;
+                                            };
+                                      annotations?: {
+                                          audience?: ("user" | "assistant")[];
+                                          priority?: number;
+                                          /**
+                                    Format: date-time
+                                    */
+                                          lastModified?: string;
+                                      };
+                                      _meta?: {
+                                          [key: string]: unknown;
+                                      };
+                                  }
+                            )[];
+                            structuredContent?: {
+                                [key: string]: unknown;
+                            };
+                            isError?: boolean;
+                        } & {
+                            [key: string]: unknown;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postCommandExecutionTasksExecutionList: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /**
+                    @description The cursor of the next bounded page, as the previous page returned it.
+                    */
+                    cursor?: string;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            _meta?: {
+                                progressToken?: string | number;
+                                "io.modelcontextprotocol/related-task"?: {
+                                    taskId: string;
+                                };
+                            } & {
+                                [key: string]: unknown;
+                            };
+                            nextCursor?: string;
+                            tasks: {
+                                taskId: string;
+                                /**
+                                @enum {string}
+                                */
+                                status: "working" | "input_required" | "completed" | "failed" | "cancelled";
+                                ttl: number | null;
+                                createdAt: string;
+                                lastUpdatedAt: string;
+                                pollInterval?: number;
+                                statusMessage?: string;
+                            }[];
+                        } & {
+                            [key: string]: unknown;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postCommandExecutionTasksExecutionCancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                    @description The opaque identity of one Commands native task execution.
+                    */
+                    executionId: string;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            taskId: string;
+                            /**
+                            @enum {string}
+                            */
+                            status: "working" | "input_required" | "completed" | "failed" | "cancelled";
+                            ttl: number | null;
+                            createdAt: string;
+                            lastUpdatedAt: string;
+                            pollInterval?: number;
+                            statusMessage?: string;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
     getGetRouterStatus: {
         parameters: {
             query?: never;
@@ -7008,6 +7644,10 @@ export interface operations {
                                 provider?: string | null;
                                 model: string | null;
                                 workspace: string | null;
+                                /**
+                                @constant
+                                */
+                                workspaceBindingObserved?: true;
                                 workspaceHistory?: string[];
                                 /**
                                 @enum {string}
@@ -20028,7 +20668,147 @@ export interface operations {
                             */
                             readOnly: true;
                             readonly page: {
-                                readonly rows: unknown[];
+                                readonly rows: ({
+                                    /**
+                                    @constant
+                                    */
+                                    schema: "autodev-playtest-batch-v7";
+                                    /**
+                                    @constant
+                                    */
+                                    executionMode: "autonomous-visual";
+                                    batchId: string;
+                                    revision: number;
+                                    workspaceId: string;
+                                    measurementVersion: string;
+                                    buildSha: string | null;
+                                    assignmentInventory: {
+                                        /**
+                                        @constant
+                                        */
+                                        status: "frozen-visual";
+                                        manifest: {
+                                            /**
+                                            @constant
+                                            */
+                                            schema: "autodev-playtest-visual-assignment-manifest-v3";
+                                            /**
+                                            @constant
+                                            */
+                                            mode: "autonomous-visual";
+                                            batchId: string;
+                                            workspaceId: string;
+                                            launchSource:
+                                                | {
+                                                      /**
+                                                @constant
+                                                */
+                                                      kind: "commit";
+                                                  }
+                                                | {
+                                                      /**
+                                                @constant
+                                                */
+                                                      kind: "working-tree";
+                                                  }
+                                                | {
+                                                      /**
+                                                @constant
+                                                */
+                                                      kind: "url";
+                                                      origin: string;
+                                                  };
+                                            grant: {
+                                                grantId: string;
+                                                revision: number;
+                                            } | null;
+                                            persona: ("first-time-player" | "readme-informed-player" | "exploratory-stress-tester") | null;
+                                            player: {
+                                                /**
+                                                @enum {string}
+                                                */
+                                                agentRole: "playtester" | "replay";
+                                                skillVersion: string;
+                                                toolSurfaceVersion: string;
+                                            } | null;
+                                            areasOfFocus: string | null;
+                                            limits: {
+                                                episodeCount: number;
+                                                wallTimeMs: number;
+                                                inputsPerEpisode: number;
+                                                toolCallsPerEpisode: number | null;
+                                                modelCostUsdCentsPerEpisode: number | null;
+                                                artifactBytesPerEpisode: number;
+                                                launchAttemptsPerEpisode: number | null;
+                                            };
+                                            createdAt: string;
+                                            readonly assignments: {
+                                                assignmentId: string;
+                                                ordinal: number;
+                                                maxSteps: number;
+                                            }[];
+                                            contentHash: string;
+                                        };
+                                    } & {
+                                        [key: string]: unknown;
+                                    };
+                                    readonly unobservedAssignments: ({
+                                        assignmentId: string;
+                                        episodeId: string | null;
+                                        /**
+                                        @enum {string}
+                                        */
+                                        state: "completed" | "crashed" | "infrastructure-failed" | "cancelled" | "budget-truncated";
+                                        started: boolean;
+                                        eligible: boolean;
+                                    } & {
+                                        [key: string]: unknown;
+                                    })[];
+                                    /**
+                                    @enum {string}
+                                    */
+                                    status: "queued" | "running" | "completed" | "failed" | "cancelled" | "truncated";
+                                    cancellationReason: ("cancelled" | "approval-revoked" | "workspace-disabled") | null;
+                                    failureReason: "nonterminal-batch-recovered" | null;
+                                    counts: {
+                                        assigned: number;
+                                        started: number;
+                                        completed: number;
+                                        crashed: number;
+                                        infrastructureFailed: number;
+                                        cancelled: number;
+                                        budgetTruncated: number;
+                                        reviewed: number;
+                                        eligible: number;
+                                    } & {
+                                        [key: string]: unknown;
+                                    };
+                                    budget: {
+                                        assignedEpisodes: number;
+                                        maxStepsPerEpisode: number;
+                                        wallTimeMs: number;
+                                        critiqueBudget: number;
+                                        actualCritiques: number;
+                                    } & {
+                                        [key: string]: unknown;
+                                    };
+                                    startedAt: string | null;
+                                    completedAt: string | null;
+                                    createdAt: string;
+                                    provenance: {
+                                        workspaceId: string;
+                                        buildSha: string | null;
+                                        measurementVersion: string;
+                                        instrumentVersion?: string;
+                                        generatedAt: string;
+                                    } & {
+                                        [key: string]: unknown;
+                                    };
+                                    readonly evaluationIds: string[];
+                                    readonly spanIds: string[];
+                                } & {
+                                    [key: string]: unknown;
+                                })[];
                                 total: number;
                                 nextCursor: string | null;
                             };
@@ -20137,7 +20917,87 @@ export interface operations {
                             */
                             readOnly: true;
                             readonly page: {
-                                readonly rows: unknown[];
+                                readonly rows: ({
+                                    /**
+                                    @constant
+                                    */
+                                    schema: "autodev-playtest-human-study-v1";
+                                    studyId: string;
+                                    version: number;
+                                    workspaceId: string;
+                                    readonly allowedBuilds: ({
+                                        id: string;
+                                        version: string | number;
+                                        contentHash?: string;
+                                    } & {
+                                        [key: string]: unknown;
+                                    })[];
+                                    preferencePlan?: {
+                                        analysisPlanRef: string;
+                                        questionVersion: string;
+                                        questionHash: string;
+                                        buildA: {
+                                            id: string;
+                                            version: string | number;
+                                            contentHash?: string;
+                                        } & {
+                                            [key: string]: unknown;
+                                        };
+                                        buildB: {
+                                            id: string;
+                                            version: string | number;
+                                            contentHash?: string;
+                                        } & {
+                                            [key: string]: unknown;
+                                        };
+                                        maximumExclusionRate: number;
+                                        practicalMargin: number;
+                                        minimumIndependentParticipants: number;
+                                        interval: {
+                                            method: string;
+                                            libraryVersion: string;
+                                            confidenceLevel: number;
+                                            resamples: number | null;
+                                            seed: string | null;
+                                        } & {
+                                            [key: string]: unknown;
+                                        };
+                                    } & {
+                                        [key: string]: unknown;
+                                    };
+                                    pxiItemConstructMappingHash: string | null;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    instrument: "miniPXI" | "PXI" | "project-authored";
+                                    instrumentVersion: string;
+                                    instrumentHash: string;
+                                    consentVersion: string;
+                                    consentScope: string;
+                                    approved: boolean;
+                                    approvedBy: string | null;
+                                    responseWindowMs: number;
+                                    minimumExposureMs: number;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    orderDesign: "A/B" | "AB/BA" | "single-build";
+                                    /**
+                                    @enum {string}
+                                    */
+                                    independentUnit: "participant" | "participant-pair";
+                                    /**
+                                    @enum {string}
+                                    */
+                                    missingItemPolicy: "null-construct" | "item-wise";
+                                    invitedCount: number;
+                                    eligibleCount: number;
+                                    respondedCount: number;
+                                    withdrawnCount: number;
+                                    createdAt: string;
+                                } & {
+                                    [key: string]: unknown;
+                                })[];
                                 total: number;
                                 nextCursor: string | null;
                             };
@@ -20388,7 +21248,670 @@ export interface operations {
                             */
                             readOnly: true;
                             readonly page: {
-                                readonly rows: unknown[];
+                                readonly rows: {
+                                    /**
+                                    @constant
+                                    */
+                                    schema: "autodev-playtest-episode-v13";
+                                    episodeId: string;
+                                    revision: number;
+                                    batchId: string;
+                                    assignmentId: string;
+                                    readonly executionProvenance: {
+                                        /**
+                                        @enum {string}
+                                        */
+                                        mode: "autonomous-visual";
+                                        readonly source: {
+                                            /**
+                                            @enum {string}
+                                            */
+                                            kind: "repo-checkout" | "deployed-build" | "URL-only" | "native-install" | "unknown";
+                                            repository: string | null;
+                                            revision: string | null;
+                                            /**
+                                            @enum {string}
+                                            */
+                                            revisionConfidence: "verified" | "unknown" | "not-applicable";
+                                            /**
+                                            @enum {string}
+                                            */
+                                            checkoutState: "clean" | "dirty" | "untracked" | "mixed" | "unknown" | "not-applicable";
+                                            artifactFingerprint: string | null;
+                                        } & {
+                                            [key: string]: unknown;
+                                        };
+                                        /**
+                                        @enum {string}
+                                        */
+                                        observationSource: "browser-ui";
+                                        /**
+                                        @enum {string}
+                                        */
+                                        actionSource: "browser-input";
+                                    } & {
+                                        [key: string]: unknown;
+                                    };
+                                    launchSource:
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              kind: "commit";
+                                          }
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              kind: "working-tree";
+                                          }
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              kind: "url";
+                                              origin: string;
+                                          };
+                                    grant: {
+                                        grantId: string;
+                                        revision: number;
+                                    } | null;
+                                    persona: ("first-time-player" | "readme-informed-player" | "exploratory-stress-tester") | null;
+                                    launchReceipt: {
+                                        /**
+                                        @constant
+                                        */
+                                        schema: "autodev-playtest-launch-receipt-v2";
+                                        snapshot: {
+                                            /**
+                                            @enum {string}
+                                            */
+                                            source: "commit" | "working-tree";
+                                            commit: string | null;
+                                            dirty: boolean;
+                                            contentDigest: string;
+                                            fileCount: number;
+                                            bytes: number;
+                                            omittedCount: number;
+                                        };
+                                        readonly candidates: {
+                                            candidate:
+                                                | {
+                                                      /**
+                                                @constant
+                                                */
+                                                      kind: "script";
+                                                      packagePath: string;
+                                                      script: string;
+                                                      install: boolean;
+                                                      buildScript: string | null;
+                                                  }
+                                                | {
+                                                      /**
+                                                @constant
+                                                */
+                                                      kind: "static";
+                                                      directory: string;
+                                                      entry: string;
+                                                      build: {
+                                                          packagePath: string;
+                                                          install: boolean;
+                                                          script: string;
+                                                      } | null;
+                                                  };
+                                            reason: string;
+                                            readonly evidence: string[];
+                                        }[];
+                                        attemptLimit: number;
+                                        listenConstraint: {
+                                            /**
+                                            @constant
+                                            */
+                                            mechanism: "node-preload";
+                                            preloadSha256: string;
+                                            readonly rewrittenHosts: ["unspecified", "0.0.0.0", "::", "::0"];
+                                            /**
+                                            @constant
+                                            */
+                                            ipv4Loopback: "127.0.0.1";
+                                            /**
+                                            @constant
+                                            */
+                                            ipv6Loopback: "::1";
+                                            /**
+                                            @constant
+                                            */
+                                            backstop: "listens-beyond-loopback";
+                                        };
+                                        readonly attempts: {
+                                            ordinal: number;
+                                            considered: {
+                                                candidate:
+                                                    | {
+                                                          /**
+                                                    @constant
+                                                    */
+                                                          kind: "script";
+                                                          packagePath: string;
+                                                          script: string;
+                                                          install: boolean;
+                                                          buildScript: string | null;
+                                                      }
+                                                    | {
+                                                          /**
+                                                    @constant
+                                                    */
+                                                          kind: "static";
+                                                          directory: string;
+                                                          entry: string;
+                                                          build: {
+                                                              packagePath: string;
+                                                              install: boolean;
+                                                              script: string;
+                                                          } | null;
+                                                      };
+                                                reason: string;
+                                                readonly evidence: string[];
+                                            };
+                                            packageManager: {
+                                                /**
+                                                @enum {string}
+                                                */
+                                                name: "npm" | "pnpm" | "yarn" | "bun";
+                                                root: string;
+                                                lockfile: string | null;
+                                            } | null;
+                                            readonly steps: {
+                                                /**
+                                                @enum {string}
+                                                */
+                                                kind: "install" | "build" | "serve";
+                                                packagePath: string;
+                                                script: string | null;
+                                                /**
+                                                @enum {string}
+                                                */
+                                                outcome: "running" | "succeeded" | "failed" | "timeout" | "resource-limit" | "stopped";
+                                                exitStatus: number | null;
+                                                durationMs: number;
+                                                log: {
+                                                    logId: string;
+                                                    sha256: string;
+                                                    bytes: number;
+                                                    truncated: boolean;
+                                                };
+                                            }[];
+                                            result:
+                                                | {
+                                                      /**
+                                                @constant
+                                                */
+                                                      status: "ready";
+                                                      origin: string;
+                                                      /**
+                                                Format: starts_with
+                                                */
+                                                      entryPath: string;
+                                                      /**
+                                                @enum {string}
+                                                */
+                                                      addressSource: "announced" | "listening-socket" | "runtime-file-server";
+                                                      httpStatus: number;
+                                                  }
+                                                | {
+                                                      /**
+                                                @constant
+                                                */
+                                                      status: "launch-failed";
+                                                      /**
+                                                @enum {string}
+                                                */
+                                                      reason:
+                                                          | "package-manager-undetermined"
+                                                          | "package-manager-ambiguous"
+                                                          | "package-manager-missing"
+                                                          | "lockfile-missing"
+                                                          | "registry-not-granted"
+                                                          | "install-failed"
+                                                          | "build-failed"
+                                                          | "static-entry-missing"
+                                                          | "exited-before-ready"
+                                                          | "listens-beyond-loopback"
+                                                          | "resource-limit"
+                                                          | "sandbox-failed"
+                                                          | "cancelled";
+                                                      message: string;
+                                                      exitStatus: number | null;
+                                                  }
+                                                | {
+                                                      /**
+                                                @constant
+                                                */
+                                                      status: "timeout";
+                                                      /**
+                                                @enum {string}
+                                                */
+                                                      phase: "install" | "build" | "readiness";
+                                                      message: string;
+                                                  };
+                                            /**
+                                            Format: date-time
+                                            */
+                                            startedAt: string;
+                                            durationMs: number;
+                                        }[];
+                                        conclusion: {
+                                            /**
+                                            @enum {string}
+                                            */
+                                            result: "launch-not-found" | "unsupported-platform";
+                                            explanation: string;
+                                            readonly evidence: string[];
+                                        } | null;
+                                        /**
+                                        @enum {string}
+                                        */
+                                        result: "ready" | "launch-failed" | "timeout" | "launch-not-found" | "unsupported-platform";
+                                        /**
+                                        Format: date-time
+                                        */
+                                        startedAt: string;
+                                        durationMs: number;
+                                    } | null;
+                                    readonly playerDebrief:
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              schema: "autodev-playtest-player-debrief-v2";
+                                              /**
+                                        @constant
+                                        */
+                                              status: "absent";
+                                              /**
+                                        @enum {string}
+                                        */
+                                              reason: "legacy-no-report";
+                                          }
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              schema: "autodev-playtest-player-debrief-v2";
+                                              /**
+                                        @constant
+                                        */
+                                              status: "pending";
+                                              /**
+                                        @enum {string}
+                                        */
+                                              reason: "episode-in-progress";
+                                          }
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              schema: "autodev-playtest-player-debrief-v2";
+                                              /**
+                                        @constant
+                                        */
+                                              status: "unavailable";
+                                              /**
+                                        @enum {string}
+                                        */
+                                              reason: "player-report-not-authored" | "interrupted-before-checkpoint";
+                                          }
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              schema: "autodev-playtest-player-debrief-v2";
+                                              /**
+                                        @constant
+                                        */
+                                              status: "partial";
+                                              /**
+                                        @enum {string}
+                                        */
+                                              reason: "checkpoint-only" | "episode-interrupted" | "budget-truncated" | "action-refused";
+                                              readonly source: {
+                                                  /**
+                                            @enum {string}
+                                            */
+                                                  authorRole: "player" | "supervising-director";
+                                                  player: {
+                                                      /**
+                                                @enum {string}
+                                                */
+                                                      agentRole: "playtester" | "replay";
+                                                      skillVersion: string;
+                                                      toolSurfaceVersion: string;
+                                                  } | null;
+                                                  modelId: string | null;
+                                                  modelVersion: string | null;
+                                              };
+                                              readonly checkpoint: {
+                                                  /**
+                                            @constant
+                                            */
+                                                  schema: "autodev-playtest-player-checkpoint-v1";
+                                                  intention: string;
+                                                  predictedVisibleEffect: string;
+                                                  readonly evidence: {
+                                                      /**
+                                                @constant
+                                                */
+                                                      kind: "frame";
+                                                      id: string;
+                                                      step: number;
+                                                      frameIndex: number;
+                                                  };
+                                              };
+                                          }
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              schema: "autodev-playtest-player-debrief-v2";
+                                              /**
+                                        @constant
+                                        */
+                                              status: "complete";
+                                              readonly source: {
+                                                  /**
+                                            @enum {string}
+                                            */
+                                                  authorRole: "player" | "supervising-director";
+                                                  player: {
+                                                      /**
+                                                @enum {string}
+                                                */
+                                                      agentRole: "playtester" | "replay";
+                                                      skillVersion: string;
+                                                      toolSurfaceVersion: string;
+                                                  } | null;
+                                                  modelId: string | null;
+                                                  modelVersion: string | null;
+                                              };
+                                              readonly focusInterpretation: {
+                                                  /**
+                                            @constant
+                                            */
+                                                  schema: "autodev-playtest-focus-interpretation-v2";
+                                                  requestedFocus: string | null;
+                                                  objective: string | null;
+                                                  readonly inScope: string[];
+                                                  readonly forbiddenScope: string[];
+                                                  readonly stopCriteria: string[];
+                                                  /**
+                                            @enum {string}
+                                            */
+                                                  outcome: "achieved" | "partial" | "blocked" | "unattempted" | "unknown";
+                                                  /**
+                                            @constant
+                                            */
+                                                  assessmentSource: "player-self-report";
+                                                  readonly evidence: {
+                                                      /**
+                                                @constant
+                                                */
+                                                      kind: "frame";
+                                                      id: string;
+                                                      step: number;
+                                                      frameIndex: number;
+                                                  }[];
+                                              };
+                                              summary: string;
+                                          };
+                                    readonly identity: {
+                                        workspaceId: string;
+                                        repository: string | null;
+                                        buildSha: string | null;
+                                        gameBuild: string | null;
+                                        player: {
+                                            /**
+                                            @enum {string}
+                                            */
+                                            agentRole: "playtester" | "replay";
+                                            skillVersion: string;
+                                            toolSurfaceVersion: string;
+                                        } | null;
+                                        modelId: string | null;
+                                        modelRevision: string | null;
+                                        observationSchemaHash: string;
+                                        actionSchemaHash: string;
+                                        eventSchemaHash: string;
+                                        runtimeVersion: string;
+                                        environmentHash: string;
+                                    } & {
+                                        [key: string]: unknown;
+                                    };
+                                    /**
+                                    @enum {string}
+                                    */
+                                    status:
+                                        "assigned" | "started" | "completed" | "crashed" | "infrastructure-failed" | "cancelled" | "budget-truncated";
+                                    readonly termination: {
+                                        /**
+                                        @enum {string}
+                                        */
+                                        reason:
+                                            | "game-terminal"
+                                            | "step-limit"
+                                            | "usage-budget"
+                                            | "loop-guard"
+                                            | "cancelled"
+                                            | "approval-revoked"
+                                            | "action-refused"
+                                            | "no-progress"
+                                            | "runtime-failure"
+                                            | "unknown";
+                                        step: number | null;
+                                    };
+                                    /**
+                                    @enum {string}
+                                    */
+                                    outcome: "win" | "loss" | "dnf" | "other" | "unknown";
+                                    readonly completionCounts: {
+                                        assigned: number;
+                                        started: number;
+                                        completed: number;
+                                        crashed: number;
+                                        infrastructureFailed: number;
+                                        cancelled: number;
+                                        budgetTruncated: number;
+                                        reviewed: number;
+                                        eligible: number;
+                                    };
+                                    /**
+                                    @enum {string}
+                                    */
+                                    replayStatus: "verified" | "trace-replayable" | "non-reproducible" | "unavailable" | "invalid";
+                                    trace: {
+                                        /**
+                                        @enum {string}
+                                        */
+                                        kind: "episode" | "event" | "frame" | "replay-segment" | "review" | "finding";
+                                        id: string;
+                                        step?: number;
+                                        revision?: number;
+                                        frameIndex?: number;
+                                        phaseId?: string;
+                                    } | null;
+                                    toolTimeline: {
+                                        artifactId: string;
+                                        sha256: string;
+                                        bytes: number;
+                                        mediaType: string;
+                                        revision?: number;
+                                    } | null;
+                                    readonly launchLogs: {
+                                        logId: string;
+                                        readonly artifact: {
+                                            artifactId: string;
+                                            sha256: string;
+                                            bytes: number;
+                                            mediaType: string;
+                                            revision?: number;
+                                        };
+                                    }[];
+                                    pageSignals: {
+                                        /**
+                                        @constant
+                                        */
+                                        schema: "autodev-playtest-page-signals-v1";
+                                        pageErrors: {
+                                            count: number;
+                                            readonly samples: {
+                                                /**
+                                                Format: date-time
+                                                */
+                                                at: string;
+                                                type: string;
+                                                text: string;
+                                            }[];
+                                        };
+                                        consoleErrors: {
+                                            count: number;
+                                            readonly samples: {
+                                                /**
+                                                Format: date-time
+                                                */
+                                                at: string;
+                                                type: string;
+                                                text: string;
+                                            }[];
+                                        };
+                                        failedRequests: {
+                                            count: number;
+                                            readonly samples: {
+                                                /**
+                                                Format: date-time
+                                                */
+                                                at: string;
+                                                method: string;
+                                                url: string;
+                                                resourceType: string;
+                                                status: number | null;
+                                            }[];
+                                        };
+                                        observedMs: number;
+                                    } | null;
+                                    toolCounts: {
+                                        inputs: {
+                                            attempted: number;
+                                            admitted: number;
+                                            refused: number;
+                                            unacknowledged: number;
+                                            unchanged: number;
+                                            changeUnknown: number;
+                                        };
+                                        readonly refusals: {
+                                            refusal: unknown;
+                                            count: number;
+                                        }[];
+                                    } | null;
+                                    reproduction: {
+                                        /**
+                                        @constant
+                                        */
+                                        schema: "autodev-playtest-reproduction-v1";
+                                        source: {
+                                            batchId: string;
+                                            episodeId: string;
+                                        };
+                                        symptom:
+                                            | {
+                                                  /**
+                                            @enum {string}
+                                            */
+                                                  kind: "page-error" | "console-error";
+                                                  text: string;
+                                              }
+                                            | {
+                                                  /**
+                                            @constant
+                                            */
+                                                  kind: "failed-request";
+                                                  method: string;
+                                                  url: string;
+                                                  status: number | null;
+                                              }
+                                            | {
+                                                  /**
+                                            @constant
+                                            */
+                                                  kind: "launch-failure";
+                                                  /**
+                                            @enum {string}
+                                            */
+                                                  result: "launch-failed" | "timeout" | "launch-not-found" | "unsupported-platform";
+                                              };
+                                        /**
+                                        @enum {string}
+                                        */
+                                        conditions: "matched" | "changed";
+                                        /**
+                                        @enum {string}
+                                        */
+                                        outcome: "reproduced" | "not-reproduced" | "not-comparable";
+                                        replayedCalls: number;
+                                        admittedCalls: number;
+                                    } | null;
+                                    readonly frames: {
+                                        /**
+                                        @enum {string}
+                                        */
+                                        kind: "episode" | "event" | "frame" | "replay-segment" | "review" | "finding";
+                                        id: string;
+                                        step?: number;
+                                        revision?: number;
+                                        frameIndex?: number;
+                                        phaseId?: string;
+                                    }[];
+                                    readonly highlightClips?: {
+                                        id: string;
+                                        /**
+                                        @constant
+                                        */
+                                        mediaType: "image/gif";
+                                        sha256: string;
+                                        bytes: number;
+                                        title: string;
+                                        /**
+                                        @enum {string}
+                                        */
+                                        reason: "anomaly-or-termination" | "event-sequence" | "progress-milestone" | "session-summary";
+                                        startStep: number;
+                                        endStep: number;
+                                        frameCount: number;
+                                        durationMs: number;
+                                        readonly frameIds: string[];
+                                    }[];
+                                    stepCount: number;
+                                    readonly findingIds: string[];
+                                    assignedAt: string;
+                                    startedAt: string | null;
+                                    completedAt: string | null;
+                                    simulationWallMs: number | null;
+                                    logicalTicks: number | null;
+                                    nativeDurationMs: number | null;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    completeness: "complete" | "partial" | "unknown";
+                                    readonly missingReasons: (
+                                        | "no-consent"
+                                        | "withdrawn"
+                                        | "missing-ENJ"
+                                        | "unsupported-modality"
+                                        | "unobserved"
+                                        | "infrastructure-failed"
+                                        | "budget-truncated"
+                                        | "cancelled"
+                                        | "revoked"
+                                    )[];
+                                }[];
                                 total: number;
                                 nextCursor: string | null;
                             };
@@ -21955,7 +23478,7 @@ export interface operations {
                             /**
                             @enum {string}
                             */
-                            kind: "episode" | "event" | "frame" | "review" | "finding" | "replay-segment";
+                            kind: "episode" | "event" | "frame" | "replay-segment" | "review" | "finding";
                             id: string;
                             step?: number;
                             revision?: number;
@@ -21974,7 +23497,7 @@ export interface operations {
                             /**
                             @enum {string}
                             */
-                            kind: "episode" | "event" | "frame" | "review" | "finding" | "replay-segment";
+                            kind: "episode" | "event" | "frame" | "replay-segment" | "review" | "finding";
                             id: string;
                             step?: number;
                             revision?: number;
@@ -21993,7 +23516,7 @@ export interface operations {
                             /**
                             @enum {string}
                             */
-                            kind: "episode" | "event" | "frame" | "review" | "finding" | "replay-segment";
+                            kind: "episode" | "event" | "frame" | "replay-segment" | "review" | "finding";
                             id: string;
                             step?: number;
                             revision?: number;
@@ -22012,7 +23535,7 @@ export interface operations {
                             /**
                             @enum {string}
                             */
-                            kind: "episode" | "event" | "frame" | "review" | "finding" | "replay-segment";
+                            kind: "episode" | "event" | "frame" | "replay-segment" | "review" | "finding";
                             id: string;
                             step?: number;
                             revision?: number;
@@ -22029,7 +23552,7 @@ export interface operations {
                             /**
                             @enum {string}
                             */
-                            kind: "episode" | "event" | "frame" | "review" | "finding" | "replay-segment";
+                            kind: "episode" | "event" | "frame" | "replay-segment" | "review" | "finding";
                             id: string;
                             step?: number;
                             revision?: number;
@@ -22182,7 +23705,94 @@ export interface operations {
                             */
                             readOnly: true;
                             readonly page: {
-                                readonly rows: unknown[];
+                                readonly rows: ({
+                                    identity: {
+                                        /**
+                                        @constant
+                                        */
+                                        identitySchema: "autodev-playtest-finding-identity-v3";
+                                        workspaceId: string;
+                                        /**
+                                        @enum {string}
+                                        */
+                                        symptomClass: "launch-failure" | "page-error" | "console-error" | "failed-request";
+                                        signature: string;
+                                    };
+                                    fingerprint: string;
+                                    findingId: string;
+                                    version: number;
+                                    title: string;
+                                    description: string;
+                                    symptom:
+                                        | {
+                                              /**
+                                        @enum {string}
+                                        */
+                                              kind: "page-error" | "console-error";
+                                              text: string;
+                                          }
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              kind: "failed-request";
+                                              method: string;
+                                              url: string;
+                                              status: number | null;
+                                          }
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              kind: "launch-failure";
+                                              /**
+                                        @enum {string}
+                                        */
+                                              result: "launch-failed" | "timeout" | "launch-not-found" | "unsupported-platform";
+                                          };
+                                    /**
+                                    @enum {string}
+                                    */
+                                    severity: "catastrophic" | "major" | "minor" | "informational";
+                                    /**
+                                    @enum {string}
+                                    */
+                                    investigationStatus: "new" | "triaged" | "testing" | "closed";
+                                    /**
+                                    @enum {string}
+                                    */
+                                    verificationStage:
+                                        | "not-yet-validated"
+                                        | "fixed-on-reproduced-case"
+                                        | "sustained-improvement"
+                                        | "regressed-elsewhere"
+                                        | "insufficient-evidence";
+                                    /**
+                                    @enum {string}
+                                    */
+                                    evidenceStatus: "hypothesis" | "corroborated" | "reproducible" | "refuted" | "insufficient";
+                                    affectedEpisodes: number | null;
+                                    totalEligibleEpisodes: number | null;
+                                    affectedOpportunities: number | null;
+                                    totalEligibleOpportunities: number | null;
+                                    readonly affectedCohorts: string[];
+                                    readonly evidenceRefs: {
+                                        /**
+                                        @enum {string}
+                                        */
+                                        kind: "episode" | "event" | "frame" | "replay-segment" | "review" | "finding";
+                                        id: string;
+                                        step?: number;
+                                        revision?: number;
+                                        frameIndex?: number;
+                                        phaseId?: string;
+                                    }[];
+                                    readonly issueRefs: string[];
+                                    lastVerifiedBuild: string | null;
+                                    nextReviewAt: string | null;
+                                } & {
+                                    [key: string]: unknown;
+                                })[];
                                 total: number;
                                 nextCursor: string | null;
                             };
@@ -22463,6 +24073,8 @@ export interface operations {
                             readonly issueRefs: string[];
                             lastVerifiedBuild: string | null;
                             nextReviewAt: string | null;
+                        } & {
+                            [key: string]: unknown;
                         };
                         meta: {
                             command: string;
@@ -22722,6 +24334,8 @@ export interface operations {
                                 model: {
                                     modelId: string | null;
                                     modelRevision: string | null;
+                                } & {
+                                    [key: string]: unknown;
                                 };
                                 limits: {
                                     episodeCount: number;
@@ -22731,15 +24345,21 @@ export interface operations {
                                     modelCostUsdCentsPerEpisode: number | null;
                                     artifactBytesPerEpisode: number;
                                     launchAttemptsPerEpisode: number | null;
+                                } & {
+                                    [key: string]: unknown;
                                 };
                                 measurementVersion: string;
+                            } & {
+                                [key: string]: unknown;
                             };
-                            readonly cells: {
+                            readonly cells: ({
                                 persona: ("first-time-player" | "readme-informed-player" | "exploratory-stress-tester") | null;
                                 areasOfFocus: string | null;
                                 episodes: number;
-                            }[];
-                            readonly measures: {
+                            } & {
+                                [key: string]: unknown;
+                            })[];
+                            readonly measures: ({
                                 /**
                                 @enum {string}
                                 */
@@ -22766,17 +24386,23 @@ export interface operations {
                                 */
                                 direction: "higher-is-better" | "lower-is-better";
                                 margin: number;
-                            }[];
+                            } & {
+                                [key: string]: unknown;
+                            })[];
                             batchWindowMs: number;
                             missingnessBound: number;
                             precision: {
                                 confidenceLevel: number;
                                 resamples: number;
                                 seed: number;
+                            } & {
+                                [key: string]: unknown;
                             };
                             createdAt: string;
                             createdBy: string;
                             contentHash: string;
+                        } & {
+                            [key: string]: unknown;
                         };
                         meta: {
                             command: string;
@@ -22883,11 +24509,15 @@ export interface operations {
                                 benchmarkId: string;
                                 version: number;
                                 contentHash: string;
+                            } & {
+                                [key: string]: unknown;
                             };
                             candidateBuild: string;
                             hypothesis: string;
                             registeredAt: string;
                             registeredBy: string;
+                        } & {
+                            [key: string]: unknown;
                         };
                         meta: {
                             command: string;
@@ -22999,16 +24629,22 @@ export interface operations {
                                 benchmarkId: string;
                                 version: number;
                                 contentHash: string;
+                            } & {
+                                [key: string]: unknown;
                             };
                             reference: {
                                 build: string;
                                 readonly batchIds: string[];
                                 readonly episodeIds: string[];
+                            } & {
+                                [key: string]: unknown;
                             };
                             candidate: {
                                 build: string;
                                 readonly batchIds: string[];
                                 readonly episodeIds: string[];
+                            } & {
+                                [key: string]: unknown;
                             };
                             /**
                             @enum {string}
@@ -23019,8 +24655,10 @@ export interface operations {
                                 pairs: number;
                                 expectedPairs: number;
                                 adequate: boolean;
+                            } & {
+                                [key: string]: unknown;
                             };
-                            readonly measures: {
+                            readonly measures: ({
                                 /**
                                 @enum {string}
                                 */
@@ -23052,28 +24690,38 @@ export interface operations {
                                     fixedWeight: number | null;
                                     observedEpisodes: number;
                                     unknownCells: number;
+                                } & {
+                                    [key: string]: unknown;
                                 };
                                 candidate: {
                                     raw: number | null;
                                     fixedWeight: number | null;
                                     observedEpisodes: number;
                                     unknownCells: number;
+                                } & {
+                                    [key: string]: unknown;
                                 };
                                 pairs: number;
                                 expectedPairs: number;
-                                interval: {
-                                    lower: number;
-                                    upper: number;
-                                    method: string;
-                                    libraryVersion: string;
-                                    confidenceLevel: number;
-                                    resamples: number | null;
-                                    seed: string | null;
-                                } | null;
+                                interval:
+                                    | ({
+                                          lower: number;
+                                          upper: number;
+                                          method: string;
+                                          libraryVersion: string;
+                                          confidenceLevel: number;
+                                          resamples: number | null;
+                                          seed: string | null;
+                                      } & {
+                                          [key: string]: unknown;
+                                      })
+                                    | null;
                                 verdict:
                                     | ("improved" | "regressed" | "no-material-change" | "inconclusive" | "not-comparable")
                                     | ("passes" | "breaches" | "uncertain" | "not-comparable");
-                            }[];
+                            } & {
+                                [key: string]: unknown;
+                            })[];
                             /**
                             @enum {string}
                             */
@@ -23081,15 +24729,21 @@ export interface operations {
                             decisionReason: string;
                             computedAt: string;
                             computedBy: string;
-                            disposition: {
-                                /**
+                            disposition:
+                                | ({
+                                      /**
                                 @enum {string}
                                 */
-                                disposition: "promote" | "hold";
-                                reason: string;
-                                decidedAt: string;
-                                decidedBy: string;
-                            } | null;
+                                      disposition: "promote" | "hold";
+                                      reason: string;
+                                      decidedAt: string;
+                                      decidedBy: string;
+                                  } & {
+                                      [key: string]: unknown;
+                                  })
+                                | null;
+                        } & {
+                            [key: string]: unknown;
                         };
                         meta: {
                             command: string;
@@ -23200,16 +24854,22 @@ export interface operations {
                                 benchmarkId: string;
                                 version: number;
                                 contentHash: string;
+                            } & {
+                                [key: string]: unknown;
                             };
                             reference: {
                                 build: string;
                                 readonly batchIds: string[];
                                 readonly episodeIds: string[];
+                            } & {
+                                [key: string]: unknown;
                             };
                             candidate: {
                                 build: string;
                                 readonly batchIds: string[];
                                 readonly episodeIds: string[];
+                            } & {
+                                [key: string]: unknown;
                             };
                             /**
                             @enum {string}
@@ -23220,8 +24880,10 @@ export interface operations {
                                 pairs: number;
                                 expectedPairs: number;
                                 adequate: boolean;
+                            } & {
+                                [key: string]: unknown;
                             };
-                            readonly measures: {
+                            readonly measures: ({
                                 /**
                                 @enum {string}
                                 */
@@ -23253,28 +24915,38 @@ export interface operations {
                                     fixedWeight: number | null;
                                     observedEpisodes: number;
                                     unknownCells: number;
+                                } & {
+                                    [key: string]: unknown;
                                 };
                                 candidate: {
                                     raw: number | null;
                                     fixedWeight: number | null;
                                     observedEpisodes: number;
                                     unknownCells: number;
+                                } & {
+                                    [key: string]: unknown;
                                 };
                                 pairs: number;
                                 expectedPairs: number;
-                                interval: {
-                                    lower: number;
-                                    upper: number;
-                                    method: string;
-                                    libraryVersion: string;
-                                    confidenceLevel: number;
-                                    resamples: number | null;
-                                    seed: string | null;
-                                } | null;
+                                interval:
+                                    | ({
+                                          lower: number;
+                                          upper: number;
+                                          method: string;
+                                          libraryVersion: string;
+                                          confidenceLevel: number;
+                                          resamples: number | null;
+                                          seed: string | null;
+                                      } & {
+                                          [key: string]: unknown;
+                                      })
+                                    | null;
                                 verdict:
                                     | ("improved" | "regressed" | "no-material-change" | "inconclusive" | "not-comparable")
                                     | ("passes" | "breaches" | "uncertain" | "not-comparable");
-                            }[];
+                            } & {
+                                [key: string]: unknown;
+                            })[];
                             /**
                             @enum {string}
                             */
@@ -23282,15 +24954,21 @@ export interface operations {
                             decisionReason: string;
                             computedAt: string;
                             computedBy: string;
-                            disposition: {
-                                /**
+                            disposition:
+                                | ({
+                                      /**
                                 @enum {string}
                                 */
-                                disposition: "promote" | "hold";
-                                reason: string;
-                                decidedAt: string;
-                                decidedBy: string;
-                            } | null;
+                                      disposition: "promote" | "hold";
+                                      reason: string;
+                                      decidedAt: string;
+                                      decidedBy: string;
+                                  } & {
+                                      [key: string]: unknown;
+                                  })
+                                | null;
+                        } & {
+                            [key: string]: unknown;
                         };
                         meta: {
                             command: string;
@@ -23394,7 +25072,102 @@ export interface operations {
                             */
                             readOnly: true;
                             readonly page: {
-                                readonly rows: unknown[];
+                                readonly rows: ({
+                                    /**
+                                    @constant
+                                    */
+                                    schema: "autodev-playtest-benchmark-v1";
+                                    benchmarkId: string;
+                                    version: number;
+                                    workspaceId: string;
+                                    referenceBuild: string;
+                                    readonly referenceBatchIds: string[];
+                                    conditions: {
+                                        /**
+                                        @enum {string}
+                                        */
+                                        launchKind: "commit" | "working-tree";
+                                        player: {
+                                            /**
+                                            @enum {string}
+                                            */
+                                            agentRole: "playtester" | "replay";
+                                            skillVersion: string;
+                                            toolSurfaceVersion: string;
+                                        } | null;
+                                        model: {
+                                            modelId: string | null;
+                                            modelRevision: string | null;
+                                        } & {
+                                            [key: string]: unknown;
+                                        };
+                                        limits: {
+                                            episodeCount: number;
+                                            wallTimeMs: number;
+                                            inputsPerEpisode: number;
+                                            toolCallsPerEpisode: number | null;
+                                            modelCostUsdCentsPerEpisode: number | null;
+                                            artifactBytesPerEpisode: number;
+                                            launchAttemptsPerEpisode: number | null;
+                                        } & {
+                                            [key: string]: unknown;
+                                        };
+                                        measurementVersion: string;
+                                    } & {
+                                        [key: string]: unknown;
+                                    };
+                                    readonly cells: ({
+                                        persona: ("first-time-player" | "readme-informed-player" | "exploratory-stress-tester") | null;
+                                        areasOfFocus: string | null;
+                                        episodes: number;
+                                    } & {
+                                        [key: string]: unknown;
+                                    })[];
+                                    readonly measures: ({
+                                        /**
+                                        @enum {string}
+                                        */
+                                        measureId:
+                                            | "launch.ready"
+                                            | "launch.install-or-build-failed"
+                                            | "stability.page-error"
+                                            | "stability.console-error"
+                                            | "stability.failed-request"
+                                            | "progress.stuck"
+                                            | "progress.blocked-by-setup"
+                                            | "progress.out-of-budget"
+                                            | "progress.focus.achieved"
+                                            | "progress.focus.partial"
+                                            | "progress.focus.blocked"
+                                            | "progress.focus.unattempted"
+                                            | "progress.focus.unknown";
+                                        /**
+                                        @enum {string}
+                                        */
+                                        role: "primary" | "guardrail";
+                                        /**
+                                        @enum {string}
+                                        */
+                                        direction: "higher-is-better" | "lower-is-better";
+                                        margin: number;
+                                    } & {
+                                        [key: string]: unknown;
+                                    })[];
+                                    batchWindowMs: number;
+                                    missingnessBound: number;
+                                    precision: {
+                                        confidenceLevel: number;
+                                        resamples: number;
+                                        seed: number;
+                                    } & {
+                                        [key: string]: unknown;
+                                    };
+                                    createdAt: string;
+                                    createdBy: string;
+                                    contentHash: string;
+                                } & {
+                                    [key: string]: unknown;
+                                })[];
                                 total: number;
                                 nextCursor: string | null;
                             };
@@ -23501,7 +25274,27 @@ export interface operations {
                             */
                             readOnly: true;
                             readonly page: {
-                                readonly rows: unknown[];
+                                readonly rows: ({
+                                    /**
+                                    @constant
+                                    */
+                                    schema: "autodev-playtest-experiment-v1";
+                                    experimentId: string;
+                                    workspaceId: string;
+                                    benchmark: {
+                                        benchmarkId: string;
+                                        version: number;
+                                        contentHash: string;
+                                    } & {
+                                        [key: string]: unknown;
+                                    };
+                                    candidateBuild: string;
+                                    hypothesis: string;
+                                    registeredAt: string;
+                                    registeredBy: string;
+                                } & {
+                                    [key: string]: unknown;
+                                })[];
                                 total: number;
                                 nextCursor: string | null;
                             };
@@ -23608,7 +25401,135 @@ export interface operations {
                             */
                             readOnly: true;
                             readonly page: {
-                                readonly rows: unknown[];
+                                readonly rows: ({
+                                    /**
+                                    @constant
+                                    */
+                                    schema: "autodev-playtest-comparison-v1";
+                                    comparisonId: string;
+                                    revision: number;
+                                    workspaceId: string;
+                                    experimentId: string;
+                                    benchmark: {
+                                        benchmarkId: string;
+                                        version: number;
+                                        contentHash: string;
+                                    } & {
+                                        [key: string]: unknown;
+                                    };
+                                    reference: {
+                                        build: string;
+                                        readonly batchIds: string[];
+                                        readonly episodeIds: string[];
+                                    } & {
+                                        [key: string]: unknown;
+                                    };
+                                    candidate: {
+                                        build: string;
+                                        readonly batchIds: string[];
+                                        readonly episodeIds: string[];
+                                    } & {
+                                        [key: string]: unknown;
+                                    };
+                                    /**
+                                    @enum {string}
+                                    */
+                                    mode: "matched-conditions" | "observational" | "not-comparable";
+                                    readonly reasons: string[];
+                                    coverage: {
+                                        pairs: number;
+                                        expectedPairs: number;
+                                        adequate: boolean;
+                                    } & {
+                                        [key: string]: unknown;
+                                    };
+                                    readonly measures: ({
+                                        /**
+                                        @enum {string}
+                                        */
+                                        measureId:
+                                            | "launch.ready"
+                                            | "launch.install-or-build-failed"
+                                            | "stability.page-error"
+                                            | "stability.console-error"
+                                            | "stability.failed-request"
+                                            | "progress.stuck"
+                                            | "progress.blocked-by-setup"
+                                            | "progress.out-of-budget"
+                                            | "progress.focus.achieved"
+                                            | "progress.focus.partial"
+                                            | "progress.focus.blocked"
+                                            | "progress.focus.unattempted"
+                                            | "progress.focus.unknown";
+                                        /**
+                                        @enum {string}
+                                        */
+                                        role: "primary" | "guardrail";
+                                        /**
+                                        @enum {string}
+                                        */
+                                        direction: "higher-is-better" | "lower-is-better";
+                                        margin: number;
+                                        reference: {
+                                            raw: number | null;
+                                            fixedWeight: number | null;
+                                            observedEpisodes: number;
+                                            unknownCells: number;
+                                        } & {
+                                            [key: string]: unknown;
+                                        };
+                                        candidate: {
+                                            raw: number | null;
+                                            fixedWeight: number | null;
+                                            observedEpisodes: number;
+                                            unknownCells: number;
+                                        } & {
+                                            [key: string]: unknown;
+                                        };
+                                        pairs: number;
+                                        expectedPairs: number;
+                                        interval:
+                                            | ({
+                                                  lower: number;
+                                                  upper: number;
+                                                  method: string;
+                                                  libraryVersion: string;
+                                                  confidenceLevel: number;
+                                                  resamples: number | null;
+                                                  seed: string | null;
+                                              } & {
+                                                  [key: string]: unknown;
+                                              })
+                                            | null;
+                                        verdict:
+                                            | ("improved" | "regressed" | "no-material-change" | "inconclusive" | "not-comparable")
+                                            | ("passes" | "breaches" | "uncertain" | "not-comparable");
+                                    } & {
+                                        [key: string]: unknown;
+                                    })[];
+                                    /**
+                                    @enum {string}
+                                    */
+                                    decision: "eligible-for-owner-promotion" | "hold-regression" | "hold-inconclusive" | "hold-not-comparable";
+                                    decisionReason: string;
+                                    computedAt: string;
+                                    computedBy: string;
+                                    disposition:
+                                        | ({
+                                              /**
+                                        @enum {string}
+                                        */
+                                              disposition: "promote" | "hold";
+                                              reason: string;
+                                              decidedAt: string;
+                                              decidedBy: string;
+                                          } & {
+                                              [key: string]: unknown;
+                                          })
+                                        | null;
+                                } & {
+                                    [key: string]: unknown;
+                                })[];
                                 total: number;
                                 nextCursor: string | null;
                             };
@@ -23712,16 +25633,22 @@ export interface operations {
                                 benchmarkId: string;
                                 version: number;
                                 contentHash: string;
+                            } & {
+                                [key: string]: unknown;
                             };
                             reference: {
                                 build: string;
                                 readonly batchIds: string[];
                                 readonly episodeIds: string[];
+                            } & {
+                                [key: string]: unknown;
                             };
                             candidate: {
                                 build: string;
                                 readonly batchIds: string[];
                                 readonly episodeIds: string[];
+                            } & {
+                                [key: string]: unknown;
                             };
                             /**
                             @enum {string}
@@ -23732,8 +25659,10 @@ export interface operations {
                                 pairs: number;
                                 expectedPairs: number;
                                 adequate: boolean;
+                            } & {
+                                [key: string]: unknown;
                             };
-                            readonly measures: {
+                            readonly measures: ({
                                 /**
                                 @enum {string}
                                 */
@@ -23765,28 +25694,38 @@ export interface operations {
                                     fixedWeight: number | null;
                                     observedEpisodes: number;
                                     unknownCells: number;
+                                } & {
+                                    [key: string]: unknown;
                                 };
                                 candidate: {
                                     raw: number | null;
                                     fixedWeight: number | null;
                                     observedEpisodes: number;
                                     unknownCells: number;
+                                } & {
+                                    [key: string]: unknown;
                                 };
                                 pairs: number;
                                 expectedPairs: number;
-                                interval: {
-                                    lower: number;
-                                    upper: number;
-                                    method: string;
-                                    libraryVersion: string;
-                                    confidenceLevel: number;
-                                    resamples: number | null;
-                                    seed: string | null;
-                                } | null;
+                                interval:
+                                    | ({
+                                          lower: number;
+                                          upper: number;
+                                          method: string;
+                                          libraryVersion: string;
+                                          confidenceLevel: number;
+                                          resamples: number | null;
+                                          seed: string | null;
+                                      } & {
+                                          [key: string]: unknown;
+                                      })
+                                    | null;
                                 verdict:
                                     | ("improved" | "regressed" | "no-material-change" | "inconclusive" | "not-comparable")
                                     | ("passes" | "breaches" | "uncertain" | "not-comparable");
-                            }[];
+                            } & {
+                                [key: string]: unknown;
+                            })[];
                             /**
                             @enum {string}
                             */
@@ -23794,15 +25733,21 @@ export interface operations {
                             decisionReason: string;
                             computedAt: string;
                             computedBy: string;
-                            disposition: {
-                                /**
+                            disposition:
+                                | ({
+                                      /**
                                 @enum {string}
                                 */
-                                disposition: "promote" | "hold";
-                                reason: string;
-                                decidedAt: string;
-                                decidedBy: string;
-                            } | null;
+                                      disposition: "promote" | "hold";
+                                      reason: string;
+                                      decidedAt: string;
+                                      decidedBy: string;
+                                  } & {
+                                      [key: string]: unknown;
+                                  })
+                                | null;
+                        } & {
+                            [key: string]: unknown;
                         };
                         meta: {
                             command: string;
@@ -24008,6 +25953,8 @@ export interface operations {
                                     readonly issueRefs: string[];
                                     lastVerifiedBuild: string | null;
                                     nextReviewAt: string | null;
+                                } & {
+                                    [key: string]: unknown;
                                 };
                                 /**
                                 @enum {string}

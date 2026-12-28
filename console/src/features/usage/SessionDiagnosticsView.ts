@@ -56,6 +56,7 @@ import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { EntityLink } from "../../components/navigation/EntityLink.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { Pagination } from "../../components/navigation/Pagination.ts";
+import { ObservedProjectCheckoutContext } from "../../components/ObservedProjectCheckoutContext.ts";
 import { DetailGrid, DetailValue, StatGrid } from "../../components/panels/DetailGrid.ts";
 import { NOT_OBSERVED_LABEL, NOT_OBSERVED_VALUE } from "../../components/status/StatusBadge.ts";
 import { Tag } from "../../components/status/Tag.ts";
@@ -67,6 +68,7 @@ import { InlineDisplayToggle } from "../../components/ui/InlineDisplayToggle.ts"
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { measureRepresentations, type MeasureUnit } from "../../components/ui/measure.ts";
 import { ACTION_LINK_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
+import { type ObservedProjectCatalog, unavailableObservedProjectCatalog } from "../../lib/observed-project-context.ts";
 import {
     agentDetailHref,
     mcpDetailHref,
@@ -77,8 +79,6 @@ import {
     type UsageDetailScope,
     usageScopeHref
 } from "../../lib/routes.ts";
-import { type ObservedProjectCatalog, unavailableObservedProjectCatalog } from "../projects/observed-project-context.ts";
-import { ObservedProjectCheckoutContext } from "../projects/ObservedProjectCheckoutContext.ts";
 import { ChangeAttributionPanel } from "./ChangeAttributionPanel.ts";
 import { spanTotals } from "./task-window.ts";
 
@@ -3201,7 +3201,11 @@ export function SessionDiagnosticsView({
     })();
 
     const rootThread = report?.threads.find((thread) => thread.parentId === null);
-    const projectIdentity = rootThread?.cwd ?? report?.nativeSession?.workspace ?? task?.workspace;
+    const native = report?.nativeSession;
+    const projectIdentity =
+        state.scope.kind === "session" && native?.workspaceBindingObserved
+            ? native.workspace
+            : (rootThread?.cwd ?? native?.workspace ?? task?.workspace);
     return React.createElement(
         "div",
         { className: PAGE_SECTION_STACK_CLASS, "data-session-diagnostics": "true" },

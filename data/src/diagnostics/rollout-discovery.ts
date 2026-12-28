@@ -293,6 +293,7 @@ export function mergeNativeRecentSessions(
     codexHome?: string
 ): RecentSessionSummary[] {
     const sessions = new Map(rolloutSessions.map((session) => [session.id, session]));
+    const boundWorkspaces = new Map<string, string | null>();
     const add = (session: RecentSessionSummary): void => {
         const previous = sessions.get(session.id);
         if (previous === undefined) {
@@ -306,12 +307,13 @@ export function mergeNativeRecentSessions(
             ...latest,
             started,
             threads: Math.max(previous.threads, session.threads),
-            cwd: latest.cwd ?? other.cwd,
+            cwd: boundWorkspaces.has(session.id) ? (boundWorkspaces.get(session.id) ?? null) : (latest.cwd ?? other.cwd),
             clientSurface: latest.clientSurface ?? other.clientSurface
         });
     };
     if (routerLog) {
         for (const native of readNativeSessionEvidence(routerLog)) {
+            if (native.workspaceBindingObserved) boundWorkspaces.set(native.id, native.workspace);
             add({
                 id: native.id,
                 clientSurface: native.clientSurface,

@@ -31,8 +31,8 @@ test(
         writeFileSync(path.join(workspace, "pnpm-workspace.yaml"), "packages: []\n");
         writeFileSync(path.join(workspace, "package.json"), JSON.stringify({ name: "consumer", private: true, scripts: { test: "true" } }));
         execFileSync("/usr/bin/git", ["init", "--quiet"], { cwd: workspace });
-        // The gateway's catalogue workspace has the shape of AutoDev's own
-        // checkout, whose profile adds knip, duplicates and scoped selectors.
+        // The unscoped list uses a host-authorized catalogue profile. Project
+        // markers describe a checkout, but do not grant its command profile.
         const catalogueWorkspace = path.join(root, "autodev-shaped");
         mkdirSync(path.join(catalogueWorkspace, "scripts"), { recursive: true });
         mkdirSync(path.join(catalogueWorkspace, "console"));
@@ -41,6 +41,25 @@ test(
         writeFileSync(path.join(catalogueWorkspace, "console", "package.json"), "{}");
         writeFileSync(path.join(catalogueWorkspace, "package.json"), JSON.stringify({ name: "autodev-shaped", private: true }));
         execFileSync("/usr/bin/git", ["init", "--quiet"], { cwd: catalogueWorkspace });
+        const catalogueConfig = path.join(root, "config", "workspaces.json");
+        mkdirSync(path.dirname(catalogueConfig));
+        writeFileSync(
+            catalogueConfig,
+            JSON.stringify({
+                schema: "autodev-workspaces-v1",
+                workspaces: [
+                    {
+                        id: "local/autodev-shaped",
+                        baseBranch: "main",
+                        enabled: true,
+                        agentRoles: null,
+                        kind: "local",
+                        localPath: catalogueWorkspace,
+                        commandProfile: "autodev"
+                    }
+                ]
+            })
+        );
         ensureLocalAdmission(codexHome);
         const admission = createGatewayAdmission({
             repositoryRoot: repository,
@@ -57,6 +76,7 @@ test(
                     HOME: homedir(),
                     CODEX_HOME: codexHome,
                     PATH: process.env.PATH ?? "/usr/bin:/bin",
+                    AUTODEV_WORKSPACES_FILE: catalogueConfig,
                     ...(process.env.PNPM_HOME && { PNPM_HOME: process.env.PNPM_HOME })
                 },
                 commandsScheduler: new CommandScheduler(),

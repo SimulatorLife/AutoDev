@@ -113,6 +113,7 @@ import {
 import { safeAutoDevelopmentWorkspaceKey } from "@simulatorlife/autodev-runtime/telemetry/resource-context";
 import { buildOtlpSpanProcessors, registerTracerProvider } from "@simulatorlife/autodev-runtime/telemetry/tracer-provider";
 
+import type { ObservedWorkspaceBinding } from "../shared/native-session-observation.ts";
 import type { CommandSchedulingEvent } from "./command-scheduler.ts";
 import type { CommandDefinition, CommandResult } from "./commands-catalogue.ts";
 
@@ -613,6 +614,10 @@ optional and untrusted until validated here; the caller must take them from
 the verified grant or admission, never from MCP arguments or headers.
 */
 export interface McpToolCallCorrelation {
+    /**
+    Private verified hosted binding for session observation, never an OTel attribute.
+    */
+    readonly workspaceBinding?: ObservedWorkspaceBinding;
     /**
   The canonical backend server name the call was routed to.
   */

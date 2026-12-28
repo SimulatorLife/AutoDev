@@ -27,11 +27,10 @@ import { redirect } from "next/navigation.js";
 import React from "react";
 
 import type { BreadcrumbsProperties } from "../../src/components/navigation/Breadcrumbs.ts";
+import { ObservedProjectCheckoutContext } from "../../src/components/ObservedProjectCheckoutContext.ts";
 import { ResourceUnavailable } from "../../src/components/status/ResourceUnavailable.ts";
 import { MUTED_BODY_CLASS } from "../../src/components/ui/text-classes.ts";
 import { ChatgptGoalDetail } from "../../src/features/mcps/chatgpt-goals/index.ts";
-import { type ObservedProjectCatalog, unavailableObservedProjectCatalog } from "../../src/features/projects/observed-project-context.ts";
-import { ObservedProjectCheckoutContext } from "../../src/features/projects/ObservedProjectCheckoutContext.ts";
 import { ChangeAttributionPanel } from "../../src/features/usage/ChangeAttributionPanel.ts";
 import { ChatgptVerificationAction } from "../../src/features/usage/ChatgptVerificationAction.ts";
 import { GoalMcpActivityPanel } from "../../src/features/usage/GoalMcpActivityPanel.ts";
@@ -48,6 +47,7 @@ import { windowedSpanEvidence } from "../../src/features/usage/task-window.ts";
 import { UsageFleetDiagnosticsView, type UsageFleetFailure } from "../../src/features/usage/UsageFleetDiagnosticsView.ts";
 import { type UsageMcpInventory, type UsageTraceLookup, UsageView, type UsageViewProperties } from "../../src/features/usage/UsageView.ts";
 import type { CanonicalNavSection } from "../../src/lib/navigation.ts";
+import { type ObservedProjectCatalog, unavailableObservedProjectCatalog } from "../../src/lib/observed-project-context.ts";
 import { sessionDetailScope, taskDetailScope, usageScopeHref, usageSessionHref } from "../../src/lib/routes.ts";
 import {
     type ControlApiConfig,

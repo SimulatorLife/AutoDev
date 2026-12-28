@@ -22,6 +22,7 @@ export interface CooldownEntry {
 export interface CooldownSyncSnapshot {
     cooldowns: Record<string, CooldownEntry>;
     modelCooldowns: Record<string, CooldownEntry>;
+    probeCooldowns: Record<string, CooldownEntry>;
     failureStreaks: Record<string, number>;
     probeStreaks: Record<string, number>;
 }
@@ -34,6 +35,7 @@ export interface CooldownSyncMapDelta<T> {
 export interface CooldownSyncDelta {
     cooldowns: CooldownSyncMapDelta<CooldownEntry>;
     modelCooldowns: CooldownSyncMapDelta<CooldownEntry>;
+    probeCooldowns: CooldownSyncMapDelta<CooldownEntry>;
     failureStreaks: CooldownSyncMapDelta<number>;
     probeStreaks: CooldownSyncMapDelta<number>;
 }
@@ -142,6 +144,7 @@ export function emptyCooldownSyncSnapshot(): CooldownSyncSnapshot {
     return {
         cooldowns: {},
         modelCooldowns: {},
+        probeCooldowns: {},
         failureStreaks: {},
         probeStreaks: {}
     };
@@ -172,6 +175,7 @@ function cooldownSyncDelta(previous: CooldownSyncSnapshot, next: CooldownSyncSna
     return {
         cooldowns: syncMapDelta(previous.cooldowns, next.cooldowns),
         modelCooldowns: syncMapDelta(previous.modelCooldowns, next.modelCooldowns),
+        probeCooldowns: syncMapDelta(previous.probeCooldowns, next.probeCooldowns),
         failureStreaks: syncMapDelta(previous.failureStreaks, next.failureStreaks),
         probeStreaks: syncMapDelta(previous.probeStreaks, next.probeStreaks)
     };
@@ -184,8 +188,13 @@ function hasCooldownSyncChanges(delta: CooldownSyncDelta): boolean {
 export class ProviderCooldowns {
     private readonly cooldowns = new Map<string, CooldownEntry>();
     private readonly modelCooldowns = new Map<string, CooldownEntry>();
+    private readonly probeCooldowns = new Map<string, CooldownEntry>();
     private readonly failureStreaks = new Map<string, number>();
     private readonly probeStreaks = new Map<string, number>();
+    // One revision owner for admission fences and shared-state compare-and-set.
+    // Retain only current evidence scopes or scopes held by admitted turns.
+    private readonly scopes = new Map<string, { revision: number; references: number }>();
+    private scopeRevision = 0;
     private runtime: CooldownRuntime;
     private isApplyingRemoteSync = false;
     private lastMutationSnapshot = emptyCooldownSyncSnapshot();
@@ -202,8 +211,79 @@ export class ProviderCooldowns {
         const current = this.snapshotSyncState();
         const delta = cooldownSyncDelta(this.lastMutationSnapshot, current);
         this.lastMutationSnapshot = current;
+        this.pruneScopes();
         if (!this.isApplyingRemoteSync && hasCooldownSyncChanges(delta)) {
             this.mutationListener?.(delta);
+        }
+    }
+
+    private hasActiveHold(provider: string, key: string, now: number): boolean {
+        return (
+            (this.cooldowns.get(provider)?.until ?? 0) > now ||
+            (this.modelCooldowns.get(key)?.until ?? 0) > now ||
+            (this.probeCooldowns.get(provider)?.until ?? 0) > now
+        );
+    }
+
+    private hasScopeEvidence(key: string): boolean {
+        return (
+            this.cooldowns.has(key) ||
+            this.modelCooldowns.has(key) ||
+            this.probeCooldowns.has(key) ||
+            this.failureStreaks.has(key) ||
+            this.probeStreaks.has(key)
+        );
+    }
+
+    private pruneScopes(): void {
+        for (const [key, scope] of this.scopes) {
+            if (scope.references === 0 && !this.hasScopeEvidence(key)) this.scopes.delete(key);
+        }
+    }
+
+    private invalidateScope(key: string): void {
+        const scope = this.scopes.get(key) ?? { revision: 0, references: 0 };
+        scope.revision = ++this.scopeRevision;
+        this.scopes.set(key, scope);
+    }
+
+    private retainScope(key: string): { current: () => boolean; release: () => void } {
+        const scope = this.scopes.get(key) ?? { revision: 0, references: 0 };
+        this.scopes.set(key, scope);
+        scope.references += 1;
+        const revision = scope.revision;
+        return {
+            current: () => scope.revision === revision,
+            release: () => {
+                scope.references -= 1;
+                if (scope.references === 0 && !this.hasScopeEvidence(key)) this.scopes.delete(key);
+            }
+        };
+    }
+
+    private invalidateChangedScopes(before: CooldownSyncSnapshot, observedScopes: readonly string[]): void {
+        const delta = cooldownSyncDelta(before, this.lastMutationSnapshot);
+        const keys = new Set(observedScopes);
+        for (const { upsert, remove } of Object.values(delta)) {
+            for (const key of [...Object.keys(upsert), ...remove]) keys.add(key);
+        }
+        for (const key of keys) this.invalidateScope(key);
+        this.pruneScopes();
+    }
+
+    private restoreProviderTracks(snapshot: Partial<Pick<CooldownSyncSnapshot, "cooldowns" | "probeCooldowns">>): void {
+        const requestEntries = Object.entries(snapshot.cooldowns ?? {});
+        for (const [provider, entry] of requestEntries) {
+            if (!entry || typeof entry.until !== "number") continue;
+            // Normalize the earlier in-memory snapshot shape, where
+            // probe-only evidence occupied the request cooldown track.
+            const track = entry.kind === "probe" ? this.probeCooldowns : this.cooldowns;
+            track.set(provider, { ...entry });
+        }
+        const probeEntries = Object.entries(snapshot.probeCooldowns ?? {});
+        for (const [provider, entry] of probeEntries) {
+            if (entry?.kind !== "probe" || typeof entry.until !== "number") continue;
+            this.probeCooldowns.set(provider, retainCooldownDeadline(this.probeCooldowns.get(provider), { ...entry }));
         }
     }
 
@@ -220,29 +300,44 @@ export class ProviderCooldowns {
         return {
             cooldowns: Object.fromEntries(Array.from(this.cooldowns, ([key, value]) => [key, { ...value }] as const)),
             modelCooldowns: Object.fromEntries(Array.from(this.modelCooldowns, ([key, value]) => [key, { ...value }] as const)),
+            probeCooldowns: Object.fromEntries(Array.from(this.probeCooldowns, ([key, value]) => [key, { ...value }] as const)),
             failureStreaks: Object.fromEntries(this.failureStreaks),
             probeStreaks: Object.fromEntries(this.probeStreaks)
         };
     }
 
-    restoreSyncState(snapshot: {
-        cooldowns?: Record<string, CooldownEntry>;
-        modelCooldowns?: Record<string, CooldownEntry>;
-        failureStreaks?: Record<string, number>;
-        probeStreaks?: Record<string, number>;
-    }): void {
+    /**
+    Current evidence revisions only; no tombstones or durable epoch.
+    */
+    snapshotScopeRevisions(): Record<string, number> {
+        this.pruneScopes();
+        return Object.fromEntries(
+            this.scopes
+                .entries()
+                .filter(([key]) => this.hasScopeEvidence(key))
+                .map(([key, scope]) => [key, scope.revision])
+        );
+    }
+
+    restoreSyncState(
+        snapshot: {
+            cooldowns?: Record<string, CooldownEntry>;
+            modelCooldowns?: Record<string, CooldownEntry>;
+            probeCooldowns?: Record<string, CooldownEntry>;
+            failureStreaks?: Record<string, number>;
+            probeStreaks?: Record<string, number>;
+        },
+        observedScopes: readonly string[] = []
+    ): void {
+        const before = this.snapshotSyncState();
         this.isApplyingRemoteSync = true;
         try {
             this.cooldowns.clear();
             this.modelCooldowns.clear();
+            this.probeCooldowns.clear();
             this.failureStreaks.clear();
             this.probeStreaks.clear();
-            const cooldownEntries = Object.entries(snapshot.cooldowns ?? {});
-            for (const [provider, entry] of cooldownEntries) {
-                if (entry && typeof entry.until === "number") {
-                    this.cooldowns.set(provider, { ...entry });
-                }
-            }
+            this.restoreProviderTracks(snapshot);
             const modelCooldownEntries = Object.entries(snapshot.modelCooldowns ?? {});
             for (const [key, entry] of modelCooldownEntries) {
                 if (entry && typeof entry.until === "number") {
@@ -265,6 +360,7 @@ export class ProviderCooldowns {
             this.isApplyingRemoteSync = false;
         }
         this.lastMutationSnapshot = this.snapshotSyncState();
+        this.invalidateChangedScopes(before, observedScopes);
     }
 
     /**
@@ -273,9 +369,8 @@ export class ProviderCooldowns {
     get(provider: string, now = Date.now(), model: string | null = null): CooldownEntry | null {
         const providerEntry = liveEntry(this.cooldowns, provider, now);
         if (providerEntry) return providerEntry;
-        if (model === null) return null;
-
-        return liveEntry(this.modelCooldowns, modelKey(provider, model), now);
+        const modelEntry = model === null ? null : liveEntry(this.modelCooldowns, modelKey(provider, model), now);
+        return modelEntry ?? liveEntry(this.probeCooldowns, provider, now);
     }
 
     getModelCooldowns(provider: string, now = Date.now()): Record<string, CooldownEntry> {
@@ -292,9 +387,9 @@ export class ProviderCooldowns {
     }
 
     clearModel(provider: string, model: string): void {
-        if (this.modelCooldowns.delete(modelKey(provider, model))) {
-            this.emitMutation();
-        }
+        if (!this.modelCooldowns.delete(modelKey(provider, model))) return;
+        this.invalidateScope(modelKey(provider, model));
+        this.emitMutation();
     }
 
     isCooling(provider: string, now = Date.now(), model: string | null = null): boolean {
@@ -310,7 +405,10 @@ export class ProviderCooldowns {
     }
 
     clear(provider: string): void {
+        this.invalidateScope(provider);
+        for (const key of this.scopes.keys()) if (key.startsWith(modelKey(provider, ""))) this.invalidateScope(key);
         this.cooldowns.delete(provider);
+        this.probeCooldowns.delete(provider);
         for (const key of this.modelCooldowns.keys()) if (key.startsWith(modelKey(provider, ""))) this.modelCooldowns.delete(key);
         this.failureStreaks.delete(provider);
         this.probeStreaks.delete(provider);
@@ -318,8 +416,10 @@ export class ProviderCooldowns {
     }
 
     clearAll(): void {
+        for (const key of this.scopes.keys()) this.invalidateScope(key);
         this.cooldowns.clear();
         this.modelCooldowns.clear();
+        this.probeCooldowns.clear();
         this.failureStreaks.clear();
         this.probeStreaks.clear();
         this.emitMutation();
@@ -329,25 +429,50 @@ export class ProviderCooldowns {
   Clear what a passing live probe disproves: the probe-failure streak and a
   provider cooldown that a failed probe set. A cooldown the provider declared
   (a quota, a rate limit) or that request failures set is evidence a probe
-  cannot answer, so it stays until it lapses or a request succeeds.
+  cannot answer, so it stays until its deadline (or an explicit authoritative reset).
+  A successful admitted request after expiry can reset the old failure ladder.
   */
     clearProbeFailures(provider: string): void {
         const hadStreak = this.probeStreaks.delete(provider);
-        const hadCooldown = this.cooldowns.get(provider)?.kind === "probe" && this.cooldowns.delete(provider);
-        if (hadStreak || hadCooldown) {
-            this.emitMutation();
-        }
+        const hadCooldown = this.probeCooldowns.delete(provider);
+        if (!hadStreak && !hadCooldown) return;
+        this.invalidateScope(provider);
+        this.emitMutation();
     }
 
     /**
-  Clear provider health and the model that just succeeded.
-  */
-    clearAfterSuccess(provider: string, model: string): void {
-        this.cooldowns.delete(provider);
-        this.modelCooldowns.delete(modelKey(provider, model));
-        this.failureStreaks.delete(provider);
-        this.probeStreaks.delete(provider);
-        this.emitMutation();
+    Capture only at exact eligible turn admission, settle through its owning
+    reservation. Later route evidence invalidates this observation, even when
+    a streak or cooldown is subsequently restored to the same numeric value.
+    Never clear an active hold: an admitted turn cannot have proved recovery
+    from a hold established after its admission (or on another account).
+    */
+    captureAdmittedSettlement(provider: string, model: string, now = Date.now()): (isSuccessful: boolean, settledAt?: number) => void {
+        const key = modelKey(provider, model);
+        if (this.hasActiveHold(provider, key, now)) {
+            return () => {};
+        }
+        const providerScope = this.retainScope(provider);
+        const modelScope = this.retainScope(key);
+        let isSettled = false;
+        return (isSuccessful, settledAt = Date.now()) => {
+            if (isSettled) return;
+            isSettled = true;
+            try {
+                if (!isSuccessful || !providerScope.current() || !modelScope.current() || this.hasActiveHold(provider, key, settledAt)) return;
+                this.invalidateScope(provider);
+                this.invalidateScope(key);
+                this.cooldowns.delete(provider);
+                this.modelCooldowns.delete(key);
+                this.probeCooldowns.delete(provider);
+                this.failureStreaks.delete(provider);
+                this.probeStreaks.delete(provider);
+                this.emitMutation();
+            } finally {
+                providerScope.release();
+                modelScope.release();
+            }
+        };
     }
 
     cooldownProvider(
@@ -355,26 +480,23 @@ export class ProviderCooldowns {
         { now = Date.now(), failureClass = null, resetsAt = null, structured = false, model = null, detail = null }: CooldownOptions = {}
     ): CooldownResult {
         if (model !== null && (failureClass === "invalid_model" || failureClass === "model_unavailable")) {
+            this.invalidateScope(modelKey(provider, model));
             const until = now + this.config.providerCooldownMs;
-            this.modelCooldowns.set(modelKey(provider, model), {
-                until,
-                kind: "config",
-                failureClass,
-                resetsAt: null,
-                since: now,
-                model,
-                detail
-            });
+            const key = modelKey(provider, model);
+            const entry: CooldownEntry = { until, kind: "config", failureClass, resetsAt: null, since: now, model, detail };
+            const kept = retainCooldownDeadline(this.modelCooldowns.get(key), entry);
+            this.modelCooldowns.set(key, kept);
             this.emitMutation();
             return {
                 provider,
                 kind: "config",
                 streak: 0,
                 durationMs: until - now,
-                cooldownUntil: until,
+                cooldownUntil: kept.until,
                 resetsAt: null
             };
         }
+        this.invalidateScope(provider);
         const record = (
             kind: CooldownKind,
             durationMs: number,
@@ -397,9 +519,9 @@ export class ProviderCooldowns {
                 resetsAt: resetAt,
                 since: now
             };
-            const existing = this.cooldowns.get(provider);
-            const kept = existing && existing.until > until ? existing : entry;
-            this.cooldowns.set(provider, kept);
+            const track = kind === "probe" ? this.probeCooldowns : this.cooldowns;
+            const kept = retainCooldownDeadline(track.get(provider), entry);
+            track.set(provider, kept);
             this.emitMutation();
             return {
                 provider,
@@ -532,6 +654,7 @@ export class ProviderCooldowns {
                 failureClass: typeof entry.failureClass === "string" ? entry.failureClass : null,
                 since: typeof entry.since === "number" ? entry.since : now
             };
+            this.invalidateScope(scope.model === null ? scope.provider : modelKey(scope.provider, scope.model));
             if (scope.model === null) {
                 this.cooldowns.set(scope.provider, { ...common, kind: "hard", resetsAt: normalizeResetsAt(entry.resetsAt) });
             } else {
@@ -545,6 +668,15 @@ export class ProviderCooldowns {
             }
         }
     }
+}
+
+/**
+A new observation may extend, but never shorten, a retained deadline.
+*/
+export function retainCooldownDeadline(current: CooldownEntry | undefined, observation: CooldownEntry): CooldownEntry {
+    return current && (current.until > observation.until || (current.until === observation.until && current.since >= observation.since))
+        ? current
+        : observation;
 }
 
 function persistedCooldownScope(entry: Record<string, unknown>): { provider: string; model: string | null } | null {

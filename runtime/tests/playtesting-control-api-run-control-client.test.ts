@@ -9,6 +9,7 @@ import test from "node:test";
 import {
     CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
+    PLAYTESTS_ANALYST_ROLE,
     playtestVisualEpisodeRecordId
 } from "@simulatorlife/autodev-core";
 
@@ -315,7 +316,7 @@ test("Playtest Control API rejects malformed active-session rows without throwin
 test("analyst listing and dispatch use their canonical operations", async () => {
     const analystSession: PlaytestMcpSession = {
         ...SESSION,
-        role: "playtest-analyst"
+        role: PLAYTESTS_ANALYST_ROLE
     };
     const status = {
         schema: CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID,
@@ -327,7 +328,7 @@ test("analyst listing and dispatch use their canonical operations", async () => 
         baseUrl: "http://127.0.0.1:4101",
         serviceToken: "analyst-service-token",
         actor: "playtest-runtime",
-        sessionRole: "playtest-analyst",
+        sessionRole: PLAYTESTS_ANALYST_ROLE,
         fetcher: async (input) => {
             statusRequests.push(String(input));
             return jsonResponse({ ok: true, data: status });
@@ -436,14 +437,14 @@ test("Playtest Control API client fails closed for non-loopback URLs and incompl
 test("analyst MCP setup does not require a Control API run-control credential", () => {
     assert.equal(
         playtestControlApiRunClientFromEnvironment({
-            AUTODEV_PLAYTEST_ROLE: "playtest-analyst"
+            AUTODEV_PLAYTEST_ROLE: PLAYTESTS_ANALYST_ROLE
         }),
         null
     );
     assert.throws(
         () =>
             playtestControlApiRunClientFromEnvironment({
-                AUTODEV_PLAYTEST_ROLE: "playtest-analyst",
+                AUTODEV_PLAYTEST_ROLE: PLAYTESTS_ANALYST_ROLE,
                 AUTODEV_PLAYTEST_CONTROL_API_ROLE: "root"
             }),
         /does not match/u

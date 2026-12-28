@@ -1211,6 +1211,10 @@ export interface ChatgptGoalContinuationContext {
     readonly browserOwnership?: ChatgptGoalBrowserOwnership;
     readonly unclaimableDispatchId?: string;
     readonly hasActiveWork?: boolean;
+    /**
+    Current scope inspection, when available, identified a provider wait rather than active work.
+    */
+    readonly isProviderResourceWait?: boolean;
     readonly activeWorkSummary?: string;
     readonly requiresHumanInput?: boolean;
     readonly providerBlockedReason?: string;
@@ -1309,6 +1313,25 @@ export interface ChatgptGoalContinuationPermitStore {
     invalidate(binding: ChatgptGoalScope, attempt: { readonly dispatchId: string } | { readonly revision: number }): void;
 }
 
+export type GoalCheckObservation = {
+    readonly source: "gateway_command" | "gateway_xacpx_validator";
+    readonly name: string;
+    /**
+    The normalized scope the run covered (`formatCheckScope`); absent for a
+    whole-workspace run.
+    */
+    readonly scope?: string;
+    readonly outcome: "passed" | "failed" | "pending" | "interrupted" | "unavailable" | "unknown" | "blocked";
+    readonly detail?: string;
+    readonly observedAt?: string;
+    readonly startedAt?: string;
+    readonly expectedGoalId?: string;
+    readonly executionId?: string;
+    readonly inputRevision?: string;
+    readonly inputCoverage?: CommandInputCoverage;
+    readonly stale?: boolean;
+};
+
 export interface ChatgptGoalStore {
     readonly probeReceipts: GoalProbeReceiptStore;
     readonly continuationPermits: ChatgptGoalContinuationPermitStore;
@@ -1321,27 +1344,8 @@ export interface ChatgptGoalStore {
     set(binding: ChatgptGoalScope, input: ChatgptGoalSetInput): MutationResponse;
     update(binding: ChatgptGoalScope, input: ChatgptGoalUpdateInput, options?: ChatgptGoalUpdateOptions): MutationResponse;
     clear(binding: ChatgptGoalScope, input: ChatgptGoalMutationInput): MutationResponse;
-    recordObservedCheck(
-        binding: ChatgptGoalScope,
-        check: {
-            readonly source: "gateway_command" | "gateway_xacpx_validator";
-            readonly name: string;
-            /**
-      The normalized scope the run covered (`formatCheckScope`); absent for a
-      whole-workspace run.
-      */
-            readonly scope?: string;
-            readonly outcome: "passed" | "failed" | "pending" | "interrupted" | "unavailable" | "unknown" | "blocked";
-            readonly detail?: string;
-            readonly observedAt?: string;
-            readonly startedAt?: string;
-            readonly expectedGoalId?: string;
-            readonly executionId?: string;
-            readonly inputRevision?: string;
-            readonly inputCoverage?: CommandInputCoverage;
-            readonly stale?: boolean;
-        }
-    ): boolean;
+    recordObservedCheck(binding: ChatgptGoalScope, check: GoalCheckObservation): boolean;
+    recordObservedChecks(binding: ChatgptGoalScope, checks: readonly GoalCheckObservation[]): boolean;
     recordWorkspaceMutation(
         binding: ChatgptGoalScope,
         observation?: {
@@ -1829,6 +1833,91 @@ function boundObservedChecks(checks: readonly ChatgptGoalObservedCheck[]): Chatg
     ];
     const evicted = new Set(evictionOrder.slice(0, checks.length - MAX_OBSERVED_CHECKS));
     return checks.filter((check) => !evicted.has(check));
+}
+
+type ResolvedGoalCheckObservation = GoalCheckObservation & { readonly startedAt: string; readonly observedAt: string; readonly stale: boolean };
+
+function buildObservedCheck(check: ResolvedGoalCheckObservation, priorId?: string): ChatgptGoalObservedCheck {
+    return observedCheckSchema.parse({
+        id: priorId ?? randomUUID(),
+        source: check.source,
+        name: check.name,
+        ...(check.scope !== undefined && { scope: check.scope }),
+        outcome: check.outcome,
+        observedAt: check.observedAt,
+        startedAt: check.startedAt,
+        ...(check.executionId !== undefined && { executionId: check.executionId }),
+        ...(check.inputRevision &&
+            check.inputCoverage && {
+                inputRevision: check.inputRevision,
+                inputCoverage: check.inputCoverage
+            }),
+        stale: check.stale,
+        invalidatedAt: check.stale ? check.observedAt : null,
+        ...(check.detail && { detail: check.detail.slice(0, 240) })
+    });
+}
+
+function isReobservedCheck(prior: ChatgptGoalObservedCheck, check: ResolvedGoalCheckObservation): boolean {
+    return (
+        goalCheckKey(prior) === goalCheckKey(check) &&
+        prior.startedAt === check.startedAt &&
+        prior.observedAt === check.observedAt &&
+        prior.inputRevision === check.inputRevision &&
+        checkInputCoverageKey(prior.inputCoverage) === checkInputCoverageKey(check.inputCoverage) &&
+        prior.outcome === check.outcome &&
+        prior.stale === check.stale
+    );
+}
+
+/**
+Apply one observation; retention is performed once at the transaction boundary.
+*/
+function applyObservedCheck(goal: ChatgptGoal, check: GoalCheckObservation): ChatgptGoal | null {
+    const parsedName = checkNameSchema.safeParse(check.name);
+    if (!parsedName.success) return null;
+    if (check.executionId !== undefined && !executionIdSchema.safeParse(check.executionId).success) return null;
+    if (check.scope !== undefined && !checkScopeSchema.safeParse(check.scope).success) return null;
+    if (check.expectedGoalId !== undefined && check.expectedGoalId !== goal.id) return null;
+    const observedAt = check.observedAt ?? new Date().toISOString();
+    // Later observations of one run update its check in place.
+    const sameRun =
+        check.executionId === undefined
+            ? undefined
+            : goal.observedChecks.find(
+                  (prior) => prior.executionId === check.executionId && prior.source === check.source && prior.name === check.name
+              );
+    if (sameRun && !canSupersedeRunCheck(sameRun.outcome, check.outcome)) return null;
+    const startedAt =
+        sameRun?.startedAt && (!check.startedAt || Date.parse(sameRun.startedAt) < Date.parse(check.startedAt))
+            ? sameRun.startedAt
+            : (check.startedAt ?? observedAt);
+    const started = Date.parse(startedAt);
+    if (!Number.isFinite(started) || started < Date.parse(goal.createdAt) || started > Date.parse(observedAt)) {
+        return null;
+    }
+    const relevantMutationAt = mutationFenceForProof(goalMutationFence(goal), checkMutationProofKey(check));
+    const isStale = check.stale === true || (relevantMutationAt !== null && Date.parse(relevantMutationAt) >= started);
+    if (goal.observedChecks.some((prior) => isReobservedCheck(prior, { ...check, name: parsedName.data, startedAt, observedAt, stale: isStale }))) {
+        return null;
+    }
+    const entry = buildObservedCheck({ ...check, name: parsedName.data, startedAt, observedAt, stale: isStale }, sameRun?.id);
+    const priorChecks = sameRun ? goal.observedChecks.filter((prior) => prior !== sameRun) : goal.observedChecks;
+    const validationProgress = goal.validationProgressChecks;
+    const progressKey = sha256Hex(goalCheckKey(entry)).slice(0, 16);
+    const isNewPass =
+        entry.source === "gateway_command" &&
+        check.expectedGoalId === goal.id &&
+        entry.outcome === "passed" &&
+        entry.inputRevision !== undefined &&
+        !isStale &&
+        validationProgress.length < MAX_OBSERVED_CHECKS &&
+        !validationProgress.includes(progressKey);
+    return {
+        ...goal,
+        observedChecks: [...priorChecks, entry],
+        validationProgressChecks: isNewPass ? [...validationProgress, progressKey] : validationProgress
+    };
 }
 
 function checkpointFingerprint(
@@ -3127,6 +3216,39 @@ export function createChatgptGoalStore(
         return withGoalStoreWriteLock(root, operation);
     }
 
+    function recordCheckBatch(
+        binding: ChatgptGoalScope,
+        checks: readonly GoalCheckObservation[]
+    ): { readonly accepted: boolean; readonly changed: boolean } {
+        const unchanged = { accepted: false, changed: false };
+        if (checks.length === 0) return unchanged;
+        const { conversation, scope } = goalBindingDigests(binding);
+        return withWriteLock(() => {
+            const { v2 } = inspectStore(conversation, scope);
+            if (!v2?.goal || v2.ownerScopeDigest !== scope || v2.goal.status === "cancelled" || v2.goal.status === "completed") return unchanged;
+            let goal = v2.goal;
+            let isAccepted = false;
+            for (const check of checks) {
+                const next = applyObservedCheck(goal, check);
+                if (!next) continue;
+                isAccepted = true;
+                goal = next;
+            }
+            if (!isAccepted) return unchanged;
+            const retained = boundObservedChecks([...goal.observedChecks].sort(compareGoalChecks));
+            // Re-observing evicted old tasks must not change retained identities
+            // or write the same bounded record on every activity inspection.
+            if (
+                canonical(retained) === canonical(v2.goal.observedChecks) &&
+                canonical(goal.validationProgressChecks) === canonical(v2.goal.validationProgressChecks)
+            ) {
+                return { accepted: true, changed: false };
+            }
+            write({ ...v2, goal: { ...goal, observedChecks: retained } });
+            return { accepted: true, changed: true };
+        });
+    }
+
     const probeHistoryFile = path.join(root, "probe-receipts.json");
 
     function readProbeHistory(now: number): GoalProbeReceipt[] {
@@ -3751,93 +3873,11 @@ export function createChatgptGoalStore(
         },
 
         recordObservedCheck(binding, check) {
-            const { conversation, scope } = goalBindingDigests(binding);
-            const parsedName = checkNameSchema.safeParse(check.name);
-            if (!parsedName.success) return false;
-            if (check.executionId !== undefined && !executionIdSchema.safeParse(check.executionId).success) return false;
-            if (check.scope !== undefined && !checkScopeSchema.safeParse(check.scope).success) return false;
-            return withWriteLock(() => {
-                const { v2 } = inspectStore(conversation, scope);
-                if (
-                    !v2?.goal ||
-                    v2.ownerScopeDigest !== scope ||
-                    v2.goal.status === "cancelled" ||
-                    v2.goal.status === "completed" ||
-                    (check.expectedGoalId !== undefined && check.expectedGoalId !== v2.goal.id)
-                ) {
-                    return false;
-                }
-                const observedAt = check.observedAt ?? new Date().toISOString();
-                // Later observations of one run update its check in place.
-                const sameRun =
-                    check.executionId === undefined
-                        ? undefined
-                        : v2.goal.observedChecks.find(
-                              (prior) => prior.executionId === check.executionId && prior.source === check.source && prior.name === check.name
-                          );
-                if (sameRun && !canSupersedeRunCheck(sameRun.outcome, check.outcome)) return false;
-                const startedAt =
-                    sameRun?.startedAt && (!check.startedAt || Date.parse(sameRun.startedAt) < Date.parse(check.startedAt))
-                        ? sameRun.startedAt
-                        : (check.startedAt ?? observedAt);
-                const started = Date.parse(startedAt);
-                if (!Number.isFinite(started) || started < Date.parse(v2.goal.createdAt) || started > Date.parse(observedAt)) {
-                    return false;
-                }
-                const relevantMutationAt = mutationFenceForProof(goalMutationFence(v2.goal), checkMutationProofKey(check));
-                const isStale = check.stale === true || (relevantMutationAt !== null && Date.parse(relevantMutationAt) >= started);
-                if (
-                    v2.goal.observedChecks.some(
-                        (prior) =>
-                            goalCheckKey(prior) === goalCheckKey({ source: check.source, name: parsedName.data, scope: check.scope }) &&
-                            prior.startedAt === startedAt &&
-                            prior.observedAt === observedAt &&
-                            prior.inputRevision === check.inputRevision &&
-                            checkInputCoverageKey(prior.inputCoverage) === checkInputCoverageKey(check.inputCoverage) &&
-                            prior.outcome === check.outcome &&
-                            prior.stale === isStale
-                    )
-                )
-                    return false;
-                const entry = observedCheckSchema.parse({
-                    id: sameRun?.id ?? randomUUID(),
-                    source: check.source,
-                    name: parsedName.data,
-                    ...(check.scope !== undefined && { scope: check.scope }),
-                    outcome: check.outcome,
-                    observedAt,
-                    startedAt,
-                    ...(check.executionId !== undefined && { executionId: check.executionId }),
-                    ...(check.inputRevision &&
-                        check.inputCoverage && {
-                            inputRevision: check.inputRevision,
-                            inputCoverage: check.inputCoverage
-                        }),
-                    stale: isStale,
-                    invalidatedAt: isStale ? observedAt : null,
-                    ...(check.detail && { detail: check.detail.slice(0, 240) })
-                });
-                const priorChecks = sameRun ? v2.goal.observedChecks.filter((prior) => prior !== sameRun) : v2.goal.observedChecks;
-                const validationProgress = v2.goal.validationProgressChecks;
-                const progressKey = sha256Hex(goalCheckKey(entry)).slice(0, 16);
-                const isNewPass =
-                    entry.source === "gateway_command" &&
-                    check.expectedGoalId === v2.goal.id &&
-                    entry.outcome === "passed" &&
-                    entry.inputRevision !== undefined &&
-                    !isStale &&
-                    validationProgress.length < MAX_OBSERVED_CHECKS &&
-                    !validationProgress.includes(progressKey);
-                write({
-                    ...v2,
-                    goal: {
-                        ...v2.goal,
-                        observedChecks: boundObservedChecks([...priorChecks, entry].sort(compareGoalChecks)),
-                        validationProgressChecks: isNewPass ? [...validationProgress, progressKey] : validationProgress
-                    }
-                });
-                return true;
-            });
+            return recordCheckBatch(binding, [check]).accepted;
+        },
+
+        recordObservedChecks(binding, checks) {
+            return recordCheckBatch(binding, checks).changed;
         },
 
         recordWorkspaceMutation(
@@ -3948,7 +3988,12 @@ export function createChatgptGoalStore(
                 )
                     return false;
                 const wait = goal.providerWait;
-                if (now < Date.parse(wait.requestedAt) || (wait.lastCheckedAt && now <= Date.parse(wait.lastCheckedAt))) return false;
+                if (now < Date.parse(wait.requestedAt)) return false;
+                const lastChecked = wait.lastCheckedAt ? Date.parse(wait.lastCheckedAt) : null;
+                if (lastChecked !== null) {
+                    if (now < lastChecked) return false;
+                    if (now === lastChecked) return wait.state === observation.state;
+                }
                 const checkedAt = new Date(now).toISOString();
                 const nextCheckAt = observation.state === "available" ? null : new Date(now + PROVIDER_WAIT_RECHECK_MS).toISOString();
                 write({
@@ -4099,7 +4144,12 @@ export function createChatgptGoalStore(
                     return waitForExistingDispatch(goal.inFlightDispatch, waitState);
                 }
 
-                if (!isProviderWaitReady(goal.providerWait, now)) {
+                // Actual work/approval that entered during a provider readiness
+                // observation takes precedence over the parked resource wait.
+                // A current negative resource observation is itself a fence.
+                const isProviderWaiting = context.isProviderResourceWait === true || !isProviderWaitReady(goal.providerWait, now);
+                const hasObservedWork = context.isProviderResourceWait === false && (context.hasActiveWork || context.requiresHumanInput);
+                if (isProviderWaiting && !hasObservedWork) {
                     return {
                         dispatched: false,
                         stopped: false,

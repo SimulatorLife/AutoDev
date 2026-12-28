@@ -14,6 +14,7 @@ import { PageBody } from "../../components/layout/PageBody.ts";
 import { DETAIL_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { EntityLink } from "../../components/navigation/EntityLink.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
+import { ObservedProjectCheckoutContext } from "../../components/ObservedProjectCheckoutContext.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import { ControlFailureNotice } from "../../components/status/ControlFailureNotice.ts";
 import { ReconciliationPanel } from "../../components/status/ConvergenceBadge.ts";
@@ -21,9 +22,8 @@ import { NOT_OBSERVED_STATUS, NOT_OBSERVED_VALUE } from "../../components/status
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { ENTITY_LINK_CLASS, MONO_VALUE_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
+import { type ObservedProjectCatalog, unavailableObservedProjectCatalog } from "../../lib/observed-project-context.ts";
 import { modelPath, providerPath } from "../../lib/routes.ts";
-import { type ObservedProjectCatalog, unavailableObservedProjectCatalog } from "../projects/observed-project-context.ts";
-import { ObservedProjectCheckoutContext } from "../projects/ObservedProjectCheckoutContext.ts";
 import { LiveAgentCount } from "../runtime-live/LiveAgentCount.ts";
 import { CLI_VERSIONS_NOT_OBSERVED, type ProviderCliVersionState, ProviderCliVersionText, providerCliVersionView } from "./provider-cli-version.ts";
 import {
@@ -33,7 +33,7 @@ import {
     providerModelRows,
     unsupportedProviderModels
 } from "./provider-model-discovery.ts";
-import { CredentialBadge, ProviderStatusBadge } from "./provider-status.ts";
+import { CredentialBadge, ProviderStatusBadge, quotaCooldownStatus } from "./provider-status.ts";
 import { ProviderExternalLinks } from "./ProviderExternalLinks.ts";
 import { ProviderLimitsControls } from "./ProviderLimitsControls.ts";
 import { ProviderModelApiHostControls } from "./ProviderModelApiHostControls.ts";
@@ -429,7 +429,8 @@ function providerFailureSummary(failure: NonNullable<ControlApiProviderHealth["l
         .join(" · ");
 }
 
-function HealthPanel({ health }: { readonly health: ControlApiProviderHealth | null }): React.JSX.Element {
+function HealthPanel({ provider }: { readonly provider: ControlApiProviderRecord }): React.JSX.Element {
+    const health = provider.health;
     const heading = React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Live health");
     if (health === null) {
         return React.createElement(
@@ -444,6 +445,7 @@ function HealthPanel({ health }: { readonly health: ControlApiProviderHealth | n
         );
     }
     const cooldown = health.cooldown;
+    const quotaExplanation = quotaCooldownStatus(provider)?.title;
     const cooldownValue = cooldown === null ? "None" : React.createElement(InstantDisplay, { value: cooldown.until, label: "Cooldown until" });
     const lastSuccessValue = React.createElement(InstantDisplay, {
         value: health.lastSuccessAt,
@@ -466,6 +468,9 @@ function HealthPanel({ health }: { readonly health: ControlApiProviderHealth | n
         "section",
         { className: DETAIL_PANEL_CLASS, "data-section": "provider-health" },
         heading,
+        quotaExplanation
+            ? React.createElement("p", { className: MUTED_BODY_CLASS, "data-quota-cooldown-explanation": true }, quotaExplanation)
+            : null,
         React.createElement(
             DetailGrid,
             { columns: 4 },
@@ -587,7 +592,7 @@ export function ProviderDetailView({
         }),
         React.createElement(RoutingPanel, { provider, tiers, orchestratorTier }),
         React.createElement(RoutePanel, { provider }),
-        React.createElement(HealthPanel, { health: provider.health }),
+        React.createElement(HealthPanel, { provider }),
         usagePanel,
         React.createElement(ObservedProjectCheckoutContext, {
             catalog: observedProjectCatalog,

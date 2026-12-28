@@ -58,6 +58,7 @@ import { playtestEpisodeSchema } from "../src/playtesting/episode-schema.ts";
 import { PLAYTESTS_FINDING_IDENTITY_SCHEMA } from "../src/playtesting/finding-identity.ts";
 import { PLAYTEST_PLAYER_DEBRIEF_SCHEMA } from "../src/playtesting/player-debrief.ts";
 import {
+    PLAYTESTS_ANALYST_ROLE,
     PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA,
     PLAYTESTS_BATCH_SCHEMA,
     PLAYTESTS_EPISODE_SCHEMA,
@@ -955,6 +956,10 @@ test("the analyst dispatch refusal vocabulary has one owner and a named reason o
     assert.equal(controlApiPlaytestingAnalysisDispatchResponseSchema.safeParse(dispatch("")).success, false);
     // The published reason stays a named string, so the Console guard keeps reading it as the operator reads it.
     assert.equal(controlApiPlaytestingAnalysisDispatchResponseSchema.safeParse(dispatch("unknown-session")).success, true);
+});
+
+test("the discovery review author role has one Core value owner", () => {
+    assert.equal(PLAYTESTS_ANALYST_ROLE, "playtest-analyst");
 });
 
 test("the run-control operation outputs publish exactly the fields they promise", () => {

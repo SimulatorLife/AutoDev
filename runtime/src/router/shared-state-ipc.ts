@@ -4,7 +4,12 @@ import { connect as connectUnixSocket, createServer, type Socket } from "node:ne
 import { isRecord, ManagedTurnReservations } from "@simulatorlife/autodev-core";
 import { isOpencliProvider, queryOpencliRoleTurn } from "@simulatorlife/autodev-runtime/providers/opencli-role";
 import { type ConcurrencyDenialRecord, SUBAGENT_SLOT_KIND } from "@simulatorlife/autodev-runtime/router/concurrency";
-import { type CooldownSyncSnapshot, emptyCooldownSyncSnapshot, ProviderCooldowns } from "@simulatorlife/autodev-runtime/router/cooldown";
+import {
+    type CooldownSyncDelta,
+    type CooldownSyncSnapshot,
+    emptyCooldownSyncSnapshot,
+    ProviderCooldowns
+} from "@simulatorlife/autodev-runtime/router/cooldown";
 import { effectiveStateFile, RouterPersistence } from "@simulatorlife/autodev-runtime/router/persistence";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
@@ -14,6 +19,13 @@ import {
     type SharedRouterStateAction
 } from "../shared/router-ingress-client.ts";
 import { listenOnOwnedIpcEndpoint } from "../shared/unix-socket-ownership.ts";
+import {
+    type CooldownRevisionObservation,
+    createCooldownDeltaRequest,
+    isCooldownRevisionObservation,
+    mergeObservedCooldownDelta,
+    overlayCooldownUpserts
+} from "./cooldown/shared-delta.ts";
 import type { ManagedTransportReadiness } from "./managed-transport-readiness.ts";
 import { mergeQuotaPollPersistence, QuotaPoll } from "./quota-poll.ts";
 import { type DiscoveredProviderModel, loadRoutingConfig, NO_EXCLUDED_CANDIDATES, type RoutingConfig, RoutingPolicy } from "./routing.ts";
@@ -108,6 +120,7 @@ export interface SharedRouterStateSnapshot {
     persistedSections: Record<string, unknown>;
     concurrency: SharedConcurrencyState;
     cooldowns: CooldownSyncSnapshot;
+    cooldownObservation: CooldownRevisionObservation;
     subagentSlotsByGeneration: Record<string, Record<string, number>>;
     activeProviderRequestsByGeneration: Record<string, Record<string, number>>;
 }
@@ -170,31 +183,6 @@ function cloneRecord<T>(value: T): T {
     return value === undefined ? value : (structuredClone(value) as T);
 }
 
-function applyCooldownMapDelta<T>(current: Record<string, T>, input: unknown): Record<string, T> {
-    if (
-        !isRecord(input) ||
-        !isRecord(input.upsert) ||
-        !Array.isArray(input.remove) ||
-        !input.remove.every((key): key is string => typeof key === "string")
-    ) {
-        throw new Error("Cooldown updates require upsert records and removed keys.");
-    }
-    const next = new Map(Object.entries(current));
-    for (const key of input.remove) next.delete(key);
-    for (const [key, value] of Object.entries(input.upsert)) next.set(key, cloneRecord(value as T));
-    return Object.fromEntries(next);
-}
-
-function applyCooldownDelta(current: CooldownSyncSnapshot, input: unknown): CooldownSyncSnapshot {
-    if (!isRecord(input)) throw new Error("A cooldown delta is required.");
-    return {
-        cooldowns: applyCooldownMapDelta(current.cooldowns, input.cooldowns),
-        modelCooldowns: applyCooldownMapDelta(current.modelCooldowns, input.modelCooldowns),
-        failureStreaks: applyCooldownMapDelta(current.failureStreaks, input.failureStreaks),
-        probeStreaks: applyCooldownMapDelta(current.probeStreaks, input.probeStreaks)
-    };
-}
-
 /**
 Aggregate counts by key across all generations OTHER than `excludingGenerationId`.
 */
@@ -232,7 +220,7 @@ export class SharedRouterStateServer {
         hello: (socket, payload, client) => this.handleHello(socket, payload, client),
         set_concurrency_limit: (_socket, payload) => this.handleSetConcurrencyLimit(payload),
         record_concurrency_denial: (socket, payload) => this.handleRecordConcurrencyDenial(socket, payload),
-        reset_concurrency_telemetry: (socket) => this.handleResetConcurrencyTelemetry(socket),
+        reset_concurrency_telemetry: (_socket, _payload, client) => this.handleResetConcurrencyTelemetry(client),
         reserve_managed_turn: (socket, payload, client) => this.handleReserveManagedTurn(socket, payload, client),
         bind_managed_executor: (_socket, payload, client) => this.handleBindManagedExecutor(payload, client),
         register_managed_executor: (_socket, payload, client) => this.handleRegisterManagedExecutor(payload, client),
@@ -248,7 +236,7 @@ export class SharedRouterStateServer {
         set_generation_subagent_slots: (socket, payload) => this.handleSetGenerationSubagentSlots(socket, payload),
         release_subagent_slot: (_socket, payload) => this.handleReleaseSubagentSlot(payload),
         patch_routing_policy: (socket, payload) => this.handlePatchRoutingPolicy(socket, payload),
-        update_cooldown_delta: (socket, payload) => this.handleUpdateCooldownDelta(socket, payload),
+        apply_cooldown_delta: (socket, payload, client) => this.handleApplyCooldownDelta(socket, payload, client),
         update_active_provider_requests: (socket, payload) => this.handleUpdateActiveProviderRequests(socket, payload),
         report_persisted_sections: (_socket, payload) => this.handleReportPersistedSections(payload)
     };
@@ -264,7 +252,9 @@ export class SharedRouterStateServer {
         denialsByReason: {},
         lastDenial: null
     };
-    private cooldowns: CooldownSyncSnapshot = emptyCooldownSyncSnapshot();
+    private readonly cooldowns = new ProviderCooldowns();
+    private readonly cooldownEpoch = randomUUID();
+    private readonly isActiveGeneration: (id: string) => boolean;
     private readonly subagentSlotsBySession = new Map<string, SharedSubagentSlotRecord[]>();
     private readonly activeProviderRequestsByGeneration = new Map<string, Map<string, number>>();
     private subagentSlotSeq = 0;
@@ -276,7 +266,13 @@ export class SharedRouterStateServer {
 
     readonly socketPath: string;
 
-    constructor(options: { socketPath: string; stateFile?: () => string; managedTransportReadiness?: ManagedTransportReadiness }) {
+    constructor(options: {
+        socketPath: string;
+        stateFile?: () => string;
+        managedTransportReadiness?: ManagedTransportReadiness;
+        isActiveGeneration?: (id: string) => boolean;
+    }) {
+        this.isActiveGeneration = options.isActiveGeneration ?? (() => false);
         this.managedTransportReadiness = options.managedTransportReadiness ?? null;
         this.socketPath = options.socketPath;
         this.recoveryDirectory = specializedTurnRecoveryDirectory((options.stateFile ?? effectiveStateFile)());
@@ -286,6 +282,11 @@ export class SharedRouterStateServer {
             debounceMs: 500,
             getSnapshot: () => this.buildDiskSnapshot(),
             restoreSection: (section, value) => this.restoreDiskSection(section, value)
+        });
+        this.cooldowns.setMutationListener(() => {
+            this.version += 1;
+            this.persistence.schedulePersist();
+            this.broadcast();
         });
     }
 
@@ -310,7 +311,7 @@ export class SharedRouterStateServer {
             throw new Error("Routing configuration is unavailable: " + errorMessage(error), { cause: error });
         }
         const cooldowns = new ProviderCooldowns();
-        cooldowns.restoreSyncState(this.cooldowns);
+        cooldowns.restoreSyncState(this.cooldowns.snapshotSyncState());
         const policy = new RoutingPolicy(config.config, config.file, {
             environment: process.env,
             runtime: {
@@ -375,9 +376,7 @@ export class SharedRouterStateServer {
             }),
             revision: this.concurrency.revision
         };
-        const cooldowns = new ProviderCooldowns();
-        cooldowns.restoreSyncState(this.cooldowns);
-        out.providerCooldowns = cooldowns.persistedEntries();
+        out.providerCooldowns = this.cooldowns.persistedEntries();
         return out;
     }
 
@@ -434,11 +433,7 @@ export class SharedRouterStateServer {
     not restored: the provider is no longer in the backoff it recorded.
     */
     private restoreProviderCooldownsSection(value: readonly unknown[]): void {
-        const cooldowns = new ProviderCooldowns();
-        cooldowns.restorePersistedEntries(value);
-        const restored = cooldowns.snapshotSyncState();
-        Object.assign(this.cooldowns.cooldowns, restored.cooldowns);
-        Object.assign(this.cooldowns.modelCooldowns, restored.modelCooldowns);
+        this.cooldowns.restorePersistedEntries(value);
     }
 
     private totalSubagentSlotsForSession(sessionKey: string): number {
@@ -527,15 +522,18 @@ export class SharedRouterStateServer {
         return { ok: true, snapshot: this.snapshot() };
     }
 
-    private handleResetConcurrencyTelemetry(socket: Socket): unknown {
+    private handleResetConcurrencyTelemetry(client: ClientRegistration | undefined): unknown {
+        if (!client?.generationId || client.isStandalone || !this.isActiveGeneration(client.generationId)) {
+            throw new Error("Explicit Router telemetry reset requires the current negotiated active generation.");
+        }
         this.subagentSlotsBySession.clear();
         this.concurrency.denials = 0;
         this.concurrency.denialsByReason = {};
         this.concurrency.lastDenial = null;
-        this.cooldowns = emptyCooldownSyncSnapshot();
+        this.cooldowns.restoreSyncState(emptyCooldownSyncSnapshot());
         this.version += 1;
         this.persistence.schedulePersist();
-        this.broadcast(socket);
+        this.broadcast();
         return { ok: true, snapshot: this.snapshot() };
     }
 
@@ -654,7 +652,9 @@ export class SharedRouterStateServer {
         const blocker = policy.allocationBlocker(candidate, Date.now(), true);
         if (blocker) return { reason: blocker.reason === "cooling_down" ? "candidate_unavailable" : blocker.reason };
         const reservation = { id, owner, provider, model, subject, sessionId };
-        const reason = this.managedTurns.acquire(reservation, policy.limitsFor(candidate.provider));
+        const reason = this.managedTurns.acquire(reservation, policy.limitsFor(candidate.provider), () =>
+            this.cooldowns.captureAdmittedSettlement(provider, model)
+        );
         if (reason) return { reason };
         const receiptPath = this.reserveWithRollback(reservation, () => this.recovery().reserveManaged(reservation, pid, transport));
         return { reason: null, receiptPath };
@@ -680,8 +680,11 @@ export class SharedRouterStateServer {
 
     private handleReleaseManagedTurn(payload: Record<string, unknown>, client: ClientRegistration | undefined): unknown {
         const owner = client?.generationId;
-        if (!owner || typeof payload.id !== "string") throw new Error("Invalid managed turn release.");
-        return { ok: this.recovery().release(payload.id, owner) };
+        if (!owner || typeof payload.id !== "string" || (payload.isSuccessful !== undefined && typeof payload.isSuccessful !== "boolean")) {
+            throw new Error("Invalid managed turn release.");
+        }
+        const isSuccessful = payload.isSuccessful === true && !client?.isStandalone && this.isActiveGeneration(owner);
+        return { ok: this.recovery().release(payload.id, owner, isSuccessful) };
     }
 
     private handleTryAcquireSubagentSlot(payload: Record<string, unknown>): unknown {
@@ -769,12 +772,23 @@ export class SharedRouterStateServer {
         return { ok: true, version: this.version };
     }
 
-    private handleUpdateCooldownDelta(socket: Socket, payload: Record<string, unknown>): unknown {
-        this.cooldowns = applyCooldownDelta(this.cooldowns, payload.delta);
+    private handleApplyCooldownDelta(socket: Socket, payload: Record<string, unknown>, client: ClientRegistration | undefined): unknown {
+        const owner = client?.generationId;
+        if (!owner || client?.isStandalone || socket.destroyed || this.clients.get(socket) !== client) {
+            throw new Error("Cooldown mutation requires a negotiated Router generation.");
+        }
+        const state = this.cooldowns.snapshotSyncState();
+        const merged = mergeObservedCooldownDelta(state, this.cooldownObservation(), payload, this.isActiveGeneration(owner));
+        this.cooldowns.restoreSyncState(merged.snapshot, merged.observedFailureScopes);
         this.version += 1;
         this.persistence.schedulePersist();
-        this.broadcast(socket);
+        // The sender must converge too, even when an optimistic removal was refused.
+        this.broadcast();
         return { ok: true, version: this.version };
+    }
+
+    private cooldownObservation(): CooldownRevisionObservation {
+        return { epoch: this.cooldownEpoch, revisions: this.cooldowns.snapshotScopeRevisions() };
     }
 
     private handleUpdateActiveProviderRequests(socket: Socket, payload: Record<string, unknown>): unknown {
@@ -845,7 +859,8 @@ export class SharedRouterStateServer {
                 denialsByReason: { ...this.concurrency.denialsByReason },
                 lastDenial: cloneRecord(this.concurrency.lastDenial)
             },
-            cooldowns: cloneRecord(this.cooldowns),
+            cooldowns: this.cooldowns.snapshotSyncState(),
+            cooldownObservation: this.cooldownObservation(),
             subagentSlotsByGeneration,
             activeProviderRequestsByGeneration
         };
@@ -1013,7 +1028,14 @@ export class SharedRouterStateClient {
 
     private latestSnapshot: SharedRouterStateSnapshot | null = null;
 
-    private readonly pending = new Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
+    private readonly pending = new Map<
+        string,
+        {
+            resolve: (value: unknown) => void;
+            reject: (error: Error) => void;
+            optimisticCooldowns?: CooldownSyncDelta;
+        }
+    >();
 
     readonly socketPath: string;
     readonly generationId: string;
@@ -1030,6 +1052,41 @@ export class SharedRouterStateClient {
         this.clientKind = options.clientKind;
     }
 
+    private publishLatestSnapshot(): void {
+        if (!this.latestSnapshot || this.isClosed) return;
+        let cooldowns = this.latestSnapshot.cooldowns;
+        for (const { optimisticCooldowns } of this.pending.values()) {
+            if (optimisticCooldowns) cooldowns = overlayCooldownUpserts(cooldowns, optimisticCooldowns);
+        }
+        this.onSync({ ...this.latestSnapshot, cooldowns });
+    }
+
+    private settleRpcReply(id: string, parsed: Record<string, unknown>): void {
+        const waiter = this.pending.get(id);
+        if (!waiter) return;
+        this.pending.delete(id);
+        if (parsed.ok !== true) {
+            waiter.reject(new Error(typeof parsed.error === "string" ? parsed.error : "Shared state RPC failed"));
+            // Uncertain failure publication cannot be retried or overwritten by
+            // a weaker snapshot while this worker keeps accepting new turns.
+            if (waiter.optimisticCooldowns) this.close();
+            return;
+        }
+        if (
+            waiter.optimisticCooldowns &&
+            (!isRecord(parsed.result) ||
+                parsed.result.ok !== true ||
+                !isPositiveSafeInteger(parsed.result.version) ||
+                (this.latestSnapshot?.version ?? 0) < parsed.result.version)
+        ) {
+            waiter.reject(new Error("Cooldown mutation was not acknowledged by an authoritative snapshot."));
+            this.close();
+            return;
+        }
+        waiter.resolve(parsed.result);
+        if (waiter.optimisticCooldowns) this.publishLatestSnapshot();
+    }
+
     /**
     One inbound line from the ingress: an RPC reply settles the call that
     waits for it, and a sync broadcast is published only once the ingress has
@@ -1041,6 +1098,7 @@ export class SharedRouterStateClient {
         isNegotiated: boolean,
         pendingSync: SharedRouterStateSnapshot | null
     ): SharedRouterStateSnapshot | null {
+        if (this.isClosed) return pendingSync;
         let parsed: unknown;
         try {
             parsed = JSON.parse(line);
@@ -1049,21 +1107,21 @@ export class SharedRouterStateClient {
         }
         if (!isRecord(parsed)) return pendingSync;
         if (parsed.type === "rpc_result" && typeof parsed.id === "string") {
-            const waiter = this.pending.get(parsed.id);
-            if (!waiter) return pendingSync;
-            this.pending.delete(parsed.id);
-            if (parsed.ok === true) {
-                waiter.resolve(parsed.result);
-            } else {
-                waiter.reject(new Error(typeof parsed.error === "string" ? parsed.error : "Shared state RPC failed"));
-            }
+            this.settleRpcReply(parsed.id, parsed);
             return pendingSync;
         }
         if (parsed.type === "sync" && isRecord(parsed.snapshot)) {
             const snapshot = parsed.snapshot as unknown as SharedRouterStateSnapshot;
             if (isNegotiated) {
+                if (
+                    !isCooldownRevisionObservation(snapshot.cooldownObservation) ||
+                    snapshot.cooldownObservation.epoch !== this.latestSnapshot?.cooldownObservation.epoch
+                ) {
+                    this.close();
+                    return pendingSync;
+                }
                 this.latestSnapshot = snapshot;
-                this.onSync(snapshot);
+                this.publishLatestSnapshot();
                 return pendingSync;
             }
             // Do not publish state from an unqualified ingress, including a
@@ -1166,10 +1224,60 @@ export class SharedRouterStateClient {
         const initial = reply as unknown as SharedRouterStateSnapshot;
         const buffered = inbound.pendingSync;
         const snapshot = buffered && buffered.version > initial.version ? buffered : initial;
+        if (
+            !isCooldownRevisionObservation(initial.cooldownObservation) ||
+            !isCooldownRevisionObservation(snapshot.cooldownObservation) ||
+            initial.cooldownObservation.epoch !== snapshot.cooldownObservation.epoch
+        ) {
+            throw new Error("Router shared-state handshake lacks a consistent cooldown authority observation.");
+        }
         inbound.isNegotiated = true;
         this.latestSnapshot = snapshot;
         this.onSync(snapshot);
         return snapshot;
+    }
+
+    private async request(
+        action: SharedRouterStateAction,
+        payload: Record<string, unknown>,
+        optimisticCooldowns?: CooldownSyncDelta
+    ): Promise<unknown> {
+        if (this.isClosed || !this.socket || this.socket.destroyed) {
+            throw new Error("Shared state client is not connected");
+        }
+        const id = randomUUID();
+        const request: RpcRequestMessage = {
+            type: "rpc",
+            id,
+            action,
+            payload
+        };
+        const socket = this.socket;
+        socket.ref();
+        try {
+            return await new Promise<unknown>((resolve, reject) => {
+                const timer = setTimeout(() => {
+                    if (!this.pending.delete(id)) return;
+                    reject(new Error(`Shared state RPC "${action}" timed out`));
+                    if (optimisticCooldowns) this.close();
+                }, 10_000);
+                timer.unref();
+                this.pending.set(id, {
+                    ...(optimisticCooldowns && { optimisticCooldowns }),
+                    resolve: (value) => {
+                        clearTimeout(timer);
+                        resolve(value);
+                    },
+                    reject: (error) => {
+                        clearTimeout(timer);
+                        reject(error);
+                    }
+                });
+                socket.write(`${JSON.stringify(request)}\n`);
+            });
+        } finally {
+            if (this.pending.size === 0) socket.unref();
+        }
     }
 
     get disconnectSignal(): AbortSignal {
@@ -1206,42 +1314,16 @@ export class SharedRouterStateClient {
         }
     }
 
-    async call(action: SharedRouterStateAction, payload: Record<string, unknown>): Promise<unknown> {
-        if (this.isClosed || !this.socket || this.socket.destroyed) {
-            throw new Error("Shared state client is not connected");
-        }
-        const id = randomUUID();
-        const request: RpcRequestMessage = {
-            type: "rpc",
-            id,
-            action,
-            payload
-        };
-        const socket = this.socket;
-        socket.ref();
-        try {
-            return await new Promise<unknown>((resolve, reject) => {
-                const timer = setTimeout(() => {
-                    if (this.pending.delete(id)) {
-                        reject(new Error(`Shared state RPC "${action}" timed out`));
-                    }
-                }, 10_000);
-                timer.unref();
-                this.pending.set(id, {
-                    resolve: (value) => {
-                        clearTimeout(timer);
-                        resolve(value);
-                    },
-                    reject: (error) => {
-                        clearTimeout(timer);
-                        reject(error);
-                    }
-                });
-                socket.write(`${JSON.stringify(request)}\n`);
-            });
-        } finally {
-            if (this.pending.size === 0) socket.unref();
-        }
+    call(action: SharedRouterStateAction, payload: Record<string, unknown>): Promise<unknown> {
+        return this.request(action, payload);
+    }
+
+    /**
+    Submit one observed mutation; do not retry or let in-flight failure evidence disappear.
+    */
+    applyCooldownDelta(delta: CooldownSyncDelta): Promise<unknown> {
+        if (!this.latestSnapshot) return Promise.reject(new Error("Cooldown mutation requires an observed Router authority."));
+        return this.request("apply_cooldown_delta", createCooldownDeltaRequest(this.latestSnapshot.cooldownObservation, delta), delta);
     }
 
     notify(action: SharedRouterStateAction, payload: Record<string, unknown>): void {

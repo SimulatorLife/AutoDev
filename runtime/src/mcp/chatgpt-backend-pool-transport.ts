@@ -9,7 +9,7 @@ import { createInterface, type Interface } from "node:readline";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
+import type { JSONRPCMessage, RequestId } from "@modelcontextprotocol/sdk/types.js";
 import { isRecord, MAX_WORKSPACE_SCRIPT_TIMEOUT_MS } from "@simulatorlife/autodev-core";
 
 import { createWorkspaceGoalOperations, type WorkspaceGoalOperationsContext } from "../operations/workspace-goals.ts";
@@ -26,8 +26,11 @@ import type { CodeGraphService } from "./code-graph-service.ts";
 import { observeCommandWorkspaceRevision } from "./command-input-revision.ts";
 import type { CommandScheduler } from "./command-scheduler.ts";
 import { RUN_SCRIPT_COMMAND_ID } from "./command-scripts.ts";
+import { type HostedRecovery, isHostedNativeRequestId } from "./command-task-store.ts";
 import type { CommandInputCoverage } from "./commands-catalogue.ts";
 import type { CommandsServer } from "./commands-server.ts";
+import { type CommandsServiceRecoveryRequest, type CommandsServiceRecoveryResponse } from "./commands-service-recovery.ts";
+import { CommandsServiceClientTransport } from "./commands-service-transport.ts";
 import type * as McpTelemetry from "./mcp-telemetry.ts";
 import { createRemoteMcpTransport, publicRemoteMcpMessage, remoteTransportErrorMessage } from "./remote-transport.ts";
 import { createWorkspaceControlOperations, type InspectWorkspaceScopeActivity, type WorkspaceControl } from "./workspace-control.ts";
@@ -315,6 +318,82 @@ export function connectRemotePooledBackend(
     return live;
 }
 
+function recoveryResponseFor<T extends CommandsServiceRecoveryRequest["operation"]>(
+    response: CommandsServiceRecoveryResponse,
+    operation: T
+): Extract<CommandsServiceRecoveryResponse, { operation: T }> {
+    if (response.operation !== operation) throw new Error("Commands service recovery response did not match its request.");
+    return response as Extract<CommandsServiceRecoveryResponse, { operation: T }>;
+}
+
+function hostedServiceRequestId(requestId: RequestId): string {
+    if (typeof requestId !== "string" || !isHostedNativeRequestId(requestId)) throw new Error("Commands service hosted request identity is invalid.");
+    return requestId;
+}
+
+function commandsServiceHostedRecovery(transport: CommandsServiceClientTransport): HostedRecovery {
+    return {
+        async prepareHostedSubmission(submissionId, commandId) {
+            recoveryResponseFor(await transport.requestHostedRecovery({ operation: "prepare", submissionId, commandId }), "prepare");
+        },
+        async rejectHostedSubmission(submissionId) {
+            recoveryResponseFor(await transport.requestHostedRecovery({ operation: "reject", submissionId }), "reject");
+        },
+        async registerHostedSubmission(requestId, submissionId) {
+            recoveryResponseFor(
+                await transport.requestHostedRecovery({ operation: "register", requestId: hostedServiceRequestId(requestId), submissionId }),
+                "register"
+            );
+        },
+        async forgetHostedSubmission(requestId) {
+            recoveryResponseFor(
+                await transport.requestHostedRecovery({ operation: "forget", requestId: hostedServiceRequestId(requestId) }),
+                "forget"
+            );
+        },
+        async recoverHostedTask(submissionId, commandId) {
+            const receipt = recoveryResponseFor(
+                await transport.requestHostedRecovery({ operation: "recover", submissionId, commandId }),
+                "recover"
+            ).receipt;
+            if (!receipt) return null;
+            return {
+                task: receipt.task,
+                ...(receipt.result && { result: receipt.result }),
+                ...(receipt.admissionPending && { admissionPending: true }),
+                ...(receipt.notAdmitted && { notAdmitted: true }),
+                ...(receipt.expired && { expired: true }),
+                ...(receipt.expiresAt !== undefined && { expiresAt: receipt.expiresAt })
+            };
+        }
+    };
+}
+
+export interface CommandsServiceBackendOptions {
+    readonly socketPath: string;
+    readonly token: string;
+    readonly commandTimeoutMs?: (tool: string, arguments_?: unknown) => number | undefined;
+}
+
+/**
+Connect the gateway to the independently supervised Runtime Commands owner.
+The socket and scoped authentication token come from trusted service composition.
+*/
+export function connectCommandsServiceBackend(
+    host: Pick<ConnectPooledTransportHost, "assignTransportCallbacks" | "handleBackendMessage" | "handleBackendExit">,
+    options: CommandsServiceBackendOptions
+): Promise<PooledLiveBackend> {
+    const transport = new CommandsServiceClientTransport({ socketPath: options.socketPath, token: options.token });
+    return connectSdkTransportBackend(
+        host,
+        transport,
+        async () => {},
+        "Runtime Commands service connection closed",
+        options.commandTimeoutMs,
+        commandsServiceHostedRecovery(transport)
+    );
+}
+
 /**
 Start an in-process Commands server linked via {@link InMemoryTransport}.
 */
@@ -449,31 +528,16 @@ export function connectStdioPooledBackend(
     return live;
 }
 
-/**
-Construct a {@link NativeHostedRecovery} command task store for an authorized hosted scope.
-*/
-export async function createHostedCommandRecoveryStore(
-    moduleDirectory: string,
-    environment: NodeJS.ProcessEnv,
-    arguments_: readonly string[],
-    authorize: () => void
-) {
-    const [{ resolveCommandRecoveryScope }, { createLocalHostedRecovery, DurableCommandTaskStore }] = await Promise.all([
-        import("./commands-main.ts"),
-        import("./command-task-store.ts")
-    ]);
-    const resolved = resolveCommandRecoveryScope({
-        moduleDirectory,
-        env: environment,
-        args: [...arguments_]
-    });
-    return createLocalHostedRecovery(
-        new DurableCommandTaskStore({
-            directory: resolved.taskDirectory,
-            authorize: () => {
-                if (!resolved.isAuthorized()) throw new Error("Command recovery scope is no longer authorized.");
-                authorize();
-            }
-        })
-    );
+export async function connectCommandsServiceHostedRecovery(options: CommandsServiceBackendOptions) {
+    const transport = new CommandsServiceClientTransport({ socketPath: options.socketPath, token: options.token });
+    try {
+        await transport.start();
+        return {
+            recovery: commandsServiceHostedRecovery(transport),
+            close: () => transport.close()
+        };
+    } catch (error) {
+        await transport.close();
+        throw error;
+    }
 }

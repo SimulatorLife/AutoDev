@@ -1,9 +1,9 @@
 import React from "react";
 
-import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
-import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
-import { MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
-import { type ObservedProjectCatalog, type ObservedProjectContextMatch, resolveObservedProjectContext } from "./observed-project-context.ts";
+import { type ObservedProjectCatalog, type ObservedProjectContextMatch, resolveObservedProjectContext } from "../lib/observed-project-context.ts";
+import { SECTION_HEADING_CLASS } from "./layout/Heading.ts";
+import { LIST_PANEL_CLASS } from "./layout/Panel.ts";
+import { MUTED_BODY_CLASS, MUTED_META_CLASS } from "./ui/text-classes.ts";
 
 export interface ObservedProjectCheckoutContextProperties {
     readonly catalog: ObservedProjectCatalog;
@@ -92,7 +92,13 @@ export function ObservedProjectCheckoutContext({
             break;
         }
         case "available": {
-            if (resolution.identityState === "unmatched") {
+            if (resolution.identityState === "unobserved") {
+                body = React.createElement(
+                    "p",
+                    { className: MUTED_BODY_CLASS, role: "status", "data-observed-project-state": "unobserved" },
+                    "The current project identity was not observed."
+                );
+            } else if (resolution.identityState === "unmatched") {
                 body = React.createElement(
                     "p",
                     { className: MUTED_BODY_CLASS, role: "status", "data-observed-project-state": "unmatched" },

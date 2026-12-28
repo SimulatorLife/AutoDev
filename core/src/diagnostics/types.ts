@@ -640,6 +640,10 @@ export interface NativeSessionEvidence {
     readonly provider?: string | null;
     readonly model: string | null;
     readonly workspace: string | null;
+    /**
+    A current verified hosted binding was observed, including a null project identity.
+    */
+    readonly workspaceBindingObserved?: true;
     readonly workspaceHistory?: readonly string[];
     readonly observedTurnsStatus?: NativeObservedTurnsStatus;
     readonly observedTurns?: readonly NativeObservedTurn[];
@@ -1454,6 +1458,7 @@ const nativeSessionEvidenceSchema = z.object({
     provider: nullableStringSchema.optional(),
     model: nullableStringSchema,
     workspace: nullableStringSchema,
+    workspaceBindingObserved: z.literal(true).optional(),
     workspaceHistory: stringListSchema.optional(),
     observedTurnsStatus: z.enum(["observed", "partial", "unavailable"]).optional(),
     observedTurns: z.array(nativeObservedTurnSchema).optional(),

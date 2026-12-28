@@ -3,7 +3,7 @@
 import type { ControlApiWorkspaceRecord } from "@simulatorlife/autodev-core";
 import React from "react";
 
-import { type ObservedProjectCatalog } from "../projects/observed-project-context.ts";
+import { type ObservedProjectCatalog } from "../../lib/observed-project-context.ts";
 import { type UsageTelemetryState, useUsageTelemetry } from "../usage/use-usage-telemetry.ts";
 import { type WorkspaceRequestLookup, workspaceRequestLookup, type WorkspaceRequestReading, workspaceRequestValue } from "./workspace-usage.ts";
 

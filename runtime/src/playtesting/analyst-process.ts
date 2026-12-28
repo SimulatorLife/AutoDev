@@ -7,11 +7,11 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
+import { PLAYTESTS_ANALYST_ROLE } from "@simulatorlife/autodev-core";
 import { runCheckedCommandSync } from "@simulatorlife/autodev-data/subprocess";
 
 import { resolveRuntimeSourcePath, resolveRuntimeSourceRoot } from "../shared/runtime-source-root.ts";
 
-const ANALYST_ROLE = "playtest-analyst" as const;
 const ANALYST_TIMEOUT_MS = 10 * 60 * 1000;
 const TERMINATION_GRACE_MS = 2000;
 /**
@@ -163,7 +163,7 @@ export function launchPlaytestAnalystProcess(
         // Runtime tree. The analyst child may read it, and only it.
         AUTODEV_CONFIGURATION_ROOT: configRoot,
         AUTODEV_PLAYTEST_WORKSPACE_ID: input.workspaceId,
-        AUTODEV_PLAYTEST_ROLE: ANALYST_ROLE,
+        AUTODEV_PLAYTEST_ROLE: PLAYTESTS_ANALYST_ROLE,
         AUTODEV_PLAYTEST_ACTOR_ID: input.actor,
         AUTODEV_PLAYTEST_TASK_ID: taskId,
         AUTODEV_PLAYTEST_RUN_ID: runId,
@@ -185,7 +185,7 @@ export function launchPlaytestAnalystProcess(
     const prompt = playtestAnalystPrompt(input);
     let child: ChildProcess;
     try {
-        child = spawnProcess(process.execPath, [providerAgent, "--role", ANALYST_ROLE, "--cwd", canonicalWorkspace, "--prompt", prompt], {
+        child = spawnProcess(process.execPath, [providerAgent, "--role", PLAYTESTS_ANALYST_ROLE, "--cwd", canonicalWorkspace, "--prompt", prompt], {
             cwd: canonicalWorkspace,
             env: childEnvironment,
             stdio: ["ignore", "pipe", "pipe"],

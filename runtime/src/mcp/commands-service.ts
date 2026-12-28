@@ -3,6 +3,7 @@ import { chmodSync, lstatSync, realpathSync, type Stats, unlinkSync } from "node
 import { createServer, type Server, type Socket } from "node:net";
 import path from "node:path";
 
+import { Server as McpProtocolServer } from "@modelcontextprotocol/sdk/server/index.js";
 import { type Task } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 
@@ -46,15 +47,17 @@ const commandsServiceGrantSchema = z
             .string()
             .regex(/^[A-Za-z0-9._-]{1,128}$/u)
             .nullable(),
-        catalogueRevision: z.string().regex(/^[a-f0-9]{64}$/u),
+        catalogueRevision: z.string().regex(/^sha256:[a-f0-9]{64}$/u),
         origin: commandsServiceOriginSchema,
         sessionId: z.string().regex(/^[a-f0-9]{64}$/u),
         generation: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/u),
         hostedRecovery: z.literal(true).optional(),
+        taskLifecycleOnly: z.literal(true).optional(),
         expiresAt: z.number().int().positive()
     })
     .strict()
-    .refine((grant) => grant.origin.kind !== "discovery" || grant.hostedRecovery === undefined);
+    .refine((grant) => grant.origin.kind !== "discovery" || (grant.hostedRecovery === undefined && grant.taskLifecycleOnly === undefined))
+    .refine((grant) => grant.taskLifecycleOnly !== true || grant.hostedRecovery === undefined);
 
 export type CommandsServiceGrant = z.infer<typeof commandsServiceGrantSchema>;
 export type CommandsServiceGrantInput = Omit<CommandsServiceGrant, "audience" | "sessionId">;
@@ -75,6 +78,11 @@ interface SessionState {
     readonly cancellations: Map<string, () => Promise<void>>;
     readonly owners: Set<SessionOwner>;
     readonly taskStore: DurableCommandTaskStore;
+    /**
+  Connections whose handshake still holds this session open. A session
+  with an opening handshake is never retired, even before it has an owner.
+  */
+    openingConnections: number;
     notify: ((task: Task) => void) | undefined;
 }
 
@@ -260,6 +268,41 @@ function countActiveTasks(sessions: ReadonlyMap<string, SessionState>): number {
     return activeTasks;
 }
 
+interface SessionRunningProjection {
+    readonly server?: Awaited<ReturnType<typeof startCommandsServer>>["server"];
+    close(): Promise<void>;
+}
+
+/**
+Minimal task-only native MCP server attached to an existing session's durable
+task store. Exposes only native Tasks methods (`tasks/get`, `tasks/result`,
+`tasks/list`, `tasks/cancel`) without launching a second Commands executor or
+registering any tool handlers.
+*/
+async function startTaskLifecycleProjection(
+    transport: CommandsServiceServerTransport,
+    taskStore: DurableCommandTaskStore
+): Promise<SessionRunningProjection> {
+    const server = new McpProtocolServer(
+        {
+            name: "autodev-commands-task-lifecycle",
+            version: "1.0.0"
+        },
+        {
+            capabilities: {
+                tasks: { list: {}, cancel: {} }
+            },
+            taskStore
+        }
+    );
+    await server.connect(transport);
+    return {
+        close: async () => {
+            await server.close();
+        }
+    };
+}
+
 function createSessionState(serviceSessionId: string, taskDirectory: string, claims: CommandsServiceGrant): SessionState {
     const state = {} as SessionState;
     const taskStore = new DurableCommandTaskStore({
@@ -288,6 +331,7 @@ function createSessionState(serviceSessionId: string, taskDirectory: string, cla
         cancellations: new Map<string, () => Promise<void>>(),
         owners: new Set<SessionOwner>(),
         taskStore,
+        openingConnections: 0,
         notify: undefined
     });
     return state;
@@ -305,7 +349,7 @@ function closeDisconnectedOwners(state: SessionState): void {
     });
 }
 
-function registerTaskCancellation(state: SessionState, taskId: string, cancel: () => Promise<void>): () => void {
+function registerTaskCancellation(state: SessionState, taskId: string, cancel: () => Promise<void>, onSettled?: () => void): () => void {
     if (state.cancellations.has(taskId)) {
         throw new Error("Command task cancellation identity is already registered.");
     }
@@ -317,6 +361,8 @@ function registerTaskCancellation(state: SessionState, taskId: string, cancel: (
 
         state.cancellations.delete(taskId);
         closeDisconnectedOwners(state);
+        // The session's active work has settled, so it may now be released.
+        onSettled?.();
     };
 }
 
@@ -410,6 +456,48 @@ export async function startRuntimeCommandsService(options: RuntimeCommandsServic
     let closePromise: Promise<void> | undefined;
     let socketIdentity: Stats | undefined;
 
+    /**
+    A session may be released only while nothing of it is still in use. An
+    active cancellation is running work, an owner is a connected or
+    detaching frontend, an opening handshake is a connection that has not
+    published readiness yet, and pending hosted recovery work still owns
+    this session's durable receipts.
+    */
+    function isQuiescentSession(state: SessionState): boolean {
+        if (
+            state.owners.size > 0 ||
+            state.grants.size > 0 ||
+            state.cancellations.size > 0 ||
+            state.openingConnections > 0 ||
+            activeSessionSockets.has(state.serviceSessionId)
+        )
+            return false;
+        try {
+            return !state.taskStore.hasPendingHostedRecovery();
+        } catch {
+            // An unreadable durable store cannot prove that its recovery
+            // work has settled, so the session stays retained.
+            return false;
+        }
+    }
+
+    /**
+    Release one quiescent session. Its durable task receipts and fences
+    stay on disk; only the in-memory session state is dropped, and a later
+    connection rebuilds that state from the same durable evidence.
+    */
+    function retireSession(state: SessionState): void {
+        if (isQuiescentSession(state) && sessions.get(state.serviceSessionId) === state) sessions.delete(state.serviceSessionId);
+    }
+
+    /**
+    Release every session that has nothing left to serve, so a long-lived
+    service never refuses a new session while idle ones are retained.
+    */
+    function retireQuiescentSessions(): void {
+        for (const state of sessions.values()) retireSession(state);
+    }
+
     const server = createServer((socket) => {
         if (isClosing || sockets.size >= MAX_ACTIVE_CONNECTIONS) {
             socket.destroy();
@@ -437,33 +525,26 @@ export async function startRuntimeCommandsService(options: RuntimeCommandsServic
         state?: SessionState;
         lease?: GrantLease;
         serviceSessionId?: string;
+        isTaskLifecycleOnly: boolean;
         owner?: SessionOwner;
-        running?: Awaited<ReturnType<typeof startCommandsServer>>;
+        running?: SessionRunningProjection;
         transport?: CommandsServiceServerTransport;
+        openingSession: SessionState | undefined;
         readyPublished: boolean;
     }
 
-    async function startConnection(socket: Socket, progress: ConnectionProgress, startupSignal: AbortSignal): Promise<void> {
-        const { claims, resolved, serviceSessionId } = await resolveAuthorizedServiceConnection(socket, options, originAuthority, () => isClosing);
-        // The asynchronous authentication resolution is not a reservation.
-        // Recheck current authorization and claim this exact stable owner
-        // synchronously, before another frontend can reserve the same session.
-        if (
-            isClosing ||
-            startupSignal.aborted ||
-            socket.destroyed ||
-            !isGrantCurrent(options, originAuthority, claims) ||
-            !isScopeAuthorized(resolved)
-        )
-            throw new Error("Commands service grant is unavailable or revoked.");
-        if (activeSessionSockets.has(serviceSessionId)) throw new Error("Commands service session is already connected.");
-        let frontendCount = activeSessionSockets.size;
-        for (const owner of owners) {
-            if (activeSessionSockets.get(owner.state.serviceSessionId) !== owner.socket) frontendCount += 1;
-        }
-        if (frontendCount >= MAX_RETAINED_FRONTENDS) throw new Error("Commands service frontend capacity reached.");
-        progress.serviceSessionId = serviceSessionId;
+    /**
+    Give up this handshake's hold on its session. The hold is released
+    exactly once, whether the connection became an owner or failed.
+    */
+    function releaseOpeningSession(progress: ConnectionProgress): void {
+        const state = progress.openingSession;
+        if (!state) return;
+        progress.openingSession = undefined;
+        state.openingConnections = Math.max(0, state.openingConnections - 1);
+    }
 
+    function resolveOrCreateSession(serviceSessionId: string, claims: CommandsServiceGrant, resolved: ResolvedCommandsScope): SessionState {
         let state = sessions.get(serviceSessionId);
         if (
             state &&
@@ -479,12 +560,45 @@ export async function startRuntimeCommandsService(options: RuntimeCommandsServic
             state = undefined;
         }
         if (!state) {
-            if (!sessions.has(serviceSessionId) && sessions.size >= MAX_RETAINED_SESSIONS)
-                throw new Error("Commands service session capacity reached.");
+            if (!sessions.has(serviceSessionId) && sessions.size >= MAX_RETAINED_SESSIONS) {
+                // An idle session is released before capacity is refused.
+                retireQuiescentSessions();
+                if (sessions.size >= MAX_RETAINED_SESSIONS) throw new Error("Commands service session capacity reached.");
+            }
             state = createSessionState(serviceSessionId, resolved.taskDirectory, claims);
             sessions.set(serviceSessionId, state);
         }
+        return state;
+    }
+
+    async function startConnection(socket: Socket, progress: ConnectionProgress, startupSignal: AbortSignal): Promise<void> {
+        const { claims, resolved, serviceSessionId } = await resolveAuthorizedServiceConnection(socket, options, originAuthority, () => isClosing);
+        // The asynchronous authentication resolution is not a reservation.
+        // Recheck current authorization and claim this exact stable owner
+        // synchronously, before another frontend can reserve the same session.
+        if (
+            isClosing ||
+            startupSignal.aborted ||
+            socket.destroyed ||
+            !isGrantCurrent(options, originAuthority, claims) ||
+            !isScopeAuthorized(resolved)
+        )
+            throw new Error("Commands service grant is unavailable or revoked.");
+        const isTaskLifecycleOnly = claims.taskLifecycleOnly === true;
+        progress.isTaskLifecycleOnly = isTaskLifecycleOnly;
+        if (!isTaskLifecycleOnly && activeSessionSockets.has(serviceSessionId)) throw new Error("Commands service session is already connected.");
+        let frontendCount = activeSessionSockets.size;
+        for (const owner of owners) {
+            if (activeSessionSockets.get(owner.state.serviceSessionId) !== owner.socket) frontendCount += 1;
+        }
+        if (frontendCount >= MAX_RETAINED_FRONTENDS) throw new Error("Commands service frontend capacity reached.");
+        progress.serviceSessionId = serviceSessionId;
+
+        const state = resolveOrCreateSession(serviceSessionId, claims, resolved);
         progress.state = state;
+        // This handshake holds the session open until its owner is attached.
+        progress.openingSession = state;
+        state.openingConnections += 1;
 
         const lease: GrantLease = {
             claims,
@@ -499,7 +613,7 @@ export async function startRuntimeCommandsService(options: RuntimeCommandsServic
         };
         progress.lease = lease;
         state.grants.add(lease);
-        activeSessionSockets.set(serviceSessionId, socket);
+        if (!isTaskLifecycleOnly) activeSessionSockets.set(serviceSessionId, socket);
 
         const authorizedScope: ResolvedCommandsScope = {
             ...resolved,
@@ -522,34 +636,51 @@ export async function startRuntimeCommandsService(options: RuntimeCommandsServic
                   }
         );
         progress.transport = transport;
-        progress.running = await (options.startProjection ?? startCommandsServer)(authorizedScope, transport, {
-            scheduler,
-            workspaceGoals,
-            startupSignal,
-            taskStore: state.taskStore,
-            registerTaskCancellation: (taskId, cancel) => registerTaskCancellation(state, taskId, cancel)
-        });
-        if (isClosing || startupSignal.aborted || socket.destroyed || activeSessionSockets.get(serviceSessionId) !== socket || !lease.isCurrent())
+        progress.running = isTaskLifecycleOnly
+            ? await startTaskLifecycleProjection(transport, state.taskStore)
+            : await (options.startProjection ?? startCommandsServer)(authorizedScope, transport, {
+                  scheduler,
+                  workspaceGoals,
+                  startupSignal,
+                  taskStore: state.taskStore,
+                  registerTaskCancellation: (taskId, cancel) =>
+                      registerTaskCancellation(state, taskId, cancel, () => {
+                          // The session's active work has settled.
+                          retireSession(state);
+                      })
+              });
+        if (
+            isClosing ||
+            startupSignal.aborted ||
+            socket.destroyed ||
+            (!isTaskLifecycleOnly && activeSessionSockets.get(serviceSessionId) !== socket) ||
+            !lease.isCurrent()
+        )
             throw new Error("Commands service projection ended before readiness.");
     }
 
     function attachSessionOwner(socket: Socket, progress: ConnectionProgress): void {
         const state = progress.state!;
+        releaseOpeningSession(progress);
         const lease = progress.lease!;
         const serviceSessionId = progress.serviceSessionId!;
         const activeServer = progress.running!;
+        const isTaskLifecycleOnly = progress.isTaskLifecycleOnly;
         let ownerClosePromise: Promise<void> | undefined;
-        const notify = (task: Task): void => {
-            if (!lease.isCurrent()) return;
-            void activeServer.server.server.server
-                .notification({
-                    method: "notifications/tasks/status",
-                    params: task
-                })
-                .catch(() => {});
-        };
+        const notify =
+            !isTaskLifecycleOnly && activeServer.server
+                ? (task: Task): void => {
+                      if (!lease.isCurrent()) return;
+                      void activeServer
+                          .server!.server.server.notification({
+                              method: "notifications/tasks/status",
+                              params: task
+                          })
+                          .catch(() => {});
+                  }
+                : undefined;
         function releaseActiveConnection(): void {
-            if (activeSessionSockets.get(serviceSessionId) !== socket) return;
+            if (isTaskLifecycleOnly || activeSessionSockets.get(serviceSessionId) !== socket) return;
             try {
                 state.taskStore.rejectPendingHostedSubmissions();
             } catch {
@@ -570,15 +701,15 @@ export async function startRuntimeCommandsService(options: RuntimeCommandsServic
                     lease.active = false;
                     state.grants.delete(lease);
                     releaseActiveConnection();
-                    if (state.notify === notify) state.notify = undefined;
+                    if (notify && state.notify === notify) state.notify = undefined;
                     try {
                         await activeServer.close();
                     } finally {
                         state.owners.delete(owner);
                         owners.delete(owner);
-                        if (lease.claims.origin.kind === "discovery" && state.owners.size === 0 && !activeSessionSockets.has(serviceSessionId)) {
-                            sessions.delete(serviceSessionId);
-                        }
+                        // A session with no owner, no work and no pending
+                        // recovery is released; its durable receipts stay.
+                        retireSession(state);
                     }
                 })();
                 return ownerClosePromise;
@@ -587,21 +718,26 @@ export async function startRuntimeCommandsService(options: RuntimeCommandsServic
         progress.owner = owner;
         state.owners.add(owner);
         owners.add(owner);
-        state.notify = notify;
+        if (notify) state.notify = notify;
         const monitor = setInterval(() => {
             if (!lease.isCurrent()) void owner.close();
         }, GRANT_RECHECK_INTERVAL_MS);
         monitor.unref?.();
 
         socket.once("close", () => {
+            if (isTaskLifecycleOnly) {
+                void owner.close();
+                return;
+            }
             releaseActiveConnection();
-            if (state.notify === notify) state.notify = undefined;
+            if (notify && state.notify === notify) state.notify = undefined;
             owner.detached = true;
             closeDisconnectedOwners(state);
         });
     }
 
     async function cleanupFailedConnection(socket: Socket, progress: ConnectionProgress): Promise<void> {
+        releaseOpeningSession(progress);
         if (progress.owner) {
             try {
                 await progress.owner.close();
@@ -620,20 +756,13 @@ export async function startRuntimeCommandsService(options: RuntimeCommandsServic
             progress.state.grants.delete(progress.lease);
             const serviceSessionId = progress.serviceSessionId;
             if (serviceSessionId && activeSessionSockets.get(serviceSessionId) === socket) activeSessionSockets.delete(serviceSessionId);
-            if (
-                serviceSessionId &&
-                progress.lease.claims.origin.kind === "discovery" &&
-                progress.state.owners.size === 0 &&
-                !activeSessionSockets.has(serviceSessionId)
-            ) {
-                sessions.delete(serviceSessionId);
-            }
         }
+        if (progress.state) retireSession(progress.state);
         socket.destroy();
     }
 
     async function accept(socket: Socket): Promise<void> {
-        const progress: ConnectionProgress = { readyPublished: false };
+        const progress: ConnectionProgress = { readyPublished: false, openingSession: undefined, isTaskLifecycleOnly: false };
         const startup = new AbortController();
         const abandon = (): void => {
             if (!progress.readyPublished) startup.abort(new Error("Commands service startup was abandoned."));

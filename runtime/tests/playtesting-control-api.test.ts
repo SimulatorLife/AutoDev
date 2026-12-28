@@ -7,7 +7,12 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
 
-import { CONTROL_API_OPERATIONS_PATH, CONTROL_API_PROVIDERS_OPERATION_NAME, PLAYTEST_LAUNCH_LOG_MEDIA_TYPE } from "@simulatorlife/autodev-core";
+import {
+    CONTROL_API_OPERATIONS_PATH,
+    CONTROL_API_PROVIDERS_OPERATION_NAME,
+    PLAYTEST_LAUNCH_LOG_MEDIA_TYPE,
+    PLAYTESTS_ANALYST_ROLE
+} from "@simulatorlife/autodev-core";
 
 import {
     defaultPlaytestingRepositoryReadiness,
@@ -489,7 +494,7 @@ test("Playtesting run credentials cannot authorize analyst dispatch", async () =
 
         const analystSession = {
             workspaceId: WORKSPACE,
-            role: "playtest-analyst",
+            role: PLAYTESTS_ANALYST_ROLE,
             actor: "analyst-1",
             taskId: "analysis-task-1",
             runId: "analysis-run-1"

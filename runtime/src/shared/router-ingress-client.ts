@@ -21,12 +21,12 @@ export const ROUTER_LAUNCHD_EXIT_TIMEOUT_SECONDS = Math.ceil((ROUTER_WORKER_STAR
 // Increment when the stable ingress must be replaced to support a new
 // required ownership, listener, shared-state RPC or lifecycle contract.
 // Worker-only changes do not change this version.
-export const ROUTER_INGRESS_CONTRACT_VERSION = 18;
+export const ROUTER_INGRESS_CONTRACT_VERSION = 19;
 
 // Shared-state wire version is independent of the ingress lifecycle version.
 // Both the worker handshake and installer consume this single declaration.
-// Version 11 adds the atomic delegated-role verdict/capacity observation at ingress.
-export const SHARED_ROUTER_STATE_CONTRACT_VERSION = 11;
+// Version 12 requires scoped, epoch-bound cooldown mutations and authoritative convergence.
+export const SHARED_ROUTER_STATE_CONTRACT_VERSION = 12;
 
 /**
 Single authoritative catalogue of shared-state RPC actions supported by the
@@ -50,7 +50,7 @@ export const SHARED_ROUTER_STATE_RPC_ACTIONS = [
     "set_generation_subagent_slots",
     "release_subagent_slot",
     "patch_routing_policy",
-    "update_cooldown_delta",
+    "apply_cooldown_delta",
     "update_active_provider_requests",
     "report_persisted_sections"
 ] as const;

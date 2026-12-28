@@ -76,6 +76,7 @@ import {
 import {
     type PlaytestAssignmentManifest,
     type PlaytestMissingReason,
+    PLAYTESTS_ANALYST_ROLE,
     PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA,
     PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA,
     PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
@@ -384,7 +385,7 @@ export interface PlaytestDiscoveryReviewDraft {
   */
     readonly crossSessionContext: readonly PlaytestDiscoveryHypothesis[];
     readonly experiments: readonly PlaytestDiscoveryReviewExperiment[];
-    readonly authorRole: "playtest-analyst";
+    readonly authorRole: typeof PLAYTESTS_ANALYST_ROLE;
 }
 
 export interface BuildPlaytestDiscoveryEpisodeEvidenceInput {
@@ -1471,7 +1472,7 @@ export function groundPlaytestDiscoveryReviewInPacket(
         !isText(draft.packetId) ||
         draft.packetId !== packet.packetId ||
         !isText(draft.chronologicalSummary, MAX_SUMMARY_TEXT) ||
-        draft.authorRole !== "playtest-analyst"
+        draft.authorRole !== PLAYTESTS_ANALYST_ROLE
     ) {
         throw new TypeError("Discovery review draft identity fields are malformed.");
     }
@@ -1568,7 +1569,7 @@ export function assertPlaytestDiscoveryReviewDraft(value: unknown): asserts valu
         !isText(value.reviewId) ||
         !isText(value.packetId) ||
         !isText(value.chronologicalSummary, MAX_SUMMARY_TEXT) ||
-        value.authorRole !== "playtest-analyst"
+        value.authorRole !== PLAYTESTS_ANALYST_ROLE
     ) {
         throw new TypeError("Discovery review draft identity fields are malformed.");
     }
@@ -1631,7 +1632,7 @@ export function assertPlaytestDiscoverySessionReview(value: unknown): asserts va
         !isText(value.workspaceId) ||
         !isReviewedEpisodes(value.episodes) ||
         (value.supersedes !== null && !isText(value.supersedes)) ||
-        value.authorRole !== "playtest-analyst" ||
+        value.authorRole !== PLAYTESTS_ANALYST_ROLE ||
         !isText(value.authorId) ||
         !isText(value.measurementVersion) ||
         !isText(value.chronologicalSummary, MAX_SUMMARY_TEXT) ||

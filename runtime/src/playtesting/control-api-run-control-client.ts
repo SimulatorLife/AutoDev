@@ -7,6 +7,7 @@ import {
     controlApiPlaytestingAnalysesResponseSchema,
     controlApiPlaytestingAnalysisDispatchResponseSchema,
     controlApiPlaytestingCapabilitiesResponseSchema,
+    PLAYTESTS_ANALYST_ROLE,
     type PlaytestSessionReference,
     playtestVisualEpisodeRecordId
 } from "@simulatorlife/autodev-core";
@@ -39,7 +40,7 @@ import { PLAYTEST_CONTROL_API_CLIENT_ROLES, type PlaytestControlApiClientRole } 
 
 const PLAYTESTING_OPERATIONS_PATH = CONTROL_API_OPERATIONS_PATH + "/playtesting";
 const ACTOR_PATTERN = /^[A-Za-z0-9@._:+-]{1,128}$/u;
-const PLAYTEST_CONTROL_API_CLIENT_ROLE_SET: ReadonlySet<PlaytestControlApiClientRole> = new Set(PLAYTEST_CONTROL_API_CLIENT_ROLES);
+const PLAYTEST_CONTROL_API_CLIENT_ROLE_SET: ReadonlySet<string> = new Set(PLAYTEST_CONTROL_API_CLIENT_ROLES);
 const MAX_RESPONSE_BYTES = 1_000_000;
 const MAX_ACTIVE_RUNS = 64;
 const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
@@ -284,7 +285,7 @@ export function playtestControlApiRunClientFromEnvironment(
 ): (PlaytestRunControl & PlaytestAnalystReviewDispatch<PlaytestAnalystPacketReference>) | null {
     const sessionRole = environment.AUTODEV_PLAYTEST_CONTROL_API_ROLE?.trim() ?? "";
     const configuredMcpRole = environment.AUTODEV_PLAYTEST_ROLE?.trim() ?? "";
-    if (configuredMcpRole === "playtest-analyst") {
+    if (configuredMcpRole === PLAYTESTS_ANALYST_ROLE) {
         if (sessionRole && sessionRole !== configuredMcpRole) {
             throw new PlaytestMcpUnavailableError("The configured Playtesting MCP role does not match its Control API session role.");
         }
@@ -300,7 +301,7 @@ export function playtestControlApiRunClientFromEnvironment(
     const serviceToken =
         environment.AUTODEV_PLAYTEST_CONTROL_API_TOKEN?.trim() || readRuntimeSecret("AUTODEV_PLAYTEST_CONTROL_API_TOKEN", environment) || "";
     const actor = environment.AUTODEV_PLAYTEST_CONTROL_API_ACTOR?.trim() ?? "";
-    if (configuredMcpRole !== sessionRole || !serviceToken || !actor || !PLAYTEST_CONTROL_ROLES.has(sessionRole)) {
+    if (configuredMcpRole !== sessionRole || !serviceToken || !actor || !PLAYTEST_CONTROL_API_CLIENT_ROLE_SET.has(sessionRole)) {
         throw new PlaytestMcpUnavailableError("Configure the trusted Playtesting Control API credentials and actor.");
     }
     return createPlaytestControlApiRunClient({

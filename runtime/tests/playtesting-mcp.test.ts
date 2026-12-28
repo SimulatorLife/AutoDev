@@ -12,6 +12,7 @@ import {
     playtestFindingIdentity,
     playtestFindingIdentityHashInput,
     type PlaytestRunAssignmentOutcome,
+    PLAYTESTS_ANALYST_ROLE,
     PLAYTESTS_MAX_ANALYSIS_SESSIONS
 } from "@simulatorlife/autodev-core";
 import type { WorkspaceCatalogRead } from "@simulatorlife/autodev-data";
@@ -31,6 +32,7 @@ import {
     type PlaytestRunCapabilities,
     type PlaytestRunControl
 } from "../src/playtesting/run-control.ts";
+import { PLAYTEST_CONTROL_VIEWER_ROLE, type PlaytestRunControlRole } from "../src/playtesting/session-roles.ts";
 import { grantStore, playtestingGrant } from "./support/playtesting-grant.ts";
 import { visualLaunchRequest } from "./support/playtesting-launch.ts";
 import { inMemoryPlaytestLaunchIntentRepository } from "./support/playtesting-launch-intents.ts";
@@ -115,7 +117,7 @@ test("playtest stdio requires explicit trusted session context", async () => {
     };
     const analystEnvironment = {
         ...validEnvironment,
-        AUTODEV_PLAYTEST_ROLE: "playtest-analyst",
+        AUTODEV_PLAYTEST_ROLE: PLAYTESTS_ANALYST_ROLE,
         AUTODEV_PLAYTEST_ANALYSIS_ID: "analysis-1",
         AUTODEV_PLAYTEST_SELECTED_EPISODE_IDS: JSON.stringify(["episode-1"])
     };
@@ -184,7 +186,7 @@ test("playtest stdio requires explicit trusted session context", async () => {
                         }
                     ]
                 },
-                new Set(["playtest-analyst"])
+                new Set([PLAYTESTS_ANALYST_ROLE])
             ),
         /analyst session selection/
     );
@@ -246,11 +248,11 @@ test("playtest stdio requires explicit trusted session context", async () => {
                             id: WORKSPACE_ID,
                             baseBranch: "main",
                             enabled: true,
-                            agentRoles: ["playtest-analyst"]
+                            agentRoles: [PLAYTESTS_ANALYST_ROLE]
                         }
                     ]
                 },
-                new Set(["validator", "playtest-analyst"])
+                new Set(["validator", PLAYTESTS_ANALYST_ROLE])
             ),
         /role is invalid/
     );
@@ -283,7 +285,7 @@ test("playtest stdio requires explicit trusted session context", async () => {
                             id: WORKSPACE_ID,
                             baseBranch: "main",
                             enabled: true,
-                            agentRoles: ["playtest-analyst"]
+                            agentRoles: [PLAYTESTS_ANALYST_ROLE]
                         }
                     ]
                 },
@@ -412,7 +414,7 @@ test("workspace agent-role allowlists govern status, wait, and cancellation on t
         });
         const analyst: PlaytestMcpSession = {
             workspaceId: WORKSPACE_ID,
-            role: "playtest-analyst",
+            role: PLAYTESTS_ANALYST_ROLE,
             actor: "analyst-1"
         };
         const isDenied = (error: unknown) => error instanceof Error && error.name === "PlaytestMcpAuthorizationError";
@@ -422,7 +424,7 @@ test("workspace agent-role allowlists govern status, wait, and cancellation on t
 
         const controlViewer: PlaytestMcpSession = {
             workspaceId: WORKSPACE_ID,
-            role: "control-viewer",
+            role: PLAYTEST_CONTROL_VIEWER_ROLE,
             actor: "console-viewer"
         };
         assert.deepEqual(await server.playtestRunControl.listActiveRuns(controlViewer, WORKSPACE_ID), []);
@@ -561,7 +563,7 @@ test("playtest MCP server: listEpisodes, readEpisode, readWindow with bounded st
     const temporaryRoot = createTemporaryRoot("playtest-mcp-test-");
     const artifacts = new PlaytestArtifactStore({ workspaceId: WORKSPACE_ID, rootDirectory: temporaryRoot });
     try {
-        let currentRole = "validator";
+        let currentRole: PlaytestRunControlRole = "validator";
         const windowWrite = artifacts.writeWindow({
             entries: ["a", "b", "c", "d", "e"].map((note, step) => ({ step, note }))
         });
@@ -676,7 +678,7 @@ test("playtest MCP server: listEpisodes, readEpisode, readWindow with bounded st
         assert.equal(parsedMcpError(unrelatedWindowResult).code, "playtest_forbidden");
 
         // The analyst role never reads findings.
-        for (const role of ["playtest-analyst"]) {
+        for (const role of [PLAYTESTS_ANALYST_ROLE]) {
             currentRole = role;
             const deniedFindingsResult = await (server as any)._registeredTools["playtest.findings"].handler({});
             assert.equal(parsedMcpError(deniedFindingsResult).code, "playtest_forbidden");

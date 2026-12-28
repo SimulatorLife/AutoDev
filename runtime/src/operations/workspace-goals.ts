@@ -802,7 +802,8 @@ export function createWorkspaceGoalOperations(context?: WorkspaceGoalOperationsC
                         ...(unclaimableDispatchId && {
                             unclaimableDispatchId
                         }),
-                        hasActiveWork: activity?.busy !== false || activity?.providerWaitRole !== undefined,
+                        hasActiveWork: activity?.busy !== false,
+                        ...(activity && { isProviderResourceWait: activity.providerWaitRole !== undefined }),
                         requiresHumanInput: activity?.requiresHumanInput ?? false,
                         ...(activity?.summary && {
                             activeWorkSummary: activity.summary

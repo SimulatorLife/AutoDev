@@ -157,10 +157,12 @@ export const xacpxGroupRecordSchema = z
 export type XacpxGroupRecord = Readonly<z.infer<typeof xacpxGroupRecordSchema>>;
 
 export const xacpxScopeActivitySchema = z.enum(["idle", "busy", "approval_required", "unavailable"]);
-export const xacpxScopeProviderReadinessSchema = z.strictObject({
-    activity: xacpxScopeActivitySchema,
-    providerReady: z.boolean()
-});
+export const xacpxScopeProviderReadinessSchema = z
+    .strictObject({
+        activity: xacpxScopeActivitySchema,
+        providerReady: z.boolean()
+    })
+    .refine(({ activity, providerReady }) => activity === "idle" || !providerReady, "Provider readiness requires idle workspace activity.");
 
 /**
 The lifecycle of one peer message (`agent.send`). A message is admitted

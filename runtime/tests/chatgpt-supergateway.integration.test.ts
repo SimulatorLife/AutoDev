@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
@@ -40,7 +40,13 @@ import {
     type GatewayAdmission,
     startChatgptBackendPool
 } from "../src/mcp/chatgpt-backend-pool.ts";
-import { classifyXacpxStartupFailure, isXacpxUnavailableResponse, isXacpxUnavailableText } from "../src/mcp/chatgpt-backend-pool-offline-xacpx.ts";
+import {
+    buildOfflineXacpxReadOnlyResponse,
+    classifyXacpxStartupFailure,
+    isXacpxGenerationLostResponse,
+    isXacpxUnavailableResponse,
+    isXacpxUnavailableText
+} from "../src/mcp/chatgpt-backend-pool-offline-xacpx.ts";
 import { externalMcpBackend, filesystemSandboxProfile, observeGoalFilesystemPaths } from "../src/mcp/chatgpt-filesystem-sandbox.ts";
 import { GOAL_UI_CLAIM_TOOL, GOAL_UI_HTML, GOAL_UI_MIME, GOAL_UI_STATUS_TOOL, GOAL_UI_TOOL, GOAL_UI_URI } from "../src/mcp/chatgpt-goal-ui.ts";
 import { chatgptGoalSetInputSchema, summarizeGoalEvidence } from "../src/mcp/chatgpt-goals.ts";
@@ -48,6 +54,7 @@ import { probeSupergateway } from "../src/mcp/chatgpt-supergateway-probe.ts";
 import { observeCommandWorkspaceRevision } from "../src/mcp/command-input-revision.ts";
 import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
 import type { CommandInputCoverage } from "../src/mcp/commands-catalogue.ts";
+import { resolveCommandRecoveryScope } from "../src/mcp/commands-main.ts";
 import { admitExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
 import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { WORKSPACE_CONTROL_TOOLS } from "../src/mcp/workspace-control.ts";
@@ -80,6 +87,7 @@ import {
     verifyPublishedInventory
 } from "../src/platform/mcp-gateway-service.ts";
 import { withXacpxDiscoveryProbe } from "../src/router/xacpx-discovery.ts";
+import { autodevRunDirectory } from "../src/shared/autodev-home.ts";
 import { didStopChild } from "../src/shared/bounded-wait.ts";
 import { chatgptTunnelMutationSchema } from "../src/shared/core-contract.ts";
 import { supergatewaySpawnCommand } from "../src/shared/executable-path.ts";
@@ -89,6 +97,7 @@ import { localAdmissionPaths } from "../src/shared/local-admission.ts";
 import { resolveManagedToolchain } from "../src/shared/managed-toolchain.ts";
 import { MCP_SERVER_AUTODEV, WORKSPACE_GOAL_TOOL_NAMES } from "../src/shared/tool-names.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../src/shared/xacpx-socket-path.ts";
+import { openXacpxCoordinatorJournal, XACPX_COORDINATOR_JOURNAL_ENV } from "../src/xacpx/coordinator-journal.ts";
 import { startXacpxDiscoveryProbe } from "../src/xacpx/discovery-probe.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
@@ -4405,6 +4414,179 @@ test("contradictory XACPX evidence cannot replace uncertainty with offline avail
     }
 });
 
+test("XACPX generation-loss classification yields to explicit unknown-outcome evidence in any order", () => {
+    const generationLostMessages = ["ORCHESTRATION_SESSION_GENERATION_LOST", "The Router worker that owned this XACPX coordinator is gone."] as const;
+    const unknown = "ORCHESTRATION_REQUEST_OUTCOME_UNKNOWN";
+
+    for (const lost of generationLostMessages) {
+        assert.equal(isXacpxGenerationLostResponse({ error: { message: lost } }), true);
+        assert.equal(isXacpxGenerationLostResponse({ result: { isError: true, content: [{ type: "text", text: lost }] } }), true);
+        // Non-error tool results must not trigger generation-loss recycling.
+        assert.equal(isXacpxGenerationLostResponse({ result: { content: [{ type: "text", text: lost }] } }), false);
+        assert.equal(isXacpxGenerationLostResponse({ error: { message: `${lost}\n${unknown}` } }), false);
+        assert.equal(isXacpxGenerationLostResponse({ error: { message: `${unknown}\n${lost}` } }), false);
+        for (const content of [
+            [lost, unknown],
+            [unknown, lost]
+        ]) {
+            const response = { result: { isError: true, content: content.map((text) => ({ type: "text", text })) } };
+            assert.equal(isXacpxGenerationLostResponse(response), false);
+        }
+        assert.equal(
+            isXacpxGenerationLostResponse({
+                error: { message: lost },
+                result: { isError: true, content: [{ type: "text", text: unknown }] }
+            }),
+            false
+        );
+        assert.equal(
+            isXacpxGenerationLostResponse({
+                error: { message: unknown },
+                result: { isError: true, content: [{ type: "text", text: lost }] }
+            }),
+            false
+        );
+    }
+});
+
+test("offline XACPX read-only fallback refuses activity-only task_list and mutating tools while serving retained reads", () => {
+    const root = createTemporaryRoot("autodev-offline-xacpx-");
+    const workspace = path.join(root, "workspace");
+    const journalRoot = path.join(root, "journal");
+    const coordinatorSession = "coordinator-offline-read-only";
+    const unavailableReason = "Router has no live XACPX worker generation.";
+    mkdirSync(workspace, { recursive: true });
+    try {
+        const journal = openXacpxCoordinatorJournal(journalRoot, coordinatorSession, workspace);
+        try {
+            journal.save({
+                version: 1,
+                coordinatorSession,
+                workspaceRoot: workspace,
+                createdAt: "2026-12-27T12:00:00.000Z",
+                mayHaveExecuted: true,
+                tasks: [
+                    {
+                        taskId: "task-running",
+                        sourceHandle: coordinatorSession,
+                        sourceKind: "coordinator",
+                        coordinatorSession,
+                        workerSession: "child-explorer-1",
+                        workspace: "workspace",
+                        cwd: workspace,
+                        targetAgent: "explorer",
+                        role: "explorer",
+                        task: "inspect repository",
+                        status: "running",
+                        summary: "Explorer task running",
+                        resultText: "",
+                        createdAt: "2026-12-27T12:00:00.000Z",
+                        updatedAt: "2026-12-27T12:01:00.000Z",
+                        eventSeq: 1,
+                        events: [
+                            {
+                                seq: 1,
+                                at: "2026-12-27T12:00:00.000Z",
+                                type: "created",
+                                status: "running",
+                                summary: "Explorer task started"
+                            }
+                        ]
+                    },
+                    {
+                        taskId: "task-completed",
+                        sourceHandle: coordinatorSession,
+                        sourceKind: "coordinator",
+                        coordinatorSession,
+                        workerSession: "child-reviewer-1",
+                        workspace: "workspace",
+                        cwd: workspace,
+                        targetAgent: "reviewer",
+                        role: "reviewer",
+                        task: "review changes",
+                        status: "completed",
+                        summary: "Review complete",
+                        resultText: "Looks good",
+                        createdAt: "2026-12-27T11:50:00.000Z",
+                        updatedAt: "2026-12-27T11:55:00.000Z",
+                        eventSeq: 1,
+                        events: [
+                            {
+                                seq: 1,
+                                at: "2026-12-27T11:55:00.000Z",
+                                type: "status_changed",
+                                status: "completed",
+                                summary: "Review complete"
+                            }
+                        ]
+                    }
+                ],
+                groups: [],
+                peers: []
+            });
+        } finally {
+            journal.close();
+        }
+
+        const environment = {
+            [XACPX_COORDINATOR_JOURNAL_ENV]: journalRoot,
+            AUTODEV_XACPX_COORDINATOR_SESSION: coordinatorSession,
+            AUTODEV_XACPX_WORKSPACE: workspace
+        };
+
+        assert.equal(buildOfflineXacpxReadOnlyResponse("req-activity", "task_list", { activityOnly: true }, environment, unavailableReason), null);
+        for (const mutatingTool of ["task_start", "task_cancel", "peer_delegate", "agent_message_send"]) {
+            assert.equal(buildOfflineXacpxReadOnlyResponse(`req-${mutatingTool}`, mutatingTool, {}, environment, unavailableReason), null);
+        }
+
+        const listResponse = buildOfflineXacpxReadOnlyResponse("req-list", "task_list", {}, environment, unavailableReason);
+        assert.ok(listResponse);
+        assert.equal(listResponse.jsonrpc, "2.0");
+        assert.equal(listResponse.id, "req-list");
+        const listResult = listResponse.result as {
+            content: Array<{ type: string; text: string }>;
+            structuredContent: {
+                source: string;
+                liveWorkerUnavailable: boolean;
+                reason: string;
+                mayHaveExecuted: boolean;
+                tasks: Array<{ taskId: string; status: string; liveStatusUnverified?: boolean }>;
+            };
+        };
+        assert.match(listResult.content[0]?.text ?? "", /retained coordinator journal evidence/u);
+        assert.equal(listResult.structuredContent.source, "retained_coordinator_journal");
+        assert.equal(listResult.structuredContent.liveWorkerUnavailable, true);
+        assert.equal(listResult.structuredContent.reason, unavailableReason);
+        assert.equal(listResult.structuredContent.mayHaveExecuted, true);
+        assert.deepEqual(
+            listResult.structuredContent.tasks.map(({ taskId, status, liveStatusUnverified }) => ({ taskId, status, liveStatusUnverified })),
+            [
+                { taskId: "task-running", status: "running", liveStatusUnverified: true },
+                { taskId: "task-completed", status: "completed", liveStatusUnverified: undefined }
+            ]
+        );
+
+        const getResponse = buildOfflineXacpxReadOnlyResponse("req-get", "task_get", { taskId: "task-running" }, environment, unavailableReason);
+        assert.ok(getResponse);
+        assert.equal(getResponse.id, "req-get");
+        const getResult = getResponse.result as {
+            structuredContent: {
+                source: string;
+                liveWorkerUnavailable: boolean;
+                reason: string;
+                task: { taskId: string; status: string; liveStatusUnverified?: boolean } | null;
+            };
+        };
+        assert.equal(getResult.structuredContent.source, "retained_coordinator_journal");
+        assert.equal(getResult.structuredContent.liveWorkerUnavailable, true);
+        assert.equal(getResult.structuredContent.reason, unavailableReason);
+        assert.equal(getResult.structuredContent.task?.taskId, "task-running");
+        assert.equal(getResult.structuredContent.task?.liveStatusUnverified, true);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
 test("gateway supervisor retains signal handlers through asynchronous cleanup", async () => {
     const existing = new Set(process.listeners("SIGTERM"));
     const entered = Promise.withResolvers<void>();
@@ -4575,23 +4757,27 @@ test(
             );
             const callPrimary = inConversation(primary, "command-deadline-conv");
             const callInspector = inConversation(inspector, "command-deadline-conv");
-            // An ungated run's hosted outcome: its result, or -- on a host too
-            // loaded to settle within the budget -- the same run rejoined until
-            // it settles. The gated runs below prove the budget boundary itself.
+            // The first command response is either its short terminal result or
+            // the durable native task receipt. Repeated submission keys recover
+            // that receipt; terminal results are read through native Tasks.
             const testCall = (idempotencyKey: string) => ({ name: "commands__test", arguments: { idempotencyKey } });
-            // The approved command has a 600-second lifetime, while each hosted
-            // response may legitimately return a running receipt after 4 seconds.
-            // Rejoin until terminal within this test's own bounded budget; a small
-            // retry count turns ordinary macOS runner latency into a false failure.
-            const settleDeadline = performance.now() + 150_000;
+            const taskResult = (taskId: string) =>
+                primary.request(
+                    {
+                        method: "tasks/result",
+                        params: { taskId, _meta: { "openai/session": "command-deadline-conv" } }
+                    },
+                    CallToolResultSchema,
+                    { timeout: 30_000 }
+                );
             const settledRun = async (key: string) => {
-                let reply = await callPrimary(testCall(key), undefined, { timeout: 30_000 });
-                while ((reply.structuredContent as { status?: string } | undefined)?.status === "running") {
-                    const remainingMs = Math.floor(settleDeadline - performance.now());
-                    assert.ok(remainingMs > 0, `command ${key} did not settle: ${JSON.stringify(reply)}`);
-                    reply = await callPrimary(testCall(key), undefined, { timeout: Math.min(30_000, remainingMs) });
+                const submission = await callPrimary(testCall(key), undefined, { timeout: 30_000 });
+                const metadata = (submission._meta as Record<string, { status?: string; taskId?: string }> | undefined)?.["autodev/hosted-command"];
+                const result = submission.structuredContent as { status?: string } | undefined;
+                if (metadata?.taskId && (result === undefined || result.status === "running" || result.status === "settled")) {
+                    return taskResult(metadata.taskId);
                 }
-                return reply;
+                return submission;
             };
             const start = performance.now();
             const execution = settledRun("first-ungated");
@@ -4617,8 +4803,8 @@ test(
             assert.match(JSON.stringify(followup), /approved-command-completed/u);
 
             // A hosted call outliving its response budget answers with a typed
-            // receipt; the run continues, identical calls rejoin it, a dropped
-            // connection loses nothing, and only one run ever starts.
+            // receipt; a repeated submission key recovers that same receipt, a
+            // dropped connection loses nothing, and only one run ever starts.
             const goals = admission.workspaceControl!.goals;
             goals.set(
                 deadlineBinding,
@@ -4670,13 +4856,15 @@ test(
                     JSON.stringify(receipt)
                 );
                 assert.match(JSON.stringify(receipt.content), /approved \d+s deadline/u);
-                assert.match(
-                    JSON.stringify(receipt.content),
-                    /call commands__test again with the same arguments and idempotencyKey \\"[\w.:-]+\\"/iu
-                );
+                assert.match(JSON.stringify(receipt.content), /execution_result/u);
                 return meta!.taskId!;
             };
+            const firstSubmissionStarted = performance.now();
             const firstReceipt = receiptOf(await callPrimary(testCall("gated"), undefined, { timeout: 30_000 }));
+            assert.ok(
+                performance.now() - firstSubmissionStarted <= 10_000,
+                `hosted command receipt exceeded the 10 second target: ${Math.round(performance.now() - firstSubmissionStarted)}ms`
+            );
             // The goal checks recorded for that one run.
             const runChecks = () =>
                 goals.get(deadlineBinding).goal!.observedChecks.filter((check) => check.name === "test" && check.executionId === firstReceipt);
@@ -4687,8 +4875,8 @@ test(
             void dropped.catch(() => undefined);
             await delay(300);
             await dropping.close();
-            const rejoined = await callPrimary(testCall("gated"), undefined, { timeout: 30_000 });
-            assert.equal(receiptOf(rejoined), firstReceipt);
+            const repeatedSubmission = await callPrimary(testCall("gated"), undefined, { timeout: 30_000 });
+            assert.equal(receiptOf(repeatedSubmission), firstReceipt);
             assert.equal(runs(), runsBefore + 1);
             // Every receipt for the run observes one goal check, not one per call.
             const pendingChecks = runChecks();
@@ -4697,19 +4885,72 @@ test(
                 ["pending"],
                 JSON.stringify(goals.get(deadlineBinding).goal!.observedChecks)
             );
-            const recovered = await settledRun("gated");
-            const repeated = await settledRun("gated");
-            assert.deepEqual(repeated.structuredContent, recovered.structuredContent, "terminal retrieval must not consume the execution");
+            const recovered = await taskResult(firstReceipt);
+            const repeatedReceipt = await callPrimary(testCall("gated"), undefined, { timeout: 30_000 });
+            const repeatedMetadata = (repeatedReceipt._meta as Record<string, { status?: string; taskId?: string }> | undefined)?.[
+                "autodev/hosted-command"
+            ];
+            assert.equal(repeatedMetadata?.status, "settled");
+            assert.equal(repeatedMetadata?.taskId, firstReceipt);
+            assert.deepEqual(
+                {
+                    commandId: (repeatedReceipt.structuredContent as { commandId?: string }).commandId,
+                    status: (repeatedReceipt.structuredContent as { status?: string }).status,
+                    exitCode: (repeatedReceipt.structuredContent as { exitCode?: number | null }).exitCode,
+                    stdout: (repeatedReceipt.structuredContent as { stdout?: string }).stdout,
+                    stderr: (repeatedReceipt.structuredContent as { stderr?: string }).stderr,
+                    outputTruncated: (repeatedReceipt.structuredContent as { outputTruncated?: boolean }).outputTruncated,
+                    executionId: (repeatedReceipt.structuredContent as { executionId?: string }).executionId
+                },
+                {
+                    commandId: "test",
+                    status: "settled",
+                    exitCode: null,
+                    stdout: "",
+                    stderr: "",
+                    outputTruncated: false,
+                    executionId: firstReceipt
+                },
+                "submission recovery reports settlement identity without the terminal command outcome"
+            );
+            assert.match(JSON.stringify(repeatedReceipt.content), /execution_result/u);
+            const repeated = await taskResult(firstReceipt);
+            assert.deepEqual(repeated, recovered, "native terminal retrieval must be repeatable");
             assert.notEqual(recovered.isError, true, JSON.stringify(recovered));
             assert.match(JSON.stringify(recovered), /approved-command-completed/u);
             assert.equal(runs(), runsBefore + 1);
-            // The delivered result names the same run and settles its one check
-            // in place: same record, the run's own start, no pending left.
-            assert.equal((recovered.structuredContent as { executionId?: string } | undefined)?.executionId, firstReceipt, JSON.stringify(recovered));
-            assert.partialDeepStrictEqual((recovered._meta as Record<string, unknown>)["autodev/hosted-command"], {
-                status: "settled",
-                taskId: firstReceipt
+
+            const commandScope = resolveCommandRecoveryScope({
+                moduleDirectory: path.join(repository, "runtime/src/mcp"),
+                env: environment,
+                home,
+                args: ["--role", "orchestrator", "--workspace", workspace]
             });
+            const nativeResultExpiresAt = Date.now() - 1;
+            const taskRecordPath = path.join(commandScope.taskDirectory, firstReceipt + ".json");
+            const expiredRecord = JSON.parse(readFileSync(taskRecordPath, "utf8")) as Record<string, unknown>;
+            expiredRecord.expiresAt = nativeResultExpiresAt;
+            writeFileSync(taskRecordPath, JSON.stringify(expiredRecord), { mode: 0o600 });
+            const indexDirectory = path.join(autodevRunDirectory(environment), "hosted-command-index");
+            const indexPath = readdirSync(indexDirectory)
+                .map((name) => path.join(indexDirectory, name))
+                .find((file) => {
+                    const entries = JSON.parse(readFileSync(file, "utf8")) as Array<{ taskId?: unknown }>;
+                    return entries.some((entry) => entry.taskId === firstReceipt);
+                });
+            assert.ok(indexPath, "the hosted submission binding is durably indexed");
+            const indexEntries = JSON.parse(readFileSync(indexPath, "utf8")) as Array<Record<string, unknown>>;
+            const indexEntry = indexEntries.find((entry) => entry.taskId === firstReceipt);
+            assert.ok(indexEntry, "the hosted index retains the original task identity");
+            indexEntry.nativeResultExpiresAt = nativeResultExpiresAt;
+            writeFileSync(indexPath, JSON.stringify(indexEntries), { mode: 0o600 });
+            const expiredReceipt = await callPrimary(testCall("gated"), undefined, { timeout: 30_000 });
+            assert.equal((expiredReceipt.structuredContent as { resultExpired?: boolean }).resultExpired, true, JSON.stringify(expiredReceipt));
+            assert.equal((expiredReceipt.structuredContent as { status?: string }).status, "settled", JSON.stringify(expiredReceipt));
+            assert.match(JSON.stringify(expiredReceipt.content), /result is no longer available/u);
+            assert.doesNotMatch(JSON.stringify(expiredReceipt), /approved-command-completed/u);
+            assert.equal(runs(), runsBefore + 1, "an expired hosted result cannot replay the original command");
+
             const settled = runChecks();
             assert.equal(settled.length, 1, JSON.stringify(settled));
             assert.notEqual(settled[0]!.outcome, "pending");
@@ -4720,17 +4961,11 @@ test(
                 0
             );
 
-            // Cancelling a wait only abandons the RPC. The original command
-            // remains active until an explicitly authenticated tasks/cancel.
+            // Repeating the submission returns its receipt promptly. The original
+            // command remains active until an explicitly authenticated tasks/cancel.
             const beforeCancel = runs();
             const activeReceipt = await callPrimary(testCall("cancelled"), undefined, { timeout: 30_000 });
             const activeId = receiptOf(activeReceipt);
-            const cancelling = new AbortController();
-            const cancelledCall = callPrimary(testCall("cancelled"), undefined, { timeout: 30_000, signal: cancelling.signal });
-            void cancelledCall.catch(() => undefined);
-            await delay(300);
-            cancelling.abort();
-            await assert.rejects(cancelledCall);
             const stillRunning = await callPrimary(testCall("cancelled"), undefined, { timeout: 30_000 });
             assert.equal(receiptOf(stillRunning), activeId);
             assert.equal(runs(), beforeCancel + 1);
@@ -4742,14 +4977,13 @@ test(
             assert.equal(taskCancellation.status, "cancelled");
             const cancelledHosted = await settledRun("cancelled");
             assert.partialDeepStrictEqual(cancelledHosted.structuredContent, { commandId: "test", status: "cancelled", cleanupVerified: true });
-            const cancelledId = (cancelledHosted.structuredContent as { executionId?: string }).executionId;
-            assert.ok(cancelledId);
-            assert.notEqual(cancelledId, firstReceipt);
-            assert.equal(runs(), beforeCancel + 1, "rejoining a cancelled execution cannot launch another command");
+            assert.equal(runs(), beforeCancel + 1, "recovering a cancelled submission cannot launch another command");
             const afterCancel = receiptOf(await callPrimary(testCall("after-cancel"), undefined, { timeout: 30_000 }));
-            assert.notEqual(afterCancel, cancelledId, "a new call after result collection may start a new execution");
+            assert.notEqual(afterCancel, activeId, "a new key after cancellation starts a new native task");
+            assert.equal(runs(), beforeCancel + 2, "the intentional new submission starts exactly one command");
             const completedAfterCancel = await settledRun("after-cancel");
             assert.match(JSON.stringify(completedAfterCancel), /approved-command-completed/u);
+            assert.equal(runs(), beforeCancel + 2, "retrieving the new result does not start another command");
             rmSync(hostedGate);
 
             // Settled hosted runs -- delivered, and cancelled with nobody left to

@@ -8,10 +8,12 @@ import { fileURLToPath } from "node:url";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { connectCommandsInMemoryBackend, type PooledLiveBackend } from "../src/mcp/chatgpt-backend-pool-transport.ts";
 import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
+import { commandResultSchema } from "../src/mcp/commands-catalogue.ts";
 import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { issueSessionGrant, newGrantSession, SESSION_GRANT_META_KEY } from "../src/mcp/session-grant.ts";
 import { readLocalAdmission } from "../src/shared/local-admission.ts";
@@ -29,6 +31,39 @@ interface CommandReply {
         readonly exitCode?: number | null;
     };
     readonly _meta?: Record<string, { readonly status?: string; readonly taskId?: string; readonly idempotencyKey?: string } | undefined>;
+}
+
+function assertSettledReceipt(reply: CommandReply, expectedTaskId?: string): string {
+    assert.notEqual(reply.isError, true, JSON.stringify(reply));
+    const meta = reply._meta?.["autodev/hosted-command"];
+    assert.equal(meta?.status, "settled", JSON.stringify(reply));
+    assert.ok(meta?.taskId, JSON.stringify(reply));
+    const parsed = commandResultSchema.parse(reply.structuredContent);
+    assert.equal(parsed.status, "settled", JSON.stringify(reply));
+    assert.equal(parsed.executionId, meta.taskId, JSON.stringify(reply));
+    assert.equal(parsed.exitCode, null, JSON.stringify(reply));
+    assert.equal(parsed.stdout, "", JSON.stringify(reply));
+    assert.equal(parsed.stderr, "", JSON.stringify(reply));
+    assert.equal(parsed.outputTruncated, false, JSON.stringify(reply));
+    assert.equal(parsed.cleanupVerified, undefined, JSON.stringify(reply));
+    if (expectedTaskId !== undefined) assert.equal(meta.taskId, expectedTaskId, JSON.stringify(reply));
+    assert.equal(
+        JSON.stringify(reply).includes("approved-command-completed"),
+        false,
+        `settled receipt must not return terminal command output inline: ${JSON.stringify(reply)}`
+    );
+    return meta.taskId;
+}
+
+async function readTaskResult(client: Client, grant: string, taskId: string, timeout = 30_000): Promise<CommandReply> {
+    return (await client.request(
+        {
+            method: "tasks/result",
+            params: { taskId, _meta: { [SESSION_GRANT_META_KEY]: grant } }
+        },
+        CallToolResultSchema,
+        { timeout }
+    )) as CommandReply;
 }
 
 /**
@@ -116,22 +151,38 @@ test(
             assert.equal(runs(), 1);
 
             // A run that outlasts the budget answers with a running receipt that
-            // names the key collecting it; the run continues without the call.
+            // names the key and taskId; the run continues without the call.
             writeFileSync(path.join(workspace, ".task-gate"), "");
             const receipt = await call();
             assert.equal(receipt.isError ?? false, false, JSON.stringify(receipt));
             assert.equal(receipt.structuredContent?.status, "running", JSON.stringify(receipt));
             const hosted = receipt._meta?.["autodev/hosted-command"];
             const key = hosted?.idempotencyKey;
+            const taskId = hosted?.taskId;
             assert.ok(key?.startsWith("local-"), JSON.stringify(receipt));
+            assert.ok(taskId, JSON.stringify(receipt));
             assert.ok(JSON.stringify(receipt.content).includes(String.raw`idempotencyKey \"${key}\"`), JSON.stringify(receipt.content));
-            let collected = await call({ idempotencyKey: key });
-            while (collected.structuredContent?.status === "running") collected = await call({ idempotencyKey: key });
+
+            // Repeating the key while still running returns the running receipt
+            // for the same task and never starts a second run.
+            const stillRunning = await call({ idempotencyKey: key });
+            assert.equal(stillRunning.isError ?? false, false, JSON.stringify(stillRunning));
+            assert.equal(stillRunning.structuredContent?.status, "running", JSON.stringify(stillRunning));
+            assert.equal(stillRunning.structuredContent?.executionId, taskId);
+            assert.equal(runs(), 2);
+
+            // Terminal result retrieval goes through native tasks/result and is repeatable.
+            const collected = await readTaskResult(client, grant, taskId);
             assert.notEqual(collected.isError, true, JSON.stringify(collected));
             assert.match(JSON.stringify(collected), /approved-command-completed/u);
-            assert.equal(collected.structuredContent?.executionId, hosted?.taskId, "the key collects the run its receipt named");
-            // Collecting again returns the same result and never starts another run.
-            assert.deepEqual((await call({ idempotencyKey: key })).structuredContent, collected.structuredContent);
+            assert.equal(collected.structuredContent?.status, "succeeded", JSON.stringify(collected));
+            assert.deepEqual((await readTaskResult(client, grant, taskId)).structuredContent, collected.structuredContent);
+
+            // Repeating the same key after settlement returns a schema-valid settled
+            // receipt without returning the terminal result inline or replaying the run.
+            const settledReceipt = await call({ idempotencyKey: key });
+            assertSettledReceipt(settledReceipt, taskId);
+            assert.match(JSON.stringify(settledReceipt.content), /tasks\/result/u);
             assert.equal(runs(), 2);
 
             await assert.rejects(call({ idempotencyKey: "not a key" }), /not a key a running result named; no command was started/u);
@@ -251,10 +302,6 @@ test(
                         const receipt = await recovery.recoverHostedTask(...parameters);
                         if (receipt?.result) await delay("recover");
                         return receipt;
-                    },
-                    async acknowledgeHostedTask(...parameters) {
-                        await recovery.acknowledgeHostedTask(...parameters);
-                        await delay("acknowledge");
                     }
                 },
                 async close() {
@@ -267,9 +314,9 @@ test(
                     backend.send(message);
                 }
             };
-            currentBackend = route.frontend;
-            currentBackendClosed = closed.promise;
             const frontend = route.frontend;
+            currentBackend = frontend;
+            currentBackendClosed = closed.promise;
             disconnectCurrentBackend = async () => {
                 // Simulate the same notification as unexpected transport
                 // loss, then close the actual in-memory native owner.
@@ -312,6 +359,7 @@ test(
         );
         const session = newGrantSession();
         const grant = issueSessionGrant(readLocalAdmission(codexHome)!.secret, { workspace, role: "orchestrator", session });
+        await client.listTools({ _meta: { [SESSION_GRANT_META_KEY]: grant } });
         const call = (key: string) =>
             client.callTool({ name: "test", arguments: { idempotencyKey: key }, _meta: { [SESSION_GRANT_META_KEY]: grant } }, undefined, {
                 timeout: 10_000
@@ -348,7 +396,7 @@ test(
             await attempt;
             await new Promise<void>((resolve) => setImmediate(resolve));
             const recovered = await call(key);
-            assert.equal(recovered.structuredContent?.status, "startup_failure");
+            assertSettledReceipt(recovered);
             assert.equal(forwards, 0);
             assert.equal(runs(), 0);
         }
@@ -374,24 +422,30 @@ test(
         await revoked;
         isAdmitted = true;
         const revokedReceipt = await call("fixture-revoked-register");
-        assert.equal(revokedReceipt.structuredContent?.status, "startup_failure");
+        assertSettledReceipt(revokedReceipt);
         assert.equal(forwards, 0);
 
         const recoverGate = pause("recover");
-        const ackGate = pause("acknowledge", true);
         const key = "fixture-successful-once";
         const first = call(key);
         await recoverGate.entered.promise;
         const second = call(key);
         assert.equal(forwards, 1);
         recoverGate.release.resolve();
-        await ackGate.entered.promise;
-        // Durable delivery must not wait for an acknowledgement that is lost.
-        const [firstResult, secondResult] = await Promise.all([first, second]);
+        const [firstResult, secondReceipt] = await Promise.all([first, second]);
         assert.equal(firstResult.structuredContent?.status, "succeeded");
-        assert.deepEqual(firstResult.structuredContent, secondResult.structuredContent);
-        ackGate.release.resolve();
-        assert.deepEqual((await call(key)).structuredContent, firstResult.structuredContent);
+        const firstTaskId = firstResult.structuredContent?.executionId;
+        assert.ok(firstTaskId);
+        // Repeated submission key resolves promptly to the original task receipt without starting a second run.
+        const secondMeta = secondReceipt._meta?.["autodev/hosted-command"];
+        assert.equal(secondMeta?.taskId, firstTaskId);
+        const secondStructured = commandResultSchema.parse(secondReceipt.structuredContent);
+        assert.equal(secondStructured.executionId, firstTaskId);
+        const repeatedReceipt = await call(key);
+        assertSettledReceipt(repeatedReceipt, firstTaskId);
+        const nativeResult = await readTaskResult(client, grant, firstTaskId, 10_000);
+        assert.equal(nativeResult.structuredContent?.status, "succeeded");
+        assert.match(JSON.stringify(nativeResult), /approved-command-completed/u);
         assert.equal(forwards, 1);
         assert.equal(runs(), 1);
         assert.ok(duplicateReplies > 0);
@@ -405,8 +459,10 @@ test(
         readLoss.release.resolve();
         await lost;
         const regained = await call(lossKey);
-        assert.equal(regained.structuredContent?.status, "succeeded");
-        assert.deepEqual((await call(lossKey)).structuredContent, regained.structuredContent);
+        const regainedTaskId = assertSettledReceipt(regained);
+        const regainedResult = await readTaskResult(client, grant, regainedTaskId, 10_000);
+        assert.equal(regainedResult.structuredContent?.status, "succeeded");
+        assert.match(JSON.stringify(regainedResult), /approved-command-completed/u);
         assert.equal(forwards, 2);
         assert.equal(runs(), 2);
 
@@ -421,7 +477,7 @@ test(
         await disconnectCurrentBackend();
         await superseded;
         const supersededReceipt = await call("fixture-superseded-backend");
-        assert.equal(supersededReceipt.structuredContent?.status, "startup_failure");
+        assertSettledReceipt(supersededReceipt);
         assert.notEqual(currentBackend, previousBackend);
         supersededGate.release.resolve();
         await new Promise<void>((resolve) => setImmediate(resolve));
@@ -451,12 +507,13 @@ test(
                     requestInit: { headers: { Authorization: `Bearer ${restored.token}` } }
                 })
             );
+            await restoredClient.listTools({ _meta: { [SESSION_GRANT_META_KEY]: grant } });
             const recovered = (await restoredClient.callTool({
                 name: "test",
                 arguments: { idempotencyKey: "fixture-closed-registration" },
                 _meta: { [SESSION_GRANT_META_KEY]: grant }
             })) as CommandReply;
-            assert.equal(recovered.structuredContent?.status, "startup_failure");
+            assertSettledReceipt(recovered);
             assert.equal(forwards, 2);
             assert.equal(runs(), 2);
 
@@ -485,12 +542,10 @@ test(
             assert.equal(restored.stats()[ROUTE]?.running, false);
             const timedReceipt = await timedCall();
             assert.notEqual(currentBackend, timedBackend);
-            assert.equal(timedReceipt.structuredContent?.status, "startup_failure");
-            assert.equal(timedReceipt.structuredContent?.exitCode, null);
-            assert.equal(timedReceipt.structuredContent?.cleanupVerified, true);
+            const timedTaskId = assertSettledReceipt(timedReceipt);
             timeoutGate.release.resolve();
             await new Promise<void>((resolve) => setImmediate(resolve));
-            assert.deepEqual((await timedCall()).structuredContent, timedReceipt.structuredContent);
+            assertSettledReceipt(await timedCall(), timedTaskId);
             assert.equal(forwards, 2);
             assert.equal(runs(), 2);
         } finally {

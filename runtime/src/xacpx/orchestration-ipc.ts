@@ -2035,10 +2035,16 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                 throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "A provider wait requires a delegated role.");
             }
             const role = validateDelegatedRole(filter.providerWaitRole);
-            return {
-                activity,
-                providerReady: activity === "idle" && (await manager.hasEligibleProviderForRole(role, coordinatorSession))
-            };
+            let isProviderReady = false;
+            let currentActivity = activity;
+            if (activity === "idle") {
+                isProviderReady = await manager.hasEligibleProviderForRole(role, coordinatorSession);
+                // Readiness can await an independent transport observation. A task,
+                // peer approval or recovery fence may have entered this exact scope
+                // meanwhile. Publish the current activity, not the pre-await view.
+                currentActivity = workspaceScopeActivity(coordinatorSession, filter.workspace);
+            }
+            return { activity: currentActivity, providerReady: currentActivity === "idle" && isProviderReady };
         }
         const statusFilter = nonEmptyString(filter.status);
         const sort = filter.sort === "createdAt" ? "createdAt" : "updatedAt";

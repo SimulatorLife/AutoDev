@@ -247,9 +247,13 @@ test("Antigravity model-family routes keep independent cooldown state", () => {
     assert.equal(restored.get("antigravity-claude-gpt", NOW + 1)?.kind, "hard");
     assert.equal(restored.get("antigravity-gemini", NOW + 1), null);
 
-    // A success on the provider clears it.
-    cooldowns.clearAfterSuccess("antigravity-claude-gpt", "claude-sonnet-5-5-medium");
-    assert.equal(cooldowns.get("antigravity-claude-gpt", NOW), null);
+    // No successful result can establish recovery from a currently active hold.
+    cooldowns.captureAdmittedSettlement("antigravity-claude-gpt", "claude-sonnet-5-5-medium", NOW)(true, NOW + 1);
+    assert.equal(cooldowns.get("antigravity-claude-gpt", NOW)?.kind, "hard");
+    const retryAt = NOW + COOLDOWN_CONFIG.hardCooldownMs;
+    cooldowns.captureAdmittedSettlement("antigravity-claude-gpt", "claude-sonnet-5-5-medium", retryAt)(true, retryAt + 1);
+    assert.equal(cooldowns.get("antigravity-claude-gpt", retryAt), null);
+    assert.equal(cooldowns.failureStreak("antigravity-claude-gpt"), 0);
 });
 
 test("retry deadlines ignore non-retryable model configuration cooldowns", () => {
@@ -282,9 +286,10 @@ test("structured hard cooldown without resetsAt escalates exponentially and rese
     assert.equal(second.streak, 2);
     assert.equal(second.durationMs, COOLDOWN_CONFIG.hardCooldownMs * 2);
 
-    cooldowns.clearAfterSuccess("claude", "claude-opus-5-5");
+    const retryAt = NOW + first.durationMs + second.durationMs;
+    cooldowns.captureAdmittedSettlement("claude", "claude-opus-5-5", retryAt)(true, retryAt);
     const afterSuccess = cooldowns.cooldownProvider("claude", {
-        now: NOW + first.durationMs + 1000,
+        now: retryAt + 1000,
         failureClass: "quota_exhausted",
         structured: true
     });
@@ -318,9 +323,10 @@ test("repeated config cooldowns escalate backoff and reset on success", () => {
     assert.ok(third.durationMs > second.durationMs);
     assert.ok(third.durationMs <= COOLDOWN_CONFIG.providerCooldownMaxMs);
 
-    cooldowns.clearAfterSuccess("gemini", "gemini-2.5-pro");
+    const retryAt = NOW + first.durationMs + second.durationMs + third.durationMs;
+    cooldowns.captureAdmittedSettlement("gemini", "gemini-2.5-pro", retryAt)(true, retryAt);
     const reset = cooldowns.cooldownProvider("gemini", {
-        now: NOW + first.durationMs + second.durationMs + third.durationMs,
+        now: retryAt,
         failureClass: "authentication"
     });
     assert.equal(reset.streak, 1);
@@ -344,4 +350,93 @@ test("settled model unavailability persists its exact model and deadline without
     assert.deepEqual(restored.get(provider, NOW + 1, model), source.get(provider, NOW, model));
     assert.equal(restored.get(provider, NOW + 1, "unrecognized"), null);
     assert.equal(restored.get(provider, refusal.cooldownUntil, model), null);
+});
+
+test("admitted settlement fences preserve newer evidence, isolate models and providers, and settle exactly once", () => {
+    const provider = "claude";
+    const model = "sonnet";
+    const cooldowns = new ProviderCooldowns();
+    const past = cooldowns.cooldownProvider(provider, { now: NOW, failureClass: "unavailable" });
+    const retryAt = NOW + past.durationMs;
+    const admitted = cooldowns.captureAdmittedSettlement(provider, model, retryAt);
+    cooldowns.cooldownProvider("codex", { now: retryAt, failureClass: "unavailable" });
+    cooldowns.cooldownProvider(provider, { now: retryAt, failureClass: "model_unavailable", model: "opus" });
+    admitted(true, retryAt + 1);
+    assert.equal(cooldowns.failureStreak(provider), 0);
+    assert.ok(cooldowns.get(provider, retryAt + 1, "opus"));
+    assert.ok(cooldowns.get("codex", retryAt + 1));
+    const beforeNewFailure = cooldowns.captureAdmittedSettlement(provider, model, retryAt + 2);
+    cooldowns.cooldownProvider(provider, { now: retryAt + 3, failureClass: "quota_exhausted", structured: true });
+    const hard = cooldowns.get(provider, retryAt + 4, model);
+    assert.ok(hard);
+    admitted(true, retryAt + 4);
+    beforeNewFailure(true, hard.until + 1);
+    assert.equal(cooldowns.failureStreak(provider), 1, "a newer failure still owns its ladder even after its hold expires");
+    const refused = cooldowns.captureAdmittedSettlement(provider, model, hard.until + 2);
+    refused(false, hard.until + 2);
+    refused(true, hard.until + 3);
+    assert.equal(cooldowns.failureStreak(provider), 1);
+    const recovered = cooldowns.captureAdmittedSettlement(provider, model, hard.until + 4);
+    recovered(true, hard.until + 5);
+    assert.equal(cooldowns.failureStreak(provider), 0);
+});
+
+test("restored newer same-scope evidence invalidates an admission even when its values later return", () => {
+    const cooldowns = new ProviderCooldowns();
+    const provider = "claude";
+    const model = "sonnet";
+    const first = cooldowns.cooldownProvider(provider, { now: NOW, failureClass: "unavailable" });
+    const retryAt = NOW + first.durationMs;
+    const before = cooldowns.snapshotSyncState();
+    const admitted = cooldowns.captureAdmittedSettlement(provider, model, retryAt);
+    const observed = new ProviderCooldowns();
+    observed.restoreSyncState(before);
+    observed.cooldownProvider(provider, { now: retryAt, failureClass: "unavailable" });
+    cooldowns.restoreSyncState(observed.snapshotSyncState());
+    cooldowns.restoreSyncState(before);
+    admitted(true, retryAt + 1);
+    assert.equal(cooldowns.failureStreak(provider), 1, "equal numeric values do not restore the prior admission fence");
+});
+
+test("a longer probe-only observation cannot turn an active request quota hold into clearable probe evidence", () => {
+    const config = { ...COOLDOWN_CONFIG, probeCooldownMs: 120_000, probeCooldownMaxMs: 120_000 };
+    const resetsAt = new Date(NOW + 10_000).toISOString();
+    for (const probeFirst of [true, false]) {
+        const cooldowns = new ProviderCooldowns(config);
+        if (probeFirst) cooldowns.cooldownProvider("claude", { now: NOW, failureClass: "probe_unavailable" });
+        cooldowns.cooldownProvider("claude", { now: NOW + 1, failureClass: "quota_exhausted", resetsAt, structured: true });
+        if (!probeFirst) cooldowns.cooldownProvider("claude", { now: NOW + 2, failureClass: "probe_unavailable" });
+        assert.equal(cooldowns.probeFailureStreak("claude"), 1);
+        const hold = cooldowns.get("claude", NOW + 3);
+        assert.equal(hold?.kind, "hard");
+        assert.equal(hold?.until, Date.parse(resetsAt));
+        const restored = new ProviderCooldowns(config);
+        restored.restoreSyncState(cooldowns.snapshotSyncState());
+        assert.equal(restored.get("claude", Date.parse(resetsAt) + 1)?.kind, "probe", "the longer independent backoff remains after quota expiry");
+        cooldowns.clearProbeFailures("claude");
+        assert.equal(cooldowns.probeFailureStreak("claude"), 0);
+        assert.deepEqual(cooldowns.get("claude", NOW + 3), hold);
+    }
+});
+
+test("legacy in-memory probe-only records normalize to the independent track without extending request deadlines", () => {
+    const cooldowns = new ProviderCooldowns();
+    cooldowns.restoreSyncState({
+        cooldowns: {
+            claude: { kind: "probe", failureClass: "probe_unavailable", since: NOW, until: NOW + 40_000, resetsAt: null }
+        },
+        probeStreaks: { claude: 2 }
+    });
+    assert.equal(cooldowns.snapshotSyncState().cooldowns.claude, undefined);
+    assert.equal(cooldowns.snapshotSyncState().probeCooldowns.claude?.until, NOW + 40_000);
+    cooldowns.cooldownProvider("claude", {
+        now: NOW + 1,
+        failureClass: "quota_exhausted",
+        structured: true,
+        resetsAt: new Date(NOW + 10_000).toISOString()
+    });
+    assert.equal(cooldowns.get("claude", NOW + 2)?.kind, "hard");
+    assert.equal(cooldowns.get("claude", NOW + 10_001)?.kind, "probe");
+    cooldowns.clearProbeFailures("claude");
+    assert.equal(cooldowns.get("claude", NOW + 10_001), null);
 });

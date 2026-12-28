@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { AGENT_METHODS, AgentApp, type AnyMessage, CLIENT_METHODS, PROTOCOL_VERSION, RequestError } from "@agentclientprotocol/sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { PLAYTESTS_ANALYST_ROLE } from "@simulatorlife/autodev-core";
 
 import { type AcpProviderLaunchSpec, buildAcpProviderLaunchSpec } from "../src/acp/provider-profiles.ts";
 import { renderBridgeMcpCatalogue } from "../src/config/render-bridge-mcp-catalogue.ts";
@@ -776,7 +777,7 @@ test("a new session falls through cooling providers to the tier's last healthy o
         assert.equal(chosen.model, last.model);
     } finally {
         for (const candidate of cooled) {
-            COOLDOWNS.clearAfterSuccess(candidate.provider, candidate.model);
+            COOLDOWNS.clear(candidate.provider);
         }
     }
 });
@@ -893,7 +894,7 @@ test("XacpxSessionManager resolves binaries, dispatches every transport, and pin
             /start a new session instead of hopping/u
         );
     } finally {
-        COOLDOWNS.clearAfterSuccess(workerPlan.session.provider, workerPlan.session.model);
+        COOLDOWNS.clear(workerPlan.session.provider);
     }
 
     // The `github-worker` role is served by an opencli site when prioritized/selected.
@@ -1120,7 +1121,7 @@ test("OpenCLI sessions resume the verified conversation and never replay an unce
     const provider = "opencli-chatgpt";
     const model = "opencli-chatgpt-balanced";
     policy.setProviderAssignment(provider, "subagent", { priority: 1, model });
-    COOLDOWNS.clearAfterSuccess(provider, model);
+    COOLDOWNS.clear(provider);
     const calls: Array<{
         conversationId: string | null;
         repository: string | null;
@@ -1156,7 +1157,7 @@ test("OpenCLI sessions resume the verified conversation and never replay an unce
         await assert.rejects(manager.executeTurn(request), /All eligible provider candidates.*cooling down/u);
         assert.equal(manager.getPinnedSession(request.sessionId), null);
         assert.equal(calls.length, 0);
-        COOLDOWNS.clearAfterSuccess(provider, model);
+        COOLDOWNS.clear(provider);
         const first = await manager.executeTurn(request);
         assert.equal(first.conversationId, "verified-chat");
         const next = await manager.promptSession(request.sessionId, "follow-up");
@@ -1172,7 +1173,7 @@ test("OpenCLI sessions resume the verified conversation and never replay an unce
         assert.equal(calls.length, 3);
     } finally {
         await manager.closeAllSessions();
-        COOLDOWNS.clearAfterSuccess(provider, model);
+        COOLDOWNS.clear(provider);
     }
 
     const { promise: runnerStarted, resolve: markRunnerStarted } = Promise.withResolvers<void>();
@@ -1194,7 +1195,7 @@ test("OpenCLI sessions resume the verified conversation and never replay an unce
         await assert.rejects(cancellingManager.promptSession(request.sessionId, "do not replay"), /outcome is uncertain/u);
     } finally {
         await cancellingManager.closeAllSessions();
-        COOLDOWNS.clearAfterSuccess(provider, model);
+        COOLDOWNS.clear(provider);
     }
 });
 
@@ -2091,7 +2092,7 @@ test("XACPX role permissions, anti-escalation, workspace confinement, and orches
     assert.deepEqual(browserShell, {
         outcome: { outcome: "selected", optionId: "reject" }
     });
-    const analystShell = resolveAcpPermissionResponse("playtest-analyst", {
+    const analystShell = resolveAcpPermissionResponse(PLAYTESTS_ANALYST_ROLE, {
         sessionId: "s6",
         toolCall: { toolCallId: "6", name: "exec_command" },
         options
@@ -2983,6 +2984,75 @@ test("MiniMax Code BYOK upstream failures preserve HTTP status in Router health 
         await manager.closeAllSessions();
         COOLDOWNS.clear(provider);
         Object.assign(providerState(provider), savedState);
+    }
+});
+
+test("an earlier admitted managed success cannot erase a later turn's quota hold", { timeout: 15_000 }, async () => {
+    const policy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
+    const provider = "opencli-chatgpt";
+    const model = "opencli-chatgpt-balanced";
+    for (const name of policy.providerIds()) {
+        policy.setProviderAssignment(name, "subagent", {
+            priority: name === provider ? 1 : "disabled",
+            model: name === provider ? model : null
+        });
+    }
+    policy.setProviderLimits(provider, { perSession: null, acrossSessions: 2 });
+    const started = Promise.withResolvers<void>();
+    const settle = Promise.withResolvers<void>();
+    const launched: string[] = [];
+    const manager = new XacpxSessionManager({
+        policy,
+        opencliRunner: async (task) => {
+            launched.push(task.sessionId);
+            if (task.sessionId === "quota-race-earlier") {
+                started.resolve();
+                await settle.promise;
+                return { outputText: "PONG", exitCode: 0, conversationId: "quota-race-chat", phases: null };
+            }
+            throw new OpencliCommandError("429 Usage limit reached. Resets in 2h30m.", "QUOTA_EXHAUSTED", 1, {
+                settled: true,
+                settlementReason: "failed"
+            });
+        }
+    });
+    const request = {
+        sessionId: "quota-race-earlier",
+        role: GITHUB_WORKER_ROLE,
+        cwd: REPO_ROOT,
+        systemPrompt: "",
+        promptOrTask: "PONG",
+        repository: "SimulatorLife/AutoDev"
+    };
+    COOLDOWNS.clear(provider);
+    const earlier = manager.executeTurn(request);
+    try {
+        await Promise.race([
+            started.promise,
+            (async () => {
+                await earlier;
+                throw new Error("Earlier turn unexpectedly completed");
+            })()
+        ]);
+        await assert.rejects(manager.executeTurn({ ...request, sessionId: "quota-race-later" }), /Usage limit reached/u);
+        assert.deepEqual(launched, ["quota-race-earlier", "quota-race-later"]);
+        const newer = COOLDOWNS.get(provider, Date.now(), model);
+        assert.equal(newer?.kind, "hard");
+        assert.equal(newer?.failureClass, "quota_exhausted");
+        settle.resolve();
+        assert.equal((await earlier).outputText, "PONG", "a successful turn remains a success");
+        assert.deepEqual(COOLDOWNS.get(provider, Date.now(), model), newer);
+        await assert.rejects(manager.executeTurn({ ...request, sessionId: "quota-race-refused" }), /cooling down/u);
+        assert.equal(launched.length, 2, "no replay or quota-exhausted launch");
+    } finally {
+        settle.resolve();
+        try {
+            await earlier;
+        } catch {
+            // The original assertion reports any failed admitted turn.
+        }
+        await manager.closeAllSessions();
+        COOLDOWNS.clear(provider);
     }
 });
 

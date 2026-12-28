@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-import { hasControlCharacters, PLAYTEST_LAUNCH_LOG_MEDIA_TYPE } from "@simulatorlife/autodev-core";
+import { type ControlApiActor, hasControlCharacters, PLAYTEST_LAUNCH_LOG_MEDIA_TYPE } from "@simulatorlife/autodev-core";
 import { ConfigRepository } from "@simulatorlife/autodev-data";
 import { PlaytestRepository, PlaytestSourceUnavailableError as DataUnavailableError } from "@simulatorlife/autodev-data/playtesting";
 
@@ -101,10 +101,7 @@ export interface PlaytestingControlApiOptions {
     readonly artifactStoreForWorkspace?: (workspaceId: string) => PlaytestArtifactStore;
 }
 
-export interface PlaytestingControlActor {
-    readonly actor: string;
-    readonly role: "viewer" | "operator";
-}
+export type PlaytestingControlActor = Pick<ControlApiActor, "actor" | "role">;
 
 interface ParsedRoute {
     readonly id: string;

@@ -35,10 +35,13 @@ Reservations cover actual managed turns, not parked executors or externally
 observed native host sessions. The check and insert have no await boundary.
 */
 export class ManagedTurnReservations {
-    private readonly entries = new Map<string, ManagedTurnReservation>();
+    private readonly entries = new Map<string, { reservation: ManagedTurnReservation; settle?: (isSuccessful: boolean) => void }>();
 
     denial(reservation: ManagedTurnReservation, limits: ProviderAgentLimits | undefined): ManagedTurnDenial | null {
-        const live = this.entries.values().toArray();
+        const live = this.entries
+            .values()
+            .map((entry) => entry.reservation)
+            .toArray();
         if (this.entries.has(reservation.id) || live.some((entry) => entry.subject === reservation.subject)) return "session_turn_in_progress";
         return providerAgentLimitReason(
             limits,
@@ -47,19 +50,26 @@ export class ManagedTurnReservations {
         );
     }
 
-    acquire(reservation: ManagedTurnReservation, limits: ProviderAgentLimits | undefined): ManagedTurnDenial | null {
+    acquire(
+        reservation: ManagedTurnReservation,
+        limits: ProviderAgentLimits | undefined,
+        captureSettlement?: () => (isSuccessful: boolean) => void
+    ): ManagedTurnDenial | null {
         const reason = this.denial(reservation, limits);
         if (reason) return reason;
-        this.entries.set(reservation.id, reservation);
+        this.entries.set(reservation.id, { reservation, ...(captureSettlement && { settle: captureSettlement() }) });
         return null;
     }
 
-    release(id: string, owner: string): boolean {
-        if (this.entries.get(id)?.owner !== owner) return false;
-        return this.entries.delete(id);
+    release(id: string, owner: string, isSuccessful = false): boolean {
+        const entry = this.entries.get(id);
+        if (!entry || entry.reservation.owner !== owner) return false;
+        this.entries.delete(id);
+        entry.settle?.(isSuccessful);
+        return true;
     }
 
     purgeOwner(owner: string): void {
-        for (const [id, reservation] of this.entries) if (reservation.owner === owner) this.entries.delete(id);
+        for (const [id, { reservation }] of this.entries) if (reservation.owner === owner) this.release(id, owner);
     }
 }

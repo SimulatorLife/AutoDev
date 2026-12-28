@@ -1,0 +1,406 @@
+/**
+The Runtime Commands service host's lifecycle, exercised without a real
+launchd, a real job or a real service.
+
+The host owns a protected directory, a supervised job and a socket. Each
+of those is a boundary the rest of the Runtime depends on, so each is
+proven here with the machine's own effects injected: no job is loaded,
+no service process is started, and nothing outside this test's temporary
+directory is written.
+*/
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+
+import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
+import {
+    issueCommandsServiceGrantToken,
+    type RuntimeCommandsService,
+    type RuntimeCommandsServiceOptions,
+    startRuntimeCommandsService
+} from "../src/mcp/commands-service.ts";
+import { createCommandsServiceOriginAuthority } from "../src/mcp/commands-service-origin.ts";
+import { CommandsServiceClientTransport } from "../src/mcp/commands-service-transport.ts";
+import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
+import {
+    COMMANDS_SERVICE_HOST_LABEL,
+    type CommandsServiceHostDependencies,
+    commandsServiceHostDirectory,
+    commandsServiceHostLaunchAgentPath,
+    type CommandsServiceHostLaunchd,
+    type CommandsServiceHostPaths,
+    commandsServiceHostSecretFile,
+    type CommandsServiceHostState,
+    commandsServiceHostStateFile,
+    doesCommandsServiceSocketAnswer,
+    ensureCommandsServiceHost,
+    isCommandsServiceHostReady,
+    readCommandsServiceHostSecret,
+    readCommandsServiceHostState,
+    stopCommandsServiceHost
+} from "../src/platform/commands-service-host.ts";
+import type { ProbeWaitDependencies } from "../src/shared/bounded-wait.ts";
+import { createShortTemporaryDirectory } from "../src/shared/short-temporary-directory.ts";
+import { createProcessFixtureScope } from "./support/commands-service-process-fixture.ts";
+
+interface HostFixture {
+    readonly paths: CommandsServiceHostPaths;
+    readonly dependencies: CommandsServiceHostDependencies;
+    readonly calls: string[];
+    readonly started: RuntimeCommandsServiceOptions[];
+    readonly bootstrapStates: (CommandsServiceHostState | undefined)[];
+    /**
+  Whether a bootstrapped job brings the service up with it.
+  */
+    serveAfterBootstrap(isServing: boolean): void;
+    /**
+  Whether the service behind the job is answering its socket.
+  */
+    setServing(isServing: boolean): void;
+    /**
+  Publish another installed Runtime generation, the way an install does.
+  */
+    publishGeneration(name: string): void;
+    closeService(): Promise<void>;
+    cleanup(): void;
+}
+
+function createPrivateDirectories(directories: readonly string[]): void {
+    for (const directory of directories) mkdirSync(directory, { recursive: true, mode: 0o700 });
+}
+
+function createTemporaryRoot(): string {
+    return mkdtempSync(path.join(tmpdir(), "autodev-commands-host-"));
+}
+
+function createHostFixture(fixtureOptions: { readonly runRealService?: boolean } = {}): HostFixture {
+    const root = realpathSync(createTemporaryRoot());
+    const home = path.join(root, "home");
+    const codexHome = path.join(root, ".codex");
+    const repositoryRoot = path.join(root, "repository");
+    createPrivateDirectories([home, codexHome, repositoryRoot]);
+    const socketDirectory = createShortTemporaryDirectory("adch-", Buffer.byteLength("/commands.sock"));
+    const calls: string[] = [];
+    const started: RuntimeCommandsServiceOptions[] = [];
+    const bootstrapStates: (CommandsServiceHostState | undefined)[] = [];
+    let isLoaded = false;
+    let isServiceServing = false;
+    let isServingOnBootstrap = true;
+    let liveService: RuntimeCommandsService | undefined;
+    let serviceStartup: Promise<RuntimeCommandsService> | undefined;
+    let serviceClosing: Promise<void> | undefined;
+
+    const job: CommandsServiceHostLaunchd = {
+        isLoaded: () => isLoaded,
+        bootout: () => {
+            calls.push("bootout");
+            isLoaded = false;
+            isServiceServing = false;
+            if (!liveService) return;
+            serviceClosing = liveService.close();
+            liveService = undefined;
+        },
+        disable: () => {
+            calls.push("disable");
+        },
+        enable: () => {
+            calls.push("enable");
+        },
+        bootstrap: () => {
+            calls.push("bootstrap");
+            bootstrapStates.push(readCommandsServiceHostState(codexHome));
+            isLoaded = true;
+            isServiceServing = isServingOnBootstrap && bootstrapStates.at(-1) !== undefined;
+            const state = bootstrapStates.at(-1);
+            const secret = readCommandsServiceHostSecret(codexHome);
+            if (state && secret && fixtureOptions.runRealService) {
+                serviceStartup = startRuntimeCommandsService({
+                    codexHome,
+                    originContext: { home, repositoryRoot, catalogueWorkspace: repositoryRoot },
+                    socketPath: state.socketPath,
+                    secret,
+                    resolveScope: () => createProcessFixtureScope(root),
+                    isGrantCurrent: (grant) => grant.generation === state.generation
+                });
+            }
+        },
+        print: () => (isLoaded ? "\tpid = 4242\n" : "")
+    };
+
+    const dependencies: CommandsServiceHostDependencies = {
+        platform: "darwin",
+        launchd: () => job,
+        launchValues: () => ({
+            codexHome,
+            home,
+            repositoryRoot,
+            nodeBin: process.execPath,
+            codexBin: "",
+            agyBin: "",
+            consolePort: "4100"
+        }),
+        socketDirectory: () => socketDirectory,
+        startService: async (serviceOptions) => {
+            started.push(serviceOptions);
+            const scheduler = new CommandScheduler();
+            const service: RuntimeCommandsService = {
+                socketPath: serviceOptions.socketPath,
+                scheduler,
+                snapshot: () => ({
+                    activeConnections: 0,
+                    retainedSessions: 0,
+                    retainedFrontends: 0,
+                    activeTasks: 0,
+                    scheduler: scheduler.snapshot()
+                }),
+                close: async () => {
+                    await scheduler.close();
+                }
+            };
+            return service;
+        },
+        probe: async (socketPath) => {
+            if (!fixtureOptions.runRealService) return isServiceServing;
+            const closing = serviceClosing;
+            serviceClosing = undefined;
+            if (closing) await closing;
+            const startup = serviceStartup;
+            serviceStartup = undefined;
+            if (startup) liveService = await startup;
+            return doesCommandsServiceSocketAnswer(socketPath);
+        },
+        wait: async (waitDependencies: ProbeWaitDependencies) => {
+            await waitDependencies.sleep(0);
+            return waitDependencies.probe();
+        },
+        sleep: async () => {}
+    };
+
+    const publishGeneration = (name: string): void => {
+        const directory = path.join(codexHome, name);
+        mkdirSync(directory, { recursive: true, mode: 0o700 });
+        rmSync(path.join(codexHome, "src"), { force: true });
+        symlinkSync(directory, path.join(codexHome, "src"));
+    };
+    publishGeneration(".src-0123456789abcdef");
+
+    return {
+        paths: { repositoryRoot, home, codexHome },
+        dependencies,
+        calls,
+        started,
+        bootstrapStates,
+        serveAfterBootstrap: (isServing: boolean) => {
+            isServingOnBootstrap = isServing;
+        },
+        setServing: (isServing: boolean) => {
+            isServiceServing = isServing;
+        },
+        publishGeneration,
+        closeService: async () => {
+            const startup = serviceStartup;
+            serviceStartup = undefined;
+            if (startup) liveService = await startup;
+            const running = liveService;
+            liveService = undefined;
+            if (running) await running.close();
+            const closing = serviceClosing;
+            serviceClosing = undefined;
+            if (closing) await closing;
+        },
+        cleanup: () => {
+            rmSync(root, { recursive: true, force: true });
+            rmSync(socketDirectory, { recursive: true, force: true });
+        }
+    };
+}
+
+test("the host keeps its key and its state in the Runtime's protected directory", async (t) => {
+    const fixture = createHostFixture();
+    t.after(() => fixture.cleanup());
+    const state = await ensureCommandsServiceHost(fixture.paths, fixture.dependencies);
+    const directory = commandsServiceHostDirectory(fixture.paths.codexHome);
+    const keyFile = commandsServiceHostSecretFile(fixture.paths.codexHome);
+    assert.equal(statSync(directory).mode & 0o777, 0o700);
+    assert.equal(statSync(keyFile).mode & 0o777, 0o600);
+    const key = readCommandsServiceHostSecret(fixture.paths.codexHome);
+    assert.ok(key);
+    assert.match(key, /^[0-9a-f]{64}$/u);
+    // The key is the service's own credential: it reaches neither the
+    // installed state nor the job that runs the service.
+    const stateText = readFileSync(commandsServiceHostStateFile(fixture.paths.codexHome), "utf8");
+    const plist = readFileSync(commandsServiceHostLaunchAgentPath(fixture.paths), "utf8");
+    assert.ok(!stateText.includes(key));
+    assert.ok(!plist.includes(key));
+    assert.ok(plist.includes(COMMANDS_SERVICE_HOST_LABEL));
+    // The job's environment carries paths, never a credential.
+    const environment = plist.slice(plist.indexOf("<key>EnvironmentVariables</key>"));
+    assert.ok(!environment.includes(key));
+    assert.equal(state.generation, ".src-0123456789abcdef");
+    assert.equal(state.socketPath.startsWith(path.sep), true);
+});
+
+test("the host serves only after the service answers its socket", async (t) => {
+    const fixture = createHostFixture();
+    t.after(() => fixture.cleanup());
+    assert.equal(await isCommandsServiceHostReady(fixture.paths, fixture.dependencies), false);
+    const state = await ensureCommandsServiceHost(fixture.paths, fixture.dependencies);
+    assert.equal(await isCommandsServiceHostReady(fixture.paths, fixture.dependencies), true);
+    assert.deepEqual(readCommandsServiceHostState(fixture.paths.codexHome), state);
+    // A job that is loaded but not serving is not a ready host.
+    fixture.setServing(false);
+    assert.equal(await isCommandsServiceHostReady(fixture.paths, fixture.dependencies), false);
+    // Reconciling a host whose service stopped brings the job back.
+    await ensureCommandsServiceHost(fixture.paths, fixture.dependencies);
+    assert.equal(await isCommandsServiceHostReady(fixture.paths, fixture.dependencies), true);
+});
+
+test("launchd starts each installed generation with its committed service state", async (t) => {
+    const fixture = createHostFixture();
+    t.after(() => fixture.cleanup());
+    const first = await ensureCommandsServiceHost(fixture.paths, fixture.dependencies);
+    assert.equal(fixture.bootstrapStates[0]?.generation, first.generation);
+
+    fixture.publishGeneration(".src-fedcba9876543210");
+    const upgraded = await ensureCommandsServiceHost(fixture.paths, fixture.dependencies);
+    assert.equal(fixture.bootstrapStates[1]?.generation, upgraded.generation);
+    assert.notEqual(upgraded.generation, first.generation);
+});
+
+test("readiness follows a real socket, not a leftover socket file", async (t) => {
+    const socketDirectory = createShortTemporaryDirectory("adch-", Buffer.byteLength("/commands.sock"));
+    t.after(() => rmSync(socketDirectory, { recursive: true, force: true }));
+    const socketPath = path.join(socketDirectory, "commands.sock");
+    assert.equal(await doesCommandsServiceSocketAnswer(socketPath), false);
+    const server = createServer((socket) => socket.destroy());
+    await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+    t.after(
+        () =>
+            new Promise<void>((resolve) => {
+                server.close(() => resolve());
+            })
+    );
+    assert.equal(await doesCommandsServiceSocketAnswer(socketPath), true);
+});
+
+test("generation replacement restarts the real Runtime Commands service with current grants", async (t) => {
+    const fixture = createHostFixture({ runRealService: true });
+    t.after(async () => {
+        await fixture.closeService();
+        fixture.cleanup();
+    });
+
+    ensureLocalAdmission(fixture.paths.codexHome);
+    const scope = createProcessFixtureScope(path.dirname(fixture.paths.repositoryRoot));
+    const first = await ensureCommandsServiceHost(fixture.paths, fixture.dependencies);
+    assert.equal(await doesCommandsServiceSocketAnswer(first.socketPath), true);
+
+    const originContext = {
+        home: first.home,
+        codexHome: first.codexHome,
+        repositoryRoot: first.repositoryRoot,
+        catalogueWorkspace: first.repositoryRoot
+    };
+    const originAuthority = createCommandsServiceOriginAuthority(originContext);
+    const firstToken = issueCommandsServiceGrantToken(
+        readCommandsServiceHostSecret(first.codexHome) ?? "",
+        {
+            role: scope.role,
+            workspace: scope.workspace,
+            workspaceId: scope.workspaceId,
+            commandProfile: scope.commandProfile,
+            catalogueRevision: scope.digest,
+            origin: { kind: "operator", actor: "commands-host-generation-test" },
+            generation: first.generation,
+            expiresAt: Date.now() + 60_000
+        },
+        originAuthority
+    );
+    const firstClient = new Client({ name: "commands-host-generation-test", version: "1.0.0" });
+    await firstClient.connect(new CommandsServiceClientTransport({ socketPath: first.socketPath, token: firstToken }));
+    assert.ok((await firstClient.listTools()).tools.some((tool) => tool.name === "test"));
+    await firstClient.close();
+
+    fixture.publishGeneration(".src-fedcba9876543210");
+    const upgraded = await ensureCommandsServiceHost(fixture.paths, fixture.dependencies);
+    assert.notEqual(upgraded.generation, first.generation);
+    assert.equal(fixture.bootstrapStates.at(-1)?.generation, upgraded.generation);
+    assert.equal(await doesCommandsServiceSocketAnswer(upgraded.socketPath), true);
+
+    const staleClient = new Client({ name: "commands-host-stale-generation-test", version: "1.0.0" });
+    const staleTransport = new CommandsServiceClientTransport({ socketPath: upgraded.socketPath, token: firstToken });
+    await assert.rejects(staleClient.connect(staleTransport));
+    await staleTransport.close();
+
+    const upgradedToken = issueCommandsServiceGrantToken(
+        readCommandsServiceHostSecret(upgraded.codexHome) ?? "",
+        {
+            role: scope.role,
+            workspace: scope.workspace,
+            workspaceId: scope.workspaceId,
+            commandProfile: scope.commandProfile,
+            catalogueRevision: scope.digest,
+            origin: { kind: "operator", actor: "commands-host-generation-test" },
+            generation: upgraded.generation,
+            expiresAt: Date.now() + 60_000
+        },
+        originAuthority
+    );
+    const upgradedClient = new Client({ name: "commands-host-generation-test", version: "1.0.0" });
+    await upgradedClient.connect(new CommandsServiceClientTransport({ socketPath: upgraded.socketPath, token: upgradedToken }));
+    assert.ok((await upgradedClient.listTools()).tools.some((tool) => tool.name === "test"));
+    await upgradedClient.close();
+});
+
+test("reconciling an unchanged host changes nothing", async (t) => {
+    const fixture = createHostFixture();
+    t.after(() => fixture.cleanup());
+    const first = await ensureCommandsServiceHost(fixture.paths, fixture.dependencies);
+    const calls = [...fixture.calls];
+    const second = await ensureCommandsServiceHost(fixture.paths, fixture.dependencies);
+    assert.deepEqual(second, first);
+    assert.deepEqual(fixture.calls, calls);
+});
+
+test("a failed candidate leaves the previous service configuration in place", async (t) => {
+    const fixture = createHostFixture();
+    t.after(() => fixture.cleanup());
+    const first = await ensureCommandsServiceHost(fixture.paths, fixture.dependencies);
+    const previousPlist = readFileSync(commandsServiceHostLaunchAgentPath(fixture.paths), "utf8");
+    fixture.publishGeneration(".src-fedcba9876543210");
+    fixture.serveAfterBootstrap(false);
+    await assert.rejects(ensureCommandsServiceHost(fixture.paths, fixture.dependencies), /service readiness/);
+    assert.equal(readFileSync(commandsServiceHostLaunchAgentPath(fixture.paths), "utf8"), previousPlist);
+    const restored = readCommandsServiceHostState(fixture.paths.codexHome);
+    assert.deepEqual(restored, first);
+    // The previous job was started again rather than left unloaded.
+    assert.equal(fixture.calls.at(-1), "bootstrap");
+});
+
+test("the owner stops the service it owns and keeps its protected state", async (t) => {
+    const fixture = createHostFixture();
+    t.after(() => fixture.cleanup());
+    const state: CommandsServiceHostState = await ensureCommandsServiceHost(fixture.paths, fixture.dependencies);
+    const server = createServer((socket) => socket.destroy());
+    await new Promise<void>((resolve) => server.listen(state.socketPath, resolve));
+    t.after(
+        () =>
+            new Promise<void>((resolve) => {
+                server.close(() => resolve());
+            })
+    );
+    const outcome = stopCommandsServiceHost(fixture.paths, fixture.dependencies);
+    assert.equal(outcome.wasRunning, true);
+    assert.ok(fixture.calls.includes("disable"));
+    assert.equal(existsSync(state.socketPath), false);
+    assert.equal(await isCommandsServiceHostReady(fixture.paths, fixture.dependencies), false);
+    // The key and the state outlive the stop, so a later reconcile brings
+    // the same service back rather than issuing a new key.
+    assert.ok(readCommandsServiceHostSecret(fixture.paths.codexHome));
+    assert.deepEqual(readCommandsServiceHostState(fixture.paths.codexHome), state);
+});

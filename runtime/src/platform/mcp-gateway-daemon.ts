@@ -12,6 +12,7 @@ import { chatgptSupergatewayEnvironment } from "../config/render-chatgpt-superga
 import {
     CHATGPT_MCP_POOL_PORT_ENV,
     CHATGPT_MCP_POOL_TOKEN_ENV,
+    type ChatgptBackendPoolConfig,
     chatgptBackendPoolConfigSchema,
     type ChatgptBackendPoolHandle,
     startChatgptBackendPool
@@ -27,8 +28,9 @@ import { mcpGatewayDirectory } from "../shared/local-admission.ts";
 import { NATIVE_SESSION_EVENTS_PATH } from "../shared/native-session-observation.ts";
 import { privateRead } from "../shared/private-service-files.ts";
 import { postRuntimeObservation } from "../shared/runtime-observation.ts";
-import { MCP_SERVER_XACPX } from "../shared/tool-names.ts";
+import { MCP_SERVER_COMMANDS, MCP_SERVER_XACPX } from "../shared/tool-names.ts";
 import type { XacpxDiscoveryProbe } from "../shared/xacpx-discovery.ts";
+import { type CommandsServiceHostState, readCommandsServiceHostSecret, readCommandsServiceHostState } from "./commands-service-host.ts";
 import { httpHealthProbe } from "./health-probe.ts";
 import { gatewayReplacementStatusFile, serveGatewayReplacementDrain } from "./mcp-gateway-replacement.ts";
 import {
@@ -44,6 +46,20 @@ import { sleep } from "./sleep.ts";
 import { preflightManagedToolchain } from "./toolchain-preflight.ts";
 
 const GATEWAY_RUNTIME_SOURCE = realpathSync(path.resolve(import.meta.dirname, ".."));
+
+/**
+Resolve the service connection required by the configured production Commands routes.
+*/
+export function gatewayCommandsServiceConnection(
+    poolConfig: ChatgptBackendPoolConfig,
+    state: CommandsServiceHostState | null,
+    secret: string | null
+): { readonly socketPath: string; readonly secret: string; readonly generation: string } | null {
+    const requiresCommandsService = Object.values(poolConfig.servers).some((spec) => spec.kind !== "remote" && spec.server === MCP_SERVER_COMMANDS);
+    if (!requiresCommandsService) return null;
+    if (!state || !secret) throw new Error("AutoDev Runtime Commands service state or authentication key is missing");
+    return { socketPath: state.socketPath, secret, generation: state.generation };
+}
 
 /**
 Run the gateway: the backend pool in-process and Supergateway as a child,
@@ -76,6 +92,8 @@ export async function runMcpGatewayDaemon(
         process.stderr.write("AutoDev MCP gateway configuration or local auth files are missing\n");
         return 1;
     }
+    const commandsServiceState = readCommandsServiceHostState(paths.codexHome);
+    const commandsServiceSecret = readCommandsServiceHostSecret(paths.codexHome);
     const gatewayEnvironment = chatgptSupergatewayEnvironment(paths, state.workspace, state.node, state.servicePath, {
         role: state.role,
         environment: daemonEnvironment
@@ -93,6 +111,13 @@ export async function runMcpGatewayDaemon(
         process.stderr.write(`AutoDev MCP gateway preflight: managed toolchain could not be inspected: ${errorMessage(error)}\n`);
     }
     const poolConfig = chatgptBackendPoolConfigSchema.parse(JSON.parse(poolRaw));
+    let commandsService: ReturnType<typeof gatewayCommandsServiceConnection>;
+    try {
+        commandsService = gatewayCommandsServiceConnection(poolConfig, commandsServiceState ?? null, commandsServiceSecret);
+    } catch {
+        process.stderr.write("AutoDev Runtime Commands service state or authentication key is missing\n");
+        return 1;
+    }
     const serve = async (xacpxCatalogueSocket?: string): Promise<number> => {
         let backendPool: ChatgptBackendPoolHandle | undefined;
         const backendServices = createGatewayBackendServices(gatewayEnvironment);
@@ -140,6 +165,8 @@ export async function runMcpGatewayDaemon(
                     // A failed or concurrent install may already have repointed src;
                     // dynamic backends must use the same generation as this daemon.
                     runtimeSource: GATEWAY_RUNTIME_SOURCE,
+                    environment: gatewayEnvironment,
+                    ...(commandsService && { commandsService }),
                     ...(dependencies.backend && { backend: dependencies.backend })
                 })
             });

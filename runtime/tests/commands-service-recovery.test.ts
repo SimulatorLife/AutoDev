@@ -239,7 +239,6 @@ test(
             foreign.requestHostedRecovery({ operation: "register", submissionId: registerId, requestId: lostRequestId }),
             /refused/u
         );
-        await foreign.requestHostedRecovery({ operation: "acknowledge", submissionId: registerId, commandId: "test" });
         await foreign.requestHostedRecovery({ operation: "reject", submissionId: registerId });
         await closeConnection(foreign);
 
@@ -330,10 +329,7 @@ test(
         await continuedClient.close();
         await closeConnection(continued);
 
-        await lose("acknowledge", (transport) => transport.requestHostedRecovery({ operation: "acknowledge", submissionId, commandId: "test" }));
         const rejoined = await connect(ownerToken);
-        assert.deepEqual(await receipt(rejoined, submissionId), terminal);
-        await rejoined.requestHostedRecovery({ operation: "acknowledge", submissionId, commandId: "test" });
         assert.deepEqual(await receipt(rejoined, submissionId), terminal);
         await assert.rejects(rejoined.requestHostedRecovery({ operation: "prepare", submissionId, commandId: "test" }), /refused/u);
         assert.equal(readFileSync(path.join(scope.workspace, "started"), "utf8").trim().split("\n").length, 1);
@@ -374,7 +370,7 @@ test(
         const revokedId = await prepareUnadmitted(rejoined);
         await awaitRevokedConnection(rejoined, () => {
             currentGeneration = "fixture-renewed-generation";
-            catalogueRevision = "d".repeat(64);
+            catalogueRevision = "sha256:" + "d".repeat(64);
         });
         await assert.rejects(receipt(rejoined, revokedId), /unverified|refused/u);
         await assert.rejects(connect(ownerToken));
@@ -427,7 +423,7 @@ test(
         assert.equal(service.snapshot().activeTasks, 1);
         retiringGeneration = currentGeneration;
         currentGeneration = "fixture-new-fence";
-        catalogueRevision = "f".repeat(64);
+        catalogueRevision = "sha256:" + "f".repeat(64);
         const nextToken = token(ownerSession);
         await assert.rejects(connect(nextToken));
         assert.equal(service.snapshot().activeTasks, 1);

@@ -235,6 +235,13 @@ export async function activateMaterializedInstallation(paths: InstallationPaths)
     // it: the AutoDev home for provider sessions, the Codex home for the
     // gateway, whose reconcile below reviews the installed revision.
     installCommandCatalogue(repositoryRoot, [codexHome, autodevHome(process.env, home)]);
+    // The Runtime Commands service owns command execution. Its host is
+    // reconciled before the gateway, whose clients reach the service's
+    // authenticated socket: a gateway that starts before its command owner
+    // serves would admit work nobody can run. The reconcile runs from the
+    // materialized release, like the gateway's below, so the job it publishes
+    // and the generation it names are the installed ones.
+    runNodeModule(installedServiceRunner(paths, "cli/commands-service.ts"), ["reconcile", repositoryRoot, home, codexHome], environment);
     // Reconcile using the materialized release, not the editable checkout:
     // its isolated orchestration IPC, gateway and vendor launcher must all
     // qualify the same installed Runtime and dependency generation.

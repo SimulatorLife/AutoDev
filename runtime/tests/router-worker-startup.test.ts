@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { rmSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
@@ -9,56 +9,114 @@ import { isRecord } from "@simulatorlife/autodev-core";
 
 import { SharedRouterStateServer } from "../src/router/shared-state-ipc.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
+import { compileCacheEntries } from "./support/compile-cache.ts";
 
 const WORKER = path.resolve(import.meta.dirname, "../src/router/server.ts");
 const QUOTA_AXI_SNAPSHOT = path.resolve(import.meta.dirname, "../../tests/fixtures/quota-axi-snapshot.json");
 
-test("the real Router worker reports module progress before listener readiness", { timeout: 45_000 }, async (t) => {
+function startCpuPressure(): ReturnType<typeof spawn> {
+    const environment: NodeJS.ProcessEnv = { ...process.env };
+    delete environment.NODE_COMPILE_CACHE;
+    delete environment.NODE_OPTIONS;
+    return spawn(
+        process.execPath,
+        ["-e", "setInterval(() => { const until = Date.now() + 25; while (Date.now() < until) {} }, 30); process.stdout.write('ready');"],
+        { env: environment, stdio: ["ignore", "pipe", "ignore"] }
+    );
+}
+
+test("the real Router worker reuses its compile cache on cold and warm launches", { timeout: 45_000 }, async (t) => {
     const root = createShortTemporaryDirectory("adc-", DAEMON_SOCKET_RESERVED_BYTES);
     const socketPath = path.join(root, "state.sock");
+    const cacheDirectory = path.join(root, "compile-cache");
+    mkdirSync(cacheDirectory);
     const sharedState = new SharedRouterStateServer({ socketPath, stateFile: () => path.join(root, "state.json") });
     await sharedState.listen();
-    const environment: NodeJS.ProcessEnv = {
-        ...process.env,
-        CODEX_HOME: root,
-        CODEX_MODEL_ROUTER_HOST: "127.0.0.1",
-        CODEX_MODEL_ROUTER_PORT: "0",
-        AUTODEV_CONTROL_API_DISABLED: "1",
-        AUTODEV_ROUTER_WORKER_GENERATION: "cache-fixture",
-        AUTODEV_ROUTER_SHARED_STATE_SOCKET: socketPath,
-        AUTODEV_XACPX_ORCHESTRATION_SOCKET: "none",
-        AUTODEV_WORKER_XACPX_SOCKET: "",
-        QUOTA_AXI_SNAPSHOT
-    };
-    delete environment.CODEX_ROUTER_STATE_FILE;
-    const child = spawn(process.execPath, [WORKER], { env: environment, stdio: ["ignore", "ignore", "ignore", "ipc"] });
-    const exited = once(child, "exit");
+    const workers: Array<{ child: ReturnType<typeof spawn>; exited: Promise<unknown> }> = [];
     let timer: ReturnType<typeof setTimeout> | undefined;
     t.after(async () => {
         clearTimeout(timer);
-        if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
-        const outcome = await Promise.race([exited, new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000).unref())]);
-        if (outcome === null && child.exitCode === null && child.signalCode === null) {
+        for (const { child, exited } of workers) {
+            if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+            const outcome = await Promise.race([exited, new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000).unref())]);
+            if (outcome !== null || child.exitCode !== null || child.signalCode !== null) {
+                continue;
+            }
+
             child.kill("SIGKILL");
             await exited;
         }
         await sharedState.close();
         rmSync(root, { recursive: true, force: true });
     });
-    const stages: string[] = [];
-    const port = await new Promise<number>((resolve, reject) => {
-        timer = setTimeout(() => reject(new Error("Router worker did not announce its listener")), 35_000);
-        child.once("error", reject);
-        child.once("exit", () => reject(new Error("Router worker exited before readiness")));
-        child.on("message", (message: unknown) => {
-            if (!isRecord(message) || message.generationId !== "cache-fixture") return;
-            if (message.type === "autodev-router-worker-stage" && typeof message.stage === "string") stages.push(message.stage);
-            if (message.type !== "autodev-router-worker-listening" || typeof message.port !== "number") return;
-            clearTimeout(timer);
-            resolve(message.port);
-        });
+
+    const startupMilliseconds: number[] = [];
+    const cacheEntryCounts: number[] = [];
+    const cpuPressure = process.env.AUTODEV_ROUTER_STARTUP_TEST_PRESSURE === "1" ? startCpuPressure() : undefined;
+    const cpuPressureExited = cpuPressure ? once(cpuPressure, "exit") : undefined;
+    t.after(async () => {
+        if (!cpuPressure || !cpuPressureExited) return;
+        if (cpuPressure.exitCode === null && cpuPressure.signalCode === null) cpuPressure.kill("SIGTERM");
+        const outcome = await Promise.race([cpuPressureExited, new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000).unref())]);
+        if (outcome !== null || cpuPressure.exitCode !== null || cpuPressure.signalCode !== null) return;
+        cpuPressure.kill("SIGKILL");
+        await cpuPressureExited;
     });
-    assert.deepEqual(stages.slice(0, 3), ["module_load_started", "module_loaded", "listener_start"]);
-    const response = await fetch(`http://127.0.0.1:${port}/health/readiness`, { signal: AbortSignal.timeout(3000) });
-    assert.equal(response.status, 200);
+    if (cpuPressure) {
+        assert.ok(cpuPressure.stdout);
+        await once(cpuPressure.stdout, "data");
+    }
+
+    for (const generationId of ["cold", "warm"]) {
+        const environment: NodeJS.ProcessEnv = {
+            ...process.env,
+            CODEX_HOME: root,
+            CODEX_MODEL_ROUTER_HOST: "127.0.0.1",
+            CODEX_MODEL_ROUTER_PORT: "0",
+            AUTODEV_CONTROL_API_DISABLED: "1",
+            AUTODEV_ROUTER_WORKER_GENERATION: generationId,
+            AUTODEV_ROUTER_SHARED_STATE_SOCKET: socketPath,
+            AUTODEV_XACPX_ORCHESTRATION_SOCKET: "none",
+            AUTODEV_WORKER_XACPX_SOCKET: "",
+            TMPDIR: cacheDirectory,
+            TMP: cacheDirectory,
+            TEMP: cacheDirectory,
+            QUOTA_AXI_SNAPSHOT
+        };
+        delete environment.CODEX_ROUTER_STATE_FILE;
+        delete environment.NODE_COMPILE_CACHE;
+        delete environment.NODE_OPTIONS;
+        const startedAt = performance.now();
+        const child = spawn(process.execPath, [WORKER], { env: environment, stdio: ["ignore", "ignore", "ignore", "ipc"] });
+        const exited = once(child, "exit");
+        workers.push({ child, exited });
+        const stages: string[] = [];
+        const port = await new Promise<number>((resolve, reject) => {
+            timer = setTimeout(() => reject(new Error(`Router worker ${generationId} did not announce its listener`)), 35_000);
+            child.once("error", reject);
+            child.once("exit", () => reject(new Error(`Router worker ${generationId} exited before readiness`)));
+            child.on("message", (message: unknown) => {
+                if (!isRecord(message) || message.generationId !== generationId) return;
+                if (message.type === "autodev-router-worker-stage" && typeof message.stage === "string") stages.push(message.stage);
+                if (message.type !== "autodev-router-worker-listening" || typeof message.port !== "number") return;
+                clearTimeout(timer);
+                resolve(message.port);
+            });
+        });
+        startupMilliseconds.push(performance.now() - startedAt);
+        if (cpuPressure) assert.equal(cpuPressure.exitCode, null, "CPU pressure stays active through both launches");
+        assert.deepEqual(stages.slice(0, 3), ["module_load_started", "module_loaded", "listener_start"]);
+        const response = await fetch(`http://127.0.0.1:${port}/health/readiness`, { signal: AbortSignal.timeout(3000) });
+        assert.equal(response.status, 200);
+
+        child.kill("SIGTERM");
+        await exited;
+        const cacheEntries = compileCacheEntries(cacheDirectory);
+        cacheEntryCounts.push(cacheEntries.length);
+        assert.ok(cacheEntries.length > 0, `the ${generationId} Router worker compiles through the shared cache`);
+    }
+
+    t.diagnostic(
+        `Router worker readiness ${cpuPressure ? "under CPU pressure" : "without CPU pressure"} (cold/warm): ${startupMilliseconds.map((duration) => duration.toFixed(1)).join(" ms / ")} ms; cache entries: ${cacheEntryCounts.join(" / ")}`
+    );
 });

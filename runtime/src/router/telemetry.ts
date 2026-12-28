@@ -40,6 +40,7 @@ import {
     ATTR_AUTODEV_CLIENT_SURFACE,
     type ClientSurface,
     isClientSurface,
+    PLAYTESTS_ANALYST_ROLE,
     type RouterAllocationOutcome,
     type RouterAllocationReason,
     safeAutoDevelopmentSessionId
@@ -178,7 +179,7 @@ const METRIC_AGENT_ROLES = new Set([
     "smart",
     "browser-tester",
     "playtester",
-    "playtest-analyst"
+    PLAYTESTS_ANALYST_ROLE
 ]);
 
 interface RouterTelemetryState {

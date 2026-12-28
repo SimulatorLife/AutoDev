@@ -2,6 +2,7 @@ import {
     CHATGPT_OBSERVED_PROVIDER,
     type ClientSurface,
     CONTROL_API_LIVE_SESSION_IDENTITY_LIMIT,
+    mergeNativeWorkspaceObservation,
     safeAutoDevelopmentSessionId
 } from "@simulatorlife/autodev-core";
 
@@ -107,6 +108,7 @@ interface ActivityRecord {
     role: string | null;
     origin: string | null;
     workspace: string | null;
+    workspaceBindingObserved?: true;
     requestId: string | null;
     startedAt: number;
     updatedAt: number;
@@ -696,7 +698,12 @@ export function createAgentActivityTracker({
         if (observation.client === "chatgpt") rec.provider = CHATGPT_OBSERVED_PROVIDER;
         rec.provider = observation.provider ?? rec.provider;
         rec.model = observation.model ?? rec.model;
-        rec.workspace = observation.workspace ?? rec.workspace;
+        const workspace = mergeNativeWorkspaceObservation(rec, {
+            workspace: observation.workspace,
+            ...(observation.workspaceBinding && { workspaceBindingObserved: true })
+        });
+        rec.workspace = workspace.workspace;
+        if (workspace.workspaceBindingObserved) rec.workspaceBindingObserved = true;
         transition(
             rec,
             observation.event === "end" ? "finished" : observation.event === "prompt" || observation.event === "tool_start" ? "active" : "user_wait",

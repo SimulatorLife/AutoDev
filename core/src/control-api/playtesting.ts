@@ -36,7 +36,7 @@ import {
     PLAYTEST_MEASURE_NUMERATOR_UNITS,
     PLAYTEST_OBSERVATIONAL_MEASURES_VERSION
 } from "../playtesting/observational-measures.ts";
-import { type PlaytestFinding, PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA } from "../playtesting/types.ts";
+import { type PlaytestFinding, PLAYTESTS_ANALYST_ROLE, PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA } from "../playtesting/types.ts";
 import { isRecord } from "../shared/object-guards.ts";
 import { workspacePlaytestingGrantSchema } from "../workspaces/playtesting-grant.ts";
 import {
@@ -949,7 +949,7 @@ const discoverySessionReviewSchema: z.ZodType<PlaytestDiscoverySessionReview> = 
                 artifact: discoverySessionReviewArtifactSchema
             })
             .readonly(),
-        authorRole: z.literal("playtest-analyst"),
+        authorRole: z.literal(PLAYTESTS_ANALYST_ROLE),
         authorId: nonEmptyStringSchema,
         measurementVersion: nonEmptyStringSchema,
         chronologicalSummary: z.string(),

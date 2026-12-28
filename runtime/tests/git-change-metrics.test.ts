@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
+import { PLAYTESTS_ANALYST_ROLE } from "@simulatorlife/autodev-core";
+
 import { gitCommitActorFromEmail, gitCommitIdentity } from "../src/shared/git-commit-identity.ts";
 import { listCommitsInRange, measureGitCommitChanges, parseChangeStatuses, parseNumstat } from "../src/telemetry/git-change-metrics.ts";
 
@@ -302,12 +304,12 @@ test("the agent identity is bounded and round-trips through a real commit", asyn
         });
 
         const hyphenatedIdentity = gitCommitIdentity({
-            role: "playtest-analyst",
+            role: PLAYTESTS_ANALYST_ROLE,
             provider: "claude-code"
         });
         assert.ok(hyphenatedIdentity);
         assert.deepEqual(gitCommitActorFromEmail(hyphenatedIdentity.email), {
-            role: "playtest-analyst",
+            role: PLAYTESTS_ANALYST_ROLE,
             provider: "claude-code"
         });
 

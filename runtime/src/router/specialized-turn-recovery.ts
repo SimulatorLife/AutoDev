@@ -328,7 +328,7 @@ export class SpecializedTurnRecovery {
         return evidence === ACP_EXECUTOR_SETTLED && !this.processObservation.isAlive(executor.supervisor.pid, executor.supervisor.start);
     }
 
-    private remove(record: RecoveryRecord): void {
+    private remove(record: RecoveryRecord, isSuccessful = false): void {
         const { id, owner } = record.reservation;
         this.persist(
             this.records
@@ -337,7 +337,7 @@ export class SpecializedTurnRecovery {
                 .toArray()
         );
         this.records.delete(id);
-        this.reservations.release(id, owner);
+        this.reservations.release(id, owner, isSuccessful);
         // A crash here leaves an orphan receipt, never an unrecorded launch.
         try {
             rmSync(this.receiptPath(id), { force: true });
@@ -538,10 +538,13 @@ export class SpecializedTurnRecovery {
         return this.records.has(id);
     }
 
-    release(id: string, owner: string): boolean {
+    release(id: string, owner: string, isSuccessful = false): boolean {
         const record = this.records.get(id);
         if (!record || record.reservation.owner !== owner || !this.canRelease(record)) return false;
-        this.remove(record);
+        // Reconciliation or executor cleanup can release capacity without
+        // proving a successful turn. Only the original positive worker receipt
+        // can accompany the current owner's successful settlement report.
+        this.remove(record, isSuccessful && !!record.worker && this.readReceipt(record) === MANAGED_TURN_SETTLED);
         return true;
     }
 

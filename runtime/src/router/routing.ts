@@ -258,7 +258,7 @@ export interface ManagedTurnAdmission {
     inspectRoleEligibility(role: string, sessionId: string): Promise<RoleEligibilitySnapshot>;
     acquire(reservation: ManagedTurnReservation, transport?: "opencli" | "acp"): Promise<ManagedTurnDenial | null>;
     bindExecutor(id: string, existingId?: string): Promise<ManagedExecutorBinding>;
-    release(id: string, isSettled: boolean): Promise<void>;
+    release(id: string, isSettled: boolean, isSuccessful?: boolean): Promise<void>;
 }
 
 export interface ManagedExecutorBinding {
@@ -270,7 +270,7 @@ export interface ManagedExecutorBinding {
 export interface ManagedTurnLease {
     readonly id: string;
     bindExecutor?(existingId?: string): Promise<ManagedExecutorBinding>;
-    release(isSettled: boolean): Promise<void>;
+    release(isSettled: boolean, isSuccessful?: boolean): Promise<void>;
 }
 
 export class ManagedTurnAdmissionDenied extends Error {
@@ -1201,7 +1201,9 @@ export class RoutingPolicy {
         const admission = this.managedTurnAdmission;
         const reason = admission
             ? await admission.acquire(reservation, transport)
-            : this.localManagedTurns.acquire(reservation, this.limitsFor(candidate.provider));
+            : this.localManagedTurns.acquire(reservation, this.limitsFor(candidate.provider), () =>
+                  COOLDOWNS.captureAdmittedSettlement(candidate.provider, candidate.model)
+              );
         if (reason) throw new ManagedTurnAdmissionDenied(reason);
         return {
             id: reservation.id,
@@ -1209,9 +1211,9 @@ export class RoutingPolicy {
                 transport === "acp" && {
                     bindExecutor: (existingId?: string) => admission.bindExecutor(reservation.id, existingId)
                 }),
-            release: async (isSettled) => {
-                if (admission) await admission.release(reservation.id, isSettled);
-                else if (isSettled) this.localManagedTurns.release(reservation.id, reservation.owner);
+            release: async (isSettled, isSuccessful = false) => {
+                if (admission) await admission.release(reservation.id, isSettled, isSettled && isSuccessful);
+                else if (isSettled) this.localManagedTurns.release(reservation.id, reservation.owner, isSuccessful);
             }
         };
     }

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
+import { CONTROL_API_OPERATION_HISTORY_OUTCOMES } from "@simulatorlife/autodev-core";
 import {
     auditEnvelopesToHistory,
     auditEnvelopeToHistoryEntry,
@@ -38,6 +39,13 @@ function asEnvelope(value: Record<string, unknown>) {
 describe("isControlApiAuditEnvelope", () => {
     test("accepts the canonical redacted envelope", () => {
         assert.equal(isControlApiAuditEnvelope(envelope()), true);
+    });
+
+    test("accepts every Core-owned outcome and rejects unknown values", () => {
+        for (const outcome of CONTROL_API_OPERATION_HISTORY_OUTCOMES) {
+            assert.equal(isControlApiAuditEnvelope({ ...envelope(), outcome }), true);
+        }
+        assert.equal(isControlApiAuditEnvelope({ ...envelope(), outcome: "cancelled" }), false);
     });
 
     test("rejects entries with mismatched schema", () => {

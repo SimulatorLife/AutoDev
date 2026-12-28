@@ -9,7 +9,7 @@ record above it and its parent session linked.
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { type UsageSessionEvidence, type UsageSessionSpanSummary } from "@simulatorlife/autodev-core";
+import { isSessionDiagnosticsReport, type UsageSessionEvidence, type UsageSessionSpanSummary } from "@simulatorlife/autodev-core";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { DIAGNOSTICS_SESSION_ID, sessionDiagnosticsReport } from "../e2e/session-diagnostics-fixture.ts";
@@ -141,10 +141,41 @@ test("the task page is the session page with the task's record and its parent se
         threadId: undefined,
         failureCategory: undefined
     };
+    const base = sessionDiagnosticsReport();
+    assert.ok(isSessionDiagnosticsReport(base));
     const markup = renderToStaticMarkup(
         SessionDiagnosticsView({
             state,
-            report: sessionDiagnosticsReport() as never,
+            report: {
+                ...base,
+                nativeSession: {
+                    startedAt: null,
+                    lastObservedAt: "2026-12-27T12:00:00.000Z",
+                    endedAt: null,
+                    model: null,
+                    workspace: null,
+                    workspaceBindingObserved: true
+                },
+                threads: base.threads.map((thread) => (thread.parentId === null ? { ...thread, cwd: "/repo/historical-task" } : thread))
+            },
+            observedProjectCatalog: {
+                readOnly: true,
+                status: "available",
+                projects: [
+                    {
+                        projectId: "historical_task_project",
+                        repositoryIds: [],
+                        checkouts: [
+                            {
+                                checkoutId: "historical_task_checkout",
+                                checkoutRoot: "/repo/historical-task",
+                                branch: "main",
+                                identityKind: "git"
+                            }
+                        ]
+                    }
+                ]
+            },
             diagnosticsFailure: null,
             spans: null,
             spansFailure: null,
@@ -155,6 +186,8 @@ test("the task page is the session page with the task's record and its parent se
     );
     // The task's own record, and a link to the session that delegated it.
     assert.match(markup, /data-task-scope="true"/u);
+    assert.match(markup, /data-observed-project-state="matched"/u);
+    assert.match(markup, /data-observed-project="historical_task_project"/u);
     assert.match(markup, /Parent session/u);
     assert.match(markup, new RegExp(`sessionId=${encodeURIComponent(PARENT_SESSION)}`, "u"));
     // The shared session page's own tabs and metrics.

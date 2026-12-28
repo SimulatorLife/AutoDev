@@ -20,7 +20,7 @@ import { isEntryPoint } from "../../src/shared/entry-point.ts";
 import { readLocalAdmission } from "../../src/shared/local-admission.ts";
 
 export const FIXTURE_SECRET = "a".repeat(64);
-export const FIXTURE_DIGEST = "b".repeat(64);
+export const FIXTURE_DIGEST = "sha256:" + "b".repeat(64);
 export const FIXTURE_GENERATION = "fixture-generation";
 
 export function fixtureOriginContext(root: string, workspace: string) {

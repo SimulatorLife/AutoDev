@@ -26,6 +26,7 @@ import { createWorkspaceLease } from "../src/mcp/commands-main.ts";
 import { admitExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
 import { ensureLocalAdmission, gatewayXacpxCoordinatorSession } from "../src/mcp/gateway-admission.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
+import { autodevRunDirectory } from "../src/shared/autodev-home.ts";
 import { mcpGatewayDirectory } from "../src/shared/local-admission.ts";
 import { openXacpxCoordinatorJournal, xacpxCoordinatorJournalDirectory } from "../src/xacpx/coordinator-journal.ts";
 import { installControlApiCredential } from "./support/control-api-harness.ts";
@@ -881,37 +882,39 @@ test("goal delegation exposes exact-session task metadata from the Router journa
             journal.save(previous);
 
             const run = path.join(codexHome, "run");
-            const otherLease = createWorkspaceLease(run, commandWorkspaceKey(unrelated)).tryAcquire();
-            assert.ok(otherLease);
-            try {
-                // The same root's other coordinator does not give access to its
-                // task directory or its lease.
-                assert.equal((await read())?.commandsRecovery, "idle");
-                const lease = createWorkspaceLease(run, commandWorkspaceKey(nested)).tryAcquire();
-                assert.ok(lease);
+            for (const runRoot of [run, autodevRunDirectory()]) {
+                const otherLease = createWorkspaceLease(runRoot, commandWorkspaceKey(unrelated)).tryAcquire();
+                assert.ok(otherLease);
                 try {
-                    assert.equal((await read())?.commandsRecovery, "busy");
-                    assert.equal(listGatewayOperatorGoals(codexHome)[0]?.commandsRecovery, "busy");
-                    const commandsResume = await resume();
-                    assert.equal(commandsResume.status, 409);
-                    assert.match(await commandsResume.text(), /Commands recovery lease/u);
-                    const commandsConflict = await clear();
-                    assert.equal(commandsConflict.status, 409);
-                    assert.match(await commandsConflict.text(), /Commands recovery lease/u);
-                    assert.throws(() => applyGatewayOperatorGoalAction(codexHome, clearAction), /Commands recovery lease/u);
+                    // The same root's other coordinator does not give access to its
+                    // task directory or its lease.
+                    assert.equal((await read())?.commandsRecovery, "idle");
+                    const lease = createWorkspaceLease(runRoot, commandWorkspaceKey(nested)).tryAcquire();
+                    assert.ok(lease);
+                    try {
+                        assert.equal((await read())?.commandsRecovery, "busy");
+                        assert.equal(listGatewayOperatorGoals(codexHome)[0]?.commandsRecovery, "busy");
+                        const commandsResume = await resume();
+                        assert.equal(commandsResume.status, 409);
+                        assert.match(await commandsResume.text(), /Commands recovery lease/u);
+                        const commandsConflict = await clear();
+                        assert.equal(commandsConflict.status, 409);
+                        assert.match(await commandsConflict.text(), /Commands recovery lease/u);
+                        assert.throws(() => applyGatewayOperatorGoalAction(codexHome, clearAction), /Commands recovery lease/u);
+                    } finally {
+                        lease.release(false);
+                    }
+                    assert.equal((await read())?.commandsRecovery, "unavailable");
+                    const cleanupConflict = await clear();
+                    assert.equal(cleanupConflict.status, 409);
+                    assert.match(await cleanupConflict.text(), /cleanup could not be verified/u);
                 } finally {
-                    lease.release(false);
+                    otherLease.release();
                 }
-                assert.equal((await read())?.commandsRecovery, "unavailable");
-                const cleanupConflict = await clear();
-                assert.equal(cleanupConflict.status, 409);
-                assert.match(await cleanupConflict.text(), /cleanup could not be verified/u);
-            } finally {
-                otherLease.release();
+                // A protected supervisor receipt settles the retained lease. The
+                // other binding's pending delegate is irrelevant to this exact goal.
+                appendFileSync(path.join(runRoot, `command-${commandWorkspaceKey(nested)}.lock`), "supervised-not-started=1\n");
             }
-            // A protected supervisor receipt settles the retained lease. The
-            // other binding's pending delegate is irrelevant to this exact goal.
-            appendFileSync(path.join(run, `command-${commandWorkspaceKey(nested)}.lock`), "supervised-not-started=1\n");
             journal.save({
                 ...baseCheckpoint,
                 coordinatorSession: coordinator,

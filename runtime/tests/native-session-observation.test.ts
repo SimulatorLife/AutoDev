@@ -374,6 +374,35 @@ test("ChatGPT workspace observations preserve ordering, enrich overlapping calls
     ]);
 });
 
+test("a verified binding snapshot clears unknown project and prevents bare overlapping heartbeats restoring it", async () => {
+    const tracker = createAgentActivityTracker();
+    const key = "e".repeat(24);
+    const { promise: firstPosted, resolve: releaseFirst } = Promise.withResolvers<void>();
+    const observer = createChatgptSessionObserver(async (observation) => {
+        if (observation.workspace === "original" && observation.event === "tool_start") await firstPosted;
+        tracker.observeNativeSession(nativeSessionObservationSchema.parse(observation));
+    });
+    const original = observer.begin(key, "original", { role: "orchestrator", session: "binding-original" })!;
+    const changed = observer.begin(key, null, { role: "orchestrator", session: "binding-unknown" })!;
+    const heartbeat = observer.begin(key, "original")!;
+    original.finish();
+    changed.finish();
+    heartbeat.finish();
+    releaseFirst();
+    await setImmediate();
+    assert.equal(tracker.getRecord(original.sessionId)?.workspace, null);
+    const later = observer.begin(key)!;
+    await setImmediate();
+    assert.equal(tracker.getRecord(later.sessionId)?.workspace, null);
+    later.finish();
+    await setImmediate();
+    const assigned = observer.begin(key, "next", { role: "orchestrator", session: "binding-next" })!;
+    await setImmediate();
+    assert.equal(tracker.getRecord(assigned.sessionId)?.workspace, "next");
+    assigned.finish();
+    await setImmediate();
+});
+
 test("ChatGPT observations accept bounded workspace labels but not native lifecycle, model or raw paths", () => {
     const observation = {
         client: "chatgpt",

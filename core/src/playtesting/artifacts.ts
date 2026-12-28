@@ -17,6 +17,7 @@ import {
     type PlaytestMiniPxiItem,
     type PlaytestMissingReason,
     type PlaytestProvenance,
+    type PLAYTESTS_ANALYST_ROLE,
     type PLAYTESTS_BATCH_SCHEMA,
     type PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
     type PLAYTESTS_EPISODE_SCHEMA,
@@ -294,7 +295,7 @@ export interface PlaytestDiscoverySessionReview {
     readonly episodes: readonly { readonly batchId: string; readonly episodeId: string }[];
     readonly supersedes: string | null;
     readonly evidencePacket: PlaytestDiscoveryEvidencePacketReference;
-    readonly authorRole: "playtest-analyst";
+    readonly authorRole: typeof PLAYTESTS_ANALYST_ROLE;
     readonly authorId: string;
     readonly measurementVersion: string;
     readonly chronologicalSummary: string;

@@ -78,7 +78,7 @@ function copilotOnlyPolicy(): RoutingPolicy {
             model: COPILOT_MODEL
         });
     }
-    COOLDOWNS.clearAfterSuccess("copilot", COPILOT_MODEL);
+    COOLDOWNS.clear("copilot");
     return policy;
 }
 
@@ -648,7 +648,7 @@ test(
             httpServer.close();
             await ipc.close();
             await manager.closeAllSessions();
-            COOLDOWNS.clearAfterSuccess("copilot", COPILOT_MODEL);
+            COOLDOWNS.clear("copilot");
             rmSync(socketDirectory, { recursive: true, force: true });
             rmSync(root, { recursive: true, force: true });
         }
@@ -757,7 +757,7 @@ for (const failCleanup of [false, true]) {
                 releaseStartup.resolve();
                 await server.close();
                 await manager.closeAllSessions();
-                COOLDOWNS.clearAfterSuccess("copilot", COPILOT_MODEL);
+                COOLDOWNS.clear("copilot");
                 rmSync(root, { recursive: true, force: true });
             }
         }
@@ -896,7 +896,7 @@ test("XACPX reports real ACP progress, distinguishes silence, and filters stuck 
         releaseTurn.resolve();
         await server.close();
         await manager.closeAllSessions();
-        COOLDOWNS.clearAfterSuccess("copilot", COPILOT_MODEL);
+        COOLDOWNS.clear("copilot");
         rmSync(root, { recursive: true, force: true });
     }
 });
@@ -973,7 +973,7 @@ test("unresponsive ACP prompt cancellation settles through transport cleanup", {
         release.resolve();
         await server.close();
         await manager.closeAllSessions();
-        COOLDOWNS.clearAfterSuccess("copilot", COPILOT_MODEL);
+        COOLDOWNS.clear("copilot");
         rmSync(root, { recursive: true, force: true });
     }
 });

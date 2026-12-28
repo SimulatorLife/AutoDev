@@ -57,7 +57,7 @@ import { z } from "zod";
 import { autodevRunDirectory } from "../shared/autodev-home.ts";
 import { didSettleWithin } from "../shared/bounded-wait.ts";
 import { errorMessage } from "../shared/error-message.ts";
-import { chatgptConversationDigest } from "../shared/native-session-observation.ts";
+import { chatgptConversationDigest, type ObservedWorkspaceBinding } from "../shared/native-session-observation.ts";
 import { codexTurnSessionId } from "../shared/resolve-workspace.ts";
 import { AUTODEV_DISABLE_KEYCHAIN_ENV, KEYCHAIN_SECRET_NAMES } from "../shared/runtime-secrets.ts";
 import { reportGatewaySkillReads } from "../shared/skill-read-observation.ts";
@@ -99,6 +99,7 @@ import {
     hasOverlappingFilesystemMutation,
     hostedCommandRequestDigest,
     hostedCommandSubmissionIdentity,
+    isMcpInvalidParametersResponse,
     isTaskPinActiveWork,
     type PendingChangeAttribution,
     recordGoalCommandResult,
@@ -113,13 +114,15 @@ import {
     isXacpxUnavailableText
 } from "./chatgpt-backend-pool-offline-xacpx.ts";
 import {
+    type CommandsServiceBackendOptions,
     connectCodeGraphInMemoryBackend,
     connectCommandsInMemoryBackend,
+    connectCommandsServiceBackend,
+    connectCommandsServiceHostedRecovery,
     connectRemotePooledBackend,
     connectStdioPooledBackend,
     connectWorkspaceControlBackend,
     connectWorkspaceGoalBackend,
-    createHostedCommandRecoveryStore,
     flushSharedPoolTelemetry,
     loadSharedPoolTelemetryOrNull,
     observeCurrentOwnerStart
@@ -131,6 +134,7 @@ import type { ChatgptSessionObserver } from "./chatgpt-session-observation.ts";
 import type { CodeGraphService } from "./code-graph-service.ts";
 import { commandResultContent } from "./command-result-content.ts";
 import type { CommandScheduler } from "./command-scheduler.ts";
+import { hostedNativeRequestId } from "./command-task-store.ts";
 import {
     type CommandResult,
     commandResultSchema,
@@ -139,6 +143,7 @@ import {
     isGoalEvidenceCommand
 } from "./commands-catalogue.ts";
 import type { CommandsServer } from "./commands-server.ts";
+import type { CommandsServiceOrigin } from "./commands-service-origin.ts";
 import {
     collectNativeTaskEvidence,
     type GatewayCallObservations,
@@ -318,12 +323,61 @@ function hostedCommandRunningResult(tool: string, submissionKey: string, run: Ho
                 type: "text",
                 text:
                     `commands__${tool} is still running (${state}). It continues without this request. ` +
-                    `Call commands__${tool} again with the same arguments and idempotencyKey ${JSON.stringify(submissionKey)} to retrieve this run's result; ` +
-                    "no second run is started. Do not report a result until one is returned."
+                    `Use execution_get, execution_result, or execution_cancel (or native tasks/get, tasks/result, or tasks/cancel) with executionId ${JSON.stringify(run.taskId)} to inspect, collect, or cancel this run; ` +
+                    `repeating idempotencyKey ${JSON.stringify(submissionKey)} returns this receipt without starting a second run. Do not report a result until one is returned.`
             }
         ],
         structuredContent: snapshot,
         _meta: hostedCommandMeta(run, progress, submissionKey)
+    };
+}
+
+/**
+Prompt receipt for a repeated submission key whose original submission has
+already settled. Never starts a second run and never acts as the terminal
+result retrieval API; callers retrieve outcomes via `execution_result` or
+`tasks/result`.
+*/
+export function hostedCommandSettledReceiptResult(
+    tool: string,
+    submissionKey: string,
+    run: HostedCommandRun,
+    elapsedMs: number,
+    flags: { readonly notAdmitted?: true; readonly uncertain?: true; readonly resultExpired?: true } = {}
+): JsonRecord {
+    const durationMs = Math.max(0, Math.round(elapsedMs));
+    const detail = flags.resultExpired
+        ? "terminal result expired"
+        : flags.notAdmitted
+          ? "did not start before native admission"
+          : flags.uncertain
+            ? "ended with an uncertain outcome"
+            : "has already settled";
+    const snapshot: CommandResult = {
+        commandId: tool,
+        status: "settled",
+        exitCode: null,
+        durationMs,
+        stdout: "",
+        stderr: "",
+        outputTruncated: false,
+        ...(flags.resultExpired && { resultExpired: true }),
+        executionId: run.taskId
+    };
+    return {
+        content: [
+            {
+                type: "text",
+                text: flags.resultExpired
+                    ? `commands__${tool} submission ${JSON.stringify(submissionKey)} still belongs to task ${run.taskId}, but its terminal result expired; ` +
+                      "the result is no longer available and no second run was started. Use a new idempotencyKey for a deliberate new run."
+                    : `commands__${tool} submission ${JSON.stringify(submissionKey)} already resolved to task ${run.taskId} (${detail}); ` +
+                      "no second run was started. Retrieve its terminal outcome via execution_result or tasks/result with this executionId, " +
+                      "or use a new idempotencyKey for a deliberate new run."
+            }
+        ],
+        structuredContent: snapshot,
+        _meta: hostedCommandMeta(run, { elapsedMs: durationMs }, submissionKey)
     };
 }
 
@@ -394,7 +448,7 @@ The servers whose backend holds mutable state of its own, so it is
 provisioned per session rather than per workspace: a browser's state and an
 agent coordinator's identity. One session must never inherit another's.
 */
-const SESSION_SCOPED_SERVERS = new Set<string>([MCP_SERVER_AUTODEV, MCP_SERVER_PLAYWRIGHT, MCP_SERVER_XACPX]);
+const SESSION_SCOPED_SERVERS = new Set<string>([MCP_SERVER_AUTODEV, MCP_SERVER_COMMANDS, MCP_SERVER_PLAYWRIGHT, MCP_SERVER_XACPX]);
 const TASK_NOT_FOUND_MESSAGE = "Task not found";
 const EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE = "External MCP request cancelled";
 const CLIENT_METHODS = new Set([
@@ -557,7 +611,12 @@ export const chatgptBackendPoolConfigSchema = z
 export type PooledBackendSpec = Exclude<
     z.infer<typeof chatgptBackendPoolConfigSchema>["servers"][string],
     AdmittedBackendSpec | ExternalAdmittedBackendSpec
->;
+> & {
+    /**
+    A per-session authenticated Runtime Commands service connection factory.
+    */
+    readonly commandsServiceConnection?: () => CommandsServiceBackendOptions;
+};
 export type ChatgptBackendPoolConfig = z.infer<typeof chatgptBackendPoolConfigSchema>;
 
 export interface ChatgptBackendPoolOptions {
@@ -690,6 +749,18 @@ export interface GatewayAdmission {
     refuseBackendScope?(server: string, role: string, workspace: string): string | null;
     selectExternalForPath?(conversationKey: string, role: string, paths: readonly string[]): SessionGrantClaims | null;
     /**
+    Issue a connection for the independently supervised Commands service
+    from the gateway's verified local or external admission.
+    */
+    commandsServiceConnection?(input: {
+        readonly role: string;
+        readonly workspace: string;
+        readonly session?: string;
+        readonly origin: CommandsServiceOrigin;
+        readonly expiresAt: number;
+        readonly hostedRecovery: boolean;
+    }): CommandsServiceBackendOptions;
+    /**
   The confined launch of one role's server in an admitted workspace. A
   delegation backend also receives the session it acts for and which surface
   (`local` or `external`) initiated it.
@@ -745,6 +816,12 @@ interface PendingRpc {
     readonly internalId: string;
     readonly clientId: JsonRpcId;
     readonly sessionId: string | null;
+    /**
+    The transport session this request belongs to, wherever its route keeps
+    it, and the token that marks the request in flight on that transport.
+    */
+    readonly transportSession?: LogicalSession | undefined;
+    readonly activityToken: symbol;
     readonly method: string;
     readonly progressToken?: ProgressToken;
     readonly createsTask: boolean;
@@ -843,11 +920,33 @@ function hostedSettledResponse(id: JsonRpcId, result: JsonRecord, taskId: string
     };
 }
 
+/**
+One MCP transport session. The gateway retains a bounded number of them, so
+the record also carries the activity that proves a session may not be
+retired: an in-flight request, a live SSE owner and the task receipts its
+owner can still name.
+*/
 interface LogicalSession {
     readonly id: string;
     sse?: ServerResponse | undefined;
     lastSeen: number;
+    /**
+    The in-flight requests bound to this transport, across every route that
+    serves it. One token per forwarded request.
+    */
+    readonly activeRequests: Set<symbol>;
+    /**
+    The task receipts this transport's owner can still name. Retiring the
+    transport would make them unreachable.
+    */
+    readonly retainedTasks: Set<string>;
 }
+
+/**
+The outcome of admitting one transport session. The bounded retention refuses
+an admission explicitly when it cannot prove an idle transport to retire.
+*/
+type SessionAdmission = { readonly admitted: true; readonly session: LogicalSession } | { readonly admitted: false; readonly message: string };
 
 /**
 Finds a logical session another route owns. Role routes behind the shared
@@ -1082,6 +1181,7 @@ class PooledBackendController {
 
             this.abortTaskChangeCapture(pin);
             this.taskPins.delete(id);
+            this.releaseTransportTask(pin.owner, id);
             for (const [key, taskId] of this.hostedCommandTasks) {
                 if (taskId === id) this.hostedCommandTasks.delete(key);
             }
@@ -1105,6 +1205,7 @@ class PooledBackendController {
 
             this.abortTaskChangeCapture(pin);
             this.taskPins.delete(id);
+            this.releaseTransportTask(pin.owner, id);
             for (const [key, taskId] of this.hostedCommandTasks) {
                 if (taskId === id) this.hostedCommandTasks.delete(key);
             }
@@ -1265,6 +1366,7 @@ class PooledBackendController {
             expiresAt: null
         };
         this.taskPins.set(task.taskId, pin);
+        this.retainTransportTask(pin.owner, task.taskId);
         if (pending.changeCapture) {
             pending.changeCapture.handedOff = true;
             if (task.status === "cancelled") {
@@ -1456,7 +1558,7 @@ class PooledBackendController {
         // Persist the native outcome at the task-result boundary, before
         // resolving any individual waiter or performing ancillary attribution.
         const isHosted = pin.hostedSubmissionId !== undefined;
-        if (isHosted && !(await this.retainHostedTask(pending.backend, taskId, pin.owner))) return this.unavailableTaskReply(pending);
+        if (isHosted && !(await this.retainHostedTask(pending.backend, taskId, pin.owner, parsed.data))) return this.unavailableTaskReply(pending);
         if (this.ownedTaskPin(pending, taskId) !== pin) return errorResponse(pending.clientId, TASK_NOT_FOUND_MESSAGE);
         const envelope = this.taskResultEnvelope(pending, parsed.data);
         if (!isHosted) this.observeTaskResult(pin, taskId, parsed.data);
@@ -1474,7 +1576,7 @@ class PooledBackendController {
                     isRecord(toolResult.structuredContent) ? toolResult.structuredContent : null,
                     toolResult.isError === true
                 );
-                pin.goalCommandOutcome = classifyGoalCommandResult(command, toolResult.isError === true);
+                pin.goalCommandOutcome = classifyGoalCommandResult(pin.invocation.tool, command, toolResult.isError === true);
                 // Keep correlation until verified settlement; observation can
                 // be retried without changing execution or delivery ownership.
                 if (command?.cleanupVerified === true || command?.status === "startup_failure") delete pin.goalCommand;
@@ -1664,6 +1766,7 @@ class PooledBackendController {
         this.pending.delete(entry.internalId);
         clearTimeout(entry.timer);
         entry.detachAbort();
+        entry.transportSession?.activeRequests.delete(entry.activityToken);
     }
 
     private cancelPending(entry: PendingRpc): void {
@@ -1911,6 +2014,9 @@ class PooledBackendController {
         if (this.spec.server === MCP_SERVER_CODE_GRAPH && this.codeGraph) {
             return connectCodeGraphInMemoryBackend(transportHost, this.spec.cwd, this.codeGraph, this.allowed);
         }
+        if (this.spec.server === MCP_SERVER_COMMANDS && this.spec.commandsServiceConnection) {
+            return connectCommandsServiceBackend(transportHost, this.spec.commandsServiceConnection());
+        }
         if (this.spec.server === MCP_SERVER_COMMANDS && this.commandsScheduler) {
             return this.connectCommandsBackend(
                 transportHost,
@@ -1925,15 +2031,16 @@ class PooledBackendController {
     }
 
     /**
-  Serve one hosted call to a long approved command through a native task:
-  create it (or rejoin the one an identical earlier call from this owner
-  created), then wait on its result for what remains of the hosted budget.
+  Serve one hosted call to a long approved command through a native task.
+  A repeated caller-scoped submission key recovers the same task receipt, and
+  the first call waits for its native result only within the short response
+  budget.
 
   A dropped connection only ends the wait; the task and its result stay with
-  the owner for the next identical call. Only the explicit tasks/cancel
-  lifecycle operation cancels the task.
+  the owner. Terminal result retrieval uses the native task lifecycle, and
+  cancellation is explicit.
   */
-    private retainHostedTask(backend: LiveBackend, taskId: string, owner: string): Promise<boolean> {
+    private retainHostedTask(backend: LiveBackend, taskId: string, owner: string, observedResult?: JsonRecord): Promise<boolean> {
         const pin = this.taskPins.get(taskId);
         if (pin?.backend !== backend || pin.owner !== owner) return Promise.resolve(false);
         if (pin.hostedRetention) return pin.hostedRetention;
@@ -1949,13 +2056,15 @@ class PooledBackendController {
                             entry.submissionId === pin.hostedSubmissionId && entry.owner === owner && (entry.taskId === "" || entry.taskId === taskId)
                     );
                 if (!index || !recovery || !record || !pin.hostedSubmissionId) return false;
-                // The independently stored receipt must be transferred before delivery.
+                // Record settlement and its bounded previous-release cache; the native
+                // task store remains authoritative while it retains the terminal result.
                 const outcome = await index.reconcileNative(record, recovery);
-                if (outcome.status !== "settled" || !outcome.entry.settledResult) return false;
-                if (this.taskPins.get(taskId) === pin) this.observeTaskResult(pin, taskId, outcome.entry.settledResult);
+                if (outcome.status !== "settled") return false;
+                const result = outcome.result ?? observedResult;
+                if (result && this.taskPins.get(taskId) === pin) this.observeTaskResult(pin, taskId, result);
                 return true;
             } catch {
-                // Native storage retains an unacknowledged result; no second launch.
+                // Native storage retains the authoritative result; no second launch.
                 return false;
             }
         })();
@@ -1966,30 +2075,56 @@ class PooledBackendController {
         return flight;
     }
 
-    /**
-    The terminal outcome of a submission whose retained result expired, or
-    null when the outcome cannot be recovered. Nothing is executed.
-    */
-    private async recoverExpiredHostedResult(
-        index: HostedCommandIndex,
+    private async reconcileGoalHostedEntry(
         entry: DurableHostedCommandEntry,
-        backend: LiveBackend
-    ): Promise<DurableHostedCommandEntry | null> {
-        if (!backend.hostedRecovery || !entry.submissionId) return null;
-        const outcome = await index.reconcileNative(entry, backend.hostedRecovery);
-        if (outcome.status !== "settled" || !outcome.entry.settledResult) return null;
-        return outcome.entry;
+        scope: ChatgptGoalScope,
+        goalId: string,
+        index: HostedCommandIndex,
+        recovery?: NativeHostedRecovery
+    ): Promise<boolean> {
+        if (!recovery) return entry.status !== "settled" || entry.uncertain === true;
+        const outcome = await index.reconcileNative(entry, recovery);
+        if (outcome.status !== "settled") return true;
+        const result = outcome.result;
+        if (!result) return outcome.entry.uncertain === true;
+        const command = commandResultSchema.safeParse(result.structuredContent);
+        if (!command.success || command.data.commandId !== outcome.entry.toolName) return false;
+        // An interrupted native receipt can explain a pending check, but
+        // cannot establish a fresh pass without a verified settlement time.
+        if (!command.data.settledAt && command.data.status === "succeeded") return true;
+        recordGoalCommandResult(
+            this.goals!,
+            outcome.entry.toolName,
+            observeRun(
+                {
+                    scope,
+                    attempt: { expectedGoalId: goalId, startedAt: new Date(outcome.entry.createdAt).toISOString() },
+                    isGoalWorkspaceRoot: true
+                },
+                outcome.entry.taskId
+            ),
+            isRecord(result.structuredContent) ? result.structuredContent : null,
+            result.isError === true
+        );
+        return false;
     }
 
     private async recoverHostedEntry(
         index: HostedCommandIndex,
         persisted: DurableHostedCommandEntry,
         request: HostedCommandRequest
-    ): Promise<{ entry: DurableHostedCommandEntry } | { response: JsonRecord }> {
+    ): Promise<{ entry: DurableHostedCommandEntry; resultExpired?: true } | { response: JsonRecord }> {
         const { backend, id } = request;
         let recovered = persisted;
-        if (["preparing", "creating", "working"].includes(persisted.status)) {
-            if (!backend.hostedRecovery) return { response: errorResponse(id, "Hosted native recovery is unavailable.", -32_603) };
+        if (persisted.status === "settled") {
+            if (persisted.nativeResultExpiresAt !== undefined && persisted.nativeResultExpiresAt <= Date.now()) {
+                return { entry: persisted, resultExpired: true };
+            }
+            if (!backend.hostedRecovery) return { entry: persisted };
+        } else if (!backend.hostedRecovery) {
+            return { response: errorResponse(id, "Hosted native recovery is unavailable.", -32_603) };
+        }
+        if (backend.hostedRecovery) {
             const outcome = await index.reconcileNative(persisted, backend.hostedRecovery);
             if (request.isAdmissionCurrent?.() === false) return { response: errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT, -32_603) };
             if (outcome.status === "unavailable") {
@@ -2002,6 +2137,7 @@ class PooledBackendController {
                 };
             }
             recovered = outcome.entry;
+            if (outcome.status === "expired") return { entry: recovered, resultExpired: true };
             if (outcome.status === "working") {
                 return {
                     response: this.hostedPendingResponse(
@@ -2014,21 +2150,10 @@ class PooledBackendController {
             }
         }
         if (recovered.status !== "settled") return { response: errorResponse(id, "Prior command recovery state is unavailable.", -32_603) };
-        if (recovered.settledResult) return { entry: recovered };
-        // A result can expire without releasing the original submission binding.
-        const expired = await this.recoverExpiredHostedResult(index, recovered, backend);
-        return expired
-            ? { entry: expired }
-            : {
-                  response: errorResponse(
-                      id,
-                      "The original submission's result expired and is no longer retained. The submission was not replayed; use a new submission key for a deliberate new run.",
-                      -32_603
-                  )
-              };
+        return { entry: recovered };
     }
 
-    private async rejoinHostedCommand(
+    private async recoverHostedSubmissionReceipt(
         index: HostedCommandIndex,
         persisted: DurableHostedCommandEntry,
         request: HostedCommandRequest
@@ -2039,23 +2164,26 @@ class PooledBackendController {
         if (request.isAdmissionCurrent?.() === false) return errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT, -32_603);
         if ("response" in recoveredEntry) return recoveredEntry.response;
         const recovered = recoveredEntry.entry;
-        const settledResult = recovered.settledResult;
-        if (!settledResult) return errorResponse(id, "Prior command recovery state is unavailable.", -32_603);
         if (goalCommand?.isGoalWorkspaceRoot) {
-            await this.reconcileHostedGoalCommands(goalCommand.scope, goalCommand.attempt.expectedGoalId);
-        }
-        if (recovered.submissionId && backend.hostedRecovery) {
-            // A durable terminal result is already available. Retrying the
-            // internal storage acknowledgement must not gate its delivery.
-            try {
-                void backend.hostedRecovery.acknowledgeHostedTask(recovered.submissionId, toolName).catch(() => {});
-            } catch {
-                // The unacknowledged native result is still retained.
-            }
+            await this.reconcileHostedGoalCommands(goalCommand.scope, goalCommand.attempt.expectedGoalId, backend.hostedRecovery);
         }
         if (signal?.aborted) return errorResponse(id, EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE);
         if (request.isAdmissionCurrent?.() === false) return errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT, -32_603);
-        return hostedSettledResponse(id, settledResult, recovered.taskId, recovered.createdAt);
+        return {
+            jsonrpc: "2.0",
+            id,
+            result: hostedCommandSettledReceiptResult(
+                toolName,
+                request.submissionKey,
+                { status: "settled", taskId: recovered.taskId, createdAt: recovered.createdAt },
+                Math.max(0, Date.now() - recovered.createdAt),
+                {
+                    ...(recovered.notAdmitted && { notAdmitted: true }),
+                    ...(recovered.uncertain && { uncertain: true }),
+                    ...("resultExpired" in recoveredEntry && recoveredEntry.resultExpired && { resultExpired: true })
+                }
+            )
+        };
     }
 
     private async prepareHostedCommand(
@@ -2079,7 +2207,6 @@ class PooledBackendController {
             submissionId,
             createdAt,
             expiresAt: createdAt + deadlineMs + HOSTED_SUBMISSION_RETENTION_MS,
-            resultExpiresAt: createdAt + deadlineMs + HOSTED_TERMINAL_RETENTION_MS,
             status: "preparing",
             preparationOwner: { pid: process.pid, start: observeCurrentOwnerStart() },
             ...(goalCommand?.isGoalWorkspaceRoot &&
@@ -2098,12 +2225,11 @@ class PooledBackendController {
             index.upsert(intent);
         } catch (error) {
             // No native request has been sent. Preserve an explicit
-            // non-admission receipt even when preparation failed.
+            // non-admission fence even when preparation failed.
             await recovery.rejectHostedSubmission(submissionId);
             const retained = index.read().get(key);
             if (retained?.status === "preparing") {
                 index.settlePreparation(preparation);
-                void recovery.acknowledgeHostedTask(submissionId, toolName).catch(() => {});
             }
             throw error;
         }
@@ -2158,7 +2284,6 @@ class PooledBackendController {
                 taskId,
                 createdAt: pin.createdAt,
                 expiresAt: pin.createdAt + deadlineMs + HOSTED_SUBMISSION_RETENTION_MS,
-                resultExpiresAt: pin.createdAt + deadlineMs + HOSTED_TERMINAL_RETENTION_MS,
                 status: "working"
             });
             this.hostedCommandTasks.set(key, taskId);
@@ -2203,7 +2328,7 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
     }
 
     private hostedCommandCall(request: HostedCommandRequest): Promise<JsonRecord> {
-        const { backend, toolName, id, owner, changeCapture, submissionKey, requestDigest, startedAt } = request;
+        const { backend, toolName, id, owner, changeCapture, submissionKey, requestDigest } = request;
         if (request.signal?.aborted) return Promise.resolve(errorResponse(id, EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE));
         if (request.isAdmissionCurrent?.() === false) return Promise.resolve(errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT, -32_603));
         const index = this.hostedIndex();
@@ -2218,14 +2343,25 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
         };
         if (persisted?.status === "settled") {
             discardRejoinCapture();
-            return this.rejoinHostedCommand(index, persisted, request);
+            return this.recoverHostedSubmissionReceipt(index, persisted, request);
         }
         this.pruneTaskPins();
         const taskId = this.hostedCommandTasks.get(key);
         const pin = taskId === undefined ? undefined : this.taskPins.get(taskId);
         if (taskId && pin?.backend === backend && pin.owner === owner && pin.status !== "cancelled") {
             discardRejoinCapture();
-            return this.waitHostedCommand(index, key, request, { taskId, pin, startedAt });
+            if (pin.status === "terminal_unknown" || isTerminal(pin.status)) {
+                if (persisted) return this.recoverHostedSubmissionReceipt(index, persisted, request);
+                const elapsedMs = Math.max(0, Date.now() - pin.createdAt);
+                const result = hostedCommandSettledReceiptResult(
+                    toolName,
+                    submissionKey,
+                    { status: "settled", taskId, createdAt: pin.createdAt },
+                    elapsedMs
+                );
+                return Promise.resolve({ jsonrpc: "2.0", id, result });
+            }
+            return Promise.resolve(this.hostedPendingResponse(request, taskId, pin.createdAt, pin.statusMessage));
         }
         this.hostedCommandTasks.delete(key);
         // Concurrent callers join creation even while its write-ahead record exists.
@@ -2236,10 +2372,20 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
                 .values()
                 .find((entry) => entry.backend === backend && entry.hostedSubmissionId === persisted?.submissionId && entry.taskOwner === owner);
             if (pending?.hostedSubmissionId) void this.recoverHostedCreation(pending);
+            if (persisted?.submissionId) {
+                return Promise.resolve(
+                    this.hostedPendingResponse(
+                        request,
+                        persisted.submissionId.replaceAll("-", ""),
+                        persisted.createdAt,
+                        "Native admission acknowledgement pending; command start is not yet confirmed."
+                    )
+                );
+            }
         } else {
             if (persisted) {
                 discardRejoinCapture();
-                return this.rejoinHostedCommand(index, persisted, request);
+                return this.recoverHostedSubmissionReceipt(index, persisted, request);
             }
             creation = this.createHostedCommandTask(index, key, request);
             this.hostedCommandCreations.set(key, { owner, promise: creation });
@@ -2299,7 +2445,7 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
         const { taskId, pin, startedAt } = run;
         if (request.isAdmissionCurrent?.() === false) return errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT, -32_603);
         const retained = index.read().get(key);
-        if (retained?.status === "settled") return this.rejoinHostedCommand(index, retained, request);
+        if (retained?.status === "settled") return this.recoverHostedSubmissionReceipt(index, retained, request);
         const budget = new AbortController();
         const timer = setTimeout(() => budget.abort(), this.hostedWaitRemaining(startedAt));
         timer.unref();
@@ -2323,7 +2469,7 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
             if (signal?.aborted) return reply;
             if (!isRecord(reply.result)) {
                 const recovered = index.read().get(key);
-                return recovered?.status === "settled" ? this.rejoinHostedCommand(index, recovered, request) : reply;
+                return recovered?.status === "settled" ? this.recoverHostedSubmissionReceipt(index, recovered, request) : reply;
             }
             // The task reply handler has already durably retained the result,
             // regardless of whether this caller is still waiting.
@@ -2337,10 +2483,10 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
             if (request.isAdmissionCurrent?.() === false) return errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT, -32_603);
             this.hostedCommandTasks.delete(key);
             const settled = index.read().get(key);
-            if (!settled?.settledResult || settled.taskId !== taskId) {
+            if (settled?.status !== "settled" || settled.taskId !== taskId) {
                 return errorResponse(id, "Native command result retention is unverified; retry the same submission.", -32_603);
             }
-            return hostedSettledResponse(id, settled.settledResult, taskId, pin.createdAt);
+            return hostedSettledResponse(id, reply.result, taskId, pin.createdAt);
         } finally {
             clearTimeout(timer);
         }
@@ -2500,7 +2646,9 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
         if (hostedSubmissionId !== undefined && (!createsTask || !backend.hostedRecovery)) {
             throw new Error("Hosted native submission registration unavailable.");
         }
-        const internalId = `pool:${++this.nextInternalId}`;
+        const internalId = hostedSubmissionId === undefined ? `pool:${++this.nextInternalId}` : hostedNativeRequestId(hostedSubmissionId);
+        const transportSession = this.transportSession(sessionId);
+        const activityToken = Symbol("transport-request");
         const meta = isRecord(parameters) && isRecord(parameters._meta) ? parameters._meta : null;
         const progressToken = ProgressTokenSchema.safeParse(meta?.progressToken);
         const forwardedParameters =
@@ -2517,6 +2665,8 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
                 internalId,
                 clientId,
                 sessionId,
+                transportSession,
+                activityToken,
                 method,
                 createsTask,
                 ...(hostedSubmissionId !== undefined && { hostedSubmissionId }),
@@ -2538,6 +2688,7 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
                 reject
             };
             this.pending.set(internalId, entry);
+            transportSession?.activeRequests.add(activityToken);
             signal?.addEventListener("abort", onAbort, { once: true });
             const message = {
                 jsonrpc: "2.0",
@@ -2972,7 +3123,9 @@ controller; never relay resource operations to arbitrary backends.
         const isGoalControlBackend = this.spec.kind === WORKSPACE_CONTROL_BACKEND_KIND || this.spec.kind === WORKSPACE_GOAL_BACKEND_KIND;
         const isGoalMutation = isGoalControlBackend && GOAL_MUTATION_TOOLS.has(toolName);
         correlation = this.toolCallCorrelation(correlation, conversation, toolName, parameters, isGoalMutation);
-        const observed = conversation ? this.chatgptSessions?.begin(conversation, correlation?.workspace ?? null) : undefined;
+        const observed = conversation
+            ? this.chatgptSessions?.begin(conversation, correlation?.workspace ?? null, this.observedWorkspaceBinding(conversation))
+            : undefined;
         if (observed) {
             correlation = { ...correlation, sessionId: observed.sessionId };
         }
@@ -3053,6 +3206,16 @@ controller; never relay resource operations to arbitrary backends.
         return next;
     }
 
+    private observedWorkspaceBinding(conversation: string | null): ObservedWorkspaceBinding | undefined {
+        let observed: ObservedWorkspaceBinding | undefined;
+        if (conversation && (this.spec.kind === WORKSPACE_CONTROL_BACKEND_KIND || this.spec.kind === WORKSPACE_GOAL_BACKEND_KIND)) {
+            const { role } = this.spec;
+            const binding = this.workspaceControl?.get(conversation, role);
+            if (binding) observed = { role, session: binding.session };
+        }
+        return observed;
+    }
+
     private toolInvocation(correlation: McpToolCallCorrelation | undefined, toolName: string): GatewayInvocation {
         return gatewayInvocation({
             server: correlation?.server ?? ("server" in this.spec ? this.spec.server : this.name),
@@ -3070,7 +3233,7 @@ controller; never relay resource operations to arbitrary backends.
         parameters: JsonRecord | null
     ): Promise<void> {
         if (!conversation || typeof toolName !== "string") return;
-        const deniedObserved = this.chatgptSessions?.begin(conversation, correlation?.workspace ?? null);
+        const deniedObserved = this.chatgptSessions?.begin(conversation, correlation?.workspace ?? null, this.observedWorkspaceBinding(conversation));
         try {
             const telemetry = await loadSharedPoolTelemetryOrNull();
             const deniedCorrelation: McpToolCallCorrelation = {
@@ -3160,7 +3323,12 @@ changes the tool reply.
             try {
                 const updatedBinding = this.workspaceControl?.get(conversation, this.spec.role);
                 if (updatedBinding) {
-                    this.chatgptSessions?.begin(conversation, this.admission?.workspaceKey(updatedBinding.workspace) ?? null)?.finish();
+                    this.chatgptSessions
+                        ?.begin(conversation, this.admission?.workspaceKey(updatedBinding.workspace) ?? null, {
+                            role: this.spec.role,
+                            session: updatedBinding.session
+                        })
+                        ?.finish();
                 }
             } catch {
                 // Best-effort workspace observation refresh.
@@ -3352,12 +3520,17 @@ changes the tool reply.
             isGoalMutation && !response.error && resultObject?.isError !== true
                 ? chatgptGoalMutationOutputSchema.safeParse(resultObject?.structuredContent)
                 : null;
+        const responseError = isRecord(response.error) ? response.error : null;
         const hasFailed = Boolean(response.error || resultObject?.isError === true);
         const goalContinuation = isGoalControlBackend
             ? continuationInvocationOutcome(toolName, parameters?.arguments, resultObject?.structuredContent, hasFailed)
             : undefined;
         return hasFailed
-            ? { status: "error", errorType: "tool_error", ...(goalContinuation && { goalContinuation }) }
+            ? {
+                  status: "error",
+                  errorType: responseError?.code === -32_602 ? "invalid_arguments" : "tool_error",
+                  ...(goalContinuation && { goalContinuation })
+              }
             : {
                   status: "ok",
                   ...(mutation?.success && mutation.data.goalId && { resultGoalId: mutation.data.goalId }),
@@ -3389,7 +3562,9 @@ tasks its caller created.
             if (!requestedPin || requestedPin.owner !== owner) return errorResponse(id, TASK_NOT_FOUND_MESSAGE);
         }
         const taskConversation = this.chatgptSessions && isRecord(message.params) ? chatgptConversationKey(message.params._meta) : null;
-        const taskObserved = taskConversation ? this.chatgptSessions?.begin(taskConversation, correlation?.workspace ?? null) : undefined;
+        const taskObserved = taskConversation
+            ? this.chatgptSessions?.begin(taskConversation, correlation?.workspace ?? null, this.observedWorkspaceBinding(taskConversation))
+            : undefined;
         this.activeCalls += 1;
         this.clearIdleTimer();
         try {
@@ -3438,6 +3613,55 @@ tasks its caller created.
         }
     }
 
+    /**
+    The transport session a request or receipt belongs to, wherever the route
+    that owns it keeps it.
+    */
+    private transportSession(sessionId: string | null | undefined): LogicalSession | undefined {
+        return sessionId ? (this.resolveSession?.(sessionId) ?? this.sessions.get(sessionId)) : undefined;
+    }
+
+    /**
+    A transport session is idle only when nothing can still need it: no
+    in-flight request, no live SSE owner and no task receipt its owner can
+    still name.
+    */
+    private transportSessionIsIdle(session: LogicalSession): boolean {
+        const sse = session.sse;
+        const hasLiveSse = sse !== undefined && !sse.writableEnded && !sse.destroyed;
+        return session.activeRequests.size === 0 && session.retainedTasks.size === 0 && !hasLiveSse;
+    }
+
+    /**
+    The least recently seen transport session that is proven idle.
+    */
+    private idleTransportSession(): LogicalSession | null {
+        let oldest: LogicalSession | null = null;
+        for (const session of this.sessions.values()) {
+            if (!this.transportSessionIsIdle(session)) continue;
+            if (!oldest || session.lastSeen < oldest.lastSeen) oldest = session;
+        }
+        return oldest;
+    }
+
+    /**
+    Keep a task receipt reachable through the transport session that owns it.
+    */
+    private retainTransportTask(owner: string, taskId: string): void {
+        this.transportSessionForOwner(owner)?.retainedTasks.add(taskId);
+    }
+
+    /**
+    Release a task receipt whose owner can no longer name it.
+    */
+    private releaseTransportTask(owner: string, taskId: string): void {
+        this.transportSessionForOwner(owner)?.retainedTasks.delete(taskId);
+    }
+
+    private transportSessionForOwner(owner: string): LogicalSession | undefined {
+        return owner.startsWith(SESSION_TASK_OWNER_PREFIX) ? this.transportSession(owner.slice(SESSION_TASK_OWNER_PREFIX.length)) : undefined;
+    }
+
     supportsToolListChanged(): boolean {
         const tools = this.cachedInitialize?.capabilities.tools;
         return isRecord(tools) && tools.listChanged === true;
@@ -3474,20 +3698,33 @@ tasks its caller created.
         };
     }
 
-    createSession(): LogicalSession {
+    /**
+    Admit one transport session. The bounded retention retires only a proven
+    idle transport; when every retained transport still has work, the
+    admission is refused explicitly instead of evicting a live request or an
+    SSE owner.
+    */
+    createSession(): SessionAdmission {
         if (this.sessions.size >= MAX_SESSIONS_PER_SERVER) {
-            let oldest: LogicalSession | null = null;
-            for (const session of this.sessions.values()) {
-                if (!oldest || session.lastSeen < oldest.lastSeen) oldest = session;
+            const idle = this.idleTransportSession();
+            if (!idle) {
+                return {
+                    admitted: false,
+                    message:
+                        `The gateway retains ${MAX_SESSIONS_PER_SERVER} transport sessions and none of them is idle; ` +
+                        "the admission was refused rather than evicting an active request or an SSE owner."
+                };
             }
-            if (oldest) this.deleteSession(oldest.id);
+            this.deleteSession(idle.id);
         }
         const session: LogicalSession = {
             id: randomUUID(),
-            lastSeen: Date.now()
+            lastSeen: Date.now(),
+            activeRequests: new Set(),
+            retainedTasks: new Set()
         };
         this.sessions.set(session.id, session);
-        return session;
+        return { admitted: true, session };
     }
 
     getSession(sessionId: string): LogicalSession | undefined {
@@ -3496,6 +3733,12 @@ tasks its caller created.
         return session;
     }
 
+    /**
+    Terminate one transport session. The caller states its end: the client
+    asked to terminate it, its handshake failed, or the pool is shutting
+    down. The gateway's own bounded retention never terminates a transport
+    that still has work; it retires a proven idle one instead.
+    */
     deleteSession(sessionId: string): void {
         const session = this.sessions.get(sessionId);
         if (!session) return;
@@ -3659,6 +3902,22 @@ tasks its caller created.
     receipt. Admission is immutable: no historical or foreign run can earn
     credit merely because a new goal asks for its result.
     */
+    hasHostedGoalEntries(scope: ChatgptGoalScope, goalId: string): boolean {
+        if (!this.goals) return false;
+        const index = this.hostedIndex();
+        if (!index) return false;
+        const owner = `external:${scope.conversationKey}:${scope.session}`;
+        const scopeDigest = goalBindingDigests(scope).scope;
+        return index
+            .read()
+            .values()
+            .some((entry) => entry.owner === owner && entry.goalAdmission?.goalId === goalId && entry.goalAdmission.scopeDigest === scopeDigest);
+    }
+
+    hostedRecoveryForActiveBackend(): NativeHostedRecovery | undefined {
+        return this.live?.hostedRecovery;
+    }
+
     async reconcileHostedGoalCommands(scope: ChatgptGoalScope, goalId: string, recovery?: NativeHostedRecovery): Promise<boolean> {
         if (!this.goals) return false;
         const owner = `external:${scope.conversationKey}:${scope.session}`;
@@ -3668,40 +3927,8 @@ tasks its caller created.
         let isUnresolved = false;
         for (const entry of index.read().values()) {
             if (entry.owner !== owner || entry.goalAdmission?.goalId !== goalId || entry.goalAdmission.scopeDigest !== scopeDigest) continue;
-            let recovered = entry;
-            if (entry.status !== "settled") {
-                // eslint-disable-next-line no-await-in-loop -- serialize bounded receipt transfers for one exact goal incarnation.
-                const outcome = recovery && (await index.reconcileNative(entry, recovery));
-                if (!outcome || outcome.status !== "settled") {
-                    isUnresolved = true;
-                    continue;
-                }
-                recovered = outcome.entry;
-            }
-            if (!recovered.settledResult) continue;
-            const result = recovered.settledResult;
-            const command = commandResultSchema.safeParse(result.structuredContent);
-            if (!command.success || command.data.commandId !== recovered.toolName) continue;
-            // An interrupted native receipt can explain a pending check, but
-            // cannot establish a fresh pass without a verified settlement time.
-            if (!command.data.settledAt && command.data.status === "succeeded") {
-                isUnresolved = true;
-                continue;
-            }
-            recordGoalCommandResult(
-                this.goals,
-                recovered.toolName,
-                observeRun(
-                    {
-                        scope,
-                        attempt: { expectedGoalId: goalId, startedAt: new Date(recovered.createdAt).toISOString() },
-                        isGoalWorkspaceRoot: true
-                    },
-                    recovered.taskId
-                ),
-                isRecord(result.structuredContent) ? result.structuredContent : null,
-                result.isError === true
-            );
+            // eslint-disable-next-line no-await-in-loop -- serialize bounded receipt transfers for one exact goal incarnation.
+            if (await this.reconcileGoalHostedEntry(entry, scope, goalId, index, recovery)) isUnresolved = true;
         }
         return isUnresolved;
     }
@@ -3742,6 +3969,12 @@ tasks its caller created.
 const DEFAULT_MAX_CONVERSATIONS = 32;
 const HOSTED_ADMISSION_NO_LONGER_CURRENT = "Hosted command admission is no longer current.";
 const TASK_OWNER_REQUIRED = "MCP tasks belong to one conversation or session, and this request carries neither";
+/**
+The owner prefix of the tasks a transport session owns. Retiring that
+transport would make its receipts unreachable, so the session is not idle
+while they are retained.
+*/
+const SESSION_TASK_OWNER_PREFIX = "session:";
 
 /**
 Who owns the tasks a request creates or names: the ChatGPT conversation when
@@ -3750,7 +3983,7 @@ the platform supplies one, otherwise the MCP session the request arrived on.
 function taskOwner(parameters: unknown, sessionId: string | null): string | null {
     const conversation = isRecord(parameters) ? chatgptConversationKey(parameters._meta) : null;
     if (conversation) return `conversation:${conversation}`;
-    return sessionId ? `session:${sessionId}` : null;
+    return sessionId ? `${SESSION_TASK_OWNER_PREFIX}${sessionId}` : null;
 }
 const MAX_CONVERSATION_IDENTITY_LENGTH = 512;
 /**
@@ -4152,7 +4385,7 @@ class ScopedController {
         if (!goalCommand || parameters?.task === undefined) {
             return didObserveGoalToolChange(workspaceControl, resolution, response, attempt, signal);
         }
-        if (workspaceControl && toolName) {
+        if (workspaceControl && toolName && !isMcpInvalidParametersResponse(response)) {
             const taskResult = isRecord(response?.result) ? response.result : null;
             if (response?.error || !isRecord(taskResult?.task)) {
                 try {
@@ -4196,7 +4429,7 @@ class ScopedController {
             ? hostedCommandOutcome(response)
             : response;
     }
-    createSession(): LogicalSession {
+    createSession(): SessionAdmission {
         return this.catalogue.createSession();
     }
 
@@ -4241,23 +4474,30 @@ class ScopedController {
     }
 
     async reconcileHostedGoalCommands(scope: ChatgptGoalScope, goalId: string): Promise<boolean> {
-        if (!(await this.catalogue.reconcileHostedGoalCommands(scope, goalId))) return false;
+        if (!this.catalogue.hasHostedGoalEntries(scope, goalId)) return false;
         const admission = this.options.admission;
         const claims = admission?.resolveExternal?.(scope.conversationKey, scope.role);
         if (!admission || claims?.workspace !== scope.workspace || claims.session !== scope.session || claims.role !== scope.role) return true;
-        const provision = admission.provision(MCP_SERVER_COMMANDS, scope.role, scope.workspace, undefined, "external");
-        const recovery = await createHostedCommandRecoveryStore(
-            import.meta.dirname,
-            { ...this.options.gatewayEnv, ...provision.env },
-            ["--role", scope.role, "--workspace", scope.workspace],
-            () => {
-                const current = admission.resolveExternal?.(scope.conversationKey, scope.role);
-                if (current?.workspace !== scope.workspace || current.session !== scope.session || current.role !== scope.role) {
-                    throw new Error("Command recovery conversation is no longer authorized.");
-                }
-            }
-        );
-        return this.catalogue.reconcileHostedGoalCommands(scope, goalId, recovery);
+        const scopedKey = admittedScopeKey(MCP_SERVER_COMMANDS, scope.workspace, scope.session, claims);
+        const scopedBackend = this.scopes.get(scopedKey);
+        const activeRecovery = scopedBackend?.hostedRecoveryForActiveBackend();
+        if (scopedBackend && activeRecovery) return scopedBackend.reconcileHostedGoalCommands(scope, goalId, activeRecovery);
+        const issueConnection = admission.commandsServiceConnection;
+        if (!issueConnection) return true;
+        const connection = issueConnection({
+            role: scope.role,
+            workspace: scope.workspace,
+            session: scope.session,
+            origin: { kind: "external", conversationKey: scope.conversationKey, session: scope.session },
+            expiresAt: claims.expiresAt,
+            hostedRecovery: true
+        });
+        const recovery = await connectCommandsServiceHostedRecovery(connection);
+        try {
+            return await this.catalogue.reconcileHostedGoalCommands(scope, goalId, recovery.recovery);
+        } finally {
+            await recovery.close();
+        }
     }
 
     isFilesystemMutationActive(workspace: string): boolean {
@@ -4453,6 +4693,50 @@ function commandsAdmissionProjection(
     return { isAdmissionCurrent: () => isCurrentCommandsAdmission(admission, server, claims, conversationKey, isExternal, meta) };
 }
 
+function commandsServiceOriginForScope(
+    isExternal: boolean,
+    conversationKey: string | null,
+    session: string,
+    meta: JsonRecord
+): CommandsServiceOrigin {
+    if (isExternal) {
+        if (!conversationKey) throw new TypeError("Commands service requires an admitted external conversation identity.");
+        return { kind: "external", conversationKey, session };
+    }
+    const grant = meta[SESSION_GRANT_META_KEY];
+    if (typeof grant !== "string") throw new TypeError("Commands service requires the verified local session grant.");
+    return { kind: "local", grant };
+}
+
+function commandsServiceConnectionForScope(
+    admission: GatewayAdmission,
+    spec: AdmittedBackendSpec | ExternalAdmittedBackendSpec,
+    workspace: string,
+    session: string,
+    claims: SessionGrantClaims,
+    conversationKey: string | null,
+    isExternal: boolean,
+    meta: JsonRecord
+): (() => CommandsServiceBackendOptions) | undefined {
+    const factory = admission.commandsServiceConnection;
+    return factory && spec.server === MCP_SERVER_COMMANDS
+        ? () =>
+              factory({
+                  role: spec.role,
+                  workspace,
+                  session,
+                  origin: commandsServiceOriginForScope(isExternal, conversationKey, session, meta),
+                  expiresAt: claims.expiresAt,
+                  hostedRecovery: true
+              })
+        : undefined;
+}
+
+function admittedScopeKey(server: string, workspace: string, session: string | undefined, claims: SessionGrantClaims): string {
+    const owner = [workspace, session ?? null];
+    return JSON.stringify(server === MCP_SERVER_COMMANDS ? [...owner, claims.expiresAt] : owner);
+}
+
 function admittedScope(options: {
     readonly name: string;
     readonly spec: AdmittedBackendSpec | ExternalAdmittedBackendSpec;
@@ -4463,7 +4747,7 @@ function admittedScope(options: {
     readonly claims: SessionGrantClaims;
     readonly conversationKey: string | null;
     readonly isExternal: boolean;
-    readonly provisioned: (workspace: string, session?: string) => PooledBackendSpec;
+    readonly provisioned: (workspace: string, session?: string, commandsServiceConnection?: () => CommandsServiceBackendOptions) => PooledBackendSpec;
 }): AdmittedScope {
     const { spec, admission, message, meta, parameters, claims, conversationKey, isExternal, provisioned } = options;
     // Neither a local signed grant nor any caller-supplied grant on an
@@ -4485,6 +4769,16 @@ function admittedScope(options: {
     // never inherits another's state. The others are workspace-scoped
     // by design: a project has one index and one filesystem.
     const scopeSession = SESSION_SCOPED_SERVERS.has(spec.server) ? session : undefined;
+    const commandsServiceConnection = commandsServiceConnectionForScope(
+        admission,
+        spec,
+        workspace,
+        session,
+        claims,
+        conversationKey,
+        isExternal,
+        meta
+    );
     const tool = parameters.name;
     const isAdmittedToolCall = message.method === TOOL_CALL_METHOD && typeof tool === "string" && spec.tools.includes(tool);
     const delegatedGoal = !isExternal && isAdmittedToolCall ? admission.resolveDelegatedGoal?.(claims) : null;
@@ -4494,8 +4788,8 @@ function admittedScope(options: {
                   ?.AUTODEV_XACPX_COORDINATOR_SESSION
             : undefined;
     return {
-        key: JSON.stringify([workspace, scopeSession ?? null]),
-        spec: () => provisioned(workspace, scopeSession),
+        key: admittedScopeKey(spec.server, workspace, scopeSession, claims),
+        spec: () => provisioned(workspace, scopeSession, commandsServiceConnection),
         owner: isExternal ? `external:${conversationKey}:${session}` : `grant:${session}`,
         ...commandsAdmissionProjection(admission, spec.server, claims, conversationKey, isExternal, meta),
         correlation: {
@@ -4545,15 +4839,32 @@ function admitted(
     const admission = options.admission;
     if (!admission) throw new Error(`${name} needs gateway admission, which is not configured`);
     const isExternal = spec.kind === "external-admitted";
-    const provisioned = (workspace: string, session?: string): PooledBackendSpec => ({
+    const provisioned = (
+        workspace: string,
+        session?: string,
+        commandsServiceConnection?: () => CommandsServiceBackendOptions
+    ): PooledBackendSpec => ({
         kind: "stdio",
         tools: spec.tools,
-        ...admission.provision(spec.server, spec.role, workspace, session, isExternal ? "external" : "local")
+        ...admission.provision(spec.server, spec.role, workspace, session, isExternal ? "external" : "local"),
+        ...(commandsServiceConnection && { commandsServiceConnection })
     });
+    const serviceConnectionFactory = admission.commandsServiceConnection;
+    const catalogueCommandsServiceConnection =
+        serviceConnectionFactory && spec.server === MCP_SERVER_COMMANDS
+            ? () =>
+                  serviceConnectionFactory({
+                      role: spec.role,
+                      workspace: admission.catalogueWorkspace,
+                      origin: { kind: "discovery", nonce: randomUUID() },
+                      expiresAt: Date.now() + 60_000,
+                      hostedRecovery: false
+                  })
+            : undefined;
     const refuse = (refusal: string): ScopeResolution => (isExternal ? { refusal, code: -32_000 } : refusal);
     return new ScopedController(
         name,
-        provisioned(admission.catalogueWorkspace),
+        provisioned(admission.catalogueWorkspace, undefined, catalogueCommandsServiceConnection),
         (message, settlementProbe) => {
             const parameters = isRecord(message.params) ? message.params : {};
             const meta = isRecord(parameters._meta) ? parameters._meta : {};
@@ -4729,7 +5040,7 @@ class ConversationRoleRoute {
         return { jsonrpc: "2.0", id: message.id, result: { tools: tools.values().toArray() } };
     }
 
-    createSession(): LogicalSession {
+    createSession(): SessionAdmission {
         return this.sessionOwner.createSession();
     }
 
@@ -4871,7 +5182,9 @@ export async function startChatgptBackendPool(
             const xacpxController = controllers.get(`${role}.${MCP_SERVER_XACPX}`);
             const admission = options.admission;
             if (!xacpxController || !admission || !(xacpxController instanceof ScopedController)) return null;
-            const session = xacpxController.createSession();
+            const sessionAdmission = xacpxController.createSession();
+            if (!sessionAdmission.admitted) return null;
+            const session = sessionAdmission.session;
             return {
                 sessionId: session.id,
                 handleTaskList: (metadata) =>
@@ -4921,7 +5234,9 @@ export async function startChatgptBackendPool(
                 if (!xacpxController) return Promise.resolve(true);
                 const admission = options.admission;
                 if (!admission || !(xacpxController instanceof ScopedController)) return Promise.resolve(false);
-                const session = xacpxController.createSession();
+                const sessionAdmission = xacpxController.createSession();
+                if (!sessionAdmission.admitted) return Promise.resolve(false);
+                const session = sessionAdmission.session;
                 return isDelegationSettledForWorkspaceSwitch({
                     key,
                     role,

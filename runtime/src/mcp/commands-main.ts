@@ -924,6 +924,42 @@ export function leaseRunDirectories(
     ];
 }
 
+/**
+Observe the same trusted Runtime and gateway lease roots as recovery
+diagnostics, but only for the exact workspace keys supplied by the goal.
+The gateway scheduler's quarantine requires settlement in its own root;
+absence of a lease in the independent Runtime root is not itself a fence.
+*/
+export function inspectCommandWorkspaceActivityAcrossRoots(
+    workspaces: readonly string[],
+    {
+        gatewayHome,
+        environment = process.env,
+        home = environment.HOME?.trim() || homedir(),
+        quarantined = new Set()
+    }: {
+        readonly gatewayHome: string;
+        readonly environment?: NodeJS.ProcessEnv;
+        readonly home?: string | undefined;
+        readonly quarantined?: ReadonlySet<string>;
+    }
+): CommandLeaseActivity {
+    try {
+        const gatewayRun = path.normalize(autodevRunDirectory({ CODEX_HOME: gatewayHome }, home));
+        let result: CommandLeaseActivity = "idle";
+        for (const directory of leaseRunDirectories(environment, home, gatewayHome)) {
+            const activity = inspectCommandWorkspaceActivity(directory, workspaces, directory === gatewayRun ? quarantined : undefined);
+            // One verified active lease suffices to block, even when another
+            // root is unobservable; no unobservable root can establish idle.
+            if (activity === "busy") return "busy";
+            if (activity === "unavailable") result = "unavailable";
+        }
+        return result;
+    } catch {
+        return "unavailable";
+    }
+}
+
 export type CommandLeaseRootObservation =
     | { readonly status: "observed"; readonly directory: string; readonly leases: readonly CommandLeaseReport[] }
     | { readonly status: "absent" | "unreadable"; readonly directory: string; readonly leases: readonly [] };

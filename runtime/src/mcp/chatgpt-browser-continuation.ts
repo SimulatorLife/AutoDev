@@ -211,20 +211,23 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
         }
     }
 
-    const isChallengeCurrent = (issued: BrowserTabEnrollment): boolean =>
+    const currentChallenge = (issued: BrowserTabEnrollment): BrowserTabEnrollment | undefined =>
         dependencies.enrollments
             .list()
-            .some(
+            .find(
                 (entry) =>
                     entry.id === issued.id &&
                     entry.status === "challenging" &&
                     entry.challengeDigest === issued.challengeDigest &&
                     entry.pageId === issued.pageId &&
                     entry.openCliSession === issued.openCliSession &&
-                    entry.contextId === issued.contextId &&
-                    entry.challengeExpiresAt !== null &&
-                    Date.parse(entry.challengeExpiresAt) > now()
+                    entry.contextId === issued.contextId
             );
+
+    const isChallengeCurrent = (issued: BrowserTabEnrollment): boolean => {
+        const current = currentChallenge(issued);
+        return current?.challengeExpiresAt != null && Date.parse(current.challengeExpiresAt) > now();
+    };
 
     function recordGoalLiveness(scope: ChatgptGoalScope | null, update: Parameters<ChatgptGoalStore["recordLiveness"]>[1]): void {
         if (!scope) return;
@@ -314,30 +317,39 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
         } catch {
             sendResult = "error";
         }
+        // The authenticated challenge can be confirmed while the bridge
+        // submission acknowledgment is outstanding. That durable receipt,
+        // not the late transport result, owns the resulting enrollment.
+        const current = currentChallenge(issued.enrollment);
+        if (!current) return true;
         if (sendResult === false) {
-            dependencies.enrollments.withdrawChallenge(enrollment.id);
+            const withdrawn = dependencies.enrollments.withdrawChallenge(enrollment.id);
+            if (!withdrawn) return true;
             try {
                 await dependencies.driver.unbind(issued.enrollment);
             } catch {
                 // A definite non-submission permits recovery on the old
                 // verified binding; releasing the candidate is best effort.
             }
-            note(enrollment, "transport_recovering", null, "Recovery challenge was not accepted by composer; retrying.");
+            note(withdrawn, "transport_recovering", null, "Recovery challenge was not accepted by composer; retrying.");
             return true;
         }
         note(
-            issued.enrollment,
+            current,
             "challenge_submitted",
             null,
             sendResult === true
                 ? "Recovery identity challenge submitted to the original conversation."
                 : "Recovery identity challenge submission outcome is unknown."
         );
-        recordGoalLiveness(scope, {
-            waitReason: "re_verifying_enrollment",
-            waitDetail: "Waiting for the original conversation to confirm its recovered browser tab.",
-            nextRecoveryAction: "await_enrollment_confirmation"
-        });
+        if (scope && goal && dependencies.goals.get(scope).goal?.status === "open") {
+            recordGoalLiveness(scope, {
+                expectedGoalId: goal.id,
+                waitReason: "re_verifying_enrollment",
+                waitDetail: "Waiting for the original conversation to confirm its recovered browser tab.",
+                nextRecoveryAction: "await_enrollment_confirmation"
+            });
+        }
         return true;
     }
 
@@ -968,7 +980,8 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
             mode: "automatic",
             expectedRevision: revision,
             transportState: "qualified",
-            hasActiveWork: activity.busy || activity.providerWaitRole !== undefined,
+            hasActiveWork: activity.busy,
+            isProviderResourceWait: activity.providerWaitRole !== undefined,
             requiresHumanInput: activity.requiresHumanInput ?? false,
             ...(activity.summary && { activeWorkSummary: activity.summary }),
             ...(activity.providerBlocker && { observedProviderBlocker: activity.providerBlocker }),
@@ -1128,7 +1141,11 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
   requesting conversation verifies it through the mounted goal lookup operation; expiry,
   closure or a definite failure revoke the candidate and fail the request.
   */
-    async function advanceGoalEnrollment(enrollment: BrowserTabEnrollment): Promise<void> {
+    async function advanceGoalEnrollment(candidate: BrowserTabEnrollment): Promise<void> {
+        // Another enrolled tab can await transport before this candidate is
+        // processed. Its old list entry cannot override an intervening proof.
+        const enrollment = currentChallenge(candidate);
+        if (!enrollment) return;
         const { activation } = enrollment;
         if (!activation) return;
         const isExpired =
@@ -1185,30 +1202,48 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
             // Delivery is unknown: never type a second challenge; expiry settles it.
             sendResult = "error";
         }
+        const current = currentChallenge(issued.enrollment);
+        if (!current) return;
         if (isChatgptTabGone(sendResult)) {
-            failGoalEnrollment(issued.enrollment, "tab_closed", "The candidate tab closed before its /goal enrollment was confirmed.");
+            failGoalEnrollment(current, "tab_closed", "The candidate tab closed before its /goal enrollment was confirmed.");
             return;
         }
         if (sendResult === false) {
             // Definitely not submitted: the next settled observation may retry.
             const withdrawn = dependencies.enrollments.withdrawChallenge(enrollment.id);
-            note(withdrawn ?? issued.enrollment, "enrollment_pending", null, "The composer did not accept the enrollment challenge; retrying.");
+            if (withdrawn) note(withdrawn, "enrollment_pending", null, "The composer did not accept the enrollment challenge; retrying.");
             return;
         }
         note(
-            issued.enrollment,
+            current,
             "challenge_submitted",
             null,
             sendResult === true ? "Enrollment challenge submitted." : "Enrollment challenge submission outcome is unknown."
         );
     }
 
-    function advanceRecoveryChallenge(enrollment: BrowserTabEnrollment): void {
-        if (enrollment.recovery?.state !== "re_verifying") return;
+    function advanceRecoveryChallenge(issued: BrowserTabEnrollment): void {
+        // A previous enrollment can await browser transport in this same
+        // tick while an authenticated request confirms this challenge.
+        const enrollment = currentChallenge(issued);
+        if (enrollment?.recovery?.state !== "re_verifying") return;
         const scope = enrollment.conversationKey && enrollment.role ? dependencies.resolveScope(enrollment.conversationKey, enrollment.role) : null;
-        const goal = scope ? dependencies.goals.get(scope).goal : null;
+        if (!scope) {
+            // A temporarily unavailable binding cannot establish that the
+            // original goal disappeared. Keep the exact challenge fenced.
+            note(enrollment, "binding_unavailable", null, "Waiting for the current workspace binding to verify browser recovery.");
+            return;
+        }
+        const { goal } = dependencies.goals.get(scope);
         if (!goal || goal.status === "completed" || goal.status === "cancelled") {
             dependencies.enrollments.revoke(enrollment.id, "The original goal is no longer active.", now());
+            return;
+        }
+        const linkedGoalId = enrollment.recoveryTurn?.goalId;
+        if (linkedGoalId && linkedGoalId !== goal.id) {
+            // The old native challenge is not evidence about a replacement
+            // goal. Retain its uncertain delivery fence without reissuing.
+            note(enrollment, "goal_not_eligible", null, "This recovery challenge belongs to a previous goal; no challenge will be replayed.");
             return;
         }
         if (goal.status !== "open") {
@@ -1218,13 +1253,18 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
         if (enrollment.challengeExpiresAt !== null && now() >= Date.parse(enrollment.challengeExpiresAt)) {
             const reason =
                 "Recovery challenge confirmation is overdue; awaiting exact late proof or explicit re-enrollment. No challenge will be replayed.";
-            recordGoalLiveness(scope, {
-                expectedGoalId: goal.id,
-                waitReason: "recovery_challenge_overdue",
-                waitDetail: reason,
-                nextRecoveryAction: "await_late_proof_or_reenroll",
-                overdue: true
-            });
+            // A legacy or identity-only recovery without a linked turn has
+            // no durable original goal identity. Report its enrollment state
+            // without attributing that wait to whichever goal is now selected.
+            if (linkedGoalId) {
+                recordGoalLiveness(scope, {
+                    expectedGoalId: linkedGoalId,
+                    waitReason: "recovery_challenge_overdue",
+                    waitDetail: reason,
+                    nextRecoveryAction: "await_late_proof_or_reenroll",
+                    overdue: true
+                });
+            }
             note(enrollment, "transport_suspended", null, reason);
             return;
         }

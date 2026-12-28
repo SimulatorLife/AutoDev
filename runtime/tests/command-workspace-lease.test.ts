@@ -29,7 +29,13 @@ import test from "node:test";
 
 import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
 import { commandWorkspaceKey, runConfinedCommand } from "../src/mcp/commands-execution.ts";
-import { createWorkspaceLease, inspectCommandLeases, inspectCommandWorkspaceActivity, releaseCommandLease } from "../src/mcp/commands-main.ts";
+import {
+    createWorkspaceLease,
+    inspectCommandLeases,
+    inspectCommandWorkspaceActivity,
+    inspectCommandWorkspaceActivityAcrossRoots,
+    releaseCommandLease
+} from "../src/mcp/commands-main.ts";
 
 const WORKSPACE_KEY = "workspace-key";
 
@@ -86,6 +92,59 @@ test("workspace activity observes recovery guards without reclaiming them", () =
         assert.equal(existsSync(lock), true);
         mkdirSync(`${lock}.recovery`, { mode: 0o700 });
         assert.equal(inspectCommandWorkspaceActivity(run, [workspace]), "unavailable");
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("goal activity checks both trusted run roots without creating or scanning unrelated leases", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-two-root-activity-"));
+    try {
+        const workspace = path.join(root, "workspace");
+        const other = path.join(root, "other");
+        const runtimeHome = path.join(root, "runtime");
+        const gatewayHome = path.join(root, "gateway");
+        const gatewayRun = path.join(gatewayHome, "run");
+        const runtimeRun = path.join(runtimeHome, "run");
+        mkdirSync(workspace);
+        mkdirSync(other);
+        const options = { environment: { AUTODEV_HOME: runtimeHome }, home: root, gatewayHome };
+        assert.equal(inspectCommandWorkspaceActivityAcrossRoots([workspace], options), "idle");
+        assert.equal(existsSync(gatewayRun), false);
+        assert.equal(existsSync(runtimeRun), false);
+        const unrelated = createWorkspaceLease(runtimeRun, commandWorkspaceKey(other)).tryAcquire();
+        assert.ok(unrelated);
+        try {
+            assert.equal(inspectCommandWorkspaceActivityAcrossRoots([workspace], options), "idle");
+            const lease = createWorkspaceLease(runtimeRun, commandWorkspaceKey(workspace)).tryAcquire();
+            assert.ok(lease);
+            assert.equal(inspectCommandWorkspaceActivityAcrossRoots([workspace], options), "busy");
+            lease.noteCommand(exitedProcessId());
+            lease.release(false);
+            assert.equal(inspectCommandWorkspaceActivityAcrossRoots([workspace], options), "unavailable");
+            appendFileSync(path.join(runtimeRun, `command-${commandWorkspaceKey(workspace)}.lock`), "supervised-settled=1\n");
+            assert.equal(inspectCommandWorkspaceActivityAcrossRoots([workspace], options), "idle");
+        } finally {
+            unrelated.release();
+        }
+        // The gateway quarantine requires its own actual settlement, even
+        // if the independently observed Runtime lease is settled.
+        assert.equal(inspectCommandWorkspaceActivityAcrossRoots([workspace], { ...options, quarantined: new Set([workspace]) }), "unavailable");
+        const gatewayLease = createWorkspaceLease(gatewayRun, commandWorkspaceKey(workspace)).tryAcquire();
+        assert.ok(gatewayLease);
+        assert.equal(inspectCommandWorkspaceActivityAcrossRoots([workspace], options), "busy");
+        gatewayLease.release();
+
+        // An unobservable root is not equivalent to an absent root. This
+        // fixture-owned invalid directory cannot hide a same-scope guard.
+        rmSync(runtimeRun, { recursive: true });
+        writeFileSync(runtimeRun, "not a run directory");
+        assert.equal(inspectCommandWorkspaceActivityAcrossRoots([workspace], options), "unavailable");
+        assert.equal(
+            inspectCommandWorkspaceActivityAcrossRoots([workspace], { ...options, environment: { AUTODEV_HOME: "relative" } }),
+            "unavailable"
+        );
+        assert.equal(readFileSync(runtimeRun, "utf8"), "not a run directory");
     } finally {
         rmSync(root, { recursive: true, force: true });
     }

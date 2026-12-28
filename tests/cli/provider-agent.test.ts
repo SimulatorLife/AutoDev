@@ -1301,7 +1301,8 @@ test("standalone role launch obtains the authoritative model and shares worker c
     mkdirSync(socketDirectory, { recursive: true, mode: 0o700 });
     const server = new SharedRouterStateServer({
         socketPath,
-        stateFile: () => join(f.root, "router-state.json")
+        stateFile: () => join(f.root, "router-state.json"),
+        isActiveGeneration: (id) => id === "fixture-worker"
     });
     const worker = new SharedRouterStateClient({
         socketPath,
@@ -1389,24 +1390,23 @@ test("standalone role launch obtains the authoritative model and shares worker c
         assert.deepEqual(await worker.call("release_managed_turn", { id }), { ok: true });
 
         const now = Date.now();
-        await worker.call("update_cooldown_delta", {
-            delta: {
-                cooldowns: {
-                    upsert: {
-                        codex: {
-                            kind: "hard",
-                            failureClass: "quota_exhausted",
-                            since: now,
-                            until: now + 60_000,
-                            resetsAt: new Date(now + 60_000).toISOString()
-                        }
-                    },
-                    remove: []
+        await worker.applyCooldownDelta({
+            cooldowns: {
+                upsert: {
+                    codex: {
+                        kind: "hard",
+                        failureClass: "quota_exhausted",
+                        since: now,
+                        until: now + 60_000,
+                        resetsAt: new Date(now + 60_000).toISOString()
+                    }
                 },
-                modelCooldowns: { upsert: {}, remove: [] },
-                failureStreaks: { upsert: {}, remove: [] },
-                probeStreaks: { upsert: {}, remove: [] }
-            }
+                remove: []
+            },
+            modelCooldowns: { upsert: {}, remove: [] },
+            probeCooldowns: { upsert: {}, remove: [] },
+            failureStreaks: { upsert: {}, remove: [] },
+            probeStreaks: { upsert: {}, remove: [] }
         });
         await assert.rejects(run(), /cooling down/u);
         assert.equal(calls, 1);

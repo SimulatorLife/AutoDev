@@ -49,7 +49,7 @@ export type ProviderStatus = {
 /**
 Distinguish a prior request's hold from the independent usage report.
 */
-function quotaCooldownStatus(provider: ControlApiProviderRecord): ProviderStatus | null {
+export function quotaCooldownStatus(provider: ControlApiProviderRecord): ProviderStatus | null {
     const cooldown = provider.health?.cooldown;
     if (cooldown?.failureClass !== "quota_exhausted") return null;
     const lastFailure = provider.health?.lastFailure;
@@ -60,7 +60,7 @@ function quotaCooldownStatus(provider: ControlApiProviderRecord): ProviderStatus
     const runtimeModels = provider.routingQuota?.models;
     const noQuotaExclusions =
         runtimeModels?.length && runtimeModels.every((model) => model.exclusion === null)
-            ? " Current Runtime quota evidence does not exclude the configured models, but this request cooldown still applies."
+            ? " The current allocation snapshot reports no quota exclusion for the configured models. That is not evidence of available quota; the reading may be absent, stale, or from another account or profile."
             : "";
     return {
         verdict: "cooling-down",

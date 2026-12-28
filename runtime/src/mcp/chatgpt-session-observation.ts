@@ -2,9 +2,14 @@
 Observe externally initiated ChatGPT work, without claiming native turn
 lifecycle or granting execution authority. One observer per gateway pool.
 */
-import { isChatgptConversationDigest, NATIVE_TOOL_HEARTBEAT_MS } from "@simulatorlife/autodev-core";
+import { isChatgptConversationDigest, mergeNativeWorkspaceObservation, NATIVE_TOOL_HEARTBEAT_MS } from "@simulatorlife/autodev-core";
 
-import { nativeSessionIdentity, type NativeSessionObservation, OBSERVED_WORKSPACE } from "../shared/native-session-observation.ts";
+import {
+    nativeSessionIdentity,
+    type NativeSessionObservation,
+    OBSERVED_WORKSPACE,
+    type ObservedWorkspaceBinding
+} from "../shared/native-session-observation.ts";
 import { createSerialQueue, type SerialQueue } from "../shared/serial-queue.ts";
 
 type PostObservation = (observation: NativeSessionObservation) => Promise<void>;
@@ -12,12 +17,13 @@ type PostObservation = (observation: NativeSessionObservation) => Promise<void>;
 interface ConversationActivity {
     count: number;
     workspace: string | null;
+    workspaceBinding?: ObservedWorkspaceBinding;
     queue: SerialQueue;
     heartbeat?: NodeJS.Timeout;
 }
 
 export interface ChatgptSessionObserver {
-    begin(key: string, workspace?: string | null): { sessionId: string; finish(): void } | undefined;
+    begin(key: string, workspace?: string | null, workspaceBinding?: ObservedWorkspaceBinding): { sessionId: string; finish(): void } | undefined;
 }
 
 const MAX_ACTIVE_CONVERSATIONS = 1024;
@@ -32,27 +38,36 @@ const NO_OBSERVED_SESSION = undefined;
 export function createChatgptSessionObserver(post: PostObservation): ChatgptSessionObserver {
     const active = new Map<string, ConversationActivity>();
     return {
-        begin(key, workspace = null) {
+        begin(key, workspace, workspaceBinding) {
             if (!isChatgptConversationDigest(key)) return NO_OBSERVED_SESSION;
             const sessionId = nativeSessionIdentity({
                 client: "chatgpt",
                 sessionId: key
             });
             if (!sessionId) return NO_OBSERVED_SESSION;
-            const label = workspace !== null && OBSERVED_WORKSPACE.test(workspace) ? workspace : null;
+            const label = typeof workspace === "string" && OBSERVED_WORKSPACE.test(workspace) ? workspace : null;
             let activity = active.get(key);
             if (!activity) {
                 if (active.size >= MAX_ACTIVE_CONVERSATIONS) return NO_OBSERVED_SESSION;
-                activity = { count: 0, workspace: label, queue: createSerialQueue() };
+                activity = { count: 0, workspace: null, queue: createSerialQueue() };
                 active.set(key, activity);
             }
             const entry = activity;
-            const isWorkspaceChanged = label !== null && entry.workspace !== label;
-            if (isWorkspaceChanged) entry.workspace = label;
+            const next = mergeNativeWorkspaceObservation(
+                { workspace: entry.workspace, ...(entry.workspaceBinding && { workspaceBindingObserved: true }) },
+                { workspace: label, ...(workspaceBinding && { workspaceBindingObserved: true }) }
+            );
+            const isWorkspaceChanged =
+                entry.workspace !== next.workspace ||
+                (workspaceBinding !== undefined &&
+                    (entry.workspaceBinding?.role !== workspaceBinding.role || entry.workspaceBinding.session !== workspaceBinding.session));
+            entry.workspace = next.workspace;
+            if (workspaceBinding) entry.workspaceBinding = workspaceBinding;
             // Preserve ordering across backends and concurrent calls. Observation
             // failure never changes the tool result or blocks backend execution.
             const enqueue = (event: "tool_start" | "tool_stop") => {
                 const observedWorkspace = entry.workspace;
+                const observedBinding = entry.workspaceBinding;
                 void entry.queue(async () => {
                     try {
                         await post({
@@ -61,7 +76,8 @@ export function createChatgptSessionObserver(post: PostObservation): ChatgptSess
                             event,
                             model: null,
                             provider: null,
-                            workspace: observedWorkspace
+                            workspace: observedWorkspace,
+                            ...(observedBinding && { workspaceBinding: observedBinding })
                         });
                     } catch {
                         // The observation endpoint is best effort.

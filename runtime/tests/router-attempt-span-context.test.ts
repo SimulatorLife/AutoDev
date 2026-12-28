@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
+import { PLAYTESTS_ANALYST_ROLE } from "@simulatorlife/autodev-core";
 
 import { endAttemptSpan, getFinishedSpans, resetTelemetryExporter, setTelemetryExporter, startAttemptSpan } from "../src/router/telemetry.ts";
 
@@ -58,8 +59,8 @@ test("provider-attempt spans carry only validated workspace and role context", (
         selection: "primary",
         attemptNumber: 1,
         workspace: { key: "SimulatorLife/AutoDev" },
-        role: "playtest-analyst"
+        role: PLAYTESTS_ANALYST_ROLE
     });
     endAttemptSpan(analystAttempt, { status: "ok" });
-    assert.equal(getFinishedSpans()[0]?.attributes?.["autodev.agent.role"], "playtest-analyst");
+    assert.equal(getFinishedSpans()[0]?.attributes?.["autodev.agent.role"], PLAYTESTS_ANALYST_ROLE);
 });

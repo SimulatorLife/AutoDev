@@ -1,7 +1,6 @@
 import path from "node:path";
 
 import type { AllocationCandidateVerdict } from "@simulatorlife/autodev-core";
-import { COOLDOWNS } from "@simulatorlife/autodev-runtime/router/cooldown";
 import type { Candidate, ManagedTurnLease } from "@simulatorlife/autodev-runtime/router/routing";
 import type { AgentLaunchStage } from "@simulatorlife/autodev-runtime/router/telemetry";
 import { createChatgptConversationRoleStore } from "@simulatorlife/autodev-runtime/shared/chatgpt-conversation-roles";
@@ -351,7 +350,6 @@ export async function executeOpencliAdmittedTurn(dependencies: OpencliTurnDepend
         settle();
     }
 
-    COOLDOWNS.clearAfterSuccess(plan.session.provider, plan.session.model);
     recordLaunch("succeeded", plan.session);
     endSessionActivity(plan.session, dependencies.turnId, "success");
     emitCompleted(result.phases);

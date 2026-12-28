@@ -22,6 +22,7 @@ import {
     type PlaytestDiscoveryVisibleState,
     type PlaytestEpisode,
     playtestObservationalMeasureValues,
+    PLAYTESTS_ANALYST_ROLE,
     PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA,
     PLAYTESTS_DISCOVERY_CONTROL_NAME_MAX_LENGTH,
     PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MAX_TOKENS,
@@ -668,7 +669,7 @@ test("discovery packet rejects mismatched frame hash and invalid packet citation
             }
         ],
         crossSessionContext: [],
-        authorRole: "playtest-analyst" as const
+        authorRole: PLAYTESTS_ANALYST_ROLE
     };
     assertPlaytestDiscoveryReviewDraft(draft);
     const grounded = groundPlaytestDiscoveryReviewInPacket(draft, packet);
@@ -735,7 +736,7 @@ test("persisted discovery review schema refuses metric and rubric claims", () =>
                 mediaType: PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MEDIA_TYPE
             }
         },
-        authorRole: "playtest-analyst",
+        authorRole: PLAYTESTS_ANALYST_ROLE,
         authorId: "analyst-1",
         measurementVersion: PLAYTESTS_MEASUREMENT_VERSION,
         chronologicalSummary: "The selected frames show two selectable stages.",
@@ -1031,7 +1032,7 @@ test("a cross-session claim must cite evidence from two of the packet's episodes
             ])
         ],
         experiments: [],
-        authorRole: "playtest-analyst" as const
+        authorRole: PLAYTESTS_ANALYST_ROLE
     };
     // A sibling's frame is cited as that sibling's, and a cross-session
     // claim's citations name each session they come from.

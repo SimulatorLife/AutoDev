@@ -6,6 +6,7 @@ worker it starts owns the router's listeners and its lifecycle.
 */
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 
+import { enableRuntimeCompileCache } from "../shared/compile-cache.ts";
 import { errorMessage } from "../shared/error-message.ts";
 import { reportWorkerStartupStage } from "./worker-startup.ts";
 
@@ -14,6 +15,7 @@ if (isEntryPoint(import.meta.url)) {
         // Report a real bootstrap boundary before loading the router, XACPX
         // and provider graph. The supervisor's absolute deadline is unchanged.
         reportWorkerStartupStage("module_load_started");
+        enableRuntimeCompileCache();
         const [{ ManagedTransportReadiness }, { startRouterServer }] = await Promise.all([
             import("./managed-transport-readiness.ts"),
             import("./server-api.ts")

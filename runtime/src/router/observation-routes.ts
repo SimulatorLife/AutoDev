@@ -13,6 +13,7 @@ import { recordRouterEvent } from "@simulatorlife/autodev-runtime/router/events"
 import type { LiveFeedRecorder } from "@simulatorlife/autodev-runtime/router/live-feed";
 import { getDefaultUsageTracker, safePrivacyWorkspace } from "@simulatorlife/autodev-runtime/router/usage";
 
+import { resolveExternalWorkspaceGrant } from "../mcp/external-workspace-state.ts";
 import { readLocalAdmission } from "../shared/local-admission.ts";
 import {
     NATIVE_SESSION_EVENT_LIMIT,
@@ -27,6 +28,7 @@ import {
     type SkillReadObservation,
     skillReadObservationSchema
 } from "../shared/skill-read-observation.ts";
+import { workspaceTelemetryKey } from "../telemetry/otel-resource-context.ts";
 import { errorBody, sendJson } from "./proxy.ts";
 import { didRecordSkillReadTelemetry } from "./telemetry.ts";
 
@@ -134,6 +136,25 @@ async function handleNativeSessionObservation(
         }
         const rawBody = await dependencies.readRequestBody(request, NATIVE_SESSION_EVENT_LIMIT);
         const observed = nativeSessionObservationSchema.parse(JSON.parse(rawBody));
+        if (observed.workspaceBinding) {
+            // The local observation credential alone cannot turn delayed
+            // telemetry from a retired binding into the session's current project.
+            const admission = readLocalAdmission(dependencies.codexHome);
+            const current =
+                admission &&
+                resolveExternalWorkspaceGrant(dependencies.codexHome, admission.secret, {
+                    conversationKey: observed.sessionId,
+                    role: observed.workspaceBinding.role
+                });
+            if (
+                !current ||
+                current.claims.session !== observed.workspaceBinding.session ||
+                workspaceTelemetryKey(current.claims.workspace) !== observed.workspace
+            ) {
+                sendJson(response, 409, errorBody("Native workspace binding observation is no longer current", "invalid_request_error"));
+                return;
+            }
+        }
         const sessionId = nativeSessionIdentity(observed)!;
         const activity = agentActivity.observeNativeSession(observed);
         if (!activity) {
@@ -148,6 +169,7 @@ async function handleNativeSessionObservation(
             provider: observed.client === "chatgpt" ? CHATGPT_OBSERVED_PROVIDER : observed.provider,
             model: observed.model,
             workspace: observed.workspace,
+            ...(observed.workspaceBinding && { workspaceBindingObserved: true as const }),
             outcome: observed.event
         });
         sendJson(response, 200, { accepted: true });

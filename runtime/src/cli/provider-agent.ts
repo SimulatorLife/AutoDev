@@ -5,7 +5,7 @@ import { chmodSync, closeSync, copyFileSync, cpSync, existsSync, lstatSync, mkdi
 import { homedir } from "node:os";
 import path from "node:path";
 
-import { isRecord } from "@simulatorlife/autodev-core";
+import { isRecord, PLAYTESTS_ANALYST_ROLE } from "@simulatorlife/autodev-core";
 import { isPathWithin } from "@simulatorlife/autodev-data/files";
 import type { RoleMcpGrant, RuleSyncSubagent } from "@simulatorlife/autodev-data/rulesync-subagents";
 import { runCommand } from "@simulatorlife/autodev-data/subprocess";
@@ -32,7 +32,6 @@ const CODEX_CONFIG_FILE = "config.toml";
 const CODEX_INSTRUCTIONS_FILE = "AGENTS.md";
 const BROWSER_TESTER_ROLE = "browser-tester";
 const PLAYTESTER_ROLE = "playtester";
-const PLAYTEST_ANALYST_ROLE = "playtest-analyst";
 const SUPPORTED_ROLES: ReadonlySet<string> = new Set(declaredRoleNames().filter((role) => roleContract(role).kind !== "orchestrator"));
 const LINE_BREAK = /\r?\n/u;
 const TOML_BARE_KEY_PATTERN = /^[A-Za-z0-9_-]+$/u;
@@ -413,7 +412,7 @@ function playtestMcpLaunchOverrides(baseConfig: TomlTable): readonly string[] {
 }
 
 function analystCodexOverrides(options: ProviderAgentOptions, sourceCodexHome: string): readonly string[] {
-    const subagent = roleSubagent(PLAYTEST_ANALYST_ROLE, options.repositoryRoot);
+    const subagent = roleSubagent(PLAYTESTS_ANALYST_ROLE, options.repositoryRoot);
     const grant = boundedRoleGrant(subagent, "playtest");
     if (grant.tools.some((tool) => !tool.startsWith("playtest."))) {
         throw new Error("The playtest analyst role must allowlist only Playtesting tools.");
@@ -591,7 +590,7 @@ function providerCodexEnvironment(
     if (options.role === PLAYTESTER_ROLE) {
         return bindPlaytesterMcpContext(providerEnvironment, options);
     }
-    const gitIdentity = options.role === PLAYTEST_ANALYST_ROLE ? {} : gitCommitIdentityEnvironment({ role: options.role, provider: "codex" });
+    const gitIdentity = options.role === PLAYTESTS_ANALYST_ROLE ? {} : gitCommitIdentityEnvironment({ role: options.role, provider: "codex" });
     return {
         ...providerEnvironment,
         ...gitIdentity
@@ -947,7 +946,7 @@ export async function runProviderAgent(
         return 0;
     }
     const requestedRole = requestedProviderAgentRole(argv);
-    const isAnalystDispatch = requestedRole === PLAYTEST_ANALYST_ROLE;
+    const isAnalystDispatch = requestedRole === PLAYTESTS_ANALYST_ROLE;
     if (!isAnalystDispatch && environment.AUTODEV_PLAYTEST_ANALYSIS_MODE === "1") {
         throw new Error("The isolated Playtesting analysis context is analyst-only.");
     }

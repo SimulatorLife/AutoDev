@@ -16,7 +16,8 @@ import {
     roleEligibilitySnapshotSchema
 } from "@simulatorlife/autodev-core";
 
-import { ProviderCooldowns } from "../src/router/cooldown/index.ts";
+import { COOLDOWN_CONFIG, type CooldownConfig, type CooldownSyncDelta, ProviderCooldowns } from "../src/router/cooldown/index.ts";
+import { createCooldownDeltaRequest } from "../src/router/cooldown/shared-delta.ts";
 import { startRouterIngressProcess } from "../src/router/ingress-process.ts";
 import { ManagedTransportReadiness } from "../src/router/managed-transport-readiness.ts";
 import { loadRoutingConfig } from "../src/router/routing.ts";
@@ -66,7 +67,7 @@ function managedTurnFixture() {
             }
             return { reason: result.reason };
         },
-        async release(client: SharedRouterStateClient, label: string) {
+        async release(client: SharedRouterStateClient, label: string, isSuccessful = false) {
             const receipt = receipts.get(label);
             assert.ok(receipt);
             if (receipt.owner === client) {
@@ -74,7 +75,7 @@ function managedTurnFixture() {
                 closeSync(receipt.fd);
                 receipts.delete(label);
             }
-            return client.call("release_managed_turn", { id: receipt.id });
+            return client.call("release_managed_turn", { id: receipt.id, ...(isSuccessful && { isSuccessful: true }) });
         },
         settleWithoutReply(label: string) {
             const receipt = receipts.get(label);
@@ -212,7 +213,7 @@ function workerHarnessSource(options: { xacpxAnnouncement?: "missing" | "wrong" 
         "    }",
         "  });",
         "  await sharedClient.connectAndSync();",
-        "  cooldowns.setMutationListener((delta) => sharedClient.notify('update_cooldown_delta', { delta }));",
+        "  cooldowns.setMutationListener((delta) => void sharedClient.applyCooldownDelta(delta).catch(() => sharedClient.close()));",
         "  concurrency.setSharedMutator({",
         "    patchLimit: async ({ storedLimit, resetToConfigFile, expectedRevision }) =>",
         "      await sharedClient.call('set_concurrency_limit', { storedLimit, resetToConfigFile, ...(expectedRevision !== undefined && { expectedRevision }) }),",
@@ -316,7 +317,8 @@ test("concurrent worker cooldown changes preserve newer provider failures", asyn
     await chmod(socketDirectory, 0o700);
     const server = new SharedRouterStateServer({
         socketPath: path.join(socketDirectory, "shared.sock"),
-        stateFile: () => path.join(root, "codex-router-state.json")
+        stateFile: () => path.join(root, "codex-router-state.json"),
+        isActiveGeneration: (id) => id === "cooldown-a"
     });
     const cooldownsA = new ProviderCooldowns();
     const cooldownsB = new ProviderCooldowns();
@@ -340,16 +342,16 @@ test("concurrent worker cooldown changes preserve newer provider failures", asyn
         let updateA: Promise<unknown> | null = null;
         let updateB: Promise<unknown> | null = null;
         cooldownsA.setMutationListener((delta) => {
-            updateA = clientA.call("update_cooldown_delta", { delta });
+            updateA = clientA.applyCooldownDelta(delta);
         });
         cooldownsB.setMutationListener((delta) => {
-            updateB = clientB.call("update_cooldown_delta", { delta });
+            updateB = clientB.applyCooldownDelta(delta);
         });
 
         // Keep B on its initial view so its independent update arrives stale,
         // after A has already published the Lattice 502 cooldown.
         isApplySyncOnB = false;
-        cooldownsA.cooldownProvider("lattice", { failureClass: "unavailable" });
+        cooldownsA.cooldownProvider("lattice", { failureClass: "probe_unavailable" });
         assert.ok(updateA);
         await updateA;
         assert.equal(cooldownsB.isCooling("lattice"), false);
@@ -358,23 +360,228 @@ test("concurrent worker cooldown changes preserve newer provider failures", asyn
         assert.ok(updateB);
         await updateB;
 
-        assert.equal(server.snapshot().cooldowns.cooldowns.lattice?.failureClass, "unavailable");
+        assert.equal(server.snapshot().cooldowns.probeCooldowns.lattice?.failureClass, "probe_unavailable");
         assert.equal(server.snapshot().cooldowns.cooldowns.claude?.failureClass, "unavailable");
-        assert.equal(server.snapshot().cooldowns.failureStreaks.lattice, 1);
+        assert.equal(server.snapshot().cooldowns.probeStreaks.lattice, 1);
         assert.equal(server.snapshot().cooldowns.failureStreaks.claude, 1);
 
-        // Explicit removals clear only the requested provider while preserving
-        // unrelated cooldown evidence in the authoritative snapshot.
-        cooldownsA.clear("lattice");
+        // A current passing probe clears only its own evidence, preserving
+        // unrelated request failure evidence in the authoritative snapshot.
+        cooldownsA.clearProbeFailures("lattice");
         assert.ok(updateA);
         await updateA;
-        assert.equal(server.snapshot().cooldowns.cooldowns.lattice, undefined);
+        assert.equal(server.snapshot().cooldowns.probeCooldowns.lattice, undefined);
         assert.equal(server.snapshot().cooldowns.cooldowns.claude?.failureClass, "unavailable");
-        assert.equal(server.snapshot().cooldowns.failureStreaks.lattice, undefined);
+        assert.equal(server.snapshot().cooldowns.probeStreaks.lattice, undefined);
         assert.equal(server.snapshot().cooldowns.failureStreaks.claude, 1);
     } finally {
         clientA.close();
         clientB.close();
+        await server.close();
+        await rm(root, { recursive: true, force: true });
+        await rm(socketDirectory, { recursive: true, force: true });
+    }
+});
+
+test("scope CAS rejects delayed removals, same-value ABA and retired cleanup while retaining stronger failures", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "autodev-cooldown-cas-"));
+    const socketDirectory = createShortTemporaryDirectory("adcr-", DAEMON_SOCKET_RESERVED_BYTES);
+    await chmod(socketDirectory, 0o700);
+    let active = "writer";
+    const server = new SharedRouterStateServer({
+        socketPath: path.join(socketDirectory, "shared.sock"),
+        stateFile: () => path.join(root, "state.json"),
+        isActiveGeneration: (id) => id === active
+    });
+    const writer = new SharedRouterStateClient({ socketPath: server.socketPath, generationId: "writer", onSync: () => {} });
+    const view = new ProviderCooldowns();
+    const stale = new SharedRouterStateClient({
+        socketPath: server.socketPath,
+        generationId: "stale",
+        onSync: (snapshot) => view.restoreSyncState(snapshot.cooldowns)
+    });
+    const provider = "claude";
+    const now = Date.now();
+    const observe = () => server.snapshot();
+    const mutation = (snapshot: ReturnType<typeof observe>, change: (state: ProviderCooldowns) => void, config?: Readonly<CooldownConfig>) => {
+        const state = new ProviderCooldowns(config);
+        state.restoreSyncState(snapshot.cooldowns);
+        let delta: CooldownSyncDelta | undefined;
+        state.setMutationListener((value) => {
+            delta = value;
+        });
+        change(state);
+        assert.ok(delta);
+        return createCooldownDeltaRequest(snapshot.cooldownObservation, delta);
+    };
+    const send = (client: SharedRouterStateClient, snapshot: ReturnType<typeof observe>, change: (state: ProviderCooldowns) => void) =>
+        client.call("apply_cooldown_delta", mutation(snapshot, change));
+    try {
+        await server.listen();
+        await Promise.all([writer.connectAndSync(), stale.connectAndSync()]);
+        await send(writer, observe(), (state) => state.cooldownProvider(provider, { now, failureClass: "unavailable" }));
+        const old = observe();
+        const delayed = mutation(old, (state) => state.clear(provider));
+        const shorter = mutation(old, (state) => state.cooldownProvider(provider, { now: now + 1, failureClass: "unavailable" }));
+        await send(writer, observe(), (state) =>
+            state.cooldownProvider(provider, { now: now + 2, failureClass: "quota_exhausted", structured: true })
+        );
+        const newer = observe().cooldowns;
+        assert.equal(newer.cooldowns[provider]?.kind, "hard");
+        assert.equal(newer.failureStreaks[provider], 2);
+        active = "stale";
+        await stale.call("apply_cooldown_delta", delayed);
+        await stale.call("apply_cooldown_delta", shorter);
+        assert.deepEqual(observe().cooldowns.cooldowns[provider], newer.cooldowns[provider]);
+        assert.equal(observe().cooldowns.failureStreaks[provider], 2);
+        assert.deepEqual(view.get(provider, now), newer.cooldowns[provider], "the rejected sender converges to authority");
+        const oldSocket = connectUnixSocket({ path: server.socketPath });
+        try {
+            await once(oldSocket, "connect");
+            const rawCall = (action: string, payload: unknown): Promise<{ ok: boolean; error?: string }> =>
+                new Promise((resolve, reject) => {
+                    let buffer = "";
+                    const id = randomUUID();
+                    const onData = (chunk: Buffer) => {
+                        buffer += chunk.toString("utf8");
+                        for (;;) {
+                            const end = buffer.indexOf("\n");
+                            if (end === -1) return;
+                            const message = JSON.parse(buffer.slice(0, end));
+                            buffer = buffer.slice(end + 1);
+                            if (message.type !== "rpc_result" || message.id !== id) continue;
+                            oldSocket.off("data", onData);
+                            oldSocket.off("error", reject);
+                            resolve(message);
+                            return;
+                        }
+                    };
+                    oldSocket.on("data", onData);
+                    oldSocket.once("error", reject);
+                    oldSocket.write(JSON.stringify({ type: "rpc", id, action, payload }) + "\n");
+                });
+            for (const generationId of ["stale", "writer"]) {
+                const hello = await rawCall("hello", {
+                    generationId,
+                    minimumContractVersion: 11,
+                    requiredCapabilities: SHARED_ROUTER_STATE_RPC_ACTIONS.map((action) =>
+                        action === "apply_cooldown_delta" ? "update_cooldown_delta" : action
+                    )
+                });
+                assert.equal(hello.ok, false);
+            }
+            assert.equal((await rawCall("update_cooldown_delta", { delta: delayed.delta })).ok, false);
+            assert.equal((await rawCall("apply_cooldown_delta", delayed)).ok, false);
+            assert.equal((await rawCall("reset_concurrency_telemetry", {})).ok, false);
+            assert.deepEqual(observe().cooldowns.cooldowns[provider], newer.cooldowns[provider]);
+        } finally {
+            oldSocket.destroy();
+        }
+        await stale.call(
+            "apply_cooldown_delta",
+            mutation(observe(), (state) => state.clear(provider))
+        );
+        assert.deepEqual(
+            observe().cooldowns.cooldowns[provider],
+            newer.cooldowns[provider],
+            "even a matching worker cannot remove an active request hold"
+        );
+        const longer = mutation(old, (state) =>
+            state.cooldownProvider(provider, {
+                now: now + 3,
+                failureClass: "quota_exhausted",
+                structured: true,
+                resetsAt: new Date(now + 7_200_000).toISOString()
+            })
+        );
+        await writer.call("apply_cooldown_delta", longer);
+        assert.equal(observe().cooldowns.cooldowns[provider]?.until, now + 7_200_000, "a stale observation may strengthen the actual hold");
+
+        await stale.call("reset_concurrency_telemetry", {});
+        const independentBase = observe();
+        const independentReset = new Date(now + 60_000).toISOString();
+        const requestHold = mutation(independentBase, (state) =>
+            state.cooldownProvider(provider, {
+                now,
+                failureClass: "quota_exhausted",
+                resetsAt: independentReset,
+                structured: true
+            })
+        );
+        const longerProbe = mutation(independentBase, (state) => state.cooldownProvider(provider, { now, failureClass: "probe_unavailable" }), {
+            ...COOLDOWN_CONFIG,
+            probeCooldownMs: 120_000,
+            probeCooldownMaxMs: 120_000
+        });
+        await writer.call("apply_cooldown_delta", requestHold);
+        await stale.call("apply_cooldown_delta", longerProbe);
+        const independent = observe().cooldowns;
+        assert.equal(independent.cooldowns[provider]?.kind, "hard");
+        assert.equal(independent.cooldowns[provider]?.resetsAt, independentReset);
+        assert.equal(independent.cooldowns[provider]?.until, now + 60_000);
+        assert.equal(independent.probeCooldowns[provider]?.until, now + 120_000);
+        const projected = new ProviderCooldowns();
+        projected.restoreSyncState(independent);
+        assert.equal(projected.get(provider, now + 60_001)?.kind, "probe");
+        await send(stale, observe(), (state) => state.clearProbeFailures(provider));
+        assert.deepEqual(observe().cooldowns.cooldowns[provider], independent.cooldowns[provider]);
+        assert.equal(observe().cooldowns.probeCooldowns[provider], undefined);
+        assert.equal(observe().cooldowns.probeStreaks[provider], undefined);
+
+        await stale.call("reset_concurrency_telemetry", {});
+        const probe = () => observe().cooldowns.probeStreaks[provider];
+        await send(stale, observe(), (state) => state.cooldownProvider(provider, { now, failureClass: "probe_unavailable" }));
+        const firstProbe = observe();
+        const staleProbeClear = mutation(firstProbe, (state) => state.clearProbeFailures(provider));
+        await stale.call("apply_cooldown_delta", staleProbeClear);
+        assert.equal(probe(), undefined);
+        await send(stale, observe(), (state) => state.cooldownProvider(provider, { now, failureClass: "probe_unavailable" }));
+        const secondProbe = observe();
+        assert.equal(probe(), 1);
+        assert.deepEqual(secondProbe.cooldowns, firstProbe.cooldowns);
+        assert.notEqual(secondProbe.cooldownObservation.revisions[provider], firstProbe.cooldownObservation.revisions[provider]);
+        await stale.call("apply_cooldown_delta", staleProbeClear);
+        assert.equal(probe(), 1, "equal values after deletion/recreation cannot authorize a stale cleanup");
+        await assert.rejects(writer.call("reset_concurrency_telemetry", {}), /current negotiated active generation/u);
+        assert.equal(probe(), 1);
+        const currentProbeClear = mutation(observe(), (state) => state.clearProbeFailures(provider));
+        await writer.call("apply_cooldown_delta", currentProbeClear);
+        assert.equal(probe(), 1, "retiring worker cannot clear even matching current probe evidence");
+        // An unrelated scope mutation does not invalidate the matching active probe removal.
+        await send(writer, observe(), (state) => state.cooldownProvider("codex", { now, failureClass: "unavailable" }));
+        await stale.call("apply_cooldown_delta", currentProbeClear);
+        assert.equal(probe(), undefined);
+        assert.ok(observe().cooldowns.cooldowns.codex);
+
+        const expired = now - 120_000;
+        await stale.call("reset_concurrency_telemetry", {});
+        await send(stale, observe(), (state) => state.cooldownProvider(provider, { now: expired, failureClass: "unavailable" }));
+        const firstFailure = observe();
+        const staleFailureClear = mutation(firstFailure, (state) => state.clear(provider));
+        await stale.call("reset_concurrency_telemetry", {});
+        await send(stale, observe(), (state) => state.cooldownProvider(provider, { now: expired, failureClass: "unavailable" }));
+        const secondFailure = observe();
+        assert.deepEqual(secondFailure.cooldowns, firstFailure.cooldowns);
+        assert.notEqual(secondFailure.cooldownObservation.revisions[provider], firstFailure.cooldownObservation.revisions[provider]);
+        await stale.call("apply_cooldown_delta", staleFailureClear);
+        assert.deepEqual(observe().cooldowns, secondFailure.cooldowns, "identical recreated failure evidence retains its streak and expired record");
+
+        await send(stale, observe(), (state) =>
+            state.cooldownProvider(provider, { now: expired, failureClass: "model_unavailable", model: "sonnet" })
+        );
+        const expiredModel = observe();
+        const removeExpired = mutation(expiredModel, (state) => state.clearModel(provider, "sonnet"));
+        await send(stale, observe(), (state) => state.cooldownProvider(provider, { now, failureClass: "model_unavailable", model: "opus" }));
+        await stale.call("apply_cooldown_delta", removeExpired);
+        assert.equal(observe().cooldowns.modelCooldowns[provider + "\0sonnet"], undefined);
+        assert.ok(observe().cooldowns.modelCooldowns[provider + "\0opus"]);
+        const oldEpoch = { ...currentProbeClear, epoch: randomUUID() };
+        await assert.rejects(stale.call("apply_cooldown_delta", oldEpoch), /replaced Router authority/u);
+        const missingScope = { ...currentProbeClear, observedScopeRevisions: {} };
+        await assert.rejects(stale.call("apply_cooldown_delta", missingScope), /exact observed scope revisions/u);
+    } finally {
+        writer.close();
+        stale.close();
         await server.close();
         await rm(root, { recursive: true, force: true });
         await rm(socketDirectory, { recursive: true, force: true });
@@ -402,7 +609,7 @@ test("the ingress persists an exact observed model refusal across restart withou
         await client.connectAndSync();
         let update: Promise<unknown> | null = null;
         cooldowns.setMutationListener((delta) => {
-            update = client.call("update_cooldown_delta", { delta });
+            update = client.applyCooldownDelta(delta);
         });
         const provider = "opencli-chatgpt";
         const model = "opencli-chatgpt-balanced";
@@ -975,6 +1182,179 @@ test("workers reject unversioned shared state before applying a snapshot or admi
     }
 });
 
+test("v12 workers refuse the legacy v11 cooldown delta contract before publishing state", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "ad-v11-cooldown-"));
+    const socketPath = path.join(directory, "state.sock");
+    const owner = new SharedRouterStateServer({
+        socketPath: path.join(directory, "unused.sock"),
+        stateFile: () => path.join(directory, "state.json")
+    });
+    const snapshot = owner.snapshot();
+    const server = createUnixServer((socket) => {
+        socket.once("data", (chunk) => {
+            const message = JSON.parse(chunk.toString("utf8").trim());
+            socket.write(
+                JSON.stringify({
+                    type: "rpc_result",
+                    id: message.id,
+                    ok: true,
+                    result: {
+                        ...snapshot,
+                        sharedStateContractVersion: 11,
+                        sharedStateCapabilities: SHARED_ROUTER_STATE_RPC_ACTIONS.map((action) =>
+                            action === "apply_cooldown_delta" ? "update_cooldown_delta" : action
+                        )
+                    }
+                }) + "\n"
+            );
+        });
+    });
+    let applied = 0;
+    const client = new SharedRouterStateClient({
+        socketPath,
+        generationId: "v12",
+        onSync: () => {
+            applied += 1;
+        }
+    });
+    try {
+        await new Promise<void>((resolve, reject) => {
+            server.once("error", reject);
+            server.listen(socketPath, resolve);
+        });
+        await assert.rejects(client.connectAndSync(), /worker requires 12, ingress provides 11/u);
+        assert.equal(applied, 0);
+        assert.equal(client.currentSnapshot, null);
+    } finally {
+        client.close();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+        await rm(directory, { recursive: true, force: true });
+    }
+});
+
+test("a pending cooldown failure survives intervening weaker IPC broadcasts until authoritative acknowledgement", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "ad-pending-cooldown-"));
+    const socketPath = path.join(directory, "state.sock");
+    const owner = new SharedRouterStateServer({
+        socketPath: path.join(directory, "unused.sock"),
+        stateFile: () => path.join(directory, "state.json")
+    });
+    const initial = owner.snapshot();
+    const requests = Array.from({ length: 3 }, () => Promise.withResolvers<{ socket: Socket; id: string }>());
+    let requestCount = 0;
+    const server = createUnixServer((socket) => {
+        let buffer = "";
+        socket.on("data", (chunk) => {
+            buffer += chunk.toString("utf8");
+            for (;;) {
+                const end = buffer.indexOf("\n");
+                if (end === -1) break;
+                const request = JSON.parse(buffer.slice(0, end));
+                buffer = buffer.slice(end + 1);
+                if (request.action === "hello") {
+                    socket.write(
+                        JSON.stringify({
+                            type: "rpc_result",
+                            id: request.id,
+                            ok: true,
+                            result: {
+                                ...initial,
+                                sharedStateContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION,
+                                sharedStateCapabilities: SHARED_ROUTER_STATE_RPC_ACTIONS
+                            }
+                        }) + "\n"
+                    );
+                } else {
+                    assert.equal(request.action, "apply_cooldown_delta");
+                    requests[requestCount++]!.resolve({ socket, id: request.id });
+                }
+            }
+        });
+    });
+    const state = new ProviderCooldowns();
+    const interveningSync = Promise.withResolvers<void>();
+    const client = new SharedRouterStateClient({
+        socketPath,
+        generationId: "worker",
+        onSync: (snapshot) => {
+            state.restoreSyncState(snapshot.cooldowns);
+            if (snapshot.version === initial.version + 1) interveningSync.resolve();
+        }
+    });
+    try {
+        await new Promise<void>((resolve, reject) => {
+            server.once("error", reject);
+            server.listen(socketPath, resolve);
+        });
+        await client.connectAndSync();
+        const submitted: Promise<unknown>[] = [];
+        state.setMutationListener((delta) => {
+            submitted.push(client.applyCooldownDelta(delta));
+        });
+        const now = Date.now();
+        const failUntil = (duration: number) =>
+            state.cooldownProvider("claude", {
+                now,
+                failureClass: "quota_exhausted",
+                structured: true,
+                resetsAt: new Date(now + duration).toISOString()
+            });
+        failUntil(60_000);
+        const firstState = state.snapshotSyncState();
+        const firstHold = firstState.cooldowns.claude;
+        assert.ok(firstHold);
+        failUntil(120_000);
+        const secondState = state.snapshotSyncState();
+        const secondHold = secondState.cooldowns.claude;
+        assert.ok(secondHold);
+        const first = await requests[0]!.promise;
+        const second = await requests[1]!.promise;
+        first.socket.write(JSON.stringify({ type: "sync", snapshot: { ...initial, version: initial.version + 1 } }) + "\n");
+        await interveningSync.promise;
+        assert.deepEqual(state.get("claude", now), secondHold, "pending stronger failure survives a weaker canonical broadcast");
+        assert.equal(client.currentSnapshot?.cooldowns.cooldowns.claude, undefined, "optimistic state is not authoritative evidence");
+        const committedFirst = {
+            ...initial,
+            version: initial.version + 2,
+            cooldowns: firstState,
+            cooldownObservation: { epoch: initial.cooldownObservation.epoch, revisions: { claude: 1 } }
+        };
+        const acknowledge = (request: { socket: Socket; id: string }, version: number, snapshot?: typeof committedFirst) =>
+            request.socket.write(
+                (snapshot ? JSON.stringify({ type: "sync", snapshot }) + "\n" : "") +
+                    JSON.stringify({ type: "rpc_result", id: request.id, ok: true, result: { ok: true, version } }) +
+                    "\n"
+            );
+        acknowledge(first, committedFirst.version, committedFirst);
+        await submitted[0];
+        assert.deepEqual(client.currentSnapshot?.cooldowns.cooldowns.claude, firstHold);
+        assert.deepEqual(state.get("claude", now), secondHold, "first acknowledgement cannot discard later pending failure");
+        const committedSecond = {
+            ...committedFirst,
+            version: initial.version + 3,
+            cooldowns: secondState,
+            cooldownObservation: { epoch: initial.cooldownObservation.epoch, revisions: { claude: 2 } }
+        };
+        acknowledge(second, committedSecond.version, committedSecond);
+        await submitted[1];
+        assert.deepEqual(state.get("claude", now), secondHold);
+        assert.deepEqual(client.currentSnapshot?.cooldowns.cooldowns.claude, secondHold);
+
+        failUntil(180_000);
+        const thirdHold = state.get("claude", now);
+        const third = await requests[2]!.promise;
+        acknowledge(third, committedSecond.version + 1);
+        await assert.rejects(submitted[2]!, /not acknowledged by an authoritative snapshot/u);
+        assert.deepEqual(state.get("claude", now), thirdHold, "uncertain publication must not discard stronger local evidence");
+        await assert.rejects(client.call("reserve_managed_turn", {}), /not connected/u);
+        assert.equal(requestCount, 3, "no replay of an unacknowledged mutation");
+    } finally {
+        client.close();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+        await rm(directory, { recursive: true, force: true });
+    }
+});
+
 test("workers reject shared-state ingress missing any required RPC capability even when version matches", async () => {
     const directory = await mkdtemp(path.join(tmpdir(), "autodev-missing-cap-"));
     const socketPath = path.join(directory, "state.sock");
@@ -1027,7 +1407,11 @@ test("read-only role readiness observes quota cooldown and managed capacity acro
     const directory = await mkdtemp(path.join(tmpdir(), "autodev-role-readiness-"));
     const turns = managedTurnFixture();
     const socketPath = path.join(directory, "state.sock");
-    const server = new SharedRouterStateServer({ socketPath, stateFile: () => path.join(directory, "state.json") });
+    const server = new SharedRouterStateServer({
+        socketPath,
+        stateFile: () => path.join(directory, "state.json"),
+        isActiveGeneration: (id) => id === "a"
+    });
     const a = new SharedRouterStateClient({ socketPath, generationId: "a", onSync: () => {} });
     const b = new SharedRouterStateClient({ socketPath, generationId: "b", onSync: () => {} });
     try {
@@ -1068,7 +1452,7 @@ test("read-only role readiness observes quota cooldown and managed capacity acro
         assert.deepEqual(await turns.release(a, "two"), { ok: true });
 
         const now = Date.now();
-        const cooldownDelta = (until: number) => ({
+        const cooldownDelta = (until: number): CooldownSyncDelta => ({
             cooldowns: {
                 upsert: {
                     codex: { kind: "hard", failureClass: "quota_exhausted", resetsAt: new Date(until).toISOString(), since: now - 60_000, until }
@@ -1076,10 +1460,11 @@ test("read-only role readiness observes quota cooldown and managed capacity acro
                 remove: []
             },
             modelCooldowns: { upsert: {}, remove: [] },
+            probeCooldowns: { upsert: {}, remove: [] },
             failureStreaks: { upsert: {}, remove: [] },
             probeStreaks: { upsert: {}, remove: [] }
         });
-        await a.call("update_cooldown_delta", { delta: cooldownDelta(now + 60_000) });
+        await a.applyCooldownDelta(cooldownDelta(now + 60_000));
         assert.deepEqual(await readiness("parent"), { ready: false });
         const exhausted = await inspect("parent");
         assert.equal(exhausted.capacityAvailable, false);
@@ -1088,7 +1473,9 @@ test("read-only role readiness observes quota cooldown and managed capacity acro
             exhausted.candidates.some((candidate) => candidate.status === "selected"),
             false
         );
-        await a.call("update_cooldown_delta", { delta: cooldownDelta(now - 1000) });
+        await a.applyCooldownDelta(cooldownDelta(now - 1000));
+        assert.deepEqual(await readiness("parent"), { ready: false }, "a shorter observation cannot erase the active hold");
+        await a.call("reset_concurrency_telemetry", {});
         assert.deepEqual(await readiness("parent"), { ready: true });
         assert.equal((await inspect("parent")).capacityAvailable, true);
     } finally {
@@ -1123,7 +1510,12 @@ test("shared ingress uses one fresh local transport observation for advisory and
         },
         () => now
     );
-    const server = new SharedRouterStateServer({ socketPath, stateFile: () => path.join(directory, "state.json"), managedTransportReadiness });
+    const server = new SharedRouterStateServer({
+        socketPath,
+        stateFile: () => path.join(directory, "state.json"),
+        managedTransportReadiness,
+        isActiveGeneration: (id) => id === "health"
+    });
     const client = new SharedRouterStateClient({ socketPath, generationId: "health", onSync: () => {} });
     const disappearing = new SharedRouterStateClient({ socketPath, generationId: "disappearing", onSync: () => {} });
     try {
@@ -1177,7 +1569,7 @@ test("shared ingress uses one fresh local transport observation for advisory and
         const cooldowns = new ProviderCooldowns();
         let update: Promise<unknown> | undefined;
         cooldowns.setMutationListener((delta) => {
-            update = client.call("update_cooldown_delta", { delta });
+            update = client.applyCooldownDelta(delta);
         });
         cooldowns.cooldownProvider(provider, { failureClass: "model_unavailable", model, detail: "Model selection disabled." });
         await update;
@@ -1194,6 +1586,10 @@ test("shared ingress uses one fresh local transport observation for advisory and
 
         cooldowns.clear(provider);
         await update;
+        assert.deepEqual(await reserve("worker-cannot-clear-quota"), { reason: "quota_exhausted" });
+        // Reset the fixture through the explicit authoritative path, not a raw
+        // optimistic worker deletion, before testing disconnect capacity.
+        await client.call("reset_concurrency_telemetry", {});
         now += 5000;
         const entered = Promise.withResolvers<void>();
         const resume = Promise.withResolvers<void>();
@@ -1229,6 +1625,128 @@ test("shared ingress uses one fresh local transport observation for advisory and
         turns.close();
         disappearing.close();
         client.close();
+        await server.close();
+        await rm(directory, { recursive: true, force: true });
+    }
+});
+
+test("durable managed settlement resets only unchanged expired evidence from the current generation", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "ad-success-fence-"));
+    const turns = managedTurnFixture();
+    const socketPath = path.join(directory, "state.sock");
+    let activeGeneration = "a";
+    const server = new SharedRouterStateServer({
+        socketPath,
+        stateFile: () => path.join(directory, "state.json"),
+        isActiveGeneration: (id) => id === activeGeneration
+    });
+    const a = new SharedRouterStateClient({ socketPath, generationId: "a", onSync: () => {} });
+    const b = new SharedRouterStateClient({ socketPath, generationId: "b", onSync: () => {} });
+    const provider = "claude";
+    const model = "sonnet";
+    const reserve = (client: SharedRouterStateClient, label: string) => turns.reserve(client, label, label, label, provider, model);
+    const exhausted = () => server.snapshot().cooldowns.cooldowns[provider];
+    const streak = () => server.snapshot().cooldowns.failureStreaks[provider] ?? 0;
+    const publish = async (client: SharedRouterStateClient, failureClass: string, now: number) => {
+        const state = new ProviderCooldowns();
+        state.restoreSyncState(server.snapshot().cooldowns);
+        let update: Promise<unknown> | undefined;
+        state.setMutationListener((delta) => {
+            update = client.applyCooldownDelta(delta);
+        });
+        state.cooldownProvider(provider, { now, failureClass, structured: true });
+        assert.ok(update);
+        await update;
+    };
+    try {
+        await server.listen();
+        await Promise.all([a.connectAndSync(), b.connectAndSync()]);
+        await a.call("patch_routing_policy", { routingPolicy: { providerLimits: { claude: { perSession: null, acrossSessions: 3 } } } });
+        const past = Date.now() - 60_000;
+        await publish(a, "unavailable", past);
+        assert.equal(streak(), 1);
+        assert.deepEqual(await reserve(a, "recovered"), { reason: null });
+        assert.deepEqual(await turns.release(b, "recovered", true), { ok: false }, "foreign generation cannot settle the reservation");
+        assert.equal(streak(), 1);
+        assert.deepEqual(await turns.release(a, "recovered", true), { ok: true });
+        assert.equal(streak(), 0);
+        assert.equal(exhausted(), undefined);
+
+        await publish(a, "unavailable", past);
+        assert.deepEqual(await reserve(a, "retiring"), { reason: null });
+        activeGeneration = "b";
+        assert.deepEqual(await turns.release(a, "retiring", true), { ok: true });
+        assert.equal(streak(), 1, "retiring generation may settle capacity but not reset health");
+        assert.deepEqual(await reserve(b, "failed"), { reason: null });
+        assert.deepEqual(await turns.release(b, "failed"), { ok: true });
+        assert.equal(streak(), 1, "settled is not successful");
+        assert.deepEqual(await reserve(b, "earlier"), { reason: null });
+        assert.deepEqual(await reserve(b, "later"), { reason: null });
+        await publish(b, "quota_exhausted", Date.now());
+        const newer = exhausted();
+        assert.equal(newer?.kind, "hard");
+        assert.equal(streak(), 2);
+        assert.deepEqual(await turns.release(b, "later"), { ok: true });
+        assert.deepEqual(await turns.release(b, "earlier", true), { ok: true });
+        assert.deepEqual(exhausted(), newer);
+        assert.equal(streak(), 2);
+        assert.deepEqual(await reserve(b, "refused"), { reason: "quota_exhausted" });
+    } finally {
+        turns.close();
+        a.close();
+        b.close();
+        await server.close();
+        await rm(directory, { recursive: true, force: true });
+    }
+});
+
+test("a restored durable managed reservation can settle capacity but cannot recreate its success fence", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "ad-restored-success-"));
+    const socketPath = path.join(directory, "state.sock");
+    const options = { socketPath, stateFile: () => path.join(directory, "state.json"), isActiveGeneration: (id: string) => id === "a" };
+    let server = new SharedRouterStateServer(options);
+    const originalClient = new SharedRouterStateClient({ socketPath, generationId: "a", onSync: () => {} });
+    const client = new SharedRouterStateClient({ socketPath, generationId: "a", onSync: () => {} });
+    const id = randomUUID();
+    let fd: number | undefined;
+    try {
+        await server.listen();
+        await originalClient.connectAndSync();
+        const response = (await originalClient.call("reserve_managed_turn", {
+            id,
+            subject: "restored-subject",
+            sessionId: "restored-session",
+            provider: "claude",
+            model: "sonnet",
+            pid: process.pid
+        })) as { reason: string | null; receiptPath?: string };
+        assert.equal(response.reason, null);
+        assert.ok(response.receiptPath);
+        fd = openManagedTurnReceipt(response.receiptPath, id);
+        authorizeManagedTurnReceipt(fd);
+        originalClient.close();
+        await server.close();
+        server = new SharedRouterStateServer(options);
+        await server.listen();
+        await client.connectAndSync();
+        const newer = new ProviderCooldowns();
+        let update: Promise<unknown> | undefined;
+        newer.setMutationListener((delta) => {
+            update = client.applyCooldownDelta(delta);
+        });
+        newer.cooldownProvider("claude", { now: Date.now() - 60_000, failureClass: "unavailable" });
+        assert.ok(update);
+        await update;
+        assert.equal(server.snapshot().cooldowns.failureStreaks.claude, 1);
+        settleManagedTurnReceipt(fd, true);
+        closeSync(fd);
+        fd = undefined;
+        assert.deepEqual(await client.call("release_managed_turn", { id, isSuccessful: true }), { ok: true });
+        assert.equal(server.snapshot().cooldowns.failureStreaks.claude, 1);
+    } finally {
+        if (fd !== undefined) closeSync(fd);
+        client.close();
+        originalClient.close();
         await server.close();
         await rm(directory, { recursive: true, force: true });
     }
@@ -1279,6 +1797,16 @@ test("managed turn admission is atomic across generations and owner-scoped", asy
         await assert.rejects(
             a.call("hello", {
                 generationId: "a",
+                minimumContractVersion: 11,
+                requiredCapabilities: SHARED_ROUTER_STATE_RPC_ACTIONS.map((action) =>
+                    action === "apply_cooldown_delta" ? "update_cooldown_delta" : action
+                )
+            }),
+            /Incompatible Router shared-state capabilities/u
+        );
+        await assert.rejects(
+            a.call("hello", {
+                generationId: "a",
                 requiredCapabilities: ["reserve_managed_turn", "nonexistent_future_rpc"]
             }),
             /Incompatible Router shared-state capabilities/u
@@ -1287,9 +1815,9 @@ test("managed turn admission is atomic across generations and owner-scoped", asy
             a.call("hello", {
                 generationId: "a",
                 minimumContractVersion: Math.max(1, SHARED_ROUTER_STATE_CONTRACT_VERSION - 1),
-                requiredCapabilities: SHARED_ROUTER_STATE_RPC_ACTIONS.filter((action) => action !== "update_cooldown_delta")
+                requiredCapabilities: SHARED_ROUTER_STATE_RPC_ACTIONS.filter((action) => action !== "apply_cooldown_delta")
             }),
-            /worker lacks update_cooldown_delta/u
+            /worker lacks apply_cooldown_delta/u
         );
         await a.call("patch_routing_policy", {
             routingPolicy: {
@@ -1321,24 +1849,23 @@ test("managed turn admission is atomic across generations and owner-scoped", asy
         // A newly published provider exhaustion vetoes an otherwise available slot.
         const now = Date.now();
         const resetsAt = new Date(now + 60_000).toISOString();
-        await loser.call("update_cooldown_delta", {
-            delta: {
-                cooldowns: {
-                    upsert: {
-                        claude: {
-                            kind: "hard",
-                            failureClass: "quota_exhausted",
-                            resetsAt,
-                            since: now,
-                            until: now + 60_000
-                        }
-                    },
-                    remove: []
+        await loser.applyCooldownDelta({
+            cooldowns: {
+                upsert: {
+                    claude: {
+                        kind: "hard",
+                        failureClass: "quota_exhausted",
+                        resetsAt,
+                        since: now,
+                        until: now + 60_000
+                    }
                 },
-                modelCooldowns: { upsert: {}, remove: [] },
-                failureStreaks: { upsert: {}, remove: [] },
-                probeStreaks: { upsert: {}, remove: [] }
-            }
+                remove: []
+            },
+            modelCooldowns: { upsert: {}, remove: [] },
+            probeCooldowns: { upsert: {}, remove: [] },
+            failureStreaks: { upsert: {}, remove: [] },
+            probeStreaks: { upsert: {}, remove: [] }
         });
         assert.deepEqual(await reserve(loser, "exhausted", "fresh-child"), {
             reason: "quota_exhausted"

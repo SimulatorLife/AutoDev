@@ -50,6 +50,12 @@ export function observedProjectId(cwd: string | null): string | null {
     return projectId !== null && OBSERVED_WORKSPACE.test(projectId) ? projectId : null;
 }
 
+const observedWorkspaceBindingSchema = z.strictObject({
+    role: z.string().regex(/^[a-z0-9-]{1,64}$/u),
+    session: z.string().refine((id) => safeAutoDevelopmentSessionId(id) === id)
+});
+export type ObservedWorkspaceBinding = z.infer<typeof observedWorkspaceBindingSchema>;
+
 export const nativeSessionObservationSchema = z
     .object({
         client: z.enum(NATIVE_SESSION_CLIENTS),
@@ -61,7 +67,9 @@ export const nativeSessionObservationSchema = z
     it records none. Never inferred from the client or the model.
     */
         provider: z.string().regex(OBSERVED_LABEL).nullable(),
-        workspace: z.string().regex(OBSERVED_WORKSPACE).nullable()
+        workspace: z.string().regex(OBSERVED_WORKSPACE).nullable(),
+        // Trusted gateway observation only, never forwarded into tool metadata or logs.
+        workspaceBinding: observedWorkspaceBindingSchema.optional()
     })
     .strict()
     .refine((event) => nativeSessionIdentity(event) !== null)
@@ -71,7 +79,7 @@ export const nativeSessionObservationSchema = z
               (event.event === "tool_start" || event.event === "tool_stop") &&
               event.model === null &&
               event.provider === null
-            : event.event !== "tool_start" && event.event !== "tool_stop"
+            : event.event !== "tool_start" && event.event !== "tool_stop" && event.workspaceBinding === undefined
     );
 
 export type NativeSessionObservation = z.infer<typeof nativeSessionObservationSchema>;

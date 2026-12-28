@@ -48,7 +48,7 @@ import {
 } from "./support/commands-service-process-fixture.ts";
 
 const secret = "a".repeat(64);
-const digest = "b".repeat(64);
+const digest = "sha256:" + "b".repeat(64);
 const PRINTF = process.platform === "win32" ? process.execPath : realpathSync("/usr/bin/printf");
 
 const fixture = {
@@ -239,7 +239,10 @@ test("authenticated Runtime Commands service reuses its scheduler and session ta
     await new Promise((resolve) => setTimeout(resolve, 25));
     assert.equal(service.snapshot().retainedFrontends, 0);
     assert.equal(service.snapshot().scheduler.executionStarts, 0);
-    assert.equal(service.snapshot().retainedSessions, 2);
+    // A quiescent execution session is released once its last owner is gone.
+    assert.equal(service.snapshot().retainedSessions, 0);
+    // Its durable receipt stays on disk, so a later connection still reads it.
+    assert.equal(existsSync(path.join(scope.taskDirectory, `${created.task.taskId}.json`)), true);
     assert.equal(scopeResolutions, 3);
 });
 
@@ -506,7 +509,7 @@ test(
         // A killed Unix socket owner can leave its own pathname behind. This
         // path is inside the private test-only directory, never a live socket.
         rmSync(socketPath, { force: true });
-        const restoredScope = { ...scope, digest: "e".repeat(64) };
+        const restoredScope = { ...scope, digest: "sha256:" + "e".repeat(64) };
         const nextGeneration = "fixture-generation-after-restart";
         const restored = await startProcess("service", { serviceFence: { generation: nextGeneration, catalogueRevision: restoredScope.digest } });
         assert.equal(restored.message.ready, true);
@@ -538,7 +541,6 @@ test(
         const { _meta: relatedTask, ...nativeOutcome } = result;
         assert.deepEqual(relatedTask?.["io.modelcontextprotocol/related-task"], { taskId: secondId });
         assert.deepEqual(recovery.receipt?.result, nativeOutcome);
-        await recoveredPeer.transport.requestHostedRecovery({ operation: "acknowledge", submissionId, commandId: "test" });
         assert.deepEqual(await recoveredPeer.transport.requestHostedRecovery({ operation: "recover", submissionId, commandId: "test" }), recovery);
         // Existing supervisor owns actual cleanup after its broker disappears;
         // the task report intentionally does not infer verified cleanup from
@@ -621,7 +623,7 @@ test("Commands service binds verified origins, refuses stale scope and restricts
         return peer;
     }
     for (const mismatch of [
-        { catalogueRevision: "c".repeat(64) },
+        { catalogueRevision: "sha256:" + "c".repeat(64) },
         { workspaceId: "another-project" },
         { commandProfile: "wrong-profile" },
         { generation: "stale-generation" }
@@ -893,4 +895,115 @@ test("Commands service bounds authentication and gates the actual SDK projection
             ),
         (error: unknown) => error instanceof Error && error.message === "Commands service authentication token exceeds capacity."
     );
+});
+
+/**
+A long-lived service must not refuse new sessions because idle ones are
+still retained. A quiescent execution session is released, while a session
+that still owns running work keeps its state and its durable receipt.
+*/
+test("Commands service retires quiescent execution sessions and keeps active sessions", { timeout: 300_000 }, async (t) => {
+    const directory = mkdtempSync(path.join(tmpdir(), "autodev-commands-retire-"));
+    const root = realpathSync(directory);
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const scope = scopeFixture(root);
+    const socketDirectory = createShortTemporaryDirectory("adcret-", Buffer.byteLength("/commands.sock"));
+    t.after(() => rmSync(socketDirectory, { recursive: true, force: true }));
+    const socketPath = path.join(socketDirectory, "commands.sock");
+    const scheduler = new CommandScheduler();
+    const entered = Promise.withResolvers<AbortSignal>();
+    t.mock.method(scheduler, "submit", async (request: ScheduledCommand) => {
+        entered.resolve(request.signal);
+        if (!request.signal.aborted) await once(request.signal, "abort");
+        return {
+            cleanupVerified: true,
+            result: {
+                commandId: request.commandId,
+                status: "cancelled",
+                exitCode: null,
+                durationMs: 1,
+                stdout: "",
+                stderr: "",
+                outputTruncated: false
+            }
+        };
+    });
+    const codexHome = path.join(root, ".codex");
+    mkdirSync(codexHome, { mode: 0o700 });
+    ensureLocalAdmission(codexHome);
+    writeFileSync(externalWorkspacesFile(codexHome), "invalid binding store", { mode: 0o600 });
+    const originAuthority = fixtureOriginAuthority(root, scope.workspace);
+    const service = await startRuntimeCommandsService({
+        codexHome,
+        originContext: fixtureOriginContext(root, scope.workspace),
+        socketPath,
+        secret,
+        scheduler,
+        resolveScope: () => scope,
+        isGrantCurrent: (claims) => claims.generation === "generation-test"
+    });
+    t.after(async () => {
+        await service.close();
+        await scheduler.close();
+    });
+
+    const clients: Client[] = [];
+    async function connect(session: string) {
+        const token = issueCommandsServiceGrantToken(secret, grant(scope, session), originAuthority);
+        const peer = clientFor(socketPath, token);
+        clients.push(peer.client);
+        await peer.client.connect(peer.transport);
+        return peer;
+    }
+    async function settleRetainedSessions(expected: number) {
+        assert.equal(
+            await didWaitForProbe(
+                {
+                    probe: async () => service.snapshot().retainedSessions === expected,
+                    sleep
+                },
+                10_000
+            ),
+            true
+        );
+    }
+
+    // One session owns running work while many others come and go.
+    const active = await connect("retirement.active.session");
+    const created = await active.client.request({ method: "tools/call", params: { name: "test", arguments: {}, task: {} } }, CreateTaskResultSchema);
+    assert.ok(created.task.taskId);
+    const executionSignal = await entered.promise;
+
+    for (let index = 0; index < 300; index++) {
+        const peer = await connect(`retirement.quiescent.${index}`);
+        await peer.client.close();
+    }
+    // More sessions than the retained-session capacity were served, because
+    // an idle session is released instead of exhausting that capacity.
+    await settleRetainedSessions(1);
+    assert.equal(service.snapshot().activeTasks, 1);
+
+    // The session that owns running work keeps its state while its frontend
+    // is gone, and a later connection still reads its task.
+    await active.client.close();
+    await settleRetainedSessions(1);
+    assert.equal(service.snapshot().activeTasks, 1);
+    assert.equal(executionSignal.aborted, false);
+    const reconnected = await connect("retirement.active.session");
+    const { tasks } = await reconnected.client.request({ method: "tasks/list", params: {} }, ListTasksResultSchema);
+    assert.deepEqual(
+        tasks.map((task) => task.taskId),
+        [created.task.taskId]
+    );
+    await reconnected.client.close();
+
+    const cancelled = await connect("retirement.active.session");
+    const outcome = await cancelled.client.request({ method: "tasks/cancel", params: { taskId: created.task.taskId } }, CancelTaskResultSchema);
+    assert.equal(outcome.status, "cancelled");
+    assert.equal(executionSignal.aborted, true);
+    await cancelled.client.close();
+    await settleRetainedSessions(0);
+    assert.equal(service.snapshot().activeTasks, 0);
+    // The released session's durable receipt stays on disk.
+    assert.equal(existsSync(path.join(scope.taskDirectory, `${created.task.taskId}.json`)), true);
 });

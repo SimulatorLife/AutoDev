@@ -1366,7 +1366,7 @@ export async function initializeWorkerSharedState(): Promise<SharedRouterStateCl
                 }
             };
         },
-        release: async (id, isSettled) => {
+        release: async (id, isSettled, isSuccessful = false) => {
             const fd = managedReceipts.get(id);
             if (fd === undefined) throw new Error("Managed turn settlement receipt unavailable.");
             // Record settlement before contacting ingress. A lost reply or
@@ -1377,7 +1377,7 @@ export async function initializeWorkerSharedState(): Promise<SharedRouterStateCl
                 managedReceipts.delete(id);
                 closeSync(fd);
             }
-            if (isSettled) await client.call("release_managed_turn", { id });
+            if (isSettled) await client.call("release_managed_turn", { id, ...(isSuccessful && { isSuccessful: true }) });
         }
     });
 
@@ -1387,7 +1387,12 @@ export async function initializeWorkerSharedState(): Promise<SharedRouterStateCl
         });
     });
     COOLDOWNS.setMutationListener((delta) => {
-        client.notify("update_cooldown_delta", { delta });
+        void client.applyCooldownDelta(delta).catch(() => {
+            // A lost failure-publication acknowledgement must not replay a turn
+            // or leave this worker accepting new unmanaged admissions.
+            client.close();
+            writeErrorLine("Router cooldown publication failed; worker admission stopped.");
+        });
     });
     setLocalProviderRequestsListener((counts) => {
         client.notify("update_active_provider_requests", {

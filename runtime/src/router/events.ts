@@ -58,6 +58,7 @@ export interface RouterEvent {
     provider: string | null | undefined;
     model: string | null | undefined;
     workspace: string | null;
+    workspaceBindingObserved?: true;
     cwd: string | null;
     outcome: string | null;
     status: number | null;
@@ -101,6 +102,7 @@ export interface RecordRouterEventInput {
     provider?: string | null | undefined;
     model?: string | null | undefined;
     workspace?: string | WorkspaceInput | null | undefined;
+    workspaceBindingObserved?: true;
     cwd?: string | null | undefined;
     outcome?: string | null | undefined;
     status?: number | null | undefined;
@@ -297,6 +299,7 @@ export class RouterEventRecorder {
             provider: input.provider,
             model: input.model,
             workspace: workspaceKey,
+            ...(input.workspaceBindingObserved && { workspaceBindingObserved: true }),
             cwd,
             outcome: input.outcome ?? null,
             status: input.status ?? null,

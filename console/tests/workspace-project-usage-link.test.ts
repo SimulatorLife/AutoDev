@@ -5,8 +5,8 @@ import type { ControlApiWorkspaceRecord } from "@simulatorlife/autodev-core";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import type { ObservedProjectCatalog } from "../src/features/projects/observed-project-context.ts";
 import { WorkspaceDetailView } from "../src/features/workspaces/WorkspaceDetailView.ts";
+import type { ObservedProjectCatalog } from "../src/lib/observed-project-context.ts";
 
 const WORKSPACE_ID = "owner/repository";
 const PROJECT_ID = `project-${"a".repeat(64)}`;

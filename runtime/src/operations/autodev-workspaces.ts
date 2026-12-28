@@ -18,6 +18,7 @@ import {
     controlApiGithubResponseSchema,
     controlApiGithubWorkflowEnablementPatchResponseSchema,
     controlApiGithubWorkflowEnablementUpdateOptionsSchema,
+    type ControlApiRole,
     controlApiWorkspaceCatalogRemoveResponseSchema,
     controlApiWorkspaceCatalogUpsertResponseSchema,
     controlApiWorkspaceCodeGraphStatusResponseSchema,
@@ -110,7 +111,7 @@ function requireGithubOperator(operatorActor: string | null | undefined): string
     return requireOperatorActor(operatorActor, "GitHub workflow and managed job controls require an operator.");
 }
 
-function githubActorRole(operatorActor: string | null | undefined): "viewer" | "operator" {
+function githubActorRole(operatorActor: string | null | undefined): ControlApiRole {
     return operatorActor?.trim() ? "operator" : "viewer";
 }
 

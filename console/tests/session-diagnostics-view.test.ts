@@ -13,7 +13,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { DIAGNOSTICS_SESSION_ID, fleetScanResponse, sessionDiagnosticsReport } from "../e2e/session-diagnostics-fixture.ts";
 import { InlineDisplayToggle, nextRepresentationIndex } from "../src/components/ui/InlineDisplayToggle.ts";
 import { measureRepresentations, measureText } from "../src/components/ui/measure.ts";
-import type { ObservedProjectCatalog } from "../src/features/projects/observed-project-context.ts";
 import {
     SessionDiagnosticsView,
     type SessionDiagnosticsViewState,
@@ -21,6 +20,7 @@ import {
     type SessionLinkedGoalMcpUsageSummary
 } from "../src/features/usage/SessionDiagnosticsView.ts";
 import { UsageFleetDiagnosticsView } from "../src/features/usage/UsageFleetDiagnosticsView.ts";
+import type { ObservedProjectCatalog } from "../src/lib/observed-project-context.ts";
 import { agentDetailHref, mcpDetailHref, mcpToolPath, skillDetailHref, usageSessionHref } from "../src/lib/routes.ts";
 
 function render(
@@ -94,6 +94,24 @@ test("session details show exact observed project and checkout context", () => {
     assert.match(markup, /project_session_context/u);
     assert.match(markup, /checkout_session_context/u);
     assert.match(markup, /feature\/session-context/u);
+
+    const unknown = {
+        ...report,
+        clientSurface: "chatgpt" as const,
+        nativeSession: {
+            startedAt: null,
+            lastObservedAt: "2026-12-27T12:00:00.000Z",
+            endedAt: null,
+            model: null,
+            workspace: null,
+            workspaceBindingObserved: true as const,
+            workspaceHistory: ["project_session_context"]
+        }
+    };
+    const unknownMarkup = render("overview", undefined, unknown, undefined, null, undefined, catalog);
+    assert.match(unknownMarkup, /data-observed-project-state="unobserved"/u);
+    assert.doesNotMatch(unknownMarkup, /data-observed-project="project_session_context"/u);
+    assert.match(unknownMarkup, /current project identity was not observed/u);
 });
 
 test("session overview labels unavailable chart evidence separately from observed empty series", () => {

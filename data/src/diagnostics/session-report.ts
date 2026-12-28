@@ -535,7 +535,7 @@ function resolveNativeContext(input: {
         native = {
             ...observedNative,
             firstObservedAt: fallbackFirstObservedAt ?? observedNative.firstObservedAt ?? null,
-            workspace: observedNative.workspace ?? bindingWorkspace,
+            workspace: observedNative.workspaceBindingObserved ? observedNative.workspace : (observedNative.workspace ?? bindingWorkspace),
             ...(mergedWorkspaceHistory.length > 0 && { workspaceHistory: mergedWorkspaceHistory }),
             observedTurnsStatus: observedTurnsRead.status,
             observedTurns
@@ -642,6 +642,7 @@ function serializeNativeSession(
         ...(native.provider !== undefined && { provider: native.provider }),
         model: native.model,
         workspace: native.workspace,
+        ...(native.workspaceBindingObserved && { workspaceBindingObserved: true }),
         ...(native.workspaceHistory && native.workspaceHistory.length > 0 && { workspaceHistory: native.workspaceHistory }),
         ...(native.observedTurnsStatus !== undefined && { observedTurnsStatus: native.observedTurnsStatus }),
         ...(native.observedTurns !== undefined && { observedTurns: native.observedTurns }),

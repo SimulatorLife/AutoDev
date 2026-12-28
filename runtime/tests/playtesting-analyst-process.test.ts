@@ -4,6 +4,8 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
+import { PLAYTESTS_ANALYST_ROLE } from "@simulatorlife/autodev-core";
+
 import { launchPlaytestAnalystProcess, type PlaytestAnalystProcessResult } from "../src/playtesting/analyst-process.ts";
 
 test("analyst dispatch uses the existing provider-agent role with a read-only scoped context", async () => {
@@ -59,7 +61,7 @@ test("analyst dispatch uses the existing provider-agent role with a read-only sc
     const childEnvironment = spawnOptions.env ?? {};
     assert.equal(call.command, process.execPath);
     assert.equal(call.args[1], "--role");
-    assert.equal(call.args[2], "playtest-analyst");
+    assert.equal(call.args[2], PLAYTESTS_ANALYST_ROLE);
     assert.equal(call.args[3], "--cwd");
     assert.equal(call.args[4], spawnOptions.cwd);
     assert.equal(typeof spawnOptions.cwd, "string");
@@ -102,7 +104,7 @@ test("analyst dispatch uses the existing provider-agent role with a read-only sc
     assert.match(call.args.at(-1) ?? "", /episode-1/u);
     assert.doesNotMatch(call.args.join(" "), /analyst-secret|runner-secret/u);
     assert.deepEqual(spawnOptions.stdio, ["ignore", "pipe", "pipe"], "the child's own output is captured, not inherited into the service's streams");
-    assert.equal(childEnvironment.AUTODEV_PLAYTEST_ROLE, "playtest-analyst");
+    assert.equal(childEnvironment.AUTODEV_PLAYTEST_ROLE, PLAYTESTS_ANALYST_ROLE);
     assert.equal(childEnvironment.AUTODEV_CONFIGURATION_ROOT, "/checkout", "the analyst child is told where AutoDev's managed configuration lives");
     assert.equal(
         childEnvironment.AUTODEV_REPO_ROOT,

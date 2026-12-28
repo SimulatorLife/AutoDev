@@ -3,11 +3,11 @@ Authenticated Playtesting session context carried across the local Control API b
 */
 import { createHash } from "node:crypto";
 
-import { type ControlApiActor } from "@simulatorlife/autodev-core";
+import type { ControlApiActor } from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
-import { PLAYTESTING_SESSION_ROLES } from "../playtesting/session-roles.ts";
 import { type PlaytestMcpSession, PlaytestSessionContextError } from "../playtesting/run-control.ts";
+import { PLAYTEST_CONTROL_VIEWER_ROLE, PLAYTESTING_SESSION_ROLES } from "../playtesting/session-roles.ts";
 
 export const PLAYTEST_PROCESS_SESSION_HEADER = "x-autodev-playtest-session";
 
@@ -36,7 +36,7 @@ function directActorSession(actor: Pick<ControlApiActor, "actor" | "role" | "pla
     const identity = createHash("sha256").update(actor.actor).digest("hex");
     return {
         workspaceId,
-        role: actor.role === "operator" ? "operator" : "control-viewer",
+        role: actor.role === "operator" ? "operator" : PLAYTEST_CONTROL_VIEWER_ROLE,
         actor: "control-api:" + identity,
         ...(actor.role === "operator" && actor.playtestingService !== true && { operatorAuthenticated: true as const })
     };
@@ -111,7 +111,7 @@ export function resolvePlaytestingSessionContext(input: {
             session.role !== "root" &&
             session.role !== "orchestrator" &&
             session.role !== "operator") ||
-        (actor.role === "viewer" && session.role !== "control-viewer")
+        (actor.role === "viewer" && session.role !== PLAYTEST_CONTROL_VIEWER_ROLE)
     ) {
         throw new PlaytestSessionContextError(
             403,

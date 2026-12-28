@@ -544,12 +544,15 @@ export class XacpxSessionManager {
             throw managedTurnAllocationFailure(plan.session, error, isProvisional);
         }
         let isSettled = true;
+        let isSuccessful = false;
         try {
             if (signal?.aborted || this.pins.get(request.sessionId) !== plan.session || this.closingSessions.has(request.sessionId)) {
                 if (isProvisional) this.clearPinnedSession(request.sessionId);
                 throw new Error("Session turn cancelled or closed before dispatch.");
             }
-            return await this.executeAdmittedTurn(request, plan, signal, isProvisional, recordLaunch, lease);
+            const result = await this.executeAdmittedTurn(request, plan, signal, isProvisional, recordLaunch, lease);
+            isSuccessful = true;
+            return result;
         } catch (error) {
             isSettled = !(error instanceof AcpSessionCleanupFailure) && !this.opencliSessions.get(request.sessionId)?.cleanupUncertain;
             throw error;
@@ -562,7 +565,7 @@ export class XacpxSessionManager {
             // Unknown cleanup retains the reservation, including after
             // generation retirement. A lost release response is not a retry.
             try {
-                await lease.release(isSettled);
+                await lease.release(isSettled, isSuccessful);
             } catch {
                 writeErrorLine("Managed turn admission release failed.");
             }
@@ -679,7 +682,6 @@ export class XacpxSessionManager {
             signal?.removeEventListener("abort", onAbort);
         }
         verifyAcpTurnCompletion(acpPlanExecutor(plan), promptResponse.stopReason, outputText, signal, plan.session.provider);
-        COOLDOWNS.clearAfterSuccess(plan.session.provider, plan.session.model);
         recordLaunch("succeeded", plan.session);
         this.endSessionActivity(plan.session, turn.turnId, "success");
         this.eventSink?.emit({

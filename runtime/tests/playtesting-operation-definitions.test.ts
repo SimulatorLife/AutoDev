@@ -20,6 +20,7 @@ import {
     playtestFindingIdentity,
     playtestFindingIdentityHashInput,
     type PlaytestLaunchRequest,
+    PLAYTESTS_ANALYST_ROLE,
     playtestVisualEpisodeRecordId
 } from "@simulatorlife/autodev-core";
 import { PlaytestInvalidCursorError, PlaytestSourceUnavailableError } from "@simulatorlife/autodev-data/playtesting";
@@ -715,7 +716,7 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
         selectedEpisodeIds: [DISCOVERY_EPISODE_ID]
     };
     const beforeDiscoveryPreparation = sessionState.current;
-    sessionState.current = { ...sessionState.current, role: "playtest-analyst", ...discoverySession };
+    sessionState.current = { ...sessionState.current, role: PLAYTESTS_ANALYST_ROLE, ...discoverySession };
     const discoveryPreparationResult = await registeredTools["playtest.prepareReview"]!.handler({
         workspaceId: WORKSPACE_ID,
         episodeIds: [DISCOVERY_EPISODE_ID]
@@ -991,14 +992,14 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
             command: "prepareReview",
             mcpName: "playtest.prepareReview",
             input: { workspaceId: WORKSPACE_ID, episodeIds: [DISCOVERY_EPISODE_ID] },
-            role: "playtest-analyst",
+            role: PLAYTESTS_ANALYST_ROLE,
             session: discoverySession
         },
         {
             command: "listAnalystReviewRuns",
             mcpName: "playtest.listAnalystReviewRuns",
             input: { workspaceId: WORKSPACE_ID },
-            role: "playtest-analyst",
+            role: PLAYTESTS_ANALYST_ROLE,
             controlCall: "listAnalystReviewRuns"
         },
         {
@@ -1070,7 +1071,7 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
             command: "submitDiscoveryReview",
             mcpName: "playtest.submitDiscoveryReview",
             input: discoveryReviewInput,
-            role: "playtest-analyst",
+            role: PLAYTESTS_ANALYST_ROLE,
             session: discoverySession,
             cliConfigOptions: discoveryReviewInput
         }
@@ -1351,7 +1352,7 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
                 input: { workspaceId: WORKSPACE_ID, findingId: "invalid-id" },
                 role: "control-viewer"
             }
-        ]) {
+        ] satisfies readonly RequiredInputOperation[]) {
             const priorSession = sessionState.current;
             sessionState.current = { ...sessionState.current, role: "control-viewer" };
             try {
@@ -1401,7 +1402,7 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
         const repositoryQueriesBeforeCrossWorkspaceReads = operationPageQueries.length;
         try {
             for (const operation of [listHumanStudiesOperation, listReviewsOperation, countFindingsOperation]) {
-                const crossWorkspaceOperation = {
+                const crossWorkspaceOperation: RequiredInputOperation = {
                     ...operation,
                     input: { ...operation.input, workspaceId: "other/game" },
                     role: "control-viewer"
@@ -1515,7 +1516,7 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
         assert.equal(invalidGatewayDispatch.statusCode, 400);
         assert.equal(controlCalls.length, callsBeforeInvalidDispatch, "a malformed session identifier never reaches Runtime ownership");
 
-        sessionState.current = { ...sessionState.current, role: "playtest-analyst" };
+        sessionState.current = { ...sessionState.current, role: PLAYTESTS_ANALYST_ROLE };
         sessionState.current = { ...sessionState.current, workspaceId: "missing/game" };
         const missingWorkspace = await gatewayOperationResult({ ...analystListOperation, input: { workspaceId: "missing/game" } }, 404);
         assert.equal(missingWorkspace.statusCode, 404, "analyst status verifies workspace catalog membership");

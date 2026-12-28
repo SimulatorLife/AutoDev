@@ -72,13 +72,15 @@ export const operationHistoryChangesSchema = z
     })
     .readonly();
 
+export const CONTROL_API_OPERATION_HISTORY_OUTCOMES = ["ok", "denied", "error"] as const;
+
 export const operationHistoryEntrySchema = z
     .object({
         action: z.string(),
         resource: z.string(),
         timestamp: z.string(),
         actor: z.string().nullable(),
-        outcome: z.enum(["ok", "denied", "error"]),
+        outcome: z.enum(CONTROL_API_OPERATION_HISTORY_OUTCOMES),
         reason: z.string().nullable(),
         changes: operationHistoryChangesSchema
     })

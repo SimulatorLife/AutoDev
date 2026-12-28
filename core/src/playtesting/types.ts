@@ -77,6 +77,11 @@ export const PLAYTESTS_EPISODE_TERMINATION_REASONS = [
 ] as const;
 export type PlaytestEpisodeTerminationReason = (typeof PLAYTESTS_EPISODE_TERMINATION_REASONS)[number];
 /**
+The role recorded as author of a persisted discovery session review.
+*/
+export const PLAYTESTS_ANALYST_ROLE = "playtest-analyst" as const;
+
+/**
 Unscored, packet-grounded analyst output for autonomous visual discovery.
 */
 export const PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA = "autodev-playtest-discovery-session-review-v2" as const;

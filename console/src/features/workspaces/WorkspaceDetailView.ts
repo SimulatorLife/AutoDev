@@ -12,12 +12,8 @@ import { ControlFailureNotice } from "../../components/status/ControlFailureNoti
 import { ReconciliationPanel } from "../../components/status/ConvergenceBadge.ts";
 import { StatusBadge } from "../../components/status/StatusBadge.ts";
 import { ACTION_LINK_CLASS } from "../../components/ui/text-classes.ts";
+import { type ObservedProjectCatalog, observedProjectIdForLocalPath, unavailableObservedProjectCatalog } from "../../lib/observed-project-context.ts";
 import { workspacePath } from "../../lib/routes.ts";
-import {
-    type ObservedProjectCatalog,
-    observedProjectIdForLocalPath,
-    unavailableObservedProjectCatalog
-} from "../projects/observed-project-context.ts";
 import { workspaceConfigSaveNotice, type WorkspaceConfigSaveOutcome } from "./config.ts";
 import { LiveWorkspaceAvailabilityBadge } from "./LiveWorkspaceAvailabilityBadge.ts";
 import { WorkspaceConfigForm } from "./WorkspaceConfigForm.ts";

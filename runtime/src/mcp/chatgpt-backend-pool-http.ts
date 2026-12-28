@@ -18,9 +18,16 @@ interface PoolHttpSession {
     lastSeen: number;
 }
 
+/**
+The outcome of admitting one transport session. The bounded retention refuses
+an admission explicitly when it cannot prove an idle transport to retire.
+*/
+export type PoolHttpSessionAdmission =
+    { readonly admitted: true; readonly session: PoolHttpSession } | { readonly admitted: false; readonly message: string };
+
 export interface PoolHttpRoute {
     getSession(sessionId: string): PoolHttpSession | undefined;
-    createSession(): PoolHttpSession;
+    createSession(): PoolHttpSessionAdmission;
     deleteSession(sessionId: string): void;
     attachSse(session: PoolHttpSession, response: ServerResponse): void;
     handleRequest(message: JsonRecord, sessionId: string, signal?: AbortSignal): Promise<JsonRecord | null>;
@@ -73,7 +80,14 @@ function resolveHttpSession(
         }
         return existing;
     }
-    if (hasInitialize) return controller.createSession();
+    if (hasInitialize) {
+        const admission = controller.createSession();
+        if (!admission.admitted) {
+            sendJsonRpcError(response, 503, -32_000, admission.message);
+            return null;
+        }
+        return admission.session;
+    }
     sendJsonRpcError(response, 400, -32_000, "Missing Mcp-Session-Id");
     return null;
 }

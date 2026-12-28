@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { type PlaytestFinding, playtestFindingIdentity } from "@simulatorlife/autodev-core";
+import { type PlaytestFinding, playtestFindingIdentity, PLAYTESTS_ANALYST_ROLE } from "@simulatorlife/autodev-core";
 
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import { createPlaytestRunControl, type PlaytestingRepositoryOps, type PlaytestMcpSession } from "../src/playtesting/run-control.ts";
@@ -286,7 +286,7 @@ test("triage refuses a cross-workspace read from a role that may not cross", asy
 test("triage refuses a role that may not read findings at all", async () => {
     // The reviewer role is excluded from FINDING_READER_ROLES, so the refusal
     // happens before any repository read.
-    const api = await harness([finding({ findingId: "finding-present" })], "playtest-analyst");
+    const api = await harness([finding({ findingId: "finding-present" })], PLAYTESTS_ANALYST_ROLE);
     try {
         const text = await api.callExpectingRefusal({ workspaceId: WORKSPACE_ID });
         const payload = JSON.parse(text) as { error: { category: string } };

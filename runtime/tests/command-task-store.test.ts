@@ -478,17 +478,16 @@ test("delivered terminal records are evicted before rejecting new tasks while ac
     }
 });
 
-test("a lost hosted acknowledgement recovers the same native task and retains it until the gateway acknowledges settlement", async () => {
+test("a hosted submission recovers the same native task and evicts its delivered terminal record when capacity is needed", async () => {
     const directory = directoryFixture();
     try {
         const store = new DurableCommandTaskStore({ directory, authorize: () => {}, maxTasks: 1 });
         const submissionId = randomUUID();
         store.prepareHostedSubmission(submissionId, "test");
         store.registerHostedSubmission("pool:1", submissionId);
-        const task = await store.createTask({ ttl: 1 }, "pool:1", request);
+        const task = await store.createTask({ ttl: 600_000 }, "pool:1", request);
         assert.equal(task.taskId, submissionId.replaceAll("-", ""));
         const replacement = new DurableCommandTaskStore({ directory, authorize: () => {}, maxTasks: 1 });
-        await delay(10);
         assert.equal(replacement.recoverHostedTask(submissionId, "test")?.task.status, "working");
         assert.throws(() => replacement.recoverHostedTask(submissionId, "git_status"), /identity mismatch/u);
         assert.throws(() => replacement.prepareHostedSubmission(submissionId, "test"), /already registered/u);
@@ -496,12 +495,52 @@ test("a lost hosted acknowledgement recovers the same native task and retains it
         const result = { content: [{ type: "text", text: "original native result" }] };
         await store.storeTaskResult(task.taskId, "completed", result);
         assert.deepEqual(replacement.recoverHostedTask(submissionId, "test")?.result, result);
-        await store.getTaskResult(task.taskId);
-        // SDK collection is not the gateway's durable acknowledgement.
+        // Uncollected terminal task still occupies capacity against new tasks.
         await assert.rejects(replacement.createTask({ ttl: 1000 }, "pool:3", request), /retention limit/u);
-        replacement.acknowledgeHostedTask(submissionId, "test");
+        // Once the native task result is delivered, capacity may evict it cleanly.
+        assert.deepEqual(await store.getTaskResult(task.taskId), result);
         const next = await replacement.createTask({ ttl: 1000 }, "pool:4", request);
         assert.notEqual(next.taskId, task.taskId);
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+    }
+});
+
+test("expired hosted native results remain identified without disclosing their output", async () => {
+    const directory = directoryFixture();
+    try {
+        const store = new DurableCommandTaskStore({ directory, authorize: () => {} });
+        const submissionId = randomUUID();
+        store.prepareHostedSubmission(submissionId, "test");
+        store.registerHostedSubmission("pool:1", submissionId);
+        const task = await store.createTask({ ttl: 600_000 }, "pool:1", request);
+        const result = { content: [{ type: "text", text: "retained output" }] };
+        await store.storeTaskResult(task.taskId, "completed", result);
+
+        const file = path.join(directory, task.taskId + ".json");
+        const expiresAt = Date.now() - 1;
+        const record = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+        record.expiresAt = expiresAt;
+        writeFileSync(file, JSON.stringify(record), { mode: 0o600 });
+
+        const receipt = store.recoverHostedTask(submissionId, "test");
+        assert.equal(receipt?.task.taskId, task.taskId);
+        assert.equal(receipt?.task.status, "completed");
+        assert.equal(receipt?.expired, true);
+        assert.equal(receipt?.expiresAt, expiresAt);
+        assert.equal(receipt?.result, undefined);
+        await assert.rejects(store.getTaskResult(task.taskId), /result expired at/u);
+        await assert.rejects(store.getTaskResult(task.taskId, "foreign"), /not found/u);
+
+        const activeSubmissionId = randomUUID();
+        store.prepareHostedSubmission(activeSubmissionId, "test");
+        store.registerHostedSubmission("pool:2", activeSubmissionId);
+        const active = await store.createTask({ ttl: 600_000 }, "pool:2", request);
+        const activeFile = path.join(directory, active.taskId + ".json");
+        const activeRecord = JSON.parse(readFileSync(activeFile, "utf8")) as Record<string, unknown>;
+        activeRecord.expiresAt = Date.now() - 1;
+        writeFileSync(activeFile, JSON.stringify(activeRecord), { mode: 0o600 });
+        assert.equal(store.recoverHostedTask(activeSubmissionId, "test"), null);
     } finally {
         rmSync(directory, { recursive: true, force: true });
     }
@@ -583,4 +622,200 @@ test("a hosted service receipt with contradictory durable native owner evidence 
     assert.throws(() => store.recoverHostedTask(submissionId, "test"), /record is invalid/u);
     assert.throws(() => store.prepareHostedSubmission(submissionId, "test"), /record is invalid/u);
     assert.equal(JSON.parse(readFileSync(file, "utf8")).hostedRecoveryOwner, record.hostedRecoveryOwner);
+});
+
+test("cancelTask enforces owner-session isolation and keeps missing and foreign IDs indistinguishable", async (t) => {
+    const directory = directoryFixture();
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    let cancelCalls = 0;
+    let isAuthorized = true;
+    const store = new DurableCommandTaskStore({
+        directory,
+        authorize: () => {
+            if (!isAuthorized) throw new Error("Command execution grant is unavailable or revoked.");
+        },
+        cancel: async () => {
+            cancelCalls += 1;
+        }
+    });
+    const stdioTask = await store.createTask({ ttl: 600_000 }, 1, request);
+    const ownerTask = await store.createTask({ ttl: 600_000 }, 2, request, "owner");
+    const preparedId = randomUUID();
+    store.prepareHostedSubmission(preparedId, "test");
+
+    const rejectionMessage = async (operation: Promise<unknown>): Promise<string> => {
+        try {
+            await operation;
+        } catch (error) {
+            assert.ok(error instanceof Error);
+            return error.message;
+        }
+        throw new Error("expected cancelTask to reject");
+    };
+
+    const missingId = "f".repeat(32);
+    const missingMessage = await rejectionMessage(store.cancelTask(missingId, "owner"));
+    const foreignMessage = await rejectionMessage(store.cancelTask(ownerTask.taskId, "other"));
+    const absentSessionMessage = await rejectionMessage(store.cancelTask(ownerTask.taskId));
+    const explicitStdioMessage = await rejectionMessage(store.cancelTask(stdioTask.taskId, "stdio"));
+    const pendingMessage = await rejectionMessage(store.cancelTask(preparedId.replaceAll("-", ""), "owner"));
+    const traversalMessage = await rejectionMessage(store.cancelTask(`../sibling/${ownerTask.taskId}`, "owner"));
+
+    assert.equal(missingMessage, `Task ${missingId} not found`);
+    assert.equal(foreignMessage, `Task ${ownerTask.taskId} not found`);
+    assert.equal(missingMessage.replace(missingId, "<id>"), foreignMessage.replace(ownerTask.taskId, "<id>"));
+    assert.equal(absentSessionMessage, `Task ${ownerTask.taskId} not found`);
+    assert.equal(explicitStdioMessage, `Task ${stdioTask.taskId} not found`);
+    assert.match(pendingMessage, /not found/u);
+    assert.match(traversalMessage, /not found/u);
+
+    const sibling = new DurableCommandTaskStore({
+        directory,
+        authorize: () => {},
+        cancel: async () => assert.fail("a sibling cannot cancel an active task owned by another backend")
+    });
+    await assert.rejects(sibling.cancelTask(ownerTask.taskId, "owner"), /another backend/u);
+
+    isAuthorized = false;
+    await assert.rejects(store.cancelTask(ownerTask.taskId, "owner"), /revoked/u);
+    isAuthorized = true;
+
+    assert.equal(cancelCalls, 0);
+    assert.equal((await store.getTask(ownerTask.taskId, "owner"))?.status, "working");
+    assert.equal((await store.getTask(stdioTask.taskId))?.status, "working");
+});
+
+test("cancelTask waits for cleanup settlement before reporting terminal cancellation and deduplicates concurrent cancels", async (t) => {
+    const directory = directoryFixture();
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    const gate = Promise.withResolvers<void>();
+    const cancelledIds: string[] = [];
+    const notifications: Array<{ taskId: string; status: string }> = [];
+    const store = new DurableCommandTaskStore({
+        directory,
+        authorize: () => {},
+        cancel: async (taskId) => {
+            cancelledIds.push(taskId);
+            await gate.promise;
+        },
+        onStatusChange: (task) => {
+            notifications.push({ taskId: task.taskId, status: task.status });
+        }
+    });
+    const task = await store.createTask({ ttl: 600_000 }, 1, request, "owner");
+
+    let isFirstSettled = false;
+    let isSecondSettled = false;
+    const firstCancel = (async () => {
+        const result = await store.cancelTask(task.taskId, "owner");
+        isFirstSettled = true;
+        return result;
+    })();
+    const secondCancel = (async () => {
+        const result = await store.cancelTask(task.taskId, "owner");
+        isSecondSettled = true;
+        return result;
+    })();
+
+    await delay(20);
+    assert.deepEqual(cancelledIds, [task.taskId]);
+    assert.equal(isFirstSettled, false);
+    assert.equal(isSecondSettled, false);
+    assert.equal((await store.getTask(task.taskId, "owner"))?.status, "working");
+    assert.equal(notifications.length, 0);
+
+    gate.resolve();
+    const [firstResult, secondResult] = await Promise.all([firstCancel, secondCancel]);
+    assert.equal(firstResult.status, "cancelled");
+    assert.deepEqual(secondResult, firstResult);
+    assert.deepEqual(cancelledIds, [task.taskId]);
+    assert.deepEqual(notifications, [{ taskId: task.taskId, status: "cancelled" }]);
+    assert.deepEqual(await store.getTask(task.taskId, "owner"), firstResult);
+
+    const storedResult = (await store.getTaskResult(task.taskId, "owner")) as { structuredContent?: unknown };
+    const parsed = commandResultSchema.parse(storedResult.structuredContent);
+    assert.equal(parsed.commandId, "test");
+    assert.equal(parsed.status, "cancelled");
+    assert.equal(parsed.cleanupVerified, true);
+
+    // Repeated cancellation after terminal settlement returns the durable state without rerunning cleanup.
+    const repeated = await store.cancelTask(task.taskId, "owner");
+    assert.deepEqual(repeated, firstResult);
+    assert.deepEqual(cancelledIds, [task.taskId]);
+    assert.equal(notifications.length, 1);
+
+    // Cleanup rejection must not mark the task cancelled.
+    const failingStore = new DurableCommandTaskStore({
+        directory,
+        authorize: () => {},
+        cancel: async () => {
+            throw new Error("Cleanup uncertain.");
+        }
+    });
+    const failingTask = await failingStore.createTask({ ttl: 600_000 }, 2, request, "owner");
+    await assert.rejects(failingStore.cancelTask(failingTask.taskId, "owner"), /Cleanup uncertain/u);
+    assert.equal((await failingStore.getTask(failingTask.taskId, "owner"))?.status, "working");
+});
+
+test("cancelTask returns the observed terminal task without rerunning cleanup or overwriting when completion or interruption wins", async (t) => {
+    const directory = directoryFixture();
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    const gates = new Map<string, ReturnType<typeof Promise.withResolvers<void>>>();
+    const cancelCalls: string[] = [];
+    const store = new DurableCommandTaskStore({
+        directory,
+        authorize: () => {},
+        cancel: async (taskId) => {
+            cancelCalls.push(taskId);
+            const gate = gates.get(taskId);
+            if (gate) await gate.promise;
+        }
+    });
+
+    // 1. Already-completed task: returns durable terminal state without running cleanup.
+    const completedTask = await store.createTask({ ttl: 600_000 }, 1, request, "owner");
+    const completedOutput = { content: [{ type: "text", text: "finished" }] };
+    await store.storeTaskResult(completedTask.taskId, "completed", completedOutput, "owner");
+    const completedDurable = await store.getTask(completedTask.taskId, "owner");
+    assert.deepEqual(await store.cancelTask(completedTask.taskId, "owner"), completedDurable);
+    assert.deepEqual(cancelCalls, []);
+    assert.deepEqual(await store.getTaskResult(completedTask.taskId, "owner"), completedOutput);
+
+    // A reopened store also returns the durable terminal state without running cleanup.
+    const reopened = new DurableCommandTaskStore({
+        directory,
+        authorize: () => {},
+        cancel: async () => assert.fail("reopened store must not rerun cleanup for a terminal task")
+    });
+    assert.deepEqual(await reopened.cancelTask(completedTask.taskId, "owner"), completedDurable);
+
+    // 2. Race where completion wins during active cleanup.
+    const racingCompleted = await store.createTask({ ttl: 600_000 }, 2, request, "owner");
+    const completeGate = Promise.withResolvers<void>();
+    gates.set(racingCompleted.taskId, completeGate);
+    const racingCancel = store.cancelTask(racingCompleted.taskId, "owner");
+    const winningResult = { content: [{ type: "text", text: "won race" }] };
+    await store.storeTaskResult(racingCompleted.taskId, "completed", winningResult, "owner");
+    const winningTask = await store.getTask(racingCompleted.taskId, "owner");
+    completeGate.resolve();
+    const observedCompleted = await racingCancel;
+    assert.deepEqual(observedCompleted, winningTask);
+    assert.equal(observedCompleted.status, "completed");
+    assert.deepEqual(await store.getTask(racingCompleted.taskId, "owner"), winningTask);
+    assert.deepEqual(await store.getTaskResult(racingCompleted.taskId, "owner"), winningResult);
+
+    // 3. Race where interruption wins during active cleanup.
+    const racingInterrupted = await store.createTask({ ttl: 600_000 }, 3, request, "owner");
+    const interruptGate = Promise.withResolvers<void>();
+    gates.set(racingInterrupted.taskId, interruptGate);
+    const interruptCancel = store.cancelTask(racingInterrupted.taskId, "owner");
+    store.interrupt(racingInterrupted.taskId, "Cleanup uncertain.");
+    const interruptedTask = await store.getTask(racingInterrupted.taskId, "owner");
+    interruptGate.resolve();
+    const observedFailed = await interruptCancel;
+    assert.deepEqual(observedFailed, interruptedTask);
+    assert.equal(observedFailed.status, "failed");
+    assert.equal((await store.getTaskResult(racingInterrupted.taskId, "owner")).isError, true);
+
+    assert.deepEqual(cancelCalls, [racingCompleted.taskId, racingInterrupted.taskId]);
 });

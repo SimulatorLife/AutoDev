@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { COMMAND_EXECUTION_TASK_OPERATIONS } from "../runtime/src/operations/command-execution-tasks.ts";
 import { toMultilineBlockComments } from "../scripts/operation-types-formatting.ts";
 
 const generatorScriptPath = fileURLToPath(new URL("../scripts/generate-operation-types.ts", import.meta.url));
@@ -54,5 +55,11 @@ test("generated Incur OpenAPI types are fresh, LF-only, and reproducible from an
 
     assert.equal(generated.includes("\r"), false, "generated OpenAPI types must use LF line endings");
     assert.equal(committed.includes("\r"), false, "committed OpenAPI types must use LF line endings");
+    for (const operation of COMMAND_EXECUTION_TASK_OPERATIONS) {
+        assert.ok(
+            generated.includes(`"/command-execution-tasks/${operation}": {`),
+            `generated OpenAPI types must include /command-execution-tasks/${operation}`
+        );
+    }
     assert.equal(committed, generated, "committed Incur OpenAPI types are stale; run pnpm generate:operation-types");
 });

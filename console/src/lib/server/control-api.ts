@@ -20,6 +20,7 @@ import {
     CHATGPT_GOALS_SCHEMA_ID,
     CHATGPT_TUNNEL_SCHEMA_ID,
     type ChatgptConversationLookup,
+    type ChatgptGoalsStatus,
     chatgptGoalsStatusSchema,
     type ChatgptTunnelMutation,
     type ChatgptTunnelStatus,
@@ -137,14 +138,18 @@ import {
     type ControlApiPromptVersionsResponse,
     controlApiPromptVersionsResponseSchema,
     controlApiProviderAgentModelPatchResponseSchema,
+    type ControlApiProviderCheckResponse,
     controlApiProviderCheckResponseSchema,
     controlApiProviderEnabledPatchResponseSchema,
+    type ControlApiProviderHostPatchResponse,
     controlApiProviderHostPatchResponseSchema,
+    type ControlApiProviderLimitsPatchResponse,
     controlApiProviderLimitsPatchResponseSchema,
     type ControlApiProviderModelsResponse,
     controlApiProviderModelsResponseSchema,
     controlApiProviderRolePatchResponseSchema,
     type ControlApiProviderRoutingUpdateResponse,
+    type ControlApiProvidersResetResponse,
     controlApiProvidersResetResponseSchema,
     type ControlApiProvidersResponse,
     controlApiProvidersResponseSchema,
@@ -701,15 +706,10 @@ type ProviderRoutingUpdateOperation = AutoDevelopmentOperations["patchUpdateProv
 export type ProviderRoutingUpdateInput = ProviderRoutingUpdateOperation["requestBody"]["content"]["application/json"];
 type ProviderRefreshOperation = AutoDevelopmentOperations["postRefreshProvider"];
 export type ProviderRefreshInput = ProviderRefreshOperation["requestBody"]["content"]["application/json"];
-type ProviderRefreshResponse = ProviderRefreshOperation["responses"][200]["content"]["application/json"]["data"];
 type ProviderLimitsUpdateOperation = AutoDevelopmentOperations["patchUpdateProviderLimits"];
 export type ProviderLimitsUpdateInput = ProviderLimitsUpdateOperation["requestBody"]["content"]["application/json"];
-type ProviderLimitsUpdateResponse = ProviderLimitsUpdateOperation["responses"][200]["content"]["application/json"]["data"];
 type ProviderHostUpdateOperation = AutoDevelopmentOperations["patchUpdateProviderHost"];
 export type ProviderHostUpdateInput = ProviderHostUpdateOperation["requestBody"]["content"]["application/json"];
-type ProviderHostUpdateResponse = ProviderHostUpdateOperation["responses"][200]["content"]["application/json"]["data"];
-type ProviderSettingsResetOperation = AutoDevelopmentOperations["postResetProviderSettings"];
-type ProviderSettingsResetResponse = ProviderSettingsResetOperation["responses"][200]["content"]["application/json"]["data"];
 type WorkspacePlaytestingGrantApproveInput =
     AutoDevelopmentOperations["postApproveWorkspacePlaytestingGrant"]["requestBody"]["content"]["application/json"];
 export type WorkspacePlaytestingGrantApproveSubmission = Omit<WorkspacePlaytestingGrantApproveInput, "workspaceId">;
@@ -724,8 +724,6 @@ type AutoDevelopmentOperationRequestBody<Operation extends keyof AutoDevelopment
     : never;
 
 type ChatgptGoalRecordMutationBody<Operation extends keyof AutoDevelopmentOperations> = AutoDevelopmentOperationRequestBody<Operation>;
-export type ChatgptGoalsOperationStatus =
-    AutoDevelopmentOperations["getGetChatgptGoalStatus"]["responses"][200]["content"]["application/json"]["data"];
 export type ChatgptGoalOperationMutation =
     | { readonly action: "pause"; readonly body: ChatgptGoalRecordMutationBody<"postPauseChatgptGoal"> }
     | { readonly action: "resume"; readonly body: ChatgptGoalRecordMutationBody<"postResumeChatgptGoal"> }
@@ -779,12 +777,11 @@ export async function fetchPlaytestingEpisodes(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiPlaytestingPageResponse<"episodes">>> {
-    type PlaytestingEpisodesResponse = PlaytestingListEpisodesOperation["responses"][200]["content"]["application/json"]["data"];
     if (!PLAYTEST_WORKSPACE_ID_PATTERN.test(request.workspaceId)) {
         return invalidResponse("Playtesting episodes", CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID);
     }
 
-    const result = await fetchIncurOperation<PlaytestingEpisodesResponse>(
+    const result = await fetchIncurOperation(
         (client, signal) => client.GET("/playtesting/listEpisodes", { params: { query: request }, signal }),
         config,
         options
@@ -1330,21 +1327,25 @@ export async function fetchProviders(
 Server-only typed reset of Runtime-owned provider overrides. The Console
 sends no routing configuration or credential data; Runtime clears only its
 operator overlay and reads the static routing source as the default.
+
+Every provider mutation in this group answers with a Core-owned schema, so the
+type a caller receives is that schema's own type: the generated operation
+types describe the wire, and Core is what publishes it.
 */
 export async function resetProviderSettings(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ProviderSettingsResetResponse>> {
+): Promise<ControlApiResult<ControlApiProvidersResetResponse>> {
+    type ProviderSettingsResetOperation = AutoDevelopmentOperations["postResetProviderSettings"];
     const body: ProviderSettingsResetOperation["requestBody"]["content"]["application/json"] = { confirm: true };
-    const result = await fetchIncurOperation<ProviderSettingsResetResponse>(
-        (client, signal) => client.POST("/reset-provider-settings", { body, signal }),
-        config,
-        { ...options, maxRetries: 0 }
-    );
+    const result = await fetchIncurOperation<unknown>((client, signal) => client.POST("/reset-provider-settings", { body, signal }), config, {
+        ...options,
+        maxRetries: 0
+    });
     if (result.kind !== "ok") return result;
     const parsed = controlApiProvidersResetResponseSchema.safeParse(result.data);
     return parsed.success
-        ? { kind: "ok", data: parsed.data as ProviderSettingsResetResponse }
+        ? { kind: "ok", data: parsed.data }
         : invalidResponse("provider settings reset", "autodev-control-providers-reset-v1", "autodev_control_api_invalid_providers_reset_response");
 }
 
@@ -1355,8 +1356,8 @@ export async function updateProviderLimits(
     request: ProviderLimitsUpdateInput,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ProviderLimitsUpdateResponse>> {
-    const result = await fetchIncurOperation<ProviderLimitsUpdateResponse>(
+): Promise<ControlApiResult<ControlApiProviderLimitsPatchResponse>> {
+    const result = await fetchIncurOperation<unknown>(
         (client, signal) => client.PATCH("/update-provider-limits", { body: request, signal }),
         config,
         { ...options, maxRetries: 0 }
@@ -1364,7 +1365,7 @@ export async function updateProviderLimits(
     if (result.kind !== "ok") return result;
     const parsed = controlApiProviderLimitsPatchResponseSchema.safeParse(result.data);
     return parsed.success
-        ? { kind: "ok", data: parsed.data as ProviderLimitsUpdateResponse }
+        ? { kind: "ok", data: parsed.data }
         : invalidResponse("provider limits update", "autodev-control-provider-limits-v1", "autodev_control_api_invalid_provider_limits_response");
 }
 
@@ -1375,16 +1376,15 @@ export async function updateProviderHost(
     request: ProviderHostUpdateInput,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ProviderHostUpdateResponse>> {
-    const result = await fetchIncurOperation<ProviderHostUpdateResponse>(
-        (client, signal) => client.PATCH("/update-provider-host", { body: request, signal }),
-        config,
-        { ...options, maxRetries: 0 }
-    );
+): Promise<ControlApiResult<ControlApiProviderHostPatchResponse>> {
+    const result = await fetchIncurOperation<unknown>((client, signal) => client.PATCH("/update-provider-host", { body: request, signal }), config, {
+        ...options,
+        maxRetries: 0
+    });
     if (result.kind !== "ok") return result;
     const parsed = controlApiProviderHostPatchResponseSchema.safeParse(result.data);
     return parsed.success
-        ? { kind: "ok", data: parsed.data as ProviderHostUpdateResponse }
+        ? { kind: "ok", data: parsed.data }
         : invalidResponse("provider host update", "autodev-control-provider-host-v1", "autodev_control_api_invalid_provider_host_response");
 }
 
@@ -1402,16 +1402,12 @@ export async function refreshProvider(
     request: ProviderRefreshInput,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ProviderRefreshResponse>> {
-    const result = await fetchIncurOperation<ProviderRefreshResponse>(
-        (client, signal) => client.POST("/refresh-provider", { body: request, signal }),
-        config,
-        {
-            ...options,
-            maxRetries: 0,
-            timeoutMs: options.timeoutMs ?? PROVIDER_REFRESH_CONTROL_API_TIMEOUT_MS
-        }
-    );
+): Promise<ControlApiResult<ControlApiProviderCheckResponse>> {
+    const result = await fetchIncurOperation<unknown>((client, signal) => client.POST("/refresh-provider", { body: request, signal }), config, {
+        ...options,
+        maxRetries: 0,
+        timeoutMs: options.timeoutMs ?? PROVIDER_REFRESH_CONTROL_API_TIMEOUT_MS
+    });
     if (result.kind !== "ok") return result;
     const parsed = controlApiProviderCheckResponseSchema.safeParse(result.data);
     return parsed.success
@@ -2537,19 +2533,26 @@ export async function changeExternalWorkspaceAdmission(
     );
 }
 
-function parseChatgptGoalsResponse(result: ControlApiResult<unknown>): ControlApiResult<ChatgptGoalsOperationStatus> {
+/**
+The goals status the Core contract publishes.
+
+The Console validates every answer against the Core schema, so the type a
+caller sees is that schema's own type rather than the generated operation's:
+the generated types describe the wire, and Core is what publishes it.
+*/
+function parseChatgptGoalsResponse(result: ControlApiResult<unknown>): ControlApiResult<ChatgptGoalsStatus> {
     if (result.kind !== "ok") return result;
     const parsed = chatgptGoalsStatusSchema.safeParse(result.data);
     if (!parsed.success) {
         return invalidResponse("ChatgptGoals", CHATGPT_GOALS_SCHEMA_ID);
     }
-    return { kind: "ok", data: parsed.data as ChatgptGoalsOperationStatus };
+    return { kind: "ok", data: parsed.data };
 }
 
 export async function fetchChatgptGoals(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ChatgptGoalsOperationStatus>> {
+): Promise<ControlApiResult<ChatgptGoalsStatus>> {
     return parseChatgptGoalsResponse(
         await fetchIncurOperation((client, signal) => client.GET("/get-chatgpt-goal-status", { signal }), config, {
             timeoutMs: DIAGNOSTICS_CONTROL_API_TIMEOUT_MS,
@@ -2562,7 +2565,7 @@ export async function updateChatgptGoal(
     mutation: ChatgptGoalOperationMutation,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ChatgptGoalsOperationStatus>> {
+): Promise<ControlApiResult<ChatgptGoalsStatus>> {
     return parseChatgptGoalsResponse(
         await fetchIncurOperation(
             (client, signal) => {

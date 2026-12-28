@@ -223,6 +223,13 @@ interface GoalCommandCheckOptions {
 }
 
 /**
+Whether a JSON-RPC invalid-params response proves the tool call was refused before execution.
+*/
+export function isMcpInvalidParametersResponse(response: unknown): boolean {
+    return isRecord(response) && isRecord(response.error) && response.error.code === -32_602;
+}
+
+/**
 Record one goal command check observation when the tool targets the goal workspace root.
 */
 export function didRecordGoalCommandCheck(
@@ -250,17 +257,22 @@ export function didRecordGoalCommandCheck(
 Whether a retained task still stands for work a goal must wait on.
 */
 export function isTaskPinActiveWork(pin: Pick<AttributionTaskPin, "status" | "goalCommand">): boolean {
-    return (pin.status !== "terminal_unknown" && !isTerminal(pin.status)) || pin.goalCommand !== undefined;
+    return pin.status === "terminal_unknown" ? pin.goalCommand !== undefined : !isTerminal(pin.status);
 }
 
 /**
 Map a settled structured Commands result and MCP error state into goal evidence outcomes.
 */
-export function classifyGoalCommandResult(command: CommandResult | null, hasToolError: boolean): GoalCommandEvidenceOutcome {
+export function classifyGoalCommandResult(tool: string, command: CommandResult | null, hasToolError: boolean): GoalCommandEvidenceOutcome {
+    // Scoped Prettier returns status 2 when a selection cannot be checked; it did not find a formatting violation.
+    if (tool === "format_check" && command?.status === "failed" && command.exitCode === 2) return "unavailable";
     if (!command || (hasToolError && command.status === "succeeded")) return "unknown";
     switch (command.status) {
         case "running": {
             return "pending";
+        }
+        case "settled": {
+            return "unknown";
         }
         case "succeeded": {
             if (command.cleanupVerified !== true) return "blocked";
@@ -407,7 +419,7 @@ export function recordGoalCommandResult(
     }
     if (!observation.isGoalWorkspaceRoot || !isGoalEvidenceCommand(tool)) return command;
 
-    const outcome = classifyGoalCommandResult(command, hasToolError);
+    const outcome = classifyGoalCommandResult(tool, command, hasToolError);
     const detail = goalCommandResultDetail(tool, command, outcome);
     const scope = formatCheckScope(command?.selection);
     didRecordGoalCommandCheck(goals, tool, observation, outcome, detail, {
@@ -476,25 +488,6 @@ export function latestTaskAllocationBlocker(tasks: readonly unknown[], workspace
 }
 
 /**
-Find the latest terminal validator task for one workspace goal incarnation.
-*/
-export function latestTerminalValidatorTask(entries: readonly unknown[], workspace: string, goalId: string): XacpxTaskRecord | null {
-    let latest: XacpxTaskRecord | null = null;
-    for (const task of goalTasks(entries, workspace, goalId)) {
-        if (
-            task.role === "validator" &&
-            TERMINAL_XACPX_TASK_STATES.has(task.status) &&
-            !task.allocationUnavailable &&
-            Date.parse(task.updatedAt) >= Date.parse(task.createdAt) &&
-            (!latest || Date.parse(task.updatedAt) > Date.parse(latest.updatedAt))
-        ) {
-            latest = task;
-        }
-    }
-    return latest;
-}
-
-/**
 How a validator task's settlement is recorded on the goal.
 
 A validator reports its verdict separately from task execution status: a
@@ -529,35 +522,33 @@ function validatorSettlementDetail(task: XacpxTaskRecord, outcome: "passed" | "f
 }
 
 /**
-Record an observed validator settlement against the matching active goal.
+Reconcile the terminal validator observations retained by the authenticated
+coordinator. One goal-store transaction owns deduplication and retention.
 */
-export function recordGoalValidatorSettlement(
+export function didRecordGoalValidatorSettlements(
     goals: WorkspaceControl["goals"],
     scope: ChatgptGoalScope,
     expectedGoalId: string,
-    task: XacpxTaskRecord
-): void {
-    if (
-        taskGoalAttribution(task, expectedGoalId) !== "associated" ||
-        task.workspace !== scope.workspace ||
-        task.role !== "validator" ||
-        !TERMINAL_XACPX_TASK_STATES.has(task.status) ||
-        task.allocationUnavailable ||
-        !Number.isFinite(Date.parse(task.createdAt)) ||
-        !Number.isFinite(Date.parse(task.updatedAt))
-    )
-        return;
-    const outcome = validatorSettlementOutcome(task);
-    if (!outcome) return;
-    goals.recordObservedCheck(scope, {
-        expectedGoalId,
-        startedAt: new Date(task.createdAt).toISOString(),
-        observedAt: new Date(task.updatedAt).toISOString(),
-        source: "gateway_xacpx_validator",
-        name: `validator:${task.taskId}`,
-        outcome,
-        detail: validatorSettlementDetail(task, outcome)
-    });
+    entries: readonly unknown[]
+): boolean {
+    const checks = goalTasks(entries, scope.workspace, expectedGoalId)
+        .filter((task) => task.role === "validator" && !task.allocationUnavailable && Date.parse(task.updatedAt) >= Date.parse(task.createdAt))
+        .sort((a, b) => Date.parse(a.updatedAt) - Date.parse(b.updatedAt) || compareStrings(a.taskId, b.taskId))
+        .flatMap((task) => {
+            const outcome = validatorSettlementOutcome(task);
+            return outcome
+                ? {
+                      expectedGoalId,
+                      startedAt: new Date(task.createdAt).toISOString(),
+                      observedAt: new Date(task.updatedAt).toISOString(),
+                      source: "gateway_xacpx_validator" as const,
+                      name: `validator:${task.taskId}`,
+                      outcome,
+                      detail: validatorSettlementDetail(task, outcome)
+                  }
+                : [];
+        });
+    return goals.recordObservedChecks(scope, checks);
 }
 
 /**
@@ -769,7 +760,7 @@ export async function didObserveGoalToolChange(
         }
         if (!goalScope || !attempt.expectedGoalId) return false;
         if (server === MCP_SERVER_COMMANDS) {
-            if (hasHostedCommandStatus(resultObject)) return false;
+            if (isMcpInvalidParametersResponse(response) || hasHostedCommandStatus(resultObject)) return false;
             const call: GoalCommandObservation = {
                 scope: goalScope,
                 attempt: { ...attempt, expectedGoalId: attempt.expectedGoalId },
@@ -781,7 +772,7 @@ export async function didObserveGoalToolChange(
         if (!isFailed && structured && server === MCP_SERVER_XACPX) {
             const task = xacpxTaskRecordSchema.safeParse(structured.task ?? structured);
             if (task.success) {
-                recordGoalValidatorSettlement(workspaceControl.goals, goalScope, attempt.expectedGoalId, task.data);
+                didRecordGoalValidatorSettlements(workspaceControl.goals, goalScope, attempt.expectedGoalId, [task.data]);
             }
         }
     } catch {
@@ -852,7 +843,7 @@ function canonicalJsonValue(value: unknown): unknown {
 
 /**
 Compute a canonical request digest independently of the caller's submission
-key. This also identifies persisted pre-cutover admission records.
+key.
 */
 export function hostedCommandRequestDigest(owner: string, toolName: string, arguments_: unknown): string {
     return createHash("sha256")

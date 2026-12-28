@@ -57,7 +57,14 @@ const RECOVERY_BACKOFF_MS = [2000, 5000, 15_000, 30_000, 60_000] as const;
 // for a repeatedly CPU-starved worker. Normal activation keeps its own
 // deadline; a phase announcement is never a deadline extension.
 const MAX_BACKGROUND_STARTUP_MULTIPLIER = 4;
-const MAX_BACKGROUND_STARTUP_MS = ROUTER_WORKER_STARTUP_TIMEOUT_MS * MAX_BACKGROUND_STARTUP_MULTIPLIER;
+/**
+The ceiling of the background startup ladder, in milliseconds.
+
+The extension is bounded by a fixed number of milliseconds rather than by
+the length of the outage: a starved worker waits at most this long, and
+the ladder saturates here however many attempts have already failed.
+*/
+export const BACKGROUND_STARTUP_DEADLINE_CAP_MS = 120_000;
 const DEFAULT_HEALTH_CHECK_INTERVAL_MS = 20_000;
 const HEALTH_CHECK_FAILURE_THRESHOLD = 3;
 const MAX_GENERATION_ID_LENGTH = 128;
@@ -135,6 +142,44 @@ function readSelection(value: unknown): GenerationSelection | null {
         throw new Error("Invalid saved Router generation selection");
     }
     return { id: value.id, releaseName: value.releaseName };
+}
+
+/**
+A candidate's startup failure, as the background ladder reads it.
+
+`isListenerDeadline` says the candidate never announced its listener before
+its deadline expired. `hasActiveGeneration` says a healthy generation kept
+serving while the candidate failed.
+*/
+export interface BackgroundStartupFailure {
+    readonly isListenerDeadline: boolean;
+    readonly hasActiveGeneration: boolean;
+}
+
+/**
+The consecutive unattended listener-deadline streak.
+
+Only an unattended listener deadline extends the ladder. A candidate that
+failed for any other reason, and a failure that happened while a healthy
+generation kept serving, both reset the extension, so the next unattended
+attempt starts again from the normal deadline.
+*/
+export function nextBackgroundListenerDeadlineStreak(currentStreak: number, failure: BackgroundStartupFailure): number {
+    if (!failure.isListenerDeadline || failure.hasActiveGeneration) return 0;
+    return Math.min(Math.max(0, currentStreak) + 1, MAX_BACKGROUND_STARTUP_MULTIPLIER);
+}
+
+/**
+The startup deadline an unattended background attempt may use.
+
+The normal activation deadline is the floor: only repeated unattended
+listener deadlines raise it, the ladder never grows past the fixed ceiling,
+and it saturates there however long the outage lasts.
+*/
+export function backgroundStartupDeadlineMs(baseStartupTimeoutMs: number, consecutiveListenerDeadlines: number): number {
+    const streak = Math.max(0, consecutiveListenerDeadlines);
+    const multiplier = streak < 2 ? 1 : streak === 2 ? 2 : MAX_BACKGROUND_STARTUP_MULTIPLIER;
+    return Math.min(Math.max(baseStartupTimeoutMs, baseStartupTimeoutMs * multiplier), BACKGROUND_STARTUP_DEADLINE_CAP_MS);
 }
 
 /**
@@ -216,7 +261,7 @@ export class RouterIngressSupervisor {
         // (crash/syntax errors exit immediately via the child exit listener).
         this.startupTimeoutMs = options.workerStartupTimeoutMs ?? ROUTER_WORKER_STARTUP_TIMEOUT_MS;
         this.stopStartingChild = options.stopStartingChild ?? didStopChild;
-        if (!Number.isSafeInteger(this.startupTimeoutMs) || this.startupTimeoutMs < 1 || this.startupTimeoutMs > MAX_BACKGROUND_STARTUP_MS) {
+        if (!Number.isSafeInteger(this.startupTimeoutMs) || this.startupTimeoutMs < 1 || this.startupTimeoutMs > BACKGROUND_STARTUP_DEADLINE_CAP_MS) {
             throw new Error("Invalid ingress worker startup timeout");
         }
         this.shutdownTimeoutMs = options.workerShutdownTimeoutMs ?? ROUTER_WORKER_SHUTDOWN_TIMEOUT_MS;
@@ -231,6 +276,7 @@ export class RouterIngressSupervisor {
                 ? null
                 : new SharedRouterStateServer({
                       socketPath: options.sharedStateSocket ?? routerSharedStateSocketPath(options.controlSocket),
+                      isActiveGeneration: (id) => this.ingress.getStatus().activeGenerationId === id,
                       ...(options.managedTransportReadiness && { managedTransportReadiness: options.managedTransportReadiness })
                   });
         this.xacpxSocketRouter = options.xacpxSocketPath
@@ -396,6 +442,7 @@ export class RouterIngressSupervisor {
             this.workers.set(id, child);
             let isSettled = false;
             let lastStage = "before_worker_bootstrap";
+            let lastStageStartedAt = process.hrtime.bigint();
             const finish = async (error?: Error, port?: number, reportedXacpxSocket?: string | null, xacpxJournalVersion?: number) => {
                 if (isSettled) return;
                 isSettled = true;
@@ -456,7 +503,10 @@ export class RouterIngressSupervisor {
                 if (!message || typeof message !== "object") return;
                 const payload = message as Record<string, unknown>;
                 if (payload.type === "autodev-router-worker-stage" && payload.generationId === id && typeof payload.stage === "string") {
-                    lastStage = payload.stage;
+                    if (payload.stage !== lastStage) {
+                        lastStage = payload.stage;
+                        lastStageStartedAt = process.hrtime.bigint();
+                    }
                     return;
                 }
                 if (
@@ -470,10 +520,14 @@ export class RouterIngressSupervisor {
                     announceListener(payload.port, payload.xacpxSocket, payload.xacpxJournalVersion);
                 }
             };
-            const timer = setTimeout(
-                () => void finish(new WorkerListenerDeadlineError(`Worker listener announcement timed out (last stage: ${lastStage})`)),
-                startupTimeoutMs
-            );
+            const timer = setTimeout(() => {
+                const stageDurationMs = Math.round(Number(process.hrtime.bigint() - lastStageStartedAt) / 1_000_000);
+                void finish(
+                    new WorkerListenerDeadlineError(
+                        `Worker listener announcement timed out (last stage: ${lastStage}; stage duration: ${stageDurationMs} ms)`
+                    )
+                );
+            }, startupTimeoutMs);
             child.once("error", onError);
             child.once("exit", onExit);
             child.on("message", onMessage);
@@ -773,10 +827,10 @@ export class RouterIngressSupervisor {
     }
 
     private recordActivationFailure(generationId: string, releaseName: string | null, error: unknown): void {
-        this.consecutiveListenerDeadlines =
-            error instanceof WorkerListenerDeadlineError && this.ingress.getStatus().activeGenerationId === null
-                ? Math.min(this.consecutiveListenerDeadlines + 1, MAX_BACKGROUND_STARTUP_MULTIPLIER)
-                : 0;
+        this.consecutiveListenerDeadlines = nextBackgroundListenerDeadlineStreak(this.consecutiveListenerDeadlines, {
+            isListenerDeadline: error instanceof WorkerListenerDeadlineError,
+            hasActiveGeneration: this.ingress.getStatus().activeGenerationId !== null
+        });
         this.lastActivationFailure = {
             generationId,
             releaseName,
@@ -823,9 +877,7 @@ export class RouterIngressSupervisor {
                     return;
                 }
                 const id = selected.releaseName.slice(1) + ".recover-" + randomBytes(6).toString("hex");
-                const multiplier =
-                    this.consecutiveListenerDeadlines < 2 ? 1 : this.consecutiveListenerDeadlines === 2 ? 2 : MAX_BACKGROUND_STARTUP_MULTIPLIER;
-                const startupTimeoutMs = Math.max(this.startupTimeoutMs, Math.min(this.startupTimeoutMs * multiplier, MAX_BACKGROUND_STARTUP_MS));
+                const startupTimeoutMs = backgroundStartupDeadlineMs(this.startupTimeoutMs, this.consecutiveListenerDeadlines);
                 try {
                     await this.activateNow(id, this.selectionEntry(selected), {
                         expectedReleaseName: selected.releaseName,

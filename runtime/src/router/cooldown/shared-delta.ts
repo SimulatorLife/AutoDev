@@ -1,0 +1,164 @@
+import { z } from "zod";
+
+import { type CooldownEntry, type CooldownSyncDelta, type CooldownSyncMapDelta, type CooldownSyncSnapshot, retainCooldownDeadline } from "./index.ts";
+
+const scopeKey = z.string().min(1);
+const cooldownEntry = z.strictObject({
+    until: z.number().finite(),
+    kind: z.enum(["config", "probe", "hard", "transient"]),
+    failureClass: z.string().nullable(),
+    resetsAt: z.string().nullable(),
+    since: z.number().finite(),
+    model: z.string().optional(),
+    detail: z.string().nullable().optional()
+});
+const streak = z.number().int().nonnegative();
+
+function mapDelta<T extends z.ZodType>(value: T) {
+    return z
+        .strictObject({ upsert: z.record(scopeKey, value), remove: z.array(scopeKey) })
+        .refine(({ upsert, remove }) => new Set(remove).size === remove.length && remove.every((key) => !Object.hasOwn(upsert, key)));
+}
+
+const deltaSchema = z
+    .strictObject({
+        cooldowns: mapDelta(cooldownEntry),
+        modelCooldowns: mapDelta(cooldownEntry),
+        probeCooldowns: mapDelta(cooldownEntry),
+        failureStreaks: mapDelta(streak),
+        probeStreaks: mapDelta(streak)
+    })
+    .refine(
+        (delta) =>
+            [delta.cooldowns, delta.probeCooldowns, delta.failureStreaks, delta.probeStreaks].every(({ upsert, remove }) =>
+                [...Object.keys(upsert), ...remove].every((key) => !key.includes("\0"))
+            ) &&
+            [...Object.keys(delta.modelCooldowns.upsert), ...delta.modelCooldowns.remove].every((key) => {
+                const separator = key.indexOf("\0");
+                return separator > 0 && separator < key.length - 1 && !key.includes("\0", separator + 1);
+            }) &&
+            Object.entries(delta.modelCooldowns.upsert).every(
+                ([key, entry]) => entry.kind === "config" && entry.model === key.slice(key.indexOf("\0") + 1)
+            ) &&
+            Object.values(delta.cooldowns.upsert).every((entry) => entry.kind !== "probe") &&
+            Object.values(delta.probeCooldowns.upsert).every((entry) => entry.kind === "probe")
+    );
+
+const observedScopeRevisions = z.record(scopeKey, z.number().int().positive().nullable());
+const requestSchema = z.strictObject({
+    epoch: z.uuid(),
+    observedScopeRevisions,
+    delta: deltaSchema
+});
+
+const observationSchema = z.strictObject({ epoch: z.uuid(), revisions: z.record(scopeKey, z.number().int().positive()) });
+export type CooldownRevisionObservation = Readonly<z.infer<typeof observationSchema>>;
+
+export function isCooldownRevisionObservation(value: unknown): value is CooldownRevisionObservation {
+    return observationSchema.safeParse(value).success;
+}
+
+function touchedScopes(delta: CooldownSyncDelta): Set<string> {
+    const scopes = new Set<string>();
+    for (const { upsert, remove } of Object.values(delta)) {
+        for (const key of [...Object.keys(upsert), ...remove]) scopes.add(key);
+    }
+    return scopes;
+}
+
+export function createCooldownDeltaRequest(observation: CooldownRevisionObservation, delta: CooldownSyncDelta) {
+    return {
+        epoch: observation.epoch,
+        observedScopeRevisions: Object.fromEntries(
+            Array.from(touchedScopes(delta), (key) => [key, Object.hasOwn(observation.revisions, key) ? observation.revisions[key]! : null])
+        ),
+        delta
+    };
+}
+
+function mergeMap<T>(
+    current: Record<string, T>,
+    delta: CooldownSyncMapDelta<T>,
+    canRemove: (key: string, value: T) => boolean,
+    upsert: (old: T | undefined, value: T) => T
+): Record<string, T> {
+    const next = new Map(Object.entries(current));
+    for (const key of delta.remove) {
+        const value = next.get(key);
+        if (value !== undefined && canRemove(key, value)) next.delete(key);
+    }
+    for (const [key, value] of Object.entries(delta.upsert)) next.set(key, upsert(next.get(key), value));
+    return Object.fromEntries(next);
+}
+
+function retainStreak(current: number | undefined, observation: number): number {
+    return Math.max(current ?? 0, observation);
+}
+
+function mergeCooldownMaps(
+    current: CooldownSyncSnapshot,
+    delta: CooldownSyncDelta,
+    canRemoveHold: (key: string, value: CooldownEntry, isProbe: boolean) => boolean,
+    canRemoveProbe: (key: string) => boolean
+): CooldownSyncSnapshot {
+    return {
+        cooldowns: mergeMap(current.cooldowns, delta.cooldowns, (key, value) => canRemoveHold(key, value, false), retainCooldownDeadline),
+        modelCooldowns: mergeMap(
+            current.modelCooldowns,
+            delta.modelCooldowns,
+            (key, value) => canRemoveHold(key, value, false),
+            retainCooldownDeadline
+        ),
+        probeCooldowns: mergeMap(
+            current.probeCooldowns,
+            delta.probeCooldowns,
+            (key, value) => canRemoveHold(key, value, true),
+            retainCooldownDeadline
+        ),
+        // The authoritative admitted-success and explicit reset operations own failure-streak removal.
+        failureStreaks: mergeMap(current.failureStreaks, delta.failureStreaks, () => false, retainStreak),
+        probeStreaks: mergeMap(current.probeStreaks, delta.probeStreaks, canRemoveProbe, retainStreak)
+    };
+}
+
+/**
+Pending failure evidence is safe to overlay; unacknowledged removals are not.
+*/
+export function overlayCooldownUpserts(current: CooldownSyncSnapshot, delta: CooldownSyncDelta): CooldownSyncSnapshot {
+    return mergeCooldownMaps(
+        current,
+        delta,
+        () => false,
+        () => false
+    );
+}
+
+/**
+Exact scope compare-and-set for removals; observed failures can only strengthen the current hold.
+*/
+export function mergeObservedCooldownDelta(
+    current: CooldownSyncSnapshot,
+    observation: CooldownRevisionObservation,
+    input: unknown,
+    isActiveGeneration: boolean,
+    now = Date.now()
+): { snapshot: CooldownSyncSnapshot; observedFailureScopes: string[] } {
+    const parsed = requestSchema.parse(input);
+    if (parsed.epoch !== observation.epoch) throw new Error("Cooldown observation belongs to a replaced Router authority.");
+    // JSON transport cannot carry explicit undefined optional fields.
+    const delta = parsed.delta as CooldownSyncDelta;
+    const scopes = touchedScopes(delta);
+    if (
+        Object.keys(parsed.observedScopeRevisions).length !== scopes.size ||
+        [...scopes].some((key) => !Object.hasOwn(parsed.observedScopeRevisions, key))
+    ) {
+        throw new Error("Cooldown mutation lacks exact observed scope revisions.");
+    }
+    const canRemove = (key: string): boolean =>
+        isActiveGeneration && parsed.observedScopeRevisions[key] === (Object.hasOwn(observation.revisions, key) ? observation.revisions[key] : null);
+    const observedFailureScopes = [...new Set(Object.values(delta).flatMap(({ upsert }) => Object.keys(upsert)))];
+    return {
+        snapshot: mergeCooldownMaps(current, delta, (key, value, isProbe) => canRemove(key) && (value.until <= now || isProbe), canRemove),
+        observedFailureScopes
+    };
+}

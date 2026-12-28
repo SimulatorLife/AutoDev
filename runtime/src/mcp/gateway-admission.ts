@@ -31,6 +31,9 @@ import { createBrowserEnrollmentStore } from "./chatgpt-browser-enrollments.ts";
 import { createBrowserTurnHistoryStore } from "./chatgpt-browser-turns.ts";
 import { createChatgptConversationAliasStore, syncVerifiedEnrollmentsToAliases } from "./chatgpt-conversation-aliases.ts";
 import { externalMcpBackend } from "./chatgpt-filesystem-sandbox.ts";
+import { resolveCommandsScope } from "./commands-main.ts";
+import { type CommandsServiceGrantInput, issueCommandsServiceGrantToken } from "./commands-service.ts";
+import { createCommandsServiceOriginAuthority } from "./commands-service-origin.ts";
 import { createExternalProjectPolicy } from "./external-project-policy.ts";
 import {
     readExternalWorkspaceState,
@@ -171,6 +174,64 @@ export interface GatewayAdmissionContext {
   Builds a server's confined launch; defaults to the macOS sandbox.
   */
     readonly backend?: typeof externalMcpBackend;
+    readonly environment?: NodeJS.ProcessEnv;
+    readonly commandsService?: {
+        readonly socketPath: string;
+        readonly secret: string;
+        readonly generation: string;
+    };
+}
+
+function createCommandsServiceConnectionIssuer(
+    context: GatewayAdmissionContext,
+    runtimeSource: string
+): GatewayAdmission["commandsServiceConnection"] {
+    const service = context.commandsService;
+    const authority = service
+        ? createCommandsServiceOriginAuthority({
+              repositoryRoot: context.repositoryRoot,
+              home: context.home,
+              codexHome: context.codexHome,
+              catalogueWorkspace: context.catalogueWorkspace
+          })
+        : undefined;
+    return service && authority
+        ? (connection) => {
+              const environment = {
+                  ...process.env,
+                  ...context.environment,
+                  HOME: context.home,
+                  CODEX_HOME: context.codexHome,
+                  AUTODEV_REPO_ROOT: context.repositoryRoot,
+                  AUTODEV_AGENT_ROLE: connection.role,
+                  AUTODEV_MCP_WORKSPACE: connection.workspace,
+                  AUTODEV_XACPX_WORKSPACE: connection.workspace
+              };
+              const resolved = resolveCommandsScope({
+                  moduleDirectory: path.join(runtimeSource, "mcp"),
+                  env: environment,
+                  args: ["--role", connection.role, "--workspace", connection.workspace],
+                  home: context.home
+              });
+              if (resolved.role !== connection.role || resolved.workspace !== connection.workspace)
+                  throw new TypeError("Commands service connection scope does not match gateway admission.");
+              const grant: CommandsServiceGrantInput = {
+                  role: resolved.role,
+                  workspace: resolved.workspace,
+                  workspaceId: resolved.workspaceId,
+                  commandProfile: resolved.commandProfile,
+                  catalogueRevision: resolved.digest,
+                  origin: connection.origin,
+                  generation: service.generation,
+                  ...(connection.hostedRecovery && { hostedRecovery: true }),
+                  expiresAt: connection.expiresAt
+              };
+              return {
+                  socketPath: service.socketPath,
+                  token: issueCommandsServiceGrantToken(service.secret, grant, authority)
+              };
+          }
+        : undefined;
 }
 
 /**
@@ -210,6 +271,7 @@ export function createGatewayAdmission(context: GatewayAdmissionContext): Gatewa
         });
     const goals = createGatewayGoalStore(context.codexHome);
     const journalRoot = xacpxCoordinatorJournalDirectory(context.codexHome);
+    const commandsServiceConnection = createCommandsServiceConnectionIssuer(context, runtimeSource);
     const resolveDelegatedGoal: NonNullable<GatewayAdmission["resolveDelegatedGoal"]> = (claims: SessionGrantClaims) => {
         const coordinator = claims.parentCoordinator;
         if (!coordinator?.startsWith("chatgpt:") || claims.runtimeSession !== true) return null;
@@ -314,6 +376,7 @@ export function createGatewayAdmission(context: GatewayAdmissionContext): Gatewa
         refuseBackendScope(server, role, workspace) {
             return backendScopeRefusal(server, role, workspace, context.repositoryRoot);
         },
+        ...(commandsServiceConnection && { commandsServiceConnection }),
         provision(server, role, workspace, session, surface = "local") {
             const refusal = backendScopeRefusal(server, role, workspace, context.repositoryRoot);
             if (refusal) throw new Error(refusal);
