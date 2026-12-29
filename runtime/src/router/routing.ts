@@ -720,6 +720,10 @@ export class RoutingPolicy {
         );
     }
 
+    private quotaExclusion(candidate: Pick<Candidate, "provider" | "model">, now: number): ReturnType<typeof QUOTA_POLL.exclusion> {
+        return this.runtime.quotaExclusion ? this.runtime.quotaExclusion(candidate, now) : QUOTA_POLL.exclusion(candidate, now);
+    }
+
     private requestCooldownBlocker(provider: string, model: string | null, now: number): CandidateAllocationBlocker | null {
         const cooldown = this.runtime.cooldown ? this.runtime.cooldown(provider, now, model) : COOLDOWNS.get(provider, now, model);
         if (!cooldown) return null;
@@ -2104,7 +2108,7 @@ export class RoutingPolicy {
         return {
             models: [...models].sort(compareStrings).map((model) => ({
                 model,
-                exclusion: QUOTA_POLL.exclusion({ provider, model }, now)
+                exclusion: this.quotaExclusion({ provider, model }, now)
             }))
         };
     }
@@ -2136,7 +2140,7 @@ export class RoutingPolicy {
     ): CandidateAllocationBlocker | null {
         const effortBlocker = catalogEffortBlocker(candidate.provider, candidate.model, candidate.reasoningEffort);
         if (effortBlocker) return { detail: effortBlocker, reason: "candidate_unavailable" };
-        const quota = this.runtime.quotaExclusion ? this.runtime.quotaExclusion(candidate, now) : QUOTA_POLL.exclusion(candidate, now);
+        const quota = this.quotaExclusion(candidate, now);
         if (quota) {
             return {
                 detail: `quota exhausted (${quota.scope}, ${quota.limitingWindowId}${quota.resetsAt ? `, resets ${quota.resetsAt}` : ""})`,

@@ -2233,6 +2233,20 @@ test("root and delegated selection share Router quota eligibility and never laun
         },
         now
     );
+    const observedQuota = policy.routingQuota("claude", now);
+    assert.ok(observedQuota.models.length > 0);
+    for (const { model, exclusion } of observedQuota.models) {
+        const expected = poll.exclusion({ provider: "claude", model }, now);
+        assert.ok(expected, "the authoritative policy dependency verifies exhaustion for this exact model");
+        assert.deepEqual(exclusion, expected, "the quota view uses the same authority as allocation");
+    }
+    assert.ok(policy.routingQuota("codex", now).models.every(({ exclusion }) => exclusion === null));
+    const afterReset = now + 86_400_001;
+    assert.ok(policy.routingQuota("claude", afterReset).models.every(({ exclusion }) => exclusion === null));
+    assert.equal(
+        policy.allocationRoleVerdict("worker", {}, undefined, afterReset).candidates.find((candidate) => candidate.provider === "claude")?.status,
+        "selected"
+    );
     const manager = new XacpxSessionManager({ policy });
     try {
         for (const role of ["orchestrator", "worker"]) {
