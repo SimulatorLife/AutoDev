@@ -311,7 +311,10 @@ export class QuotaPoll {
         if (this.current?.providers.some((entry) => entry.provider === provider && isRetryPending(entry, nowMs))) return true;
         const interval = this.intervals[provider] ?? 0;
         const lastRead = this.readAt.get(provider);
-        return lastRead !== undefined && nowMs - lastRead < interval;
+        // A restored read time from before a backward wall-clock adjustment
+        // cannot establish an elapsed interval. Keep the vendor retry guard
+        // above, but allow the normal poll to requalify this lane.
+        return lastRead !== undefined && lastRead <= nowMs && nowMs - lastRead < interval;
     }
 
     /**
@@ -365,6 +368,7 @@ export class QuotaPoll {
         readonly nowMs: number;
     }): void {
         const refreshedAt = Date.parse(input.entry.state.refreshedAt ?? "");
+        if (Number.isFinite(refreshedAt) && refreshedAt > input.nowMs) return;
         const observedAt = Math.min(input.nowMs, input.reportTime, Number.isFinite(refreshedAt) ? refreshedAt : input.nowMs);
         if (input.nowMs - observedAt > QUOTA_ROUTING_MAX_AGE_MS) return;
         const prior = this.routingEvidence.get(input.provider) ?? [];
@@ -395,6 +399,13 @@ export class QuotaPoll {
         nowMs: number
     ): void {
         if (!isQuotaAxiReport(next)) throw new Error("Invalid quota-axi report.");
+        // A trustworthy local receipt clock can move backwards. Previously
+        // observed evidence ahead of that clock is not a valid observation,
+        // even if the new collector read did not resolve that quota scope.
+        for (const [provider, observations] of this.routingEvidence) {
+            const valid = observations.filter((item) => item.observedAt <= nowMs);
+            if (valid.length !== observations.length) this.routingEvidence.set(provider, valid);
+        }
         const reportTime = Date.parse(next.generatedAt);
         const providerNames = new Set(next.providers.map((entry) => entry.provider));
         for (const provider of providerNames) {
@@ -459,7 +470,7 @@ export class QuotaPoll {
         }
     }
 
-    private restoreRoutingEvidence(report: QuotaAxiReport, routingEvidence: unknown): void {
+    private restoreRoutingEvidence(report: QuotaAxiReport, routingEvidence: unknown, nowMs: number): void {
         if (!routingEvidence || typeof routingEvidence !== "object") return;
         for (const [provider, observations] of Object.entries(routingEvidence)) {
             const route = provider === "agy" ? "antigravity-gemini" : provider;
@@ -476,6 +487,7 @@ export class QuotaPoll {
                     !observation ||
                     typeof observation !== "object" ||
                     !Number.isFinite(observation.observedAt) ||
+                    observation.observedAt > nowMs ||
                     observation.entry?.provider !== provider ||
                     !isQuotaAxiProvider(observation.entry) ||
                     !isFreshQuotaEntry(observation.entry)
@@ -561,7 +573,7 @@ export class QuotaPoll {
   Restore a persisted record. A malformed record is discarded whole: the
   poll then starts with a full read, as a first start does.
   */
-    restore(value: unknown): boolean {
+    restore(value: unknown, nowMs = Date.now()): boolean {
         this.current = null;
         this.readAt.clear();
         this.routingEvidence.clear();
@@ -575,7 +587,7 @@ export class QuotaPoll {
         };
         this.restoreCredentialGenerations(credentialGenerations);
         this.restoreReadAt(readAt);
-        this.restoreRoutingEvidence(report, routingEvidence);
+        this.restoreRoutingEvidence(report, routingEvidence, nowMs);
         return true;
     }
 }
@@ -585,16 +597,55 @@ The router process's quota poll.
 */
 export const QUOTA_POLL = new QuotaPoll();
 
+function hasExactDefaultQuotaLane(entry: QuotaAxiEntry): boolean {
+    return (
+        entry.accountKeys?.length === 1 && entry.accountKeys[0] === "default" && (entry.accountKey === undefined || entry.accountKey === "default")
+    );
+}
+
+/**
+Keep an active vendor retry deadline when a backward-clock ambiguity makes
+the losing snapshot's read order unknowable. Only the exact same credential
+lane may contribute it; its quota windows and verdict remain untrusted.
+*/
+function mergedQuotaRows(
+    selected: QuotaPollPersistence,
+    discarded: QuotaPollPersistence,
+    provider: string,
+    route: string,
+    nowMs: number
+): readonly QuotaAxiEntry[] {
+    const rows = selected.report!.providers.filter((entry) => entry.provider === provider);
+    const discardedAt = discarded.readAt[provider];
+    if (discardedAt === undefined || discardedAt <= nowMs) return rows;
+    const selectedLane = quotaEntryForCandidate(selected.report, route);
+    const discardedLane = quotaEntryForCandidate(discarded.report, route);
+    if (!selectedLane || !discardedLane || !isRetryPending(discardedLane, nowMs)) return rows;
+
+    const selectedGeneration = selected.credentialGenerations?.[provider];
+    const binding = CREDENTIAL_BINDINGS[provider];
+    if (binding !== undefined && binding !== "display_only") {
+        if (selectedGeneration === undefined || selectedGeneration !== discarded.credentialGenerations?.[provider]) return rows;
+    } else if (!hasExactDefaultQuotaLane(selectedLane) || !hasExactDefaultQuotaLane(discardedLane)) {
+        // Membership of an aggregate row or a legacy keyless fixture cannot
+        // attest the same unbound collector lane across snapshots.
+        return rows;
+    }
+    const retryAfter = discardedLane.state.retryAfter!;
+    if (Date.parse(selectedLane.state.retryAfter ?? "") >= Date.parse(retryAfter)) return rows;
+    return rows.map((entry) => (entry === selectedLane ? { ...entry, state: { ...entry.state, retryAfter } } : entry));
+}
+
 /**
 Join worker-generation snapshots by individual vendor read time, not the
 aggregate generatedAt (which also advances when another vendor is read).
 A retiring worker may never replace a newer vendor observation.
 */
-export function mergeQuotaPollPersistence(current: unknown, incoming: unknown): QuotaPollPersistence | null {
+export function mergeQuotaPollPersistence(current: unknown, incoming: unknown, nowMs = Date.now()): QuotaPollPersistence | null {
     const left = new QuotaPoll();
     const right = new QuotaPoll();
-    const hasLeft = left.restore(current);
-    const hasRight = right.restore(incoming);
+    const hasLeft = left.restore(current, nowMs);
+    const hasRight = right.restore(incoming, nowMs);
     if (!hasRight) return hasLeft ? left.persistenceSnapshot() : null;
     if (!hasLeft) return right.persistenceSnapshot();
     const a = left.persistenceSnapshot();
@@ -608,17 +659,27 @@ export function mergeQuotaPollPersistence(current: unknown, incoming: unknown): 
         ...Object.keys(b.readAt)
     ]);
     const entries: QuotaAxiEntry[] = [];
-    const readAt: Record<string, number> = { ...a.readAt };
+    const readAt: Record<string, number> = {};
     const routingEvidence: Record<string, readonly RoutingQuotaObservation[]> = {};
     const credentialGenerations: Record<string, string> = {};
     const mergeProvider = (provider: string): void => {
-        const oldAt = a.readAt[provider] ?? -Infinity;
-        const newAt = b.readAt[provider] ?? -Infinity;
-        const selected = newAt > oldAt ? b : a;
-        entries.push(...selected.report!.providers.filter((entry) => entry.provider === provider));
-        const time = selected.readAt[provider];
-        if (time !== undefined) readAt[provider] = time;
+        const oldAt = a.readAt[provider];
+        const newAt = b.readAt[provider];
+        const oldValid = oldAt !== undefined && oldAt <= nowMs ? oldAt : -Infinity;
+        const newValid = newAt !== undefined && newAt <= nowMs ? newAt : -Infinity;
+        const hasValidTime = oldValid !== -Infinity || newValid !== -Infinity;
+        // With no trustworthy elapsed time, retain a known row (including its
+        // vendor retry deadline) using the existing retained ordering.
+        const isIncoming = hasValidTime ? newValid > oldValid : (newAt ?? -Infinity) > (oldAt ?? -Infinity);
+        const selected = isIncoming ? b : a;
+        const discarded = isIncoming ? a : b;
         const route = provider === "agy" ? "antigravity-gemini" : provider;
+        entries.push(...mergedQuotaRows(selected, discarded, provider, route, nowMs));
+        // Retain the observed timestamp as a known-lane marker if neither
+        // snapshot can establish elapsed time; it never outranks a valid
+        // corrected read and isWaiting refuses its future age.
+        const time = selected.readAt[provider] ?? (selected === a ? newAt : oldAt);
+        if (time !== undefined) readAt[provider] = time;
         if (quotaEntryForCandidate(selected.report, route) === null) return;
         const bound = selected.credentialGenerations?.[provider];
         if (bound !== undefined) credentialGenerations[provider] = bound;
@@ -638,7 +699,11 @@ export function mergeQuotaPollPersistence(current: unknown, incoming: unknown): 
     for (const provider of providers) {
         mergeProvider(provider);
     }
-    const latest = Date.parse(reportB.generatedAt) > Date.parse(reportA.generatedAt) ? reportB : reportA;
+    const reportATime = Date.parse(reportA.generatedAt);
+    const reportBTime = Date.parse(reportB.generatedAt);
+    const reportAValid = reportATime <= nowMs ? reportATime : -Infinity;
+    const reportBValid = reportBTime <= nowMs ? reportBTime : -Infinity;
+    const latest = reportBValid > reportAValid ? reportB : reportA;
     return {
         report: { ...latest, providers: entries },
         readAt,

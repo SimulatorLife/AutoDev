@@ -370,6 +370,202 @@ test("an exhausted Copilot premium-request allowance excludes Copilot until a re
     assert.equal(poll.exclusion(candidate, recoveredAt), null);
 });
 
+test("a corrected clock can re-read quota without reviving a future persisted observation", () => {
+    const interval = 5 * MINUTE;
+    const future = NOW + 24 * 60 * MINUTE;
+    const reset = new Date(future + 20 * 86_400_000).toISOString();
+    const candidate = { provider: "copilot", model: "claude-sonnet-5-5" };
+    const previous = new QuotaPoll({ intervals: { copilot: interval } });
+    previous.beginRead(future)!.accept(report([copilotProvider(0, reset)], new Date(future).toISOString()), future);
+    assert.ok(previous.exclusion(candidate, future));
+    const persisted = previous.persistenceSnapshot();
+    const corrected = new QuotaPoll({ intervals: { copilot: interval } });
+    assert.ok(corrected.restore(persisted, NOW));
+    assert.equal(corrected.exclusion(candidate, NOW), null);
+    assert.equal(corrected.exclusion(candidate, future), null, "future persisted evidence cannot become authoritative later");
+    assert.deepEqual(planAt(corrected, NOW), FULL_READ);
+    corrected.beginRead(NOW)!.accept(report([copilotProvider(42, reset)]), NOW);
+    assert.equal(planAt(corrected, NOW + MINUTE), null);
+    assert.equal(corrected.exclusion(candidate, future), null, "future block must not revive after an observed recovery");
+
+    for (const [left, right] of [
+        [persisted, corrected.persistenceSnapshot()],
+        [corrected.persistenceSnapshot(), persisted]
+    ] as const) {
+        const merged = new QuotaPoll({ intervals: { copilot: interval } });
+        assert.ok(merged.restore(mergeQuotaPollPersistence(left, right, NOW), NOW));
+        assert.equal(planAt(merged, NOW + MINUTE), null);
+        assert.equal(merged.report?.generatedAt, new Date(NOW).toISOString());
+        assert.equal(merged.report?.providers[0]?.windows.find((window) => window.id === "premium_interactions")?.percentRemaining, 42);
+        assert.equal(merged.exclusion(candidate, future), null);
+    }
+
+    // The same correction works without a restart. A valid fresh sample
+    // replaces the impossible future observation, not just the read time.
+    assert.deepEqual(planAt(previous, NOW), FULL_READ);
+    previous.beginRead(NOW)!.accept(report([copilotProvider(42, reset)]), NOW);
+    assert.equal(previous.exclusion(candidate, future), null);
+
+    const refused = new QuotaPoll({ intervals: { copilot: interval } });
+    refused
+        .beginRead(future)!
+        .accept(
+            report([provider("copilot", { state: { status: "rate_limited", stale: false, retryAfter: reset } })], new Date(future).toISOString()),
+            future
+        );
+    assert.equal(planAt(refused, NOW), null, "explicit vendor retry still applies");
+    const retried = new QuotaPoll({ intervals: { copilot: interval } });
+    const retrySnapshot = mergeQuotaPollPersistence(null, refused.persistenceSnapshot(), NOW);
+    assert.ok(retried.restore(retrySnapshot, NOW));
+    assert.equal(planAt(retried, NOW), null, "vendor retry survives persisted merge");
+
+    // Even a report labeled fresh must not promote a future collector clock.
+    const invalidRead = new QuotaPoll({ intervals: { copilot: interval } });
+    const futureRefresh = copilotProvider(0, reset);
+    invalidRead
+        .beginRead(NOW)!
+        .accept(report([{ ...futureRefresh, state: { ...futureRefresh.state, refreshedAt: new Date(future).toISOString() } }]), NOW);
+    assert.equal(invalidRead.exclusion(candidate, future), null);
+});
+
+test("a future local read timestamp cannot erase an active same-lane vendor retry deadline in a merge", () => {
+    const interval = 5 * MINUTE;
+    const future = NOW + 24 * 60 * MINUTE;
+    const retryAt = NOW + 60 * MINUTE;
+    const retryAfter = new Date(retryAt).toISOString();
+    const reset = new Date(future + 20 * 86_400_000).toISOString();
+    const earlier = new QuotaPoll({ intervals: { copilot: interval } });
+    earlier.beginRead(NOW)!.accept(report([copilotProvider(42, reset)]), NOW);
+    const refused = new QuotaPoll({ intervals: { copilot: interval } });
+    refused
+        .beginRead(future)!
+        .accept(
+            report([{ ...copilotProvider(0, reset), state: { status: "rate_limited", stale: false, retryAfter } }], new Date(future).toISOString()),
+            future
+        );
+    for (const [left, right] of [
+        [earlier.persistenceSnapshot(), refused.persistenceSnapshot()],
+        [refused.persistenceSnapshot(), earlier.persistenceSnapshot()]
+    ] as const) {
+        const merged = new QuotaPoll({ intervals: { copilot: interval } });
+        assert.ok(merged.restore(mergeQuotaPollPersistence(left, right, NOW + interval), NOW + interval));
+        assert.equal(planAt(merged, NOW + interval), null, "active explicit vendor retry must survive ambiguity");
+        assert.equal(merged.exclusion({ provider: "copilot", model: "claude-sonnet" }, NOW + interval), null);
+        assert.equal(merged.report?.providers[0]?.windows.find((window) => window.id === "premium_interactions")?.percentRemaining, 42);
+        assert.deepEqual(planAt(merged, retryAt), FULL_READ);
+        merged.beginRead(retryAt)!.accept(report([copilotProvider(65, reset)], new Date(retryAt).toISOString()), retryAt);
+        const recovered = new QuotaPoll({ intervals: { copilot: interval } });
+        const recoveredSnapshot = mergeQuotaPollPersistence(merged.persistenceSnapshot(), refused.persistenceSnapshot(), retryAt);
+        assert.ok(recovered.restore(recoveredSnapshot, retryAt));
+        assert.equal(recovered.report?.providers[0]?.state.retryAfter, undefined, "expired retry must not resurrect after a valid read");
+        assert.equal(planAt(recovered, retryAt + MINUTE), null, "normal read interval applies");
+        assert.deepEqual(planAt(recovered, retryAt + interval), FULL_READ);
+    }
+
+    for (const accountKeys of [["default", "other-profile"], undefined]) {
+        const ambiguous = new QuotaPoll({ intervals: { copilot: interval } });
+        const { accountKeys: _keys, ...keylessRow } = copilotProvider(0, reset);
+        const ambiguousRow = {
+            ...keylessRow,
+            ...(accountKeys !== undefined && { accountKeys }),
+            state: { status: "rate_limited" as const, stale: false, retryAfter }
+        };
+        ambiguous.beginRead(future)!.accept(report([ambiguousRow], new Date(future).toISOString()), future);
+        const merged = new QuotaPoll({ intervals: { copilot: interval } });
+        const snapshot = mergeQuotaPollPersistence(earlier.persistenceSnapshot(), ambiguous.persistenceSnapshot(), NOW + interval);
+        assert.ok(merged.restore(snapshot, NOW + interval));
+        assert.deepEqual(planAt(merged, NOW + interval), FULL_READ, "ambiguous unbound lane cannot lend its retry");
+    }
+
+    const laterRetryAt = retryAt + MINUTE;
+    const laterRetry = new QuotaPoll({ intervals: { copilot: interval } });
+    laterRetry
+        .beginRead(NOW)!
+        .accept(
+            report([
+                { ...copilotProvider(42, reset), state: { status: "rate_limited", stale: false, retryAfter: new Date(laterRetryAt).toISOString() } }
+            ]),
+            NOW
+        );
+    const merged = new QuotaPoll({ intervals: { copilot: interval } });
+    const laterSnapshot = mergeQuotaPollPersistence(laterRetry.persistenceSnapshot(), refused.persistenceSnapshot(), NOW + interval);
+    assert.ok(merged.restore(laterSnapshot, NOW + interval));
+    assert.equal(planAt(merged, retryAt), null, "a shorter retry cannot replace the active later deadline");
+    assert.deepEqual(planAt(merged, laterRetryAt), FULL_READ);
+});
+
+test("a future vendor retry is carried only across the same verified credential generation", () => {
+    const future = NOW + 24 * 60 * MINUTE;
+    const retryAt = NOW + 60 * MINUTE;
+    const retryAfter = new Date(retryAt).toISOString();
+    const validAt = NOW + MINUTE;
+    const credentialsA = { claude: () => CLAUDE_CREDENTIAL };
+    const credentialsB = { claude: () => ({ accountId: null, generation: "b".repeat(64) }) };
+    const original = new QuotaPoll({ intervals: {}, credentials: credentialsA });
+    original.beginRead(NOW)!.accept(report([exhaustedProvider("claude")]), NOW);
+    const snapshot = original.persistenceSnapshot();
+    const refused = new QuotaPoll({ intervals: {}, credentials: credentialsA });
+    assert.ok(refused.restore(snapshot, future));
+    refused
+        .beginRead(future)!
+        .accept(
+            report([provider("claude", { state: { status: "rate_limited", stale: false, retryAfter } })], new Date(future).toISOString()),
+            future
+        );
+    const refusedSnapshot = refused.persistenceSnapshot();
+    assert.equal(refusedSnapshot.credentialGenerations?.claude, CLAUDE_CREDENTIAL.generation);
+
+    for (const [left, right] of [
+        [snapshot, refusedSnapshot],
+        [refusedSnapshot, snapshot]
+    ] as const) {
+        const merged = new QuotaPoll({ intervals: {}, credentials: credentialsA });
+        assert.ok(merged.restore(mergeQuotaPollPersistence(left, right, validAt), validAt));
+        assert.equal(planAt(merged, validAt), null);
+        assert.equal(merged.report?.providers[0]?.state.retryAfter, retryAfter);
+    }
+    const rotated = new QuotaPoll({ intervals: {}, credentials: credentialsB });
+    rotated.beginRead(NOW)!.accept(report([exhaustedProvider("claude")]), NOW);
+    const rotatedSnapshot = rotated.persistenceSnapshot();
+    for (const [left, right] of [
+        [rotatedSnapshot, refusedSnapshot],
+        [refusedSnapshot, rotatedSnapshot]
+    ] as const) {
+        const merged = new QuotaPoll({ intervals: {}, credentials: credentialsB });
+        assert.ok(merged.restore(mergeQuotaPollPersistence(left, right, validAt), validAt));
+        assert.deepEqual(planAt(merged, validAt), FULL_READ);
+        assert.equal(merged.report?.providers[0]?.state.retryAfter, undefined);
+    }
+    const { credentialGenerations: _unverified, ...legacyRefusal } = refusedSnapshot;
+    const unverified = new QuotaPoll({ intervals: {}, credentials: credentialsA });
+    const unverifiedSnapshot = mergeQuotaPollPersistence(snapshot, legacyRefusal, validAt);
+    assert.ok(unverified.restore(unverifiedSnapshot, validAt));
+    assert.deepEqual(planAt(unverified, validAt), FULL_READ, "unknown binding cannot lend retry to a verified credential");
+});
+
+test("clock rollback correction does not discard valid independent quota lanes", () => {
+    const interval = 5 * MINUTE;
+    const future = NOW + 24 * 60 * MINUTE;
+    const reset = new Date(future + 20 * 86_400_000).toISOString();
+    const intervals = { copilot: interval, agy: interval };
+    const displaced = new QuotaPoll({ intervals });
+    displaced.beginRead(future)!.accept(report([copilotProvider(0, reset)], new Date(future).toISOString()), future);
+    const other = new QuotaPoll({ intervals });
+    const earlier = NOW - MINUTE;
+    other.beginRead(earlier)!.accept(report([exhaustedProvider("agy", "gemini", "gemini_weekly", reset)], new Date(earlier).toISOString()), earlier);
+
+    const restored = new QuotaPoll({ intervals });
+    const mergedSnapshot = mergeQuotaPollPersistence(displaced.persistenceSnapshot(), other.persistenceSnapshot(), NOW);
+    assert.ok(restored.restore(mergedSnapshot, NOW));
+    const read = restored.beginRead(NOW)!;
+    assert.deepEqual(read.plan.providers, ["copilot"]);
+    assert.deepEqual([...read.plan.deferred], ["agy"]);
+    read.accept(report([copilotProvider(42, reset)]), NOW);
+    const agy = { provider: "antigravity-gemini", model: "gemini-3-pro-high" };
+    assert.ok(restored.exclusion(agy, NOW));
+    assert.equal(planAt(restored, NOW + MINUTE), null);
+});
+
 test("a failed quota read preserves a known deadline and a newer valid recovery releases it", () => {
     const candidate = { provider: "claude", model: "claude-opus-4-7" };
     const poll = pollAfterRead([exhaustedProvider("claude")]);
