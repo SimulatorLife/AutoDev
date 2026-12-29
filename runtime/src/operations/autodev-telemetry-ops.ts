@@ -40,6 +40,8 @@ import { readControlApiRuntimeStatus } from "../control-api/runtime-status.ts";
 import { collectRecoveryDiagnostics } from "../router/recovery-diagnostics.ts";
 import { routerRuntimeStatusSchema } from "../router/status.ts";
 import { fetchRouterStatus } from "../router/status-client.ts";
+import { coordinatorJournalDirectory, lookupRetainedScopedTaskEvidence } from "../router/xacpx-journal.ts";
+import type { ScopedCoordinatorTaskLookup } from "../shared/scoped-task-evidence.ts";
 import {
     AutoDevelopmentDiagnosticsError,
     type AutoDevelopmentDiagnosticsOptions,
@@ -199,6 +201,7 @@ export interface TelemetryOperationsContext {
     readonly environment: NodeJS.ProcessEnv;
     readonly diagnostics: (query: AutoDevelopmentDiagnosticsQuery, options?: AutoDevelopmentDiagnosticsOptions) => Promise<unknown>;
     readonly fullDiagnosticsAccess: boolean;
+    readonly scopedTaskEvidence?: ScopedCoordinatorTaskLookup | undefined;
 }
 
 export function createSessionDiagnosticsReader({ environment, diagnostics, fullDiagnosticsAccess }: TelemetryOperationsContext) {
@@ -367,18 +370,35 @@ export function registerTelemetryAndStatusOperations(operations: Cli.Cli, contex
                 title: "Look up delegated task evidence",
                 annotations: READ_ONLY_MCP_ANNOTATIONS
             },
-            run: ({ options, error }) =>
+            run: ({ options, error, mcp }) =>
                 execute({ error }, () => {
-                    resolveAutoDevelopmentMcpScope(environment);
-                    const lookup = lookupAutoDevelopmentTaskEvidence(options.taskId, resolveAutoDevelopmentCodexHome(environment));
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    const scopedTaskEvidence = context.scopedTaskEvidence;
+                    const root = resolveAutoDevelopmentCodexHome(environment);
                     try {
-                        return delegatedTaskLookupSchema.parse(lookup);
+                        if (context.fullDiagnosticsAccess) {
+                            return delegatedTaskLookupSchema.parse(lookupAutoDevelopmentTaskEvidence(options.taskId, root));
+                        }
+                        if (
+                            mcp &&
+                            scopedTaskEvidence &&
+                            scopedTaskEvidence.workspace === scope.workspace &&
+                            scopedTaskEvidence.coordinatorSession === scope.coordinatorSession
+                        ) {
+                            return delegatedTaskLookupSchema.parse(
+                                lookupRetainedScopedTaskEvidence(coordinatorJournalDirectory(root), scopedTaskEvidence, options.taskId)
+                            );
+                        }
                     } catch {
                         throw new AutoDevelopmentDiagnosticsError(
                             "autodev_task_lookup_unavailable",
                             "Retained coordinator task evidence could not be fully read."
                         );
                     }
+                    throw new AutoDevelopmentDiagnosticsError(
+                        "autodev_control_api_forbidden",
+                        "Delegated task evidence requires an authorized diagnostic scope."
+                    );
                 })
         })
         .command("get-change-attribution", {

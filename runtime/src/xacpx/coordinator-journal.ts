@@ -20,6 +20,7 @@ import {
     privateWrite,
     writeAndSyncPrivateRecord
 } from "../shared/private-service-files.ts";
+import { type ScopedCoordinatorTaskLookup, scopedTaskEvidenceSchema } from "../shared/scoped-task-evidence.ts";
 import { isSameXacpxCoordinatorSession } from "../shared/xacpx-coordinator-session.ts";
 import { ACP_EXECUTOR_FAILURE_REASONS, ACP_EXECUTOR_SETTLED, type ExecutorAttribution, type ExecutorTicket } from "./executor-supervisor.ts";
 import {
@@ -926,6 +927,37 @@ export function lookupCoordinatorTask(root: string, taskId: string): DelegatedTa
         };
     }
     return match ?? { status: "unresolved" };
+}
+
+/**
+Read the metadata of an exact task in the active binding's own checkpoint.
+Unattested, foreign and earlier-binding tasks are indistinguishable from an
+unknown task. No other coordinator's journal is opened, and an invalid or
+unreadable checkpoint cannot establish a result.
+*/
+export function lookupScopedCoordinatorTask(root: string, scope: ScopedCoordinatorTaskLookup, taskId: string): DelegatedTaskLookup {
+    const admittedAt = Date.parse(scope.admittedAt);
+    if (!scopedTaskEvidenceSchema.safeParse(scope).success || !Number.isFinite(admittedAt)) {
+        throw new Error("Scoped task lookup has an invalid binding.");
+    }
+    const checkpoint = readXacpxCoordinatorCheckpoint(root, scope.coordinatorSession, scope.workspace);
+    if (checkpoint === "unavailable") throw new Error("Scoped task evidence is unavailable.");
+    if (!checkpoint) return { status: "unresolved" };
+    const task = checkpoint.tasks.find((candidate) => candidate.taskId === taskId);
+    const taskAdmittedAt = Date.parse(task?.provenance?.admittedAt ?? "");
+    if (
+        !task?.provenance ||
+        task.provenance.conversation !== scope.conversationDigest ||
+        !Number.isFinite(taskAdmittedAt) ||
+        taskAdmittedAt < admittedAt
+    ) {
+        return { status: "unresolved" };
+    }
+    // Include earlier retained work when detecting worker reuse within this
+    // coordinator. This fact is not proof of exclusive transcript ownership:
+    // other checkpoints, evicted work and peer turns are outside this lookup.
+    const isSharedWorker = checkpoint.tasks.some((candidate) => candidate.taskId !== taskId && candidate.workerSession === task.workerSession);
+    return { status: "resolved", task: toDelegatedTaskEvidence(task, isSharedWorker) };
 }
 
 /**

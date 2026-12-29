@@ -7,11 +7,13 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
+import { chatgptGoalConversationDigest, delegatedTaskLookupSchema } from "@simulatorlife/autodev-core";
 import { identifyProject } from "@simulatorlife/autodev-data/workspaces";
 
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { probeSupergateway } from "../src/mcp/chatgpt-supergateway-probe.ts";
-import { createGatewayAdmission, ensureLocalAdmission, localSurfaceUrl } from "../src/mcp/gateway-admission.ts";
+import { admitExternalWorkspace, revokeExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
+import { createGatewayAdmission, ensureLocalAdmission, gatewayXacpxCoordinatorSession, localSurfaceUrl } from "../src/mcp/gateway-admission.ts";
 import { withGrant } from "../src/mcp/gateway-client.ts";
 import {
     configureExternalMcpTelemetry,
@@ -29,6 +31,9 @@ import {
     workspaceAdmissionBoundaries
 } from "../src/mcp/session-grant.ts";
 import { localAdmissionPaths, mcpGatewayLogsDirectory, readLocalAdmission } from "../src/shared/local-admission.ts";
+import { chatgptConversationDigest } from "../src/shared/native-session-observation.ts";
+import { readScopedTaskEvidence, SCOPED_TASK_EVIDENCE_ENV } from "../src/shared/scoped-task-evidence.ts";
+import { openXacpxCoordinatorJournal, xacpxCoordinatorJournalDirectory } from "../src/xacpx/coordinator-journal.ts";
 import { assertJsonRpcError, readJsonRpcReply } from "./support/json-rpc-reply.ts";
 
 const SECRET = "test-admission-secret";
@@ -136,6 +141,180 @@ test("catalogue discovery reuses the reviewed workspace, not the gateway secret 
     assert.equal(adHocProvision.env?.AUTODEV_MCP_WORKSPACE_ID, undefined);
     assert.equal(admission.workspaceKey(adHoc), identifyProject(adHoc).projectId);
     assert.deepEqual(provisioned, [reviewed, adHoc]);
+});
+
+test("Gateway provisions scoped task evidence only for the exact authenticated external binding", () => {
+    using temporary = mkdtempDisposableSync(path.join(tmpdir(), "autodev-task-evidence-admission-"));
+    const home = realpathSync(temporary.path);
+    const repository = path.join(home, "AutoDev");
+    const codexHome = path.join(home, ".codex");
+    mkdirSync(repository);
+    ensureLocalAdmission(codexHome);
+    const admission = createGatewayAdmission({
+        repositoryRoot: repository,
+        node: process.execPath,
+        home,
+        codexHome,
+        catalogueWorkspace: repository,
+        runtimeSource: path.resolve(import.meta.dirname, "../src"),
+        backend: () => ({ command: process.execPath, args: [] })
+    });
+    const role = "orchestrator";
+    const conversationKey = "a".repeat(24);
+    const { binding } = admitExternalWorkspace({
+        codexHome,
+        env: { HOME: home, CODEX_HOME: codexHome },
+        conversationKey,
+        role,
+        workspace: repository,
+        admittedBy: "operator"
+    });
+    const read = (session: string | undefined, surface: "local" | "external") =>
+        readScopedTaskEvidence(admission.provision("autodev", role, repository, session, surface).env ?? {});
+    assert.deepEqual(read(binding.session, "external"), {
+        coordinatorSession: gatewayXacpxCoordinatorSession("external", role, repository, binding.session),
+        workspace: repository,
+        conversationDigest: chatgptGoalConversationDigest(conversationKey),
+        admittedAt: binding.admittedAt
+    });
+    assert.equal(read(binding.session, "local"), null);
+    assert.equal(read(undefined, "external"), null);
+    assert.equal(read(newGrantSession(), "external"), null);
+    const environment = admission.provision("autodev", role, repository, binding.session, "external").env;
+    assert.ok(environment?.[SCOPED_TASK_EVIDENCE_ENV]);
+    assert.equal(readScopedTaskEvidence({ ...environment, AUTODEV_MCP_WORKSPACE: home }), null);
+    assert.equal(readScopedTaskEvidence({ ...environment, AUTODEV_XACPX_COORDINATOR_SESSION: "foreign" }), null);
+    assert.equal(readScopedTaskEvidence({ ...environment, [SCOPED_TASK_EVIDENCE_ENV]: "{malformed" }), null);
+    revokeExternalWorkspace({ codexHome, conversationKey, role });
+    assert.equal(read(binding.session, "external"), null);
+});
+
+test("Gateway routes a real MCP task lookup to its own binding and refuses revoked scope", async () => {
+    using temporary = mkdtempDisposableSync(path.join(tmpdir(), "autodev-task-evidence-gateway-"));
+    const home = realpathSync(temporary.path);
+    const repository = path.join(home, "AutoDev");
+    const codexHome = path.join(home, ".codex");
+    const role = "orchestrator";
+    const tool = "get-delegated-task-lookup";
+    mkdirSync(repository);
+    ensureLocalAdmission(codexHome);
+    const admission = createGatewayAdmission({
+        repositoryRoot: repository,
+        node: process.execPath,
+        home,
+        codexHome,
+        catalogueWorkspace: repository,
+        runtimeSource: path.resolve(import.meta.dirname, "../src"),
+        backend: () => ({ command: process.execPath, args: [path.resolve(import.meta.dirname, "../src/mcp/autodev-main.ts")] })
+    });
+    const identities = ["scoped-evidence-a", "scoped-evidence-b"];
+    const taskIds = ["task-fc1d24ba-803", "task-fc1d24ba-804"];
+    for (const [index, identity] of identities.entries()) {
+        const conversationKey = chatgptConversationDigest(identity);
+        const { binding } = admitExternalWorkspace({
+            codexHome,
+            env: { HOME: home, CODEX_HOME: codexHome },
+            conversationKey,
+            role,
+            workspace: repository,
+            admittedBy: "operator"
+        });
+        const session = gatewayXacpxCoordinatorSession("external", role, repository, binding.session);
+        const journal = openXacpxCoordinatorJournal(xacpxCoordinatorJournalDirectory(codexHome), session, repository);
+        try {
+            journal.save({
+                version: 1,
+                coordinatorSession: session,
+                workspaceRoot: repository,
+                createdAt: binding.admittedAt,
+                mayHaveExecuted: false,
+                recoveryTickets: [],
+                groups: [],
+                peers: [],
+                tasks: [
+                    {
+                        taskId: taskIds[index]!,
+                        sourceHandle: session,
+                        sourceKind: "coordinator",
+                        coordinatorSession: session,
+                        workerSession: "shared-worker",
+                        workspace: repository,
+                        cwd: repository,
+                        targetAgent: "codex",
+                        role: "worker",
+                        task: "PRIVATE PROMPT",
+                        status: "running",
+                        summary: "PRIVATE SUMMARY",
+                        resultText: "PRIVATE OUTPUT",
+                        createdAt: binding.admittedAt,
+                        updatedAt: binding.admittedAt,
+                        eventSeq: 1,
+                        events: [],
+                        provenance: {
+                            operationId: "12345678-1234-4123-8123-123456789abc",
+                            operationIndex: index,
+                            admittedAt: binding.admittedAt,
+                            conversation: chatgptGoalConversationDigest(conversationKey),
+                            goal: null
+                        }
+                    }
+                ]
+            });
+        } finally {
+            journal.close();
+        }
+    }
+    const pool = await startChatgptBackendPool(
+        {
+            version: 1,
+            servers: { autodev: { kind: "external-admitted", role, server: "autodev", tools: [tool] } }
+        },
+        { gatewayEnv: { HOME: home, CODEX_HOME: codexHome }, admission }
+    );
+    try {
+        const url = `http://127.0.0.1:${pool.port}/mcp/autodev`;
+        const headers = { authorization: `Bearer ${pool.token}`, "content-type": "application/json" };
+        const opened = await fetch(url, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ jsonrpc: "2.0", id: 0, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {} } })
+        });
+        assert.ok((await readJsonRpcReply(opened)).result);
+        const session = opened.headers.get("mcp-session-id");
+        assert.ok(session);
+        let nextId = 1;
+        async function lookup(identity: string, taskId: string) {
+            const response = await fetch(url, {
+                method: "POST",
+                headers: { ...headers, "mcp-session-id": session! },
+                body: JSON.stringify({
+                    jsonrpc: "2.0",
+                    id: nextId++,
+                    method: "tools/call",
+                    params: { name: tool, arguments: { taskId }, _meta: { "openai/session": identity } }
+                }),
+                signal: AbortSignal.timeout(20_000)
+            });
+            return readJsonRpcReply(response);
+        }
+        function parseLookup(reply: Awaited<ReturnType<typeof lookup>>) {
+            assert.ok(reply.result && reply.result.isError !== true, JSON.stringify(reply));
+            return delegatedTaskLookupSchema.parse(reply.result.structuredContent ?? JSON.parse(reply.result.content[0].text));
+        }
+        const own = await lookup(identities[0]!, taskIds[0]!);
+        assert.partialDeepStrictEqual(parseLookup(own), { status: "resolved", task: { taskId: taskIds[0] } });
+        assert.doesNotMatch(JSON.stringify(own), /PRIVATE (PROMPT|SUMMARY|OUTPUT)/u);
+        const foreign = await lookup(identities[0]!, taskIds[1]!);
+        assert.deepEqual(parseLookup(foreign), { status: "unresolved" });
+        assert.doesNotMatch(JSON.stringify(foreign), /shared-worker/u);
+        const second = await lookup(identities[1]!, taskIds[1]!);
+        assert.partialDeepStrictEqual(parseLookup(second), { status: "resolved", task: { taskId: taskIds[1] } });
+        revokeExternalWorkspace({ codexHome, conversationKey: chatgptConversationDigest(identities[0]!), role });
+        const revoked = await lookup(identities[0]!, taskIds[0]!);
+        assertJsonRpcError(revoked, /not authorized/u);
+    } finally {
+        await pool.close();
+    }
 });
 
 test("internal AutoDev workspace refusals preserve hosted JSON-RPC replies without provisioning", async () => {

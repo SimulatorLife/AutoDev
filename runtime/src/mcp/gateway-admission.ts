@@ -16,6 +16,7 @@ import { lstatSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
+import { chatgptGoalConversationDigest } from "@simulatorlife/autodev-core";
 import { isPathWithin } from "@simulatorlife/autodev-data/files";
 
 import { createChatgptConversationRoleStore } from "../shared/chatgpt-conversation-roles.ts";
@@ -23,6 +24,7 @@ import { taskGoalAttribution } from "../shared/execution-context.ts";
 import { roleContract } from "../shared/execution-contract.ts";
 import { localAdmissionPaths, mcpGatewayDirectory, readLocalAdmission, readLocalAdmissionKey } from "../shared/local-admission.ts";
 import { assertPrivateDirectory, ensurePrivateDirectory, privateRead } from "../shared/private-service-files.ts";
+import { SCOPED_TASK_EVIDENCE_ENV, type ScopedCoordinatorTaskLookup } from "../shared/scoped-task-evidence.ts";
 import { MCP_FILESYSTEM_READ_ONLY_ENV, MCP_SERVER_AUTODEV, MCP_SERVER_XACPX } from "../shared/tool-names.ts";
 import { workspaceTelemetryKey } from "../telemetry/otel-resource-context.ts";
 import { readXacpxCoordinatorCheckpoint, xacpxCoordinatorJournalDirectory } from "../xacpx/coordinator-journal.ts";
@@ -38,6 +40,7 @@ import { createExternalProjectPolicy } from "./external-project-policy.ts";
 import {
     readExternalWorkspaceState,
     recordPendingExternalAdmission,
+    resolveCurrentExternalWorkspace,
     resolveSelectedExternalWorkspace,
     selectExternalWorkspace
 } from "./external-workspace-state.ts";
@@ -269,6 +272,36 @@ export function createGatewayAdmission(context: GatewayAdmissionContext): Gatewa
             conversationKey,
             role
         });
+    // The backend is session-scoped and each forwarded invocation independently
+    // uses the current authenticated admission. Never derive diagnostic authority
+    // from a caller-supplied task ID, metadata, or coordinator-name prefix.
+    const resolveScopedTaskEvidence = (role: string, workspace: string, session: string | undefined): ScopedCoordinatorTaskLookup | null => {
+        if (!session) return null;
+        try {
+            const matches = readExternalWorkspaceState(context.codexHome).bindings.filter(
+                (binding) => binding.role === role && binding.workspace === workspace && binding.session === session
+            );
+            if (matches.length !== 1) return null;
+            const binding = matches[0]!;
+            const current = resolveCurrentExternalWorkspace(selection, admission.secret, { conversationKey: binding.conversationKey, role });
+            if (
+                !current ||
+                current.binding.bindingId !== binding.bindingId ||
+                current.binding.admittedAt !== binding.admittedAt ||
+                current.claims.session !== session ||
+                current.claims.workspace !== workspace
+            )
+                return null;
+            return {
+                coordinatorSession: gatewayXacpxCoordinatorSession("external", role, workspace, session),
+                workspace,
+                conversationDigest: chatgptGoalConversationDigest(binding.conversationKey),
+                admittedAt: binding.admittedAt
+            };
+        } catch {
+            return null;
+        }
+    };
     const goals = createGatewayGoalStore(context.codexHome);
     const journalRoot = xacpxCoordinatorJournalDirectory(context.codexHome);
     const commandsServiceConnection = createCommandsServiceConnectionIssuer(context, runtimeSource);
@@ -390,6 +423,8 @@ export function createGatewayAdmission(context: GatewayAdmissionContext): Gatewa
                 context.codexHome,
                 { role, readOnly: isReadOnly, runtimeSource, surface }
             );
+            const scopedTaskEvidence =
+                server === MCP_SERVER_AUTODEV && surface === "external" ? resolveScopedTaskEvidence(role, workspace, session) : null;
             return {
                 server,
                 command: backend.command,
@@ -403,7 +438,10 @@ export function createGatewayAdmission(context: GatewayAdmissionContext): Gatewa
                     ...((server === MCP_SERVER_XACPX || server === MCP_SERVER_AUTODEV) && {
                         AUTODEV_XACPX_COORDINATOR_SESSION: gatewayXacpxCoordinatorSession(surface, role, workspace, session)
                     }),
-                    ...(server === MCP_SERVER_AUTODEV && { AUTODEV_INTERNAL_REPO_ROOT: context.repositoryRoot })
+                    ...(server === MCP_SERVER_AUTODEV && {
+                        AUTODEV_INTERNAL_REPO_ROOT: context.repositoryRoot,
+                        [SCOPED_TASK_EVIDENCE_ENV]: scopedTaskEvidence ? JSON.stringify(scopedTaskEvidence) : ""
+                    })
                 }
             };
         }

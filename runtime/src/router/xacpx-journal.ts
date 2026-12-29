@@ -11,12 +11,14 @@ checkpoint format stay behind this surface.
 */
 import type { DelegatedTaskEvidence, DelegatedTaskLookup } from "@simulatorlife/autodev-core";
 
+import type { ScopedCoordinatorTaskLookup } from "../shared/scoped-task-evidence.ts";
 import {
     type CoordinatorJournalSummary,
     hasXacpxCoordinatorJournal,
     inspectCoordinatorCheckpoint,
     listCoordinatorJournals,
     lookupCoordinatorTask,
+    lookupScopedCoordinatorTask,
     openXacpxCoordinatorJournal,
     reconcileCoordinatorCheckpoint,
     searchCoordinatorTasks,
@@ -30,6 +32,7 @@ The summary of one persisted coordinator journal.
 The XACPX layer owns the journal's read model; the router re-exports the type
 so the router layer reaches the XACPX layer through this module alone.
 */
+export type { ScopedCoordinatorTaskLookup } from "../shared/scoped-task-evidence.ts";
 export type { CoordinatorJournalSummary } from "../xacpx/coordinator-journal.ts";
 
 /**
@@ -136,6 +139,14 @@ missing or unique identity.
 */
 export function lookupRetainedTaskEvidence(root: string, taskId: string): DelegatedTaskLookup {
     return lookupCoordinatorTask(root, taskId);
+}
+
+/**
+Read one task's retained lifecycle metadata under the current trusted
+coordinator/binding scope. Never fall back to the operator's global lookup.
+*/
+export function lookupRetainedScopedTaskEvidence(root: string, scope: ScopedCoordinatorTaskLookup, taskId: string): DelegatedTaskLookup {
+    return lookupScopedCoordinatorTask(root, scope, taskId);
 }
 
 /**

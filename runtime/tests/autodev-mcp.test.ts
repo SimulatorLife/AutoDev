@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -57,8 +57,10 @@ import { getRouterStatus } from "../src/router/http.ts";
 import { RouterPersistence, setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { providerControlCatalogRpcRequestSchema } from "../src/shared/provider-catalog-rpc.ts";
+import { readScopedTaskEvidence, SCOPED_TASK_EVIDENCE_ENV } from "../src/shared/scoped-task-evidence.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import { WORKSPACE_GOAL_TOOL_NAMES } from "../src/shared/tool-names.ts";
+import { openXacpxCoordinatorJournal, xacpxCoordinatorJournalDirectory } from "../src/xacpx/coordinator-journal.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { requestXacpxOrchestration } from "../src/xacpx/orchestration-client.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
@@ -1284,6 +1286,85 @@ test("repository-scoped but non-operator MCP cannot read unrestricted session di
     assert.deepEqual(reads, [], "changing the invocation transport cannot grant diagnostic authority");
 });
 
+test("only a trusted MCP-launch scope can look up its retained task evidence", async (t) => {
+    const temporaryDirectory = path.join(tmpdir(), "autodev-scoped-task-mcp-");
+    const codexHome = realpathSync(mkdtempSync(temporaryDirectory));
+    t.after(() => rmSync(codexHome, { recursive: true, force: true }));
+    const workspace = realpathSync(REPOSITORY_ROOT);
+    const coordinatorSession = "chatgpt:orchestrator:fixture:scoped-task-session";
+    const taskId = "task-fc1d24ba-803";
+    const admittedAt = "2026-12-01T00:00:00.000Z";
+    const scope = { coordinatorSession, workspace, conversationDigest: "a".repeat(64), admittedAt };
+    const root = xacpxCoordinatorJournalDirectory(codexHome);
+    for (const [session, id, conversation] of [
+        [coordinatorSession, taskId, scope.conversationDigest],
+        ["foreign-coordinator", "task-fc1d24ba-804", "b".repeat(64)]
+    ] as const) {
+        const journal = openXacpxCoordinatorJournal(root, session, workspace);
+        try {
+            journal.save({
+                version: 1,
+                coordinatorSession: session,
+                workspaceRoot: workspace,
+                createdAt: admittedAt,
+                mayHaveExecuted: false,
+                recoveryTickets: [],
+                groups: [],
+                peers: [],
+                tasks: [
+                    {
+                        taskId: id,
+                        sourceHandle: session,
+                        sourceKind: "coordinator",
+                        coordinatorSession: session,
+                        workerSession: "shared-worker",
+                        workspace,
+                        cwd: workspace,
+                        targetAgent: "codex",
+                        role: "worker",
+                        task: "PRIVATE PROMPT",
+                        status: "running",
+                        summary: "PRIVATE SUMMARY",
+                        resultText: "PRIVATE OUTPUT",
+                        createdAt: admittedAt,
+                        updatedAt: admittedAt,
+                        eventSeq: 1,
+                        events: [],
+                        provenance: { operationId: "12345678-1234-4123-8123-123456789abc", operationIndex: 0, admittedAt, conversation, goal: null }
+                    }
+                ]
+            });
+        } finally {
+            journal.close();
+        }
+    }
+    const environment = {
+        CODEX_HOME: codexHome,
+        AUTODEV_AGENT_ROLE: "orchestrator",
+        AUTODEV_MCP_WORKSPACE: workspace,
+        AUTODEV_INTERNAL_REPO_ROOT: workspace,
+        AUTODEV_XACPX_COORDINATOR_SESSION: coordinatorSession,
+        [SCOPED_TASK_EVIDENCE_ENV]: JSON.stringify(scope)
+    };
+    const untrusted = createAutoDevelopmentCli({ environment });
+    const denied = await mcpToolCall(await connectMcp(untrusted), "get-delegated-task-lookup", { taskId });
+    assert.equal(denied?.isError, true, "the ordinary factory must not infer authority merely from environment");
+    const scopedTaskEvidence = readScopedTaskEvidence(environment);
+    assert.ok(scopedTaskEvidence);
+    const cli = createAutoDevelopmentCli({ environment, scopedTaskEvidence });
+    const client = await connectMcp(cli);
+    const own = objectResult(await mcpToolCall(client, "get-delegated-task-lookup", { taskId }));
+    assert.equal(own.status, "resolved");
+    assert.doesNotMatch(JSON.stringify(own), /PRIVATE (PROMPT|SUMMARY|OUTPUT)/u);
+    for (const foreign of ["task-fc1d24ba-804", "task-fc1d24ba-805"]) {
+        assert.deepEqual(objectResult(await mcpToolCall(client, "get-delegated-task-lookup", { taskId: foreign })), { status: "unresolved" });
+    }
+    const http = await cli.fetch(new Request(`http://autodev.test/get-delegated-task-lookup?taskId=${taskId}`));
+    assert.notEqual(http.status, 200);
+    const command = await runIncurCliWithExit(cli, ["get-delegated-task-lookup", "--task-id", taskId, "--json"]);
+    assert.notEqual(command.exitCode, 0);
+});
+
 test("local CLI factory grants full diagnostics only outside a gateway scope", async () => {
     const local = createOperationsCliContext({}, REPOSITORY_ROOT);
     assert.equal(local.fullDiagnosticsAccess, true);
@@ -1511,6 +1592,7 @@ test("canonical read operations have CLI, MCP, and HTTP execution and validation
     });
 
     const cli = createAutoDevelopmentCli({
+        fullDiagnosticsAccess: true,
         environment: {
             ...process.env,
             CODEX_HOME: codexHome,

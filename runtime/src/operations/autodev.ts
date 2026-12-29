@@ -70,6 +70,7 @@ import { createAutoDevelopmentPlaytestingOperations } from "../playtesting/mcp-m
 import { PROVIDER_CONTROL_CATALOG_RPC_METHOD, providerControlCatalogRpcResponseSchema } from "../shared/provider-catalog-rpc.ts";
 import { ProviderRoutingMutationError, providerRoutingUpdateSchema } from "../shared/provider-routing-contract.ts";
 import { PROVIDER_ROUTING_VIEW_RPC_METHOD } from "../shared/provider-routing-view-rpc.ts";
+import type { ScopedCoordinatorTaskLookup } from "../shared/scoped-task-evidence.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 import { requestXacpxOrchestration, XacpxOrchestrationError } from "../xacpx/orchestration-client.ts";
 import { registerCatalogOperations } from "./autodev-catalogs.ts";
@@ -154,6 +155,7 @@ export interface AutoDevelopmentOperationsOptions {
     Set only by the trusted local CLI or authenticated Control API factory (not a caller option).
     */
     readonly fullDiagnosticsAccess?: boolean;
+    readonly scopedTaskEvidence?: ScopedCoordinatorTaskLookup;
     readonly chatgptBrowserTabDriver?: () => ChatgptBrowserTabDriver;
     readonly chatgptTunnel?: {
         readonly status?: typeof chatgptTunnelStatus;
@@ -369,6 +371,7 @@ export function createAutoDevelopmentCli({
     evaluationRepository = new EvaluationRepository(),
     operatorActor = null,
     fullDiagnosticsAccess = false,
+    scopedTaskEvidence,
     chatgptBrowserTabDriver,
     chatgptTunnel,
     mcpToolInventory,
@@ -418,7 +421,7 @@ export function createAutoDevelopmentCli({
             })
         );
 
-    const diagnosticsContext = { environment, diagnostics, fullDiagnosticsAccess };
+    const diagnosticsContext = { environment, diagnostics, fullDiagnosticsAccess, scopedTaskEvidence };
     const readDiagnostics = createSessionDiagnosticsReader(diagnosticsContext);
 
     let operations = Cli.create("operations", {
