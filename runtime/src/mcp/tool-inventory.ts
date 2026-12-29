@@ -13,7 +13,7 @@ import { compareStrings, MCP_TOOL_INVENTORY_MAX_TOOLS_PER_ROLE, type McpToolInve
 import { readLocalAdmission } from "../shared/local-admission.ts";
 import { localSurfaceUrl } from "./gateway-admission.ts";
 import { SESSION_GRANT_META_KEY } from "./session-grant.ts";
-import { closeToolDiscoverySession, listPaginatedMcpTools } from "./tool-discovery.ts";
+import { closeToolDiscoverySession, listPaginatedMcpTools, McpToolDiscoveryLimitError } from "./tool-discovery.ts";
 import { projectMcpToolInventory } from "./tool-inventory-projection.ts";
 
 const DISCOVERY_TIMEOUT_MS = 20_000;
@@ -30,7 +30,7 @@ async function readMcpServerTools(endpoint: URL, key: string, onTool: (tool: Too
         const scopedClient: Pick<Client, "listTools"> = signedGrant
             ? { listTools: (parameters, options) => client.listTools({ ...parameters, _meta: { [SESSION_GRANT_META_KEY]: signedGrant } }, options) }
             : client;
-        await listPaginatedMcpTools(scopedClient, onTool, signedGrant ? MCP_TOOL_INVENTORY_MAX_TOOLS_PER_ROLE : undefined);
+        await listPaginatedMcpTools(scopedClient, onTool);
     } finally {
         await closeToolDiscoverySession(client, transport);
     }
@@ -79,18 +79,19 @@ export async function discoverMcpServerTools(codexHome: string, role: string, se
             tools.push(tool);
         });
         return projectMcpToolInventory(tools);
-    } catch {
+    } catch (error) {
         const partial = projectMcpToolInventory(tools);
+        const isLimited = didExceedToolLimit || error instanceof McpToolDiscoveryLimitError;
         if (tools.length === 0) {
             return {
                 status: "unavailable",
-                reason: didExceedToolLimit ? "inventory_limit" : "discovery_failed",
+                reason: isLimited ? "inventory_limit" : "discovery_failed",
                 tools: []
             };
         }
         return {
             status: "partial",
-            reason: partial.reason ?? (didExceedToolLimit ? "inventory_limit" : "discovery_failed"),
+            reason: partial.reason ?? (isLimited ? "inventory_limit" : "discovery_failed"),
             tools: partial.tools
         };
     }

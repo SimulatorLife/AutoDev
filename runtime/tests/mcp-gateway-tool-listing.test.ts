@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
-import { compareStrings } from "@simulatorlife/autodev-core";
+import { compareStrings, MCP_TOOL_INVENTORY_MAX_TOOLS_PER_ROLE } from "@simulatorlife/autodev-core";
 
 import { listPaginatedMcpTools } from "../src/mcp/tool-discovery.ts";
 import { missingRequiredXacpxTools } from "../src/platform/mcp-gateway-policy-review.ts";
@@ -119,9 +120,81 @@ test("MCP discovery follows every page and fails on repeated cursors", async () 
                 listTools: async () => ({ tools: [], nextCursor: "page-" + String(++requestedPages) })
             },
             () => {},
-            2
+            { maximumPages: 2 }
         ),
         /MCP tool discovery page limit exceeded/u
     );
     assert.equal(requestedPages, 2);
+});
+
+test("default MCP discovery refuses a finite over-cap chain of unique empty pages", async () => {
+    let requestedPages = 0;
+    await assert.rejects(
+        listPaginatedMcpTools(
+            {
+                listTools: async () => {
+                    requestedPages += 1;
+                    return requestedPages <= MCP_TOOL_INVENTORY_MAX_TOOLS_PER_ROLE
+                        ? { tools: [], nextCursor: "page-" + String(requestedPages) }
+                        : { tools: [] };
+                }
+            },
+            () => {}
+        ),
+        /MCP tool discovery page limit exceeded/u
+    );
+    assert.equal(requestedPages, MCP_TOOL_INVENTORY_MAX_TOOLS_PER_ROLE);
+});
+
+test("MCP discovery shares one deadline and aborts a delayed page without following its cursor", async () => {
+    const observed: string[] = [];
+    const signals: AbortSignal[] = [];
+    const timeouts: number[] = [];
+    let requests = 0;
+    await assert.rejects(
+        listPaginatedMcpTools(
+            {
+                listTools: async (_parameters, options) => {
+                    requests += 1;
+                    assert.ok(options?.signal && options.timeout !== undefined);
+                    signals.push(options.signal);
+                    timeouts.push(options.timeout);
+                    if (requests === 1) return { tools: [{ name: "first", inputSchema: { type: "object" } }], nextCursor: "next" };
+                    await delay(1000, undefined, { signal: options.signal });
+                    return { tools: [{ name: "late", inputSchema: { type: "object" } }], nextCursor: "never" };
+                }
+            },
+            (tool) => {
+                observed.push(tool.name);
+            },
+            { timeoutMs: 100 }
+        )
+    );
+    assert.equal(requests, 2);
+    assert.deepEqual(observed, ["first"]);
+    assert.equal(signals[0], signals[1]);
+    assert.ok(signals[0]?.aborted);
+    assert.ok(timeouts[1]! <= timeouts[0]! && timeouts[0]! <= 100);
+});
+
+test("MCP discovery accepts the exact page bound and refuses invalid policy budgets before reading", async () => {
+    let requests = 0;
+    const client = {
+        listTools: async () => ({ tools: [], ...(++requests === 1 && { nextCursor: "last" }) })
+    };
+    await listPaginatedMcpTools(client, () => {}, { maximumPages: 2 });
+    assert.equal(requests, 2);
+    for (const budget of [
+        { maximumPages: 0 },
+        { maximumPages: Infinity },
+        { maximumPages: MCP_TOOL_INVENTORY_MAX_TOOLS_PER_ROLE + 1 },
+        { timeoutMs: 0 },
+        { timeoutMs: Infinity },
+        { timeoutMs: 20_001 }
+    ])
+        await assert.rejects(
+            listPaginatedMcpTools(client, () => {}, budget),
+            RangeError
+        );
+    assert.equal(requests, 2);
 });

@@ -9,11 +9,11 @@ import test from "node:test";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { compareStrings } from "@simulatorlife/autodev-core";
+import { compareStrings, MCP_TOOL_INVENTORY_MAX_TOOLS_PER_ROLE } from "@simulatorlife/autodev-core";
 
 import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { issueSessionGrant, SESSION_GRANT_META_KEY, verifySessionGrant } from "../src/mcp/session-grant.ts";
-import { discoverManagedMcpToolNames } from "../src/mcp/tool-inventory.ts";
+import { discoverManagedMcpToolNames, discoverMcpServerTools } from "../src/mcp/tool-inventory.ts";
 import { readLocalAdmission } from "../src/shared/local-admission.ts";
 import { temporaryDirectory } from "./support/temporary-directory.ts";
 
@@ -28,9 +28,10 @@ test("managed inventory reads only exact current signed role tools and refuses p
     const claims = { workspace, role: "docs-researcher", session: "docs-inventory-fixture", runtimeSession: true as const };
     const grant = issueSessionGrant(admission.secret, claims);
     const names = ["resolve-library-id", "query-docs"];
-    let mode: "complete" | "cycle" | "duplicate" | "empty" | "missing" = "complete";
+    let mode: "complete" | "cycle" | "duplicate" | "empty" | "missing" | "limit" = "complete";
     let calls = 0;
     let listings = 0;
+    let publicListings = 0;
     const fixture = createServer(async (request, response) => {
         if (
             mode === "missing" ||
@@ -43,6 +44,14 @@ test("managed inventory reads only exact current signed role tools and refuses p
         const server = new Server({ name: "fixture-role-inventory", version: "1" }, { capabilities: { tools: {} } });
         const tool = (name: string) => ({ name, inputSchema: { type: "object" as const } });
         server.setRequestHandler(ListToolsRequestSchema, async ({ params }) => {
+            if (mode === "limit") {
+                assert.equal(params?._meta?.[SESSION_GRANT_META_KEY], undefined);
+                publicListings += 1;
+                return {
+                    tools: publicListings === 1 ? [tool(names[0]!)] : [],
+                    ...(publicListings <= MCP_TOOL_INVENTORY_MAX_TOOLS_PER_ROLE && { nextCursor: "page-" + String(publicListings) })
+                };
+            }
             const verified = verifySessionGrant(admission.secret, params?._meta?.[SESSION_GRANT_META_KEY]);
             assert.partialDeepStrictEqual(verified, claims);
             listings += 1;
@@ -100,5 +109,15 @@ test("managed inventory reads only exact current signed role tools and refuses p
     assert.equal(exit, 2);
     assert.equal(output, "");
     assert.equal(listings, beforeForged);
+
+    mode = "limit";
+    const partial = await discoverMcpServerTools(codexHome, "docs-researcher", "context7");
+    assert.equal(publicListings, MCP_TOOL_INVENTORY_MAX_TOOLS_PER_ROLE);
+    assert.equal(partial.status, "partial");
+    assert.equal(partial.reason, "inventory_limit");
+    assert.deepEqual(
+        partial.tools.map((tool) => tool.name),
+        [names[0]]
+    );
     assert.equal(calls, 0);
 });
