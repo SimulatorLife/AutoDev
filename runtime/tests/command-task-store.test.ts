@@ -16,7 +16,7 @@ import path from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { DurableCommandTaskStore, hostedNativeRequestId } from "../src/mcp/command-task-store.ts";
+import { DurableCommandTaskStore, hostedNativeRequestId, observeCurrentOwnerStart } from "../src/mcp/command-task-store.ts";
 import { commandResultSchema } from "../src/mcp/commands-catalogue.ts";
 
 const STORE = new URL("../src/mcp/command-task-store.ts", import.meta.url).href;
@@ -256,6 +256,24 @@ test("[host] a reused PID does not keep a prior command task working", async (t)
     assert.equal((await observer.getTask(live.taskId))?.status, "working");
     assert.equal((await observer.getTask(reused.taskId))?.status, "failed");
     assert.match(JSON.stringify((await observer.getTaskResult(reused.taskId)).content), /unknown.*not replayed/u);
+});
+
+test("[host] a trusted service process capture persists observed identity without inventing an unavailable start", async (t) => {
+    const directory = directoryFixture();
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    const observed = observeCurrentOwnerStart();
+    assert.ok(observed, "the native test host must observe its current process identity");
+    const owner = new DurableCommandTaskStore({ directory, ownerStart: observed, authorize: () => {} });
+    const first = await owner.createTask({ ttl: 600_000 }, 1, request);
+    const observedRecord = JSON.parse(readFileSync(path.join(directory, `${first.taskId}.json`), "utf8"));
+    assert.partialDeepStrictEqual(observedRecord, { ownerPid: process.pid, ownerStart: observed });
+    const unavailable = new DurableCommandTaskStore({ directory, ownerStart: null, authorize: () => {} });
+    const second = await unavailable.createTask({ ttl: 600_000 }, 2, request);
+    const record = JSON.parse(readFileSync(path.join(directory, `${second.taskId}.json`), "utf8"));
+    assert.equal(record.ownerPid, process.pid);
+    assert.equal("ownerStart" in record, false, "unknown identity must remain unknown");
+    assert.equal((await unavailable.getTask(first.taskId))?.status, "working", "unavailable capture cannot revoke another live task");
+    assert.equal((await owner.getTask(second.taskId))?.status, "working", "missing prior identity cannot establish owner death");
 });
 
 test("task IDs cannot address another scope or escape the task directory", async () => {

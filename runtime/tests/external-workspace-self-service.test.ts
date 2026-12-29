@@ -16,7 +16,7 @@ import {
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -57,6 +57,7 @@ import { autodevRunDirectory } from "../src/shared/autodev-home.ts";
 import { didWaitForProbe } from "../src/shared/bounded-wait.ts";
 import { createChatgptConversationRoleStore } from "../src/shared/chatgpt-conversation-roles.ts";
 import { mcpGatewayDirectory, readLocalAdmission } from "../src/shared/local-admission.ts";
+import { systemObservationHost } from "../src/shared/os-observation.ts";
 import { createShortTemporaryDirectory } from "../src/shared/short-temporary-directory.ts";
 import { WORKSPACE_GOAL_TOOL_NAMES } from "../src/shared/tool-names.ts";
 import { openXacpxCoordinatorJournal, xacpxCoordinatorJournalDirectory } from "../src/xacpx/coordinator-journal.ts";
@@ -1565,15 +1566,15 @@ test("a goal binds the sole eligible workspace and continuation claims recheck w
     }
 });
 
-test("hosted Commands without a launchable execution boundary records a durable refusal", async () => {
-    await exerciseHostedCommandsRecovery(false);
+test("hosted Commands without a launchable execution boundary records a durable refusal", async (t) => {
+    await exerciseHostedCommandsRecovery(false, t);
 });
 
 test(
     "[host] a restarted gateway reconciles an uncollected hosted Commands result only for its original goal admission",
     { skip: process.platform !== "darwin" || !existsSync(SANDBOX) },
-    async () => {
-        await exerciseHostedCommandsRecovery(true);
+    async (t) => {
+        await exerciseHostedCommandsRecovery(true, t);
     }
 );
 
@@ -1713,7 +1714,7 @@ function hostedCommandsRecoveryScope(f: ReturnType<typeof fixture>, resolved: Re
     };
 }
 
-async function exerciseHostedCommandsRecovery(shouldExecute: boolean): Promise<void> {
+async function exerciseHostedCommandsRecovery(shouldExecute: boolean, t: TestContext): Promise<void> {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-hosted-goal-recovery-"));
     const f = fixture(root.path);
     mkdirSync(path.join(f.projectA, "docs"), { recursive: true });
@@ -1807,6 +1808,10 @@ async function exerciseHostedCommandsRecovery(shouldExecute: boolean): Promise<v
             )
         })
     };
+    // Current-process identity is immutable. The service must observe it
+    // before accepting connections, not invoke an OS query in each handshake.
+    // A Windows CIM query can outlive the transport's readiness budget.
+    const ownerObservation = t.mock.method(systemObservationHost, "run");
     const service = await startRuntimeCommandsService({
         codexHome: f.codexHome,
         originContext: {
@@ -1833,6 +1838,7 @@ async function exerciseHostedCommandsRecovery(shouldExecute: boolean): Promise<v
     const taskTransport = new CommandsServiceClientTransport(serviceConnection);
     const taskClient = new Client({ name: "hosted-goal-recovery-owner", version: "1" });
     try {
+        assert.equal(ownerObservation.mock.callCount(), 1, "owner observation is completed before listener readiness");
         await taskClient.connect(taskTransport);
         if (!shouldExecute) {
             await assertUnavailableHostedCommand({
@@ -1844,6 +1850,7 @@ async function exerciseHostedCommandsRecovery(shouldExecute: boolean): Promise<v
                 assertNoGoalEvidence: () =>
                     assert.deepEqual(goals.get(binding).goal?.observedChecks, [], "refusal cannot become executed validation evidence")
             });
+            assert.equal(ownerObservation.mock.callCount(), 1, "authenticated reconnects must reuse the service process identity");
             return;
         }
         const testSubmissionId = randomUUID();
@@ -1957,27 +1964,46 @@ async function exerciseHostedCommandsRecovery(shouldExecute: boolean): Promise<v
             );
             assert.deepEqual(goals.get(binding).goal?.observedChecks, [], "an invalid selector does not become a command check");
 
+            // The hosted response budget is independent of execution settlement.
+            // A slow host may return a running receipt for even a short command.
+            // Collect the exact native task before inspecting terminal index state.
+            const collectHostedTask = async (response: Awaited<ReturnType<Client["callTool"]>>, commandId: string) => {
+                assert.notEqual(response.isError, true, JSON.stringify(response));
+                const receipt = response._meta?.["autodev/hosted-command"];
+                assert.ok(isRecord(receipt), JSON.stringify(response));
+                assert.ok(receipt.status === "working" || receipt.status === "settled", JSON.stringify(receipt));
+                assert.equal(typeof receipt.taskId, "string");
+                assert.partialDeepStrictEqual(response.structuredContent, { commandId, executionId: receipt.taskId });
+                const result = await commandsClient.request(
+                    { method: "tasks/result", params: { taskId: receipt.taskId, _meta: meta } },
+                    CallToolResultSchema
+                );
+                assert.partialDeepStrictEqual(result.structuredContent, { commandId });
+                return { taskId: receipt.taskId, result };
+            };
+
             const retainedAfterRefusal = JSON.parse(readFileSync(index, "utf8"));
             const outOfScope = await commandsClient.callTool({
                 name: "format_check",
                 arguments: { idempotencyKey: "format-out-of-scope-hosted-0001", paths: ["docs/TODO.md"] },
                 _meta: meta
             });
-            assert.notEqual(outOfScope.isError, true, JSON.stringify(outOfScope));
+            const collectedOutOfScope = await collectHostedTask(outOfScope, "format_check");
             const retainedAfterOutOfScope = JSON.parse(readFileSync(index, "utf8"));
             const refusedKeys = new Set(retainedAfterRefusal.map((record: { key: string }) => record.key));
             const outOfScopeEntry = retainedAfterOutOfScope.find((record: { key: string }) => !refusedKeys.has(record.key));
             assert.ok(isRecord(outOfScopeEntry), JSON.stringify({ outOfScope, retainedAfterOutOfScope }));
-            assert.partialDeepStrictEqual(outOfScopeEntry, { toolName: "format_check", status: "settled" });
+            assert.partialDeepStrictEqual(outOfScopeEntry, { toolName: "format_check", taskId: collectedOutOfScope.taskId, status: "settled" });
 
             const acceptedArguments = { idempotencyKey: "accepted-hosted-command-0001" };
             const accepted = await commandsClient.callTool({ name: "test", arguments: acceptedArguments, _meta: meta });
-            assert.notEqual(accepted.isError, true, JSON.stringify(accepted));
+            const collectedAccepted = await collectHostedTask(accepted, "test");
+            assert.partialDeepStrictEqual(collectedAccepted.result.structuredContent, { status: "succeeded" });
             const retainedAfterAcceptance = JSON.parse(readFileSync(index, "utf8"));
             const priorKeys = new Set(retainedAfterOutOfScope.map((record: { key: string }) => record.key));
             const acceptedEntry = retainedAfterAcceptance.find((record: { key: string }) => !priorKeys.has(record.key));
             assert.ok(isRecord(acceptedEntry), JSON.stringify({ accepted, retainedAfterAcceptance }));
-            assert.partialDeepStrictEqual(acceptedEntry, { toolName: "test", status: "settled" });
+            assert.partialDeepStrictEqual(acceptedEntry, { toolName: "test", taskId: collectedAccepted.taskId, status: "settled" });
             const duplicate = await commandsClient.callTool({ name: "test", arguments: acceptedArguments, _meta: meta });
             assert.notEqual(duplicate.isError, true, JSON.stringify(duplicate));
             const retainedAfterDuplicate = JSON.parse(readFileSync(index, "utf8"));

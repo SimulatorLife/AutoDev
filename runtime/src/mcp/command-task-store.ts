@@ -115,6 +115,12 @@ export interface DurableCommandTaskStoreOptions {
     */
     readonly hostedRecoverySessionId?: string;
     /**
+  Start identity captured by the trusted service owner before listening.
+  `null` means observation was unavailable, not that a former owner is gone.
+  Standalone stores observe their own process when no capture is supplied.
+  */
+    readonly ownerStart?: string | null;
+    /**
   Re-check the installed catalogue and the session's grant before every
   lifecycle operation.
   */
@@ -306,7 +312,7 @@ export class DurableCommandTaskStore implements TaskStore {
     private readonly cancel: ((taskId: string) => Promise<void>) | undefined;
     private readonly onStatusChange: ((task: Task) => void) | undefined;
     private readonly maxTasks: number;
-    private readonly ownerStart = observeCurrentOwnerStart();
+    private readonly ownerStart: string | null;
     // A sibling backend may read durable records, but only this store's
     // own invocations may publish results or acknowledge cancellation.
     // True means the caller explicitly requested a native task. Implicit
@@ -320,6 +326,7 @@ export class DurableCommandTaskStore implements TaskStore {
 
     constructor(options: DurableCommandTaskStoreOptions) {
         this.directory = path.resolve(options.directory);
+        this.ownerStart = options.ownerStart === undefined ? observeCurrentOwnerStart() : options.ownerStart;
         if (options.hostedRecoverySessionId !== undefined && !SERVICE_SESSION_ID_PATTERN.test(options.hostedRecoverySessionId)) {
             throw new Error("Invalid Commands service recovery session.");
         }

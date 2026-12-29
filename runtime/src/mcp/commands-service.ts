@@ -11,7 +11,7 @@ import { assertPrivateDirectory } from "../shared/private-service-files.ts";
 import { issueSignedToken, verifySignedToken } from "../shared/signed-token.ts";
 import { isWindowsNamedPipePath } from "../shared/xacpx-socket-path.ts";
 import { CommandScheduler } from "./command-scheduler.ts";
-import { DurableCommandTaskStore } from "./command-task-store.ts";
+import { DurableCommandTaskStore, observeCurrentOwnerStart } from "./command-task-store.ts";
 import { type ResolvedCommandsScope, startCommandsServer } from "./commands-main.ts";
 import {
     type CommandsServiceOriginAuthority,
@@ -303,11 +303,12 @@ async function startTaskLifecycleProjection(
     };
 }
 
-function createSessionState(serviceSessionId: string, taskDirectory: string, claims: CommandsServiceGrant): SessionState {
+function createSessionState(serviceSessionId: string, taskDirectory: string, claims: CommandsServiceGrant, ownerStart: string | null): SessionState {
     const state = {} as SessionState;
     const taskStore = new DurableCommandTaskStore({
         directory: taskDirectory,
         hostedRecoverySessionId: serviceSessionId,
+        ownerStart,
         authorize() {
             if ([...state.grants].every((grant) => !grant.isCurrent())) {
                 throw new Error("Command execution grant is unavailable or revoked.");
@@ -441,6 +442,9 @@ store; the gateway never launches a second command runner.
 export async function startRuntimeCommandsService(options: RuntimeCommandsServiceOptions): Promise<RuntimeCommandsService> {
     assertSecret(options.secret);
     const isNamedPipe = isValidSocketPath(options.socketPath);
+    // Process start identity is immutable for this service lifetime. Observe it
+    // once before listening, outside the authenticated connection deadline.
+    const ownerStart = observeCurrentOwnerStart();
     const scheduler = options.scheduler ?? new CommandScheduler();
     const workspaceGoals = createGatewayGoalStore(options.codexHome);
     const originAuthority = createCommandsServiceOriginAuthority({ ...options.originContext, codexHome: options.codexHome });
@@ -565,7 +569,7 @@ export async function startRuntimeCommandsService(options: RuntimeCommandsServic
                 retireQuiescentSessions();
                 if (sessions.size >= MAX_RETAINED_SESSIONS) throw new Error("Commands service session capacity reached.");
             }
-            state = createSessionState(serviceSessionId, resolved.taskDirectory, claims);
+            state = createSessionState(serviceSessionId, resolved.taskDirectory, claims, ownerStart);
             sessions.set(serviceSessionId, state);
         }
         return state;
