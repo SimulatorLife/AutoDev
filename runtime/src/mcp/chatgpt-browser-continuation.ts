@@ -121,6 +121,10 @@ function browserEnrollmentPrompt(challenge: string): string {
     return `${ENROLLMENT_PROMPT_PREFIX} Call ${MOUNTED_GET_GOAL_TOOL} with {"enrollmentChallenge":"${challenge}"} to confirm that this conversation is the enrolled AutoDev browser tab. Do not start or change any work. Then reply only with AUTODEV_TAB_ENROLLED.`;
 }
 
+function isSameGoalScope(a: ChatgptGoalScope | null, b: ChatgptGoalScope | null): boolean {
+    return a?.workspace === b?.workspace && a?.session === b?.session && a?.conversationKey === b?.conversationKey && a?.role === b?.role;
+}
+
 function unconsumedPendingTurnKey(goal: ChatgptGoal | null, enrollment: BrowserTabEnrollment): string | null {
     const key = goal?.status === "open" ? goal.liveness?.pendingTurnKey : null;
     return key && key !== enrollment.lastContinuedTurnKey ? key : null;
@@ -931,28 +935,30 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
             : null;
     }
 
-    function readVerifiedOwner(enrollment: BrowserTabEnrollment) {
+    function readVerifiedOwner(enrollment: BrowserTabEnrollment, expectedScope?: ChatgptGoalScope | null) {
         const current = currentVerifiedPage(enrollment);
         if (!current?.conversationKey || !current.role || !current.conversationIdentity) return null;
         const scope = dependencies.resolveScope(current.conversationKey, current.role);
+        if (expectedScope !== undefined && !isSameGoalScope(scope, expectedScope)) return null;
         const goal = scope ? dependencies.goals.get(scope) : null;
         return { enrollment: current, scope, goal };
     }
 
     type VerifiedOwner = NonNullable<ReturnType<typeof readVerifiedOwner>>;
 
+    function readPendingOwner(
+        enrollment: BrowserTabEnrollment,
+        scope: ChatgptGoalScope,
+        goalId: string | null,
+        revision: number
+    ): VerifiedOwner | null {
+        const owner = readVerifiedOwner(enrollment, scope);
+        return owner?.goal?.goal?.id === goalId && owner.goal?.revision === revision ? owner : null;
+    }
+
     function currentVerifiedOwner(owner: VerifiedOwner): VerifiedOwner | null {
-        const current = readVerifiedOwner(owner.enrollment);
-        if (
-            !current ||
-            current.scope?.workspace !== owner.scope?.workspace ||
-            current.scope?.session !== owner.scope?.session ||
-            current.scope?.conversationKey !== owner.scope?.conversationKey ||
-            current.scope?.role !== owner.scope?.role ||
-            current.goal?.goal?.id !== owner.goal?.goal?.id ||
-            current.goal?.revision !== owner.goal?.revision
-        )
-            return null;
+        const current = readVerifiedOwner(owner.enrollment, owner.scope);
+        if (!current || current.goal?.goal?.id !== owner.goal?.goal?.id || current.goal?.revision !== owner.goal?.revision) return null;
         return current;
     }
 
@@ -965,6 +971,18 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
         // or send effects, not merely at the submission boundary.
         const latest = currentVerifiedOwner(owner);
         if (!latest) return;
+        if (isChatgptTabGone(state)) {
+            await recoverClosedTabEnrollment(latest.enrollment);
+            return;
+        }
+        if (isChatgptTabUnavailable(state)) {
+            await handleUnavailableTransport(latest.enrollment, state);
+            return;
+        }
+        if (latest.enrollment.recovery?.confirmedClosedAt) {
+            await handleUnavailableTransport(latest.enrollment, { kind: "tab_missing", reason: BROWSER_TAB_CLOSED_REASON });
+            return;
+        }
         await continueObservedEnrollment(latest.enrollment, latest.scope, latest.goal?.goal ?? null, state);
     }
 
@@ -972,22 +990,10 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
         latest: BrowserTabEnrollment,
         currentScope: ChatgptGoalScope | null,
         currentGoal: ChatgptGoal | null,
-        state: Awaited<ReturnType<typeof observe>>
+        state: ChatgptTurnState | null
     ): Promise<void> {
         const { conversationIdentity } = latest;
         if (!conversationIdentity) return;
-        if (isChatgptTabGone(state)) {
-            await recoverClosedTabEnrollment(latest);
-            return;
-        }
-        if (isChatgptTabUnavailable(state)) {
-            await handleUnavailableTransport(latest, state);
-            return;
-        }
-        if (latest.recovery?.confirmedClosedAt) {
-            await handleUnavailableTransport(latest, { kind: "tab_missing", reason: BROWSER_TAB_CLOSED_REASON });
-            return;
-        }
         const activeEnrollment = state && latest.recovery ? clearRecovery(latest) : latest;
         const currentGoalId = currentGoal?.id ?? null;
         const nowMs = now();
@@ -1023,7 +1029,14 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
             note(activeEnrollment, "dispatch_refused", observed, "The pending continuation obligation is not durably recorded.");
             return;
         }
+        const owner = readPendingOwner(activeEnrollment, scope, currentGoalId, revision);
+        if (!owner) return;
         const activity = await inspectActivity(scope, conversationIdentity);
+        // Prerequisite inspection can await other services. Do not create a
+        // reservation, claim, or liveness update for the page/goal that the
+        // operator has meanwhile withdrawn, rebound, or modified.
+        const confirmed = currentVerifiedOwner(owner);
+        if (!confirmed || !hasDurableObligation(scope, revision, activeEnrollment.id, turnKey)) return;
         const isOverdue = !activity.busy && nowMs - Date.parse(pendingSince) >= overdueContinuationMs;
         recordActivityLiveness(scope, currentGoalId, activity, isOverdue, nowIso);
         const outcome = dependencies.goals.beginContinuationDispatch(scope, {
@@ -1035,15 +1048,15 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
             requiresHumanInput: activity.requiresHumanInput ?? false,
             ...(activity.summary && { activeWorkSummary: activity.summary }),
             ...(activity.providerBlocker && { observedProviderBlocker: activity.providerBlocker }),
-            automaticReadiness: { enrollmentId: activeEnrollment.id, turnKey, observedAt: state.observedAt },
+            automaticReadiness: { enrollmentId: confirmed.enrollment.id, turnKey, observedAt: state.observedAt },
             now: now()
         });
         if (!outcome.dispatched) {
             const isWorkActive = outcome.waitReason === "active_work_in_progress" || outcome.waitReason === "human_input_or_approval_required";
-            note(activeEnrollment, isWorkActive ? "work_active" : "dispatch_refused", observed, outcome.message);
+            note(confirmed.enrollment, isWorkActive ? "work_active" : "dispatch_refused", observed, outcome.message);
             return;
         }
-        recordObservedTurn(activeEnrollment, state, observed, {
+        recordObservedTurn(confirmed.enrollment, state, observed, {
             goalId: currentGoalId,
             continuationDispatchId: outcome.dispatchId
         });
@@ -1054,11 +1067,11 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
             ...(activity.providerBlocker && { observedProviderBlocker: activity.providerBlocker })
         });
         if (!claim.settlementToken) {
-            note(activeEnrollment, "dispatch_refused", observed, "The continuation could not be claimed.");
+            note(confirmed.enrollment, "dispatch_refused", observed, "The continuation could not be claimed.");
             return;
         }
         await submit(
-            activeEnrollment,
+            confirmed.enrollment,
             scope,
             observed,
             {
@@ -1095,52 +1108,63 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
                 settlementToken: inFlight.settlementToken,
                 now: now()
             });
+        const cancelUnsent = (reason: string) => {
+            if (!release(reason).settled) return null;
+            return dependencies.enrollments.update(enrollment.id, (entry) =>
+                entry.inFlight?.dispatchId === inFlight.dispatchId && entry.inFlight.sentAt === null
+                    ? { ...entry, inFlight: null, lastContinuedTurnKey: enrollment.lastContinuedTurnKey }
+                    : entry
+            );
+        };
         const persisted = setInFlight(enrollment, inFlight, turnKey);
-        if (!persisted || persisted.status === "revoked") {
-            // The enrollment was revoked meanwhile: release the unsent dispatch.
-            release("The browser tab enrollment was revoked before submission.");
+        const owner = persisted ? readVerifiedOwner(persisted, scope) : null;
+        const isCurrentClaim = (): boolean => {
+            if (!owner) return false;
+            const latest = currentVerifiedOwner(owner);
+            return (
+                latest?.goal?.revision === inFlight.revision &&
+                latest.goal.goal?.status === "open" &&
+                latest.goal.goal.inFlightDispatch?.dispatchId === inFlight.dispatchId &&
+                latest.goal.goal.inFlightDispatch.status === "claimed" &&
+                latest.enrollment.inFlight?.dispatchId === inFlight.dispatchId
+            );
+        };
+        if (!persisted || !isCurrentClaim()) {
+            cancelUnsent("The goal or enrollment changed before submission.");
             return;
         }
         // Work can be admitted while the turn is being reserved. Keep the
         // settled-turn wait eligible if that happens; never type over it.
         const activity = await inspectActivity(scope, persisted.conversationIdentity!);
+        if (!isCurrentClaim()) {
+            cancelUnsent("The goal or enrollment changed during prerequisite inspection.");
+            return;
+        }
         if (activity.busy || activity.requiresHumanInput || activity.providerWaitRole) {
-            release("Workspace work, approval or required provider availability changed before submission.");
-            setInFlight(persisted, null, enrollment.lastContinuedTurnKey);
+            cancelUnsent("Workspace work, approval or required provider availability changed before submission.");
             note(persisted, "work_active", observed, activity.summary ?? "Workspace work or approval became active before submission.");
             return;
         }
         // Readiness can change between observation and typing: check again.
         const latestResult = await observe(persisted);
+        if (!isCurrentClaim()) {
+            cancelUnsent("The goal or enrollment changed during final browser observation.");
+            return;
+        }
         if (isChatgptTabGone(latestResult)) {
             await recoverClosedTabEnrollment(persisted);
             return;
         }
         if (isChatgptTabUnavailable(latestResult)) {
-            release("Browser transport became temporarily unavailable before submission.");
-            const cleared = setInFlight(persisted, null, enrollment.lastContinuedTurnKey);
+            const cleared = cancelUnsent("Browser transport became temporarily unavailable before submission.");
             await handleUnavailableTransport(cleared ?? persisted, latestResult);
             return;
         }
         const latest = latestResult;
         const recheck = latest ? classifyChatgptPendingTurnResume(latest, persisted.browserConversationId, turnKey, now()) : null;
         if (!latest || recheck?.lifecycle !== "completed" || recheck.turnKey !== turnKey || chatgptHumanActivity(latest, now())) {
-            release("Turn readiness changed before submission.");
-            setInFlight(persisted, null, enrollment.lastContinuedTurnKey);
+            cancelUnsent("Turn readiness changed before submission.");
             note(persisted, "human_activity", recheck, "Turn readiness changed before submission.");
-            return;
-        }
-        const current = dependencies.goals.get(scope);
-        if (
-            current.revision !== inFlight.revision ||
-            current.goal?.status !== "open" ||
-            current.goal.inFlightDispatch?.dispatchId !== inFlight.dispatchId ||
-            current.goal.inFlightDispatch.status !== "claimed" ||
-            dependencies.enrollments.verifiedFor(scope.conversationKey, scope.role)?.id !== persisted.id
-        ) {
-            release("The goal or enrollment changed before submission.");
-            setInFlight(persisted, null, enrollment.lastContinuedTurnKey);
-            note(persisted, "dispatch_refused", recheck, "The goal or enrollment changed before submission.");
             return;
         }
         const sentAt = new Date(now()).toISOString();
@@ -1153,21 +1177,7 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
         }
         let sendResult: BrowserInFlightDispatch["sendResult"];
         try {
-            const result = await dependencies.driver.send(sending, prompt, sending.browserConversationId, () => {
-                const latestGoal = dependencies.goals.get(scope);
-                const latestEnrollment = dependencies.enrollments.verifiedFor(scope.conversationKey, scope.role);
-                return (
-                    latestGoal.revision === inFlight.revision &&
-                    latestGoal.goal?.status === "open" &&
-                    latestGoal.goal.inFlightDispatch?.dispatchId === inFlight.dispatchId &&
-                    latestGoal.goal.inFlightDispatch.status === "claimed" &&
-                    latestEnrollment?.id === sending.id &&
-                    latestEnrollment.inFlight?.dispatchId === inFlight.dispatchId &&
-                    latestEnrollment.pageId === sending.pageId &&
-                    latestEnrollment.contextId === sending.contextId &&
-                    latestEnrollment.openCliSession === sending.openCliSession
-                );
-            });
+            const result = await dependencies.driver.send(sending, prompt, sending.browserConversationId, isCurrentClaim);
             if (isChatgptTabGone(result)) {
                 await recoverClosedTabEnrollment(sending);
                 return;

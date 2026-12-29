@@ -562,7 +562,12 @@ function harness() {
     let activity: WorkspaceScopeActivity = { busy: false };
     const queuedActivity: WorkspaceScopeActivity[] = [];
     const coordinator = (
-        extra: { readonly recoveryWindowMs?: number; readonly overdueContinuationMs?: number; readonly driver?: ChatgptBrowserTabDriver } = {}
+        extra: Partial<
+            Pick<
+                Parameters<typeof createBrowserContinuationCoordinator>[0],
+                "recoveryWindowMs" | "overdueContinuationMs" | "driver" | "inspectActivity"
+            >
+        > = {}
     ) =>
         createBrowserContinuationCoordinator({
             goals,
@@ -628,6 +633,7 @@ function harness() {
         tabs,
         clock,
         bindings,
+        scopes,
         metadata,
         decisions,
         coordinator,
@@ -1083,6 +1089,145 @@ for (const [scenario, rebindSucceeds] of [
             assert.deepEqual(tab.sent, []);
         } finally {
             release.resolve(null);
+            await tick;
+        }
+    });
+}
+
+for (const scenario of ["current", "revoked", "replaced_enrollment", "binding_unavailable", "updated_goal"] as const) {
+    test(`a delayed activity inspection cannot reserve work against a superseded browser owner (${scenario})`, { timeout: 5000 }, async () => {
+        const h = harness();
+        using _root = h.root;
+        setGoal(h.goals, SCOPE_A);
+        const session = "autodev-goal-00000000000a";
+        const tab = h.addTab(session, BROWSER_A);
+        const original = verify(h.enrollments, BROWSER_A, SCOPE_A, session);
+        const entered = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<WorkspaceScopeActivity>();
+        let inspections = 0;
+        const coordinator = h.coordinator({
+            inspectActivity() {
+                inspections++;
+                if (inspections === 1) {
+                    entered.resolve();
+                    return release.promise;
+                }
+                return { busy: false };
+            }
+        });
+        const tick = coordinator.tick();
+        try {
+            await entered.promise;
+            assert.equal(h.goals.get(SCOPE_A).goal?.liveness?.pendingEnrollmentId, original.id);
+            if (scenario === "revoked" || scenario === "replaced_enrollment") {
+                assert.equal(h.enrollments.revoke(original.id, "Previously verified page withdrawn.", h.clock.now)?.status, "revoked");
+                if (scenario === "replaced_enrollment") {
+                    const replacement = "autodev-goal-00000000000b";
+                    h.addTab(replacement, BROWSER_A);
+                    verify(h.enrollments, BROWSER_A, SCOPE_A, replacement);
+                }
+            } else if (scenario === "binding_unavailable") {
+                h.bindings.delete(SCOPE_A.conversationKey);
+            } else if (scenario === "updated_goal") {
+                const prior = h.goals.get(SCOPE_A);
+                h.goals.update(SCOPE_A, {
+                    expectedRevision: prior.revision,
+                    idempotencyKey: "update-during-activity-inspection",
+                    providerWaitRole: "worker"
+                });
+                assert.equal(h.goals.get(SCOPE_A).revision, prior.revision + 1);
+            }
+            const goalBefore = h.goals.get(SCOPE_A);
+            const enrollmentsBefore = h.enrollments.list();
+            release.resolve({ busy: false });
+            await tick;
+            if (scenario === "current") {
+                assert.equal(tab.sent.length, 1);
+                assert.equal(h.goals.get(SCOPE_A).goal?.inFlightDispatch?.status, "claimed");
+                assert.equal(inspections, 2);
+            } else {
+                assert.deepEqual(h.goals.get(SCOPE_A), goalBefore);
+                assert.deepEqual(h.enrollments.list(), enrollmentsBefore);
+                assert.equal(inspections, 1);
+                assert.deepEqual(tab.sent, []);
+            }
+        } finally {
+            release.resolve({ busy: false });
+            await tick;
+        }
+    });
+}
+
+for (const [phase, binding] of [
+    ["activity", "lost"],
+    ["activity", "replaced"],
+    ["observe", "lost"],
+    ["observe", "replaced"],
+    ["authorization", "lost"],
+    ["authorization", "replaced"]
+] as const) {
+    test(`binding change during held submission prevents typing (${phase}, ${binding})`, { timeout: 5000 }, async () => {
+        const h = harness();
+        using _root = h.root;
+        setGoal(h.goals, SCOPE_A);
+        const session = "autodev-goal-00000000000a";
+        const tab = h.addTab(session, BROWSER_A);
+        verify(h.enrollments, BROWSER_A, SCOPE_A, session);
+        const entered = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        const hold = async () => {
+            entered.resolve();
+            await release.promise;
+        };
+        let inspections = 0;
+        let observations = 0;
+        const coordinator = h.coordinator({
+            async inspectActivity() {
+                inspections++;
+                if (inspections === 2 && phase === "activity") await hold();
+                return { busy: false };
+            },
+            driver: {
+                ...fakeDriver(h.tabs),
+                async observe() {
+                    observations++;
+                    if (observations === 2 && phase === "observe") await hold();
+                    return tab.state;
+                },
+                async send(_target, text, _conversationId, isSubmissionCurrent) {
+                    if (phase === "authorization") await hold();
+                    if (!isSubmissionCurrent?.()) return false;
+                    tab.sent.push(text);
+                    return true;
+                }
+            }
+        });
+        const tick = coordinator.tick();
+        try {
+            await entered.promise;
+            const claim = h.goals.get(SCOPE_A).goal?.inFlightDispatch;
+            assert.ok(claim);
+            assert.equal(claim.status, "claimed");
+            if (binding === "lost") h.bindings.delete(SCOPE_A.conversationKey);
+            else h.scopes.set(SCOPE_A.conversationKey, { ...SCOPE_A, workspace: SCOPE_B.workspace });
+            release.resolve();
+            await tick;
+            assert.deepEqual(tab.sent, []);
+            const retained = h.enrollments.verifiedFor(SCOPE_A.conversationKey, SCOPE_A.role)?.inFlight;
+            if (phase === "authorization") {
+                // The persisted send boundary was already crossed, so retain
+                // the real driver refusal for normal delivery reconciliation.
+                assert.equal(h.goals.get(SCOPE_A).goal?.inFlightDispatch?.dispatchId, claim.dispatchId);
+                assert.equal(retained?.dispatchId, claim.dispatchId);
+                assert.ok(retained?.sentAt);
+                assert.equal(retained.sendResult, "not_sent");
+            } else {
+                assert.equal(h.goals.get(SCOPE_A).goal?.inFlightDispatch, null);
+                assert.equal(h.goals.get(SCOPE_A).goal?.recentDispatches.at(-1)?.status, "cancelled");
+                assert.equal(retained, null);
+            }
+        } finally {
+            release.resolve();
             await tick;
         }
     });
