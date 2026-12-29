@@ -696,6 +696,16 @@ export class RoutingPolicy {
         return this.assignmentFor(provider, role === "orchestrator" ? "orchestrator" : "subagent");
     }
 
+    private providerIntentMismatch(
+        provider: string,
+        constraints: { readonly provider?: string; readonly capability?: ProviderCapability }
+    ): string | null {
+        if (constraints.provider !== undefined && provider !== constraints.provider) return "the provider does not match the requested provider";
+        if (constraints.capability !== undefined && this.providerCapabilityReason(provider, constraints.capability) !== null)
+            return "does not match the requested execution constraints";
+        return null;
+    }
+
     private isCandidateIntentMatched(
         candidate: Pick<Candidate, "provider" | "model">,
         constraints: {
@@ -705,10 +715,18 @@ export class RoutingPolicy {
         }
     ): boolean {
         return (
-            (constraints.provider === undefined || candidate.provider === constraints.provider) &&
-            (constraints.model === undefined || candidate.model === constraints.model) &&
-            (constraints.capability === undefined || this.providerCapabilityReason(candidate.provider, constraints.capability) === null)
+            this.providerIntentMismatch(candidate.provider, constraints) === null &&
+            (constraints.model === undefined || candidate.model === constraints.model)
         );
+    }
+
+    private requestCooldownBlocker(provider: string, model: string | null, now: number): CandidateAllocationBlocker | null {
+        const cooldown = this.runtime.cooldown ? this.runtime.cooldown(provider, now, model) : COOLDOWNS.get(provider, now, model);
+        if (!cooldown) return null;
+        return {
+            detail: cooldown.failureClass === "model_unavailable" ? (cooldown.detail ?? "model selection unavailable") : "cooling down",
+            reason: providerAllocationLimitReason(cooldown.failureClass) ?? "cooling_down"
+        };
     }
 
     /**
@@ -954,7 +972,8 @@ export class RoutingPolicy {
         scope: ProviderRole,
         role: string,
         evaluated: ReadonlyMap<string, AllocationCandidateVerdict>,
-        constraints: { readonly provider?: string; readonly model?: string }
+        constraints: { readonly provider?: string; readonly model?: string; readonly capability?: ProviderCapability },
+        now: number
     ): AllocationCandidateVerdict[] {
         // The verdict includes providers that never reached the candidate chain,
         // so disabled and otherwise ineligible providers have an explanation.
@@ -967,15 +986,8 @@ export class RoutingPolicy {
             const candidate = evaluated.get(provider);
             if (candidate) return candidate;
             const model = this.excludedProviderModel(provider, scope, role === "orchestrator" ? null : role);
-            if (constraints.provider !== undefined && provider !== constraints.provider) {
-                return {
-                    provider,
-                    model,
-                    status: "excluded",
-                    reason: "intent_mismatch",
-                    detail: "the provider does not match the requested provider"
-                };
-            }
+            const intentMismatch = this.providerIntentMismatch(provider, constraints);
+            if (intentMismatch) return { provider, model, status: "excluded", reason: "intent_mismatch", detail: intentMismatch };
             const disabled = blockers.disabled.includes(provider);
             const cannotDelegate = blockers.cannotDelegate.includes(provider);
             const detail =
@@ -989,12 +1001,20 @@ export class RoutingPolicy {
                             ? "model discovery is stale"
                             : "no discovered models available"
                         : "the requested model is not eligible");
+            // Discovery and provider-wide request quota are independent. A
+            // missing model cannot certify model-specific quota, but a known
+            // provider-wide hard limit still blocks every future model here.
+            const providerLimit =
+                !disabled && !cannotDelegate && model === null && constraints.model === undefined
+                    ? this.requestCooldownBlocker(provider, null, now)
+                    : null;
+            const hardLimit = providerLimit && isProviderAllocationLimitReason(providerLimit.reason) ? providerLimit : null;
             return {
                 provider,
                 model: constraints.model ?? model,
                 status: "excluded",
-                reason: disabled || cannotDelegate ? "provider_ineligible" : "candidate_unavailable",
-                detail
+                reason: disabled || cannotDelegate ? "provider_ineligible" : (hardLimit?.reason ?? "candidate_unavailable"),
+                detail: hardLimit ? `${hardLimit.detail}; ${detail}` : detail
             };
         });
     }
@@ -2123,15 +2143,8 @@ export class RoutingPolicy {
                 reason: "quota_exhausted"
             };
         }
-        const cooldown = this.runtime.cooldown
-            ? this.runtime.cooldown(candidate.provider, now, candidate.model)
-            : COOLDOWNS.get(candidate.provider, now, candidate.model);
-        if (cooldown) {
-            return {
-                detail: cooldown.failureClass === "model_unavailable" ? (cooldown.detail ?? "model selection unavailable") : "cooling down",
-                reason: providerAllocationLimitReason(cooldown.failureClass) ?? "cooling_down"
-            };
-        }
+        const cooldown = this.requestCooldownBlocker(candidate.provider, candidate.model, now);
+        if (cooldown) return cooldown;
         const route = this.providerRoute(candidate.provider);
         const transportBlocker = route && this.managedTransportReadiness?.blocker(route, requiresFreshTransport);
         return transportBlocker ? { detail: transportBlocker, reason: "candidate_unavailable" } : null;
@@ -2153,7 +2166,7 @@ export class RoutingPolicy {
             this.resolveExplicitModelCandidates(scope, role, constraints) ??
             (scope === "orchestrator" ? this.orchestratorCandidates(() => 0) : this.roleCandidates(role, () => 0));
         const evaluated = this.evaluateAllocationVerdictCandidates(role, candidates, constraints, excluded, now);
-        const verdicts = this.completeAllocationVerdicts(scope, role, evaluated, constraints);
+        const verdicts = this.completeAllocationVerdicts(scope, role, evaluated, constraints, now);
         const preferred = verdicts.findIndex((verdict) => verdict.status === "available");
         if (preferred !== -1) verdicts[preferred] = { ...verdicts[preferred]!, status: "selected" };
         return verdicts;

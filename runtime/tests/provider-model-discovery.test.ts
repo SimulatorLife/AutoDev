@@ -24,6 +24,7 @@ import {
     providerModelDiscoveryPersistenceSnapshot,
     ProviderModelDiscoveryService
 } from "../src/providers/model-discovery.ts";
+import { ProviderCooldowns } from "../src/router/cooldown/index.ts";
 import { RouterPersistence } from "../src/router/persistence/index.ts";
 import { RoutingPolicy } from "../src/router/routing.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
@@ -1464,4 +1465,91 @@ test("model-API explicit assignments require confirmed host registration", () =>
     assert.equal(policy.selectSessionCandidate("smart").model, model);
     policy.setDiscoveredProviderModels(provider, [], { status: "observed", exhaustive: true });
     assert.match(policy.admissionBlocker(candidate) ?? "", /does not offer/u);
+});
+
+test("provider-wide hard quota cooldown remains visible when discovery has no models", async () => {
+    const provider = "copilot";
+    const cooldowns = new ProviderCooldowns();
+    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {
+        environment: {},
+        runtime: { cooldown: (id, now, model) => cooldowns.get(id, now, model), quotaExclusion: () => null }
+    });
+    for (const candidate of policy.providerIds()) {
+        policy.setProviderAssignment(candidate, "subagent", {
+            priority: candidate === provider ? 1 : candidate === "codex" ? 2 : "disabled",
+            model: candidate === "codex" ? "gpt-6-luna" : null
+        });
+    }
+    policy.setDiscoveredProviderModels(provider, [], { status: "observed", exhaustive: true });
+    const now = Date.now();
+    const until = now + 60_000;
+    cooldowns.cooldownProvider(provider, { now, failureClass: "quota_exhausted", resetsAt: new Date(until).toISOString(), structured: true });
+    const observed = policy.allocationRoleVerdict("worker", {}, undefined, now).candidates.find((candidate) => candidate.provider === provider);
+    assert.equal(cooldowns.get(provider, now)?.failureClass, "quota_exhausted");
+    assert.deepEqual(observed, {
+        provider,
+        model: null,
+        status: "excluded",
+        reason: "quota_exhausted",
+        detail: "cooling down; no discovered models available"
+    });
+    assert.equal(policy.selectSessionCandidate("worker").provider, "codex");
+    const readiness = await policy.inspectRoleEligibility("worker", "readiness-fixture");
+    assert.deepEqual(
+        readiness.candidates.find((candidate) => candidate.provider === provider),
+        observed
+    );
+    assert.equal(readiness.capacityAvailable, true);
+    assert.equal(
+        policy.allocationRoleVerdict("worker", { provider: "codex" }, undefined, now).candidates.find((candidate) => candidate.provider === provider)
+            ?.reason,
+        "intent_mismatch"
+    );
+    assert.equal(
+        policy
+            .allocationRoleVerdict("worker", { capability: "specialized_executor" }, undefined, now)
+            .candidates.find((candidate) => candidate.provider === provider)?.reason,
+        "intent_mismatch"
+    );
+    assert.equal(
+        policy
+            .allocationRoleVerdict("worker", { model: "not-discovered-fixture" }, undefined, now)
+            .candidates.find((candidate) => candidate.provider === provider)?.reason,
+        "candidate_unavailable"
+    );
+    policy.setDiscoveredProviderModels(provider, [], { status: "stale" });
+    assert.equal(
+        policy.allocationRoleVerdict("worker", {}, undefined, now).candidates.find((candidate) => candidate.provider === provider)?.detail,
+        "cooling down; model discovery is stale"
+    );
+    const model = "gpt-5.3-codex";
+    policy.setDiscoveredProviderModels(provider, [{ id: model, displayName: null, routeability: { status: "supported" } }], {
+        status: "observed",
+        exhaustive: true
+    });
+    const listed = policy.allocationRoleVerdict("worker", {}, undefined, now).candidates.find((candidate) => candidate.provider === provider);
+    assert.equal(listed?.model, model);
+    assert.equal(listed.reason, "quota_exhausted");
+    assert.equal(policy.selectSessionCandidate("worker").provider, "codex");
+    policy.setDiscoveredProviderModels(provider, [], { status: "observed", exhaustive: true });
+    cooldowns.cooldownProvider(provider, { now: until + 1, failureClass: "model_unavailable", model });
+    assert.equal(cooldowns.get(provider, until + 1), null, "a model-only hold never establishes a provider-wide limit");
+    assert.equal(
+        policy.allocationRoleVerdict("worker", {}, undefined, until + 1).candidates.find((candidate) => candidate.provider === provider)?.reason,
+        "candidate_unavailable"
+    );
+    policy.setProviderAssignment("codex", "subagent", { priority: 2, model: null });
+    policy.setDiscoveredProviderModels("codex", [], { status: "observed", exhaustive: true });
+    cooldowns.cooldownProvider("codex", { now, failureClass: "quota_exhausted", resetsAt: new Date(until).toISOString(), structured: true });
+    assert.equal(
+        policy
+            .allocationRoleVerdict("worker", { capability: "specialized_executor" }, undefined, now)
+            .candidates.find((candidate) => candidate.provider === "codex")?.reason,
+        "quota_exhausted"
+    );
+    policy.setProviderAssignment(provider, "subagent", { priority: "disabled", model: null });
+    assert.equal(
+        policy.allocationRoleVerdict("worker", {}, undefined, now).candidates.find((candidate) => candidate.provider === provider)?.reason,
+        "provider_ineligible"
+    );
 });
