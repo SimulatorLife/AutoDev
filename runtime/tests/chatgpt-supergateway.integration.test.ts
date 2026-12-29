@@ -5057,8 +5057,8 @@ test(
             const nativeResultExpiresAt = Date.now() - 1;
             const taskRecordPath = path.join(commandScope.taskDirectory, firstReceipt + ".json");
             const expiredRecord = JSON.parse(readFileSync(taskRecordPath, "utf8")) as Record<string, unknown>;
-            expiredRecord.expiresAt = nativeResultExpiresAt;
-            writeFileSync(taskRecordPath, JSON.stringify(expiredRecord), { mode: 0o600 });
+            const previousResultExpiresAt = expiredRecord.expiresAt;
+            assert.equal(typeof previousResultExpiresAt, "number");
             const indexDirectory = path.join(autodevRunDirectory(environment), "hosted-command-index");
             const indexPath = readdirSync(indexDirectory)
                 .map((name) => path.join(indexDirectory, name))
@@ -5070,7 +5070,14 @@ test(
             const indexEntries = JSON.parse(readFileSync(indexPath, "utf8")) as Array<Record<string, unknown>>;
             const indexEntry = indexEntries.find((entry) => entry.taskId === firstReceipt);
             assert.ok(indexEntry, "the hosted index retains the original task identity");
-            indexEntry.nativeResultExpiresAt = nativeResultExpiresAt;
+            // The native owner and the rollback-readable persisted index must
+            // agree on the original deadline. Expire both actual persisted
+            // fields, not the in-memory normalized nativeResultExpiresAt alias.
+            assert.equal(indexEntry.resultExpiresAt, previousResultExpiresAt);
+            assert.equal(Object.hasOwn(indexEntry, "nativeResultExpiresAt"), false);
+            expiredRecord.expiresAt = nativeResultExpiresAt;
+            indexEntry.resultExpiresAt = nativeResultExpiresAt;
+            writeFileSync(taskRecordPath, JSON.stringify(expiredRecord), { mode: 0o600 });
             writeFileSync(indexPath, JSON.stringify(indexEntries), { mode: 0o600 });
             const expiredReceipt = await callPrimary(testCall("gated"), undefined, { timeout: 30_000 });
             assert.equal((expiredReceipt.structuredContent as { resultExpired?: boolean }).resultExpired, true, JSON.stringify(expiredReceipt));

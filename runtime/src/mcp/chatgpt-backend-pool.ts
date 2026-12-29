@@ -161,6 +161,7 @@ import {
     HOSTED_SUBMISSION_RETENTION_MS,
     HOSTED_TERMINAL_RETENTION_MS,
     HostedCommandIndex,
+    isVerifiedHostedCommandSettlement,
     type NativeHostedRecovery
 } from "./hosted-command-index.ts";
 import { localMcpCredentialEnvironment } from "./launcher.ts";
@@ -2089,11 +2090,15 @@ class PooledBackendController {
         index: HostedCommandIndex,
         recovery?: NativeHostedRecovery
     ): Promise<boolean> {
-        if (!recovery) return entry.status !== "settled" || entry.uncertain === true;
+        if (!recovery) return !isVerifiedHostedCommandSettlement(entry);
         const outcome = await index.reconcileNative(entry, recovery);
+        // Result retention is independent of settlement. A proven expired
+        // result adds no new goal evidence but does not keep work active.
+        // An expired receipt with an unresolved admission remains fenced.
+        if (outcome.status === "expired") return !isVerifiedHostedCommandSettlement(outcome.entry);
         if (outcome.status !== "settled") return true;
         const result = outcome.result;
-        if (!result) return outcome.entry.uncertain === true;
+        if (!result) return !isVerifiedHostedCommandSettlement(outcome.entry);
         const command = commandResultSchema.safeParse(result.structuredContent);
         if (!command.success || command.data.commandId !== outcome.entry.toolName) return false;
         // An interrupted native receipt can explain a pending check, but

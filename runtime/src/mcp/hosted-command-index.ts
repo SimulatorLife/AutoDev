@@ -118,6 +118,16 @@ const persistedHostedCommandEntrySchema = z
 const hostedCommandEntriesSchema = z.array(persistedHostedCommandEntrySchema).max(HOSTED_INDEX_MAX_ENTRIES);
 
 export type DurableHostedCommandEntry = Readonly<z.infer<typeof hostedCommandEntrySchema>>;
+
+/**
+A proven settled submission is no longer active work, even after its result
+body expires. It remains a no-replay binding for its documented retention.
+A working/uncertain submission never gains settlement authority from expiry.
+*/
+export function isVerifiedHostedCommandSettlement(entry: DurableHostedCommandEntry): boolean {
+    return entry.status === "settled" && entry.uncertain !== true;
+}
+
 export type NativeHostedRecovery = Pick<HostedRecovery, "recoverHostedTask">;
 export type HostedNativeRecoveryOutcome =
     | { readonly status: "unavailable" }
@@ -335,9 +345,7 @@ export class HostedCommandIndex {
         if (live.length > HOSTED_INDEX_MAX_ENTRIES) {
             // Active submissions and uncertain fences must not be lost.
             // Evict the oldest proven settled bindings first.
-            const evictable = live
-                .filter((entry) => entry.status === "settled" && entry.uncertain !== true)
-                .sort((left, right) => left.createdAt - right.createdAt);
+            const evictable = live.filter(isVerifiedHostedCommandSettlement).sort((left, right) => left.createdAt - right.createdAt);
             for (const entry of evictable) {
                 if (live.length <= HOSTED_INDEX_MAX_ENTRIES) break;
                 live.splice(live.indexOf(entry), 1);

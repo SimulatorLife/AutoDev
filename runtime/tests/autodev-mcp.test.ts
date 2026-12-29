@@ -1834,6 +1834,40 @@ test("Incur generates the HTTP API and OpenAPI contract from the operation defin
     );
 });
 
+test("usage-efficiency delegates diagnostics guidance to the canonical executable operation workflow", async () => {
+    const command = readFileSync(path.join(REPOSITORY_ROOT, ".rulesync", "commands", "autodev-usage-efficiency.md"), "utf8");
+    const skill = readFileSync(path.join(REPOSITORY_ROOT, ".rulesync", "skills", "autodev-session-diagnostics", "SKILL.md"), "utf8");
+    assert.match(command, /autodev-session-diagnostics/u);
+    assert.doesNotMatch(command, /(?:pnpm autodev|node \.rulesync\/skills)\s/u, "the workflow owns executable examples only once");
+
+    const prefix = "pnpm autodev -- operations ";
+    const examples = skill
+        .split("\n")
+        .filter((line) => line.startsWith(prefix))
+        .map((line) => line.slice(prefix.length).trim().split(/\s+/u));
+    assert.deepEqual(
+        examples.map(([operation]) => operation),
+        [
+            "list-recent-sessions",
+            "get-recent-session-scan",
+            "get-session-diagnostics",
+            "list-hook-denials",
+            "get-session-investigation-comparison",
+            "get-router-status"
+        ]
+    );
+    const cli = createAutoDevelopmentCli();
+    for (const [operation, ...arguments_] of examples) {
+        assert.ok(operation);
+        const help = await runIncurCli(cli, [operation, "--help"]);
+        assert.ok(help.includes(operation), `documented operation ${operation} must exist`);
+        const flags = arguments_.filter((argument) => argument.startsWith("--"));
+        for (const flag of flags) {
+            assert.ok(help.includes(flag), `${operation} must support documented option ${flag}`);
+        }
+    }
+});
+
 test("Incur operations refuse non-orchestrator or non-repository scopes before coordinator RPC", async () => {
     for (const environment of [
         {

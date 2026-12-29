@@ -16,7 +16,7 @@ import {
     DurableCommandTaskStore,
     observeCurrentOwnerStart
 } from "../src/mcp/command-task-store.ts";
-import { type DurableHostedCommandEntry, HostedCommandIndex } from "../src/mcp/hosted-command-index.ts";
+import { type DurableHostedCommandEntry, HostedCommandIndex, isVerifiedHostedCommandSettlement } from "../src/mcp/hosted-command-index.ts";
 
 /**
 Previous release's strict persisted shape. Keep this fixture schema independent
@@ -126,6 +126,20 @@ test("write-ahead submission survives a restart before task acknowledgement and 
     assert.equal("uncertain" in (rollbackEntry ?? {}), false);
     assert.equal("notAdmitted" in (rollbackEntry ?? {}), false);
     assert.throws(() => settled.upsert(intent()), /already has a durable recovery record/u);
+});
+
+test("conflicting persisted result expiry fields remain unreadable and cannot be overwritten", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-hosted-expiry-conflict-"));
+    const file = path.join(root.path, "index.json");
+    const retained = previousEntry();
+    assert.equal(typeof retained.resultExpiresAt, "number");
+    const bytes = JSON.stringify([{ ...retained, nativeResultExpiresAt: retained.resultExpiresAt! - 1 }]);
+    writeFileSync(file, bytes, { mode: 0o600 });
+
+    const index = new HostedCommandIndex(file);
+    assert.throws(() => index.read(), /Hosted command result expiry changed across persisted formats/u);
+    assert.throws(() => index.upsert(intent()), /Hosted command result expiry changed across persisted formats/u);
+    assert.equal(readFileSync(file, "utf8"), bytes, "a contradictory retained deadline cannot grant replay or rewrite authority");
 });
 
 test("submission identity is scoped independently of canonical request content", () => {
@@ -277,6 +291,8 @@ test("prior-release expired results stop serving while uncertain results retain 
         recoverHostedTask: async () => assert.fail("published expiry must be sufficient")
     });
     assert.equal(expired.status, "expired");
+    if (expired.status !== "expired") throw new Error("Expected proven terminal expiry.");
+    assert.equal(isVerifiedHostedCommandSettlement(expired.entry), true, "body expiry does not invalidate proven settlement");
     assert.equal("result" in expired, false);
     assert.equal(expiredIndex.lookupSubmission(requestDigest, requestDigest, expiredEntry.owner, expiredEntry.toolName)?.status, "settled");
     const expiredWire = previousHostedCommandEntriesSchema.parse(JSON.parse(readFileSync(expiredFile, "utf8")))[0];
@@ -500,6 +516,7 @@ test("native result expiry settles the same key and prevents a second admission"
     assert.equal(expired.entry.nativeResultExpiresAt, nativeResultExpiresAt);
     assert.equal(expired.expiresAt, nativeResultExpiresAt);
     assert.equal(expired.entry.uncertain, true);
+    assert.equal(isVerifiedHostedCommandSettlement(expired.entry), false, "body expiry cannot prove previously unobserved settlement");
     assert.equal(readFileSync(file, "utf8").includes("only original execution"), false);
     assert.throws(() => index.upsert(intent(original.key)), /already has a durable recovery record/u);
 
@@ -509,6 +526,8 @@ test("native result expiry settles the same key and prevents a second admission"
         }
     });
     assert.equal(repeated.status, "expired");
+    if (repeated.status !== "expired") throw new Error("Expected retained uncertain expiry.");
+    assert.equal(isVerifiedHostedCommandSettlement(repeated.entry), false, "restart cannot erase the unresolved execution fence");
 });
 
 test("missing or unreadable native receipts preserve settlement without claiming expiry", async () => {
