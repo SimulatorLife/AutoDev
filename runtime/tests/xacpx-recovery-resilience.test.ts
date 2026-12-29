@@ -969,6 +969,74 @@ function journalWithAcpTicket(journalDirectory: string, workspace: string, sessi
     return ticketId;
 }
 
+test("unleased ACP recovery with missing diagnostics is missing evidence, not active cleanup", () => {
+    const root = makeTemporaryRoot("autodev-missing-executor-diagnostics-");
+    const journalDirectory = path.join(root, "journal");
+    const workspace = path.join(root, "ws");
+    mkdirSync(workspace);
+    try {
+        for (const mode of ["empty", "invalid", "absent", "valid", "opencli"] as const) {
+            const coordinator = "fixture-" + mode;
+            const journal = openXacpxCoordinatorJournal(journalDirectory, coordinator, workspace);
+            const at = new Date().toISOString();
+            const attribution = {
+                workerSession: "child-" + mode,
+                taskId: null,
+                role: "worker",
+                provider: mode === "opencli" ? "opencli-chatgpt" : "codex",
+                model: "fixture",
+                transport: mode === "opencli" ? ("opencli" as const) : ("acp" as const)
+            };
+            try {
+                const ticket = journal.createAttributedTicket(
+                    (id) =>
+                        journal.save({
+                            version: 1,
+                            coordinatorSession: coordinator,
+                            workspaceRoot: workspace,
+                            createdAt: at,
+                            mayHaveExecuted: true,
+                            recoveryTickets: [id],
+                            ticketMetadata: { [id]: { ...attribution, ticketId: id, cwd: workspace, readOnly: false, admittedAt: at } },
+                            tasks: [],
+                            groups: [],
+                            peers: []
+                        }),
+                    attribution
+                );
+                closeSync(ticket.receipt);
+                if (ticket.diagnostics !== undefined) closeSync(ticket.diagnostics);
+                const directory = readdirSync(journalDirectory).find((entry) =>
+                    existsSync(path.join(journalDirectory, entry, `executor-${ticket.ticketId}.receipt`))
+                )!;
+                const diagnosticFile = path.join(journalDirectory, directory, `executor-${ticket.ticketId}.receipt.diagnostics`);
+                if (mode === "empty" || mode === "opencli") writeFileSync(diagnosticFile, "");
+                else if (mode === "invalid") writeFileSync(diagnosticFile, "{not-json");
+                else if (mode === "absent") rmSync(diagnosticFile);
+                const live = listCoordinatorJournals(journalDirectory).find((entry) => entry.coordinatorSession === coordinator);
+                assert.ok(live?.liveOwner);
+                assert.equal(live.recoveryState, mode === "opencli" ? "recoverable_interruption" : "active_cleanup");
+                const before = readFileSync(path.join(journalDirectory, directory, "checkpoint.json"), "utf8");
+                journal.close();
+                const offline = listCoordinatorJournals(journalDirectory).find((entry) => entry.coordinatorSession === coordinator);
+                assert.equal(offline?.liveOwner, false);
+                assert.equal(
+                    offline?.recoveryState,
+                    mode === "opencli" ? "recoverable_interruption" : mode === "valid" ? "active_cleanup" : "missing_evidence"
+                );
+                assert.equal(offline?.mayHaveExecuted, true);
+                assert.equal(offline?.blockingScopes[0]?.settlementState, "unrecorded");
+                assert.equal(readFileSync(path.join(journalDirectory, directory, "checkpoint.json"), "utf8"), before);
+                assert.equal(offline?.checkpointDigest, live.checkpointDigest, "classification never changes operator attestation");
+            } finally {
+                journal.close();
+            }
+        }
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
 test("offline recovery settles ACP tickets only when no process holds the receipt and the recorded processes exited", async () => {
     const root = makeTemporaryRoot("autodev-acp-exited-");
     const journalDirectory = path.join(root, "journal");

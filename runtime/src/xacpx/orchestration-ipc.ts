@@ -2854,7 +2854,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         if (isClosing || closingCoordinators.has(session)) throw new Error("Coordinator is shutting down; retry inspection after ownership settles.");
         const snapshot = journal.readCurrent();
         if (!snapshot) throw new Error("No coordinator checkpoint.");
-        const report = inspectCoordinatorCheckpoint(snapshot, journal.inspectTickets(snapshot.recoveryTickets));
+        const report = inspectCoordinatorCheckpoint(snapshot, journal.inspectTickets(snapshot.recoveryTickets), true);
         if (request.action === "inspect") {
             const recoveryReason = recoveryReasonFor(session, snapshot);
             const attempts = recoveryAttempts.get(session);

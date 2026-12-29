@@ -221,11 +221,23 @@ export interface XacpxBlockingScope {
     readonly failureReason?: string;
 }
 
+/**
+Whether an offline ticket cannot establish the process evidence the existing
+ACP settlement authority requires. OpenCLI can instead ask its own authority
+using retained ticket metadata; a live coordinator can still settle receipts.
+*/
+function hasMissingOfflineProcessEvidence(receipt: ExecutorReceiptEvidence, transport: XacpxBlockingScope["transport"]): boolean {
+    if (transport === "opencli") return false;
+    const requiresProcessEvidence = receipt.state === "unrecorded" || (receipt.state === "failed" && receipt.reason === "observation_failed");
+    return requiresProcessEvidence && (transport !== "acp" || receipt.diagnosticsState !== undefined || !receipt.diagnostics?.length);
+}
+
 function classifyCheckpointRecovery(
     snapshot: XacpxCoordinatorCheckpoint,
     receipts: readonly ExecutorReceiptEvidence[] | null,
     isLegacyDirty: boolean,
-    isTerminal: boolean
+    isTerminal: boolean,
+    hasLiveOwner: boolean
 ): {
     readonly recoveryState: XacpxRecoveryState;
     readonly blockingScopes: readonly XacpxBlockingScope[];
@@ -308,6 +320,14 @@ function classifyCheckpointRecovery(
                 "One or more executor receipts are unreadable or corrupted. Inspect the receipts and verify subprocesses manually before reconciling."
         };
     }
+    if (!hasLiveOwner && unresolved.some((receipt, index) => hasMissingOfflineProcessEvidence(receipt, blockingScopes[index]?.transport))) {
+        return {
+            recoveryState: "missing_evidence",
+            blockingScopes,
+            recommendedAction:
+                "Offline executor recovery is missing required process diagnostics. Await an authoritative settlement receipt, or independently verify prior executors before operator reconciliation."
+        };
+    }
     if (unresolved.some((receipt) => receipt.state === "failed" && receipt.reason === "observation_failed")) {
         return {
             recoveryState: "failed_process_observation",
@@ -324,12 +344,8 @@ function classifyCheckpointRecovery(
                 "Executor cleanup reported a failure. Verify no lingering worker subprocesses exist, then run `autodev xacpx reconcile`."
         };
     }
-    const allOpencliUnrecorded = unresolved.every((receipt) => {
-        const meta = snapshot.ticketMetadata?.[receipt.ticketId];
-        const admitted = receipt.diagnostics?.find((d) => d.event === "admitted");
-        return (meta?.transport ?? admitted?.attribution.transport) === "opencli";
-    });
-    if (allOpencliUnrecorded) {
+    const areAllOpencliUnrecorded = blockingScopes.every((scope) => scope.transport === "opencli");
+    if (areAllOpencliUnrecorded) {
         return {
             recoveryState: "recoverable_interruption",
             blockingScopes,
@@ -345,7 +361,11 @@ function classifyCheckpointRecovery(
     };
 }
 
-export function inspectCoordinatorCheckpoint(snapshot: XacpxCoordinatorCheckpoint, receipts: readonly ExecutorReceiptEvidence[] | null = null) {
+export function inspectCoordinatorCheckpoint(
+    snapshot: XacpxCoordinatorCheckpoint,
+    receipts: readonly ExecutorReceiptEvidence[] | null = null,
+    hasLiveOwner = false
+) {
     if (
         snapshot.recoveryTickets !== undefined &&
         (receipts === null ||
@@ -361,7 +381,7 @@ export function inspectCoordinatorCheckpoint(snapshot: XacpxCoordinatorCheckpoin
     const terminal =
         snapshot.tasks.every((task) => ["completed", "failed", "cancelled"].includes(task.status)) &&
         snapshot.peers.every((peer) => !["running", "needs_confirmation"].includes(peer.status));
-    const classification = classifyCheckpointRecovery(snapshot, receipts, legacyDirty, terminal);
+    const classification = classifyCheckpointRecovery(snapshot, receipts, legacyDirty, terminal, hasLiveOwner);
     return {
         coordinatorSession: snapshot.coordinatorSession,
         workspace: snapshot.workspaceRoot,
@@ -1333,7 +1353,7 @@ export function listCoordinatorJournals(root: string): CoordinatorJournalSummary
             if (!raw) continue;
             const parsed = snapshotSchema.parse(JSON.parse(raw)) as XacpxCoordinatorCheckpoint;
             const receipts = parsed.recoveryTickets?.map((id) => inspectTicketInDirectory(journalDirectory, id)) ?? null;
-            const report = inspectCoordinatorCheckpoint(parsed, receipts);
+            const report = inspectCoordinatorCheckpoint(parsed, receipts, isLiveOwner);
             summaries.push({
                 directoryHash: entry.name,
                 coordinatorSession: report.coordinatorSession,
