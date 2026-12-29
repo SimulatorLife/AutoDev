@@ -449,7 +449,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-        Read a bounded, redacted diagnostics report for one session or thread from the Runtime diagnostics engine. Prompt bodies and credentials are not returned.
+        Read a bounded, redacted diagnostics report for one session or thread from the Runtime diagnostics engine. Authorized detailed reports may contain redacted excerpts; gateway scope alone is not authorization to read them.
         */
         get: operations["getGetSessionDiagnostics"];
         put?: never;
