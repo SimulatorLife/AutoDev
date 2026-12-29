@@ -34,6 +34,7 @@ import { CommandScheduler, type ScheduledCommand } from "../src/mcp/command-sche
 import { parseCommandCatalogue } from "../src/mcp/commands-catalogue.ts";
 import { commandWorkspaceKey, runConfinedCommand } from "../src/mcp/commands-execution.ts";
 import {
+    createWorkspaceLease,
     inspectCommandLeaseRoots,
     inspectCommandWorkspaceActivityAcrossRoots,
     releaseCommandLease,
@@ -57,7 +58,7 @@ function inspectWorkspaceActivity(autodevHome: string, workspaces: readonly stri
     });
 }
 
-async function openWorkspaceLease(
+async function openWorkspaceLeaseThroughMcp(
     runDirectory: string,
     workspaceKey: string
 ): Promise<{ tryAcquire: () => CommandWorkspaceLease | null; describeBlock: () => string }> {
@@ -68,7 +69,7 @@ async function openWorkspaceLease(
     for (const directory of [workspace, scratch, cache]) {
         mkdirSync(directory, { mode: 0o700 });
     }
-    const printf = process.platform === "win32" ? process.execPath : realpathSync("/usr/bin/printf");
+    const printf = realpathSync("/usr/bin/printf");
     const resolved: ResolvedCommandsScope = {
         role: "worker",
         workspace,
@@ -133,7 +134,8 @@ async function openWorkspaceLease(
         const client = new Client({ name: "workspace-lease-probe", version: "1.0.0" });
         await client.connect(clientTransport);
         try {
-            await client.callTool({ name: "test", arguments: {} });
+            const result = await client.callTool({ name: "test", arguments: {} });
+            assert.notEqual(result.isError, true, "host-qualified Commands fixture must reach the actual scheduler");
         } finally {
             await client.close();
             await running.close();
@@ -157,10 +159,10 @@ function exitedProcessId(): number {
     return result.pid;
 }
 
-test("a workspace lease is exclusive across sessions and released on completion", async () => {
+test("a workspace lease is exclusive across sessions and released on completion", () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-lease-"));
     try {
-        const lease = await openWorkspaceLease(path.join(root, "run"), WORKSPACE_KEY);
+        const lease = createWorkspaceLease(path.join(root, "run"), WORKSPACE_KEY);
         const held = lease.tryAcquire();
         assert.ok(held);
         assert.equal(lease.tryAcquire(), null);
@@ -173,7 +175,7 @@ test("a workspace lease is exclusive across sessions and released on completion"
     }
 });
 
-test("workspace activity observes recovery guards without reclaiming them", async () => {
+test("workspace activity observes recovery guards without reclaiming them", () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-activity-"));
     try {
         const workspace = path.join(root, "workspace");
@@ -185,7 +187,7 @@ test("workspace activity observes recovery guards without reclaiming them", asyn
         assert.equal(existsSync(run), false);
         assert.equal(inspectWorkspaceActivity(root, [workspace], new Set([workspace])), "unavailable");
         const key = commandWorkspaceKey(workspace);
-        const lease = (await openWorkspaceLease(run, key)).tryAcquire();
+        const lease = createWorkspaceLease(run, key).tryAcquire();
         assert.ok(lease);
         assert.equal(inspectWorkspaceActivity(root, [workspace]), "busy");
         assert.equal(inspectWorkspaceActivity(root, [other]), "idle");
@@ -203,7 +205,7 @@ test("workspace activity observes recovery guards without reclaiming them", asyn
     }
 });
 
-test("goal activity checks both trusted run roots without creating or scanning unrelated leases", async () => {
+test("goal activity checks both trusted run roots without creating or scanning unrelated leases", () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-two-root-activity-"));
     try {
         const workspace = path.join(root, "workspace");
@@ -218,11 +220,11 @@ test("goal activity checks both trusted run roots without creating or scanning u
         assert.equal(inspectCommandWorkspaceActivityAcrossRoots([workspace], options), "idle");
         assert.equal(existsSync(gatewayRun), false);
         assert.equal(existsSync(runtimeRun), false);
-        const unrelated = (await openWorkspaceLease(runtimeRun, commandWorkspaceKey(other))).tryAcquire();
+        const unrelated = createWorkspaceLease(runtimeRun, commandWorkspaceKey(other)).tryAcquire();
         assert.ok(unrelated);
         try {
             assert.equal(inspectCommandWorkspaceActivityAcrossRoots([workspace], options), "idle");
-            const lease = (await openWorkspaceLease(runtimeRun, commandWorkspaceKey(workspace))).tryAcquire();
+            const lease = createWorkspaceLease(runtimeRun, commandWorkspaceKey(workspace)).tryAcquire();
             assert.ok(lease);
             assert.equal(inspectCommandWorkspaceActivityAcrossRoots([workspace], options), "busy");
             lease.noteCommand(exitedProcessId());
@@ -236,7 +238,7 @@ test("goal activity checks both trusted run roots without creating or scanning u
         // The gateway quarantine requires its own actual settlement, even
         // if the independently observed Runtime lease is settled.
         assert.equal(inspectCommandWorkspaceActivityAcrossRoots([workspace], { ...options, quarantined: new Set([workspace]) }), "unavailable");
-        const gatewayLease = (await openWorkspaceLease(gatewayRun, commandWorkspaceKey(workspace))).tryAcquire();
+        const gatewayLease = createWorkspaceLease(gatewayRun, commandWorkspaceKey(workspace)).tryAcquire();
         assert.ok(gatewayLease);
         assert.equal(inspectCommandWorkspaceActivityAcrossRoots([workspace], options), "busy");
         gatewayLease.release();
@@ -256,11 +258,11 @@ test("goal activity checks both trusted run roots without creating or scanning u
     }
 });
 
-test("an old lease is not proof that its command stopped", async () => {
+test("an old lease is not proof that its command stopped", () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-lease-"));
     try {
         const run = path.join(root, "run");
-        const lease = await openWorkspaceLease(run, WORKSPACE_KEY);
+        const lease = createWorkspaceLease(run, WORKSPACE_KEY);
         const held = lease.tryAcquire();
         assert.ok(held);
         const lock = path.join(run, `command-${WORKSPACE_KEY}.lock`);
@@ -277,12 +279,12 @@ test("an old lease is not proof that its command stopped", async () => {
     }
 });
 
-test("a lease never acquires or removes a lock in a replacement run directory", async () => {
+test("a lease never acquires or removes a lock in a replacement run directory", () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-replaced-run-"));
     try {
         const run = path.join(root, "run");
         const retired = path.join(root, "retired");
-        const lease = await openWorkspaceLease(run, WORKSPACE_KEY);
+        const lease = createWorkspaceLease(run, WORKSPACE_KEY);
         const held = lease.tryAcquire();
         assert.ok(held);
         // Windows can prevent renaming a directory containing an open file.
@@ -316,11 +318,11 @@ test("a lease never acquires or removes a lock in a replacement run directory", 
     }
 });
 
-test("a settled lease whose holder and command are both gone is taken over", async () => {
+test("a settled lease whose holder and command are both gone is taken over", () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-lease-"));
     try {
         const run = path.join(root, "run");
-        const lease = await openWorkspaceLease(run, WORKSPACE_KEY);
+        const lease = createWorkspaceLease(run, WORKSPACE_KEY);
         const held = lease.tryAcquire();
         assert.ok(held);
         // The executor proved cleanup before the server died, but the lock
@@ -339,11 +341,11 @@ test("a settled lease whose holder and command are both gone is taken over", asy
     }
 });
 
-test("recovery cannot remove a lease while another recovery owns its guard", async () => {
+test("recovery cannot remove a lease while another recovery owns its guard", () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-lease-"));
     try {
         const run = path.join(root, "run");
-        const lease = await openWorkspaceLease(run, WORKSPACE_KEY);
+        const lease = createWorkspaceLease(run, WORKSPACE_KEY);
         const lock = path.join(run, `command-${WORKSPACE_KEY}.lock`);
         const guard = `${lock}.recovery`;
         writeLeaseRecord(run, {
@@ -374,11 +376,11 @@ test("recovery cannot remove a lease while another recovery owns its guard", asy
     }
 });
 
-test("unsettled leases remain closed even after the holder and root exit", async () => {
+test("unsettled leases remain closed even after the holder and root exit", () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-lease-"));
     try {
         const run = path.join(root, "run");
-        const lease = await openWorkspaceLease(run, WORKSPACE_KEY);
+        const lease = createWorkspaceLease(run, WORKSPACE_KEY);
         const held = lease.tryAcquire();
         assert.ok(held);
         const command = exitedProcessId();
@@ -419,11 +421,11 @@ test("unsettled leases remain closed even after the holder and root exit", async
     }
 });
 
-test("a lease whose holder is still running is never taken over, even when its command has finished", async () => {
+test("a lease whose holder is still running is never taken over, even when its command has finished", () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-lease-"));
     try {
         const run = path.join(root, "run");
-        const lease = await openWorkspaceLease(run, WORKSPACE_KEY);
+        const lease = createWorkspaceLease(run, WORKSPACE_KEY);
         // The holder is this very process and the command it protected has
         // finished: the holder is still there to release the lease itself.
         writeLeaseRecord(run, {
@@ -438,11 +440,11 @@ test("a lease whose holder is still running is never taken over, even when its c
     }
 });
 
-test("a lease whose command is still running is never taken over", async () => {
+test("a lease whose command is still running is never taken over", () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-lease-"));
     try {
         const run = path.join(root, "run");
-        const lease = await openWorkspaceLease(run, WORKSPACE_KEY);
+        const lease = createWorkspaceLease(run, WORKSPACE_KEY);
         // The holder is gone, but the command it protected is this very
         // process, so the workspace is not idle.
         writeLeaseRecord(run, {
@@ -461,11 +463,11 @@ test("a lease whose command is still running is never taken over", async () => {
     }
 });
 
-test("a lease whose command was never recorded is never taken over", async () => {
+test("a lease whose command was never recorded is never taken over", () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-lease-"));
     try {
         const run = path.join(root, "run");
-        const lease = await openWorkspaceLease(run, WORKSPACE_KEY);
+        const lease = createWorkspaceLease(run, WORKSPACE_KEY);
         // The holder is gone and no command was ever recorded, so the lease
         // cannot say whether a command is still running.
         writeLeaseRecord(run, { holder: exitedProcessId() });
@@ -475,11 +477,11 @@ test("a lease whose command was never recorded is never taken over", async () =>
     }
 });
 
-test("a lease with an unreadable record is never taken over", async () => {
+test("a lease with an unreadable record is never taken over", () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-lease-"));
     try {
         const run = path.join(root, "run");
-        const lease = await openWorkspaceLease(run, WORKSPACE_KEY);
+        const lease = createWorkspaceLease(run, WORKSPACE_KEY);
         writeFileSync(path.join(run, `command-${WORKSPACE_KEY}.lock`), "holder=not-a-pid\n", { mode: 0o600 });
         assert.equal(lease.tryAcquire(), null);
     } finally {
@@ -487,11 +489,11 @@ test("a lease with an unreadable record is never taken over", async () => {
     }
 });
 
-test("lease keys are exact and unsafe records never authorize removal", async () => {
+test("lease keys are exact and unsafe records never authorize removal", () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-lease-"));
     try {
         const run = path.join(root, "run");
-        const lease = await openWorkspaceLease(run, WORKSPACE_KEY);
+        const lease = createWorkspaceLease(run, WORKSPACE_KEY);
         const lock = path.join(run, `command-${WORKSPACE_KEY}.lock`);
         assert.throws(() => releaseCommandLease(run, "../workspace-key", { force: true }), /Invalid command workspace lease key/u);
         const target = path.join(root, "other-record");
@@ -516,11 +518,11 @@ test("lease keys are exact and unsafe records never authorize removal", async ()
     }
 });
 
-test("the operator sees what each lease is, and releases only what is provable", async () => {
+test("the operator sees what each lease is, and releases only what is provable", () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-lease-"));
     try {
         const run = path.join(root, "run");
-        const lease = await openWorkspaceLease(run, WORKSPACE_KEY);
+        const lease = createWorkspaceLease(run, WORKSPACE_KEY);
         const held = lease.tryAcquire();
         assert.ok(held);
         held.noteCommand(process.pid);
@@ -592,7 +594,7 @@ test("[host] the lease records the command that ran, and the operating system ag
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-lease-"));
     try {
         const run = path.join(root, "run");
-        const lease = await openWorkspaceLease(run, WORKSPACE_KEY);
+        const lease = await openWorkspaceLeaseThroughMcp(run, WORKSPACE_KEY);
         const held = lease.tryAcquire();
         assert.ok(held);
         const workspace = path.join(root, "workspace");
@@ -655,11 +657,11 @@ function writeLeaseRecord(
     writeFileSync(path.join(run, `command-${WORKSPACE_KEY}.lock`), lines.join("\n") + "\n", { mode: 0o600 });
 }
 
-test("a disappeared recovery guard cannot silently certify settlement", async () => {
+test("a disappeared recovery guard cannot silently certify settlement", () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-lease-"));
     try {
         const run = path.join(root, "run");
-        const lease = await openWorkspaceLease(run, WORKSPACE_KEY);
+        const lease = createWorkspaceLease(run, WORKSPACE_KEY);
         const held = lease.tryAcquire();
         assert.ok(held);
         const lock = path.join(run, `command-${WORKSPACE_KEY}.lock`);
@@ -675,7 +677,7 @@ test("scheduler quarantines conflicting work when the actual guard cannot settle
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-lease-"));
     try {
         const run = path.join(root, "run");
-        const lease = await openWorkspaceLease(run, WORKSPACE_KEY);
+        const lease = createWorkspaceLease(run, WORKSPACE_KEY);
         const scheduler = new CommandScheduler();
         const workspace = path.join(root, "workspace");
         const lock = path.join(run, `command-${WORKSPACE_KEY}.lock`);
@@ -723,11 +725,11 @@ test("scheduler quarantines conflicting work when the actual guard cannot settle
     }
 });
 
-test("supervisor settlement is reclaimable only after both process identities are gone", async () => {
+test("supervisor settlement is reclaimable only after both process identities are gone", () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-supervised-lease-"));
     try {
         const run = path.join(root, "run");
-        const lease = await openWorkspaceLease(run, WORKSPACE_KEY);
+        const lease = createWorkspaceLease(run, WORKSPACE_KEY);
         const lock = path.join(run, `command-${WORKSPACE_KEY}.lock`);
         const holder = exitedProcessId();
         writeFileSync(lock, `holder=${holder}\nprepared=1\ncommand=${process.pid}\nsupervised-settled=1\n`, { mode: 0o600 });
