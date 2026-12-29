@@ -173,9 +173,9 @@ function ProvidersTab({
     // with the rows beneath it.
     //
     // A provider with neither Runtime health nor an authoritative quota verdict
-    // reads "Not observed" in its row. Quota exhaustion is itself observed
-    // evidence for the scoped UI verdict, so the count remains based on the same
-    // projection as the Status column.
+    // reads "Not observed" in its row. A report-only quota exhaustion also
+    // leaves managed readiness unobserved; actual Runtime exclusions count
+    // as observed non-ready. Use the same projection as the Status column.
     const readiness = scopedCount(
         records,
         (provider) => resolveProviderStatus(provider, quotaExhaustion.get(provider.id)).tone !== NOT_OBSERVED_STATUS,

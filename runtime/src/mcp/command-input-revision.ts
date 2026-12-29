@@ -42,6 +42,7 @@ import {
     coverageDigestFromCommandInputs,
     createRevisionObservationAdmission,
     createRevisionObservationBatcher,
+    type InputObservationLimits,
     observationDiagnostics,
     observeWithRaceRecovery,
     type WorkspaceRevisionObservation

@@ -677,7 +677,7 @@ time: an install and a test would race over the same build outputs. The
 lease is a file in the Runtime's own run directory, so it is shared by every
 session's server process and never by the workspace itself.
 */
-function createWorkspaceLease(
+export function createWorkspaceLease(
     runDirectory: string,
     workspaceKey: string
 ): {
@@ -971,7 +971,7 @@ function commandLeaseKeyFromEntry(name: string): string | null {
     return LEASE_WORKSPACE_KEY.test(key) ? key : null;
 }
 
-function readCommandLeaseDirectory(runDirectory: string): Extract<CommandLeaseRootObservation, { status: "observed" }> | null {
+export function readCommandLeaseDirectory(runDirectory: string): Extract<CommandLeaseRootObservation, { status: "observed" }> | null {
     if (!path.isAbsolute(runDirectory)) throw new CommandsAdmissionError(ABSOLUTE_COMMAND_STATE_ERROR);
     const expected = resolvePathWithExistingAncestor(runDirectory);
     let identity;

@@ -88,11 +88,22 @@ function countProviderVerdicts(response: Pick<ControlApiProvidersResponse, "quot
     const exhaustion = exhaustedQuotaByProvider(response.quotaAxi);
     let ready = 0;
     let quotaExhausted = 0;
+    let quotaReportedExhausted = 0;
+    let allocationExpected = 0;
+    let allocationObserved = 0;
     let notObserved = 0;
     let unavailable = 0;
     let needsAttention = 0;
     for (const provider of response.providers) {
-        const status = resolveProviderStatus(provider, exhaustion.get(provider.id));
+        const reportExhaustion = exhaustion.get(provider.id);
+        if (reportExhaustion) quotaReportedExhausted += 1;
+        const status = resolveProviderStatus(provider, reportExhaustion);
+        // Configuration-blocked routes cannot have an allocation-quota
+        // verdict. For every other route require actual Runtime coverage.
+        if (!["disabled", "unrouted", "missing-credential"].includes(status.verdict)) {
+            allocationExpected += 1;
+            if (provider.routingQuota?.models.length) allocationObserved += 1;
+        }
         if (status.verdict === "quota-exhausted") quotaExhausted += 1;
         else if (status.verdict === "ready") ready += 1;
         else if (status.tone === "not-observed") notObserved += 1;
@@ -103,7 +114,8 @@ function countProviderVerdicts(response: Pick<ControlApiProvidersResponse, "quot
     return {
         total: response.providers.length,
         ready,
-        quotaExhausted: quotaEvidence === "fresh" || quotaEvidence === "partial" || quotaExhausted > 0 ? quotaExhausted : null,
+        quotaExhausted: allocationObserved === allocationExpected && allocationExpected > 0 ? quotaExhausted : null,
+        quotaReportedExhausted: quotaEvidence === "fresh" || quotaEvidence === "partial" ? quotaReportedExhausted : null,
         notObserved,
         unavailable,
         needsAttention,

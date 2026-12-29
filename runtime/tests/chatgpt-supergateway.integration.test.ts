@@ -2916,7 +2916,8 @@ test(
                 "lsp_goto_definition",
                 "lsp_find_references",
                 "lsp_diagnostics",
-                "lsp_workspace_symbols"
+                "lsp_workspace_symbols",
+                "lsp_find_symbol"
             ],
             ...(isIncludeCocoindex && { "cocoindex-code": ["search"] })
         };
@@ -3040,6 +3041,40 @@ test(
                 "no language server has started yet"
             );
 
+            const catalogueTools = await client.listTools();
+            const findTool = catalogueTools.tools.find((tool) => tool.name === "lsp__lsp_find_symbol");
+            assert.ok(findTool?.inputSchema.properties?.file_path);
+            const cold = await callClient({ name: "lsp__lsp_find_symbol", arguments: { name: "formatGreeting", include: [] } });
+            assert.notEqual(cold.isError, true);
+            const coldPayload = JSON.parse(firstText(cold)) as { status?: string; reason?: string; matches_found?: number };
+            assert.equal(coldPayload.status, "not_ready");
+            assert.equal(coldPayload.reason, "no_active_server");
+            assert.equal(coldPayload.matches_found, undefined);
+            const scoped = await callClient({
+                name: "lsp__lsp_find_symbol",
+                arguments: { name: "formatGreeting", file_path: greeterFile, include: [] }
+            });
+            assert.notEqual(scoped.isError, true);
+            assert.match(firstText(scoped), /formatGreeting/u);
+            const outside = path.join(root, "outside.ts");
+            writeFileSync(outside, "export const scopeEscapeWitness = true;\n");
+            const denied = await callClient({
+                name: "lsp__lsp_find_symbol",
+                arguments: { name: "scopeEscapeWitness", file_path: outside, include: [] }
+            });
+            assert.notEqual(denied.isError, true);
+            assert.deepEqual(denied.structuredContent, { status: "refused", reason: "scope_denied" });
+            assert.match(firstText(denied), /admitted workspace/u);
+            assert.doesNotMatch(firstText(denied), /scopeEscapeWitness.*matches_found/u);
+
+            const relative = await callClient({ name: "lsp__lsp_document_symbols", arguments: { file_path: "src/greeter.ts" } });
+            assert.notEqual(relative.isError, true);
+            assert.deepEqual(relative.structuredContent, { status: "refused", reason: "absolute_path_required" });
+            assert.match(firstText(relative), /absolute path inside the admitted workspace/u);
+            const escaped = path.join(workspace, "src", "escaped.ts");
+            symlinkSync(outside, escaped);
+            const deniedSymlink = await callClient({ name: "lsp__lsp_document_symbols", arguments: { file_path: escaped } });
+            assert.deepEqual(deniedSymlink.structuredContent, { status: "refused", reason: "scope_denied" });
             const readResult = await callClient({
                 name: "filesystem__read_text_file",
                 arguments: { path: greeterFile }

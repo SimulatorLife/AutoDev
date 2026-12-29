@@ -42,6 +42,7 @@ test("provider verdict counts keep disabled and unobserved providers out of Read
     assert.equal(counts.notObserved, 1);
     assert.equal(counts.needsAttention, 2);
     assert.equal(counts.quotaExhausted, null);
+    assert.equal(counts.quotaReportedExhausted, null);
     assert.equal(counts.quotaEvidence, "missing");
 });
 
@@ -76,14 +77,15 @@ const report = (providers: QuotaEntry[], generatedAt = new Date().toISOString())
 
 const claude = provider("claude");
 
-test("fresh quota evidence yields an observed exhausted count", async () => {
+test("fresh quota report exhaustion is counted separately from unknown managed allocation", async () => {
     const counts = await readProviderVerdicts({
         quotaAxi: report([exhaustedEntry()]),
         providers: [claude, provider("b")]
     });
     assert.equal(counts.quotaEvidence, "fresh");
-    assert.equal(counts.quotaExhausted, 1);
-    assert.equal(counts.notObserved, 1);
+    assert.equal(counts.quotaExhausted, null);
+    assert.equal(counts.quotaReportedExhausted, 1);
+    assert.equal(counts.notObserved, 2);
 });
 
 test("a fresh 0% quota window with no exhausted scope yields an observed zero", async () => {
@@ -96,7 +98,8 @@ test("a fresh 0% quota window with no exhausted scope yields an observed zero", 
         providers: [claude]
     });
     assert.equal(counts.quotaEvidence, "fresh");
-    assert.equal(counts.quotaExhausted, 0);
+    assert.equal(counts.quotaExhausted, null);
+    assert.equal(counts.quotaReportedExhausted, 0);
 });
 
 test("stale, invalid-timestamp and partial quota evidence never read as a confident zero", async () => {
@@ -106,6 +109,7 @@ test("stale, invalid-timestamp and partial quota evidence never read as a confid
     });
     assert.equal(stale.quotaEvidence, "stale");
     assert.equal(stale.quotaExhausted, null);
+    assert.equal(stale.quotaReportedExhausted, null);
 
     const invalid = await readProviderVerdicts({
         quotaAxi: report([exhaustedEntry()], "not-a-date"),
@@ -113,6 +117,7 @@ test("stale, invalid-timestamp and partial quota evidence never read as a confid
     });
     assert.equal(invalid.quotaEvidence, "invalid");
     assert.equal(invalid.quotaExhausted, null);
+    assert.equal(invalid.quotaReportedExhausted, null);
 
     const partial = await readProviderVerdicts({
         quotaAxi: report([
@@ -125,7 +130,8 @@ test("stale, invalid-timestamp and partial quota evidence never read as a confid
         providers: [claude]
     });
     assert.equal(partial.quotaEvidence, "partial");
-    assert.equal(partial.quotaExhausted, 1);
+    assert.equal(partial.quotaExhausted, null);
+    assert.equal(partial.quotaReportedExhausted, 1);
 });
 
 test("exhausted count is classified by typed verdict, not label", async () => {
@@ -138,8 +144,51 @@ test("exhausted count is classified by typed verdict, not label", async () => {
             } as never)
         ]
     });
-    assert.equal(counts.quotaExhausted, 1);
+    assert.equal(counts.quotaExhausted, null);
+    assert.equal(counts.quotaReportedExhausted, 1);
     assert.equal(counts.needsAttention, 1);
+});
+
+test("managed quota-block count requires complete Runtime allocation coverage independently of reports", async () => {
+    const blocked = provider("claude", {
+        routingQuota: {
+            models: [
+                {
+                    model: "claude-opus-4-7",
+                    exclusion: {
+                        source: "quota-axi",
+                        scope: "all_models",
+                        limitingWindowId: "five_hour",
+                        resetsAt: null
+                    }
+                }
+            ]
+        }
+    });
+    const allowed = provider("codex", { routingQuota: { models: [{ model: "gpt-6-luna", exclusion: null }] } });
+    const complete = await readProviderVerdicts({ quotaAxi: null, providers: [blocked, allowed] });
+    assert.equal(complete.quotaExhausted, 1);
+    assert.equal(complete.quotaReportedExhausted, null);
+    assert.equal(complete.notObserved, 1, "null exclusion without health is not Ready");
+    assert.equal(complete.ready, 0);
+    const partial = await readProviderVerdicts({ quotaAxi: report([exhaustedEntry()]), providers: [blocked, provider("codex")] });
+    assert.equal(partial.quotaExhausted, null, "partial allocation coverage cannot certify a total");
+    assert.equal(partial.quotaReportedExhausted, 1);
+    const observedZero = await readProviderVerdicts({ quotaAxi: report([exhaustedEntry()]), providers: [allowed] });
+    assert.equal(observedZero.quotaExhausted, 0);
+    assert.equal(observedZero.quotaReportedExhausted, 0, "report counts are restricted to displayed providers");
+
+    const cooldown = provider("claude", {
+        ...blocked,
+        health: {
+            cooldown: { kind: "hard", failureClass: "quota_exhausted", until: "2026-12-31T00:00:00.000Z", resetsAt: null, lastResortEligible: false }
+        } as ControlApiProviderRecord["health"]
+    });
+    const held = await readProviderVerdicts({ quotaAxi: report([exhaustedEntry()]), providers: [cooldown] });
+    assert.equal(held.quotaExhausted, 0, "request hold remains the independent primary status");
+    assert.equal(held.quotaReportedExhausted, 1);
+    assert.equal(held.unavailable, 1);
+    assert.equal(held.notObserved, 0);
 });
 
 test("without a Control API credential the control sources are not configured, never empty", async () => {
@@ -166,6 +215,7 @@ const OK_PROVIDER_VERDICTS: OverviewProviderVerdicts = {
     total: 5,
     ready: 2,
     quotaExhausted: 1,
+    quotaReportedExhausted: 2,
     notObserved: 1,
     unavailable: 1,
     needsAttention: 0,
@@ -287,7 +337,8 @@ test("overview prioritizes unified live sessions and renders linked rows, verdic
     assert.match(html, /Running agents<\/dt><dd[^>]*><span[^>]*data-not-observed="true"/u);
     assert.match(html, /In-flight requests<\/dt><dd[^>]*>0</u);
     assert.match(html, /Some activity has no session ID/u);
-    assert.match(html, /Quota exhausted<\/dt><dd[^>]*>1</u);
+    assert.match(html, /Quota blocked<\/dt><dd[^>]*>1</u);
+    assert.match(html, /Quota reports exhausted<\/dt><dd[^>]*>2</u);
     assert.match(html, /Ready<\/dt><dd[^>]*>2</u);
     assert.match(html, /href="\/usage\?sessionId=sess-1"/u);
     assert.match(html, /aria-label="Open Usage for session ses…1"/u);
@@ -358,16 +409,18 @@ test("overview marks unusable quota counts not observed without redundant explan
                         data: {
                             ...OK_PROVIDER_VERDICTS,
                             quotaExhausted: null,
+                            quotaReportedExhausted: null,
                             quotaEvidence
                         }
                     }
                 }
             })
         );
-    assert.match(render("stale"), /Quota exhausted<\/dt><dd[^>]*><span[^>]*data-not-observed="true"/u);
-    assert.match(render("invalid"), /Quota exhausted<\/dt><dd[^>]*><span[^>]*data-not-observed="true"/u);
-    assert.match(render("missing"), /Quota exhausted<\/dt><dd[^>]*><span[^>]*data-not-observed="true"/u);
-    assert.doesNotMatch(render("stale"), /Quota exhausted<\/dt><dd[^>]*>0</u);
+    assert.match(render("stale"), /Quota blocked<\/dt><dd[^>]*><span[^>]*data-not-observed="true"/u);
+    assert.match(render("stale"), /Quota reports exhausted<\/dt><dd[^>]*><span[^>]*data-not-observed="true"/u);
+    assert.match(render("invalid"), /Quota reports exhausted<\/dt><dd[^>]*><span[^>]*data-not-observed="true"/u);
+    assert.match(render("missing"), /Quota reports exhausted<\/dt><dd[^>]*><span[^>]*data-not-observed="true"/u);
+    assert.doesNotMatch(render("stale"), /Quota reports exhausted<\/dt><dd[^>]*>0</u);
 });
 
 test("overview unavailable notices are not live regions and the failure list has an explicit role", () => {

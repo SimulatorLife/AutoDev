@@ -208,6 +208,10 @@ export function continuationInvocationOutcome(
     }
 }
 
+export function isFilesystemMutationTool(server: string | undefined, tool: unknown): boolean {
+    return server === MCP_SERVER_FILESYSTEM && typeof tool === "string" && FILESYSTEM_MUTATION_TOOLS.has(tool);
+}
+
 function isGoalWorkspaceMutation(server: string | undefined, tool: string): boolean {
     return server === MCP_SERVER_FILESYSTEM && GOAL_MUTATING_FILESYSTEM_TOOLS.has(tool);
 }
@@ -615,7 +619,7 @@ export async function beginChangeAttributionCapture(
     transportSessionId: string | null | undefined
 ): Promise<PendingChangeAttribution | null> {
     if (!toolName || !resolution.toolWorkspace || !resolution.server) return null;
-    const isFilesystem = resolution.server === MCP_SERVER_FILESYSTEM && FILESYSTEM_MUTATION_TOOLS.has(toolName);
+    const isFilesystem = isFilesystemMutationTool(resolution.server, toolName);
     const isGitCommit = resolution.server === MCP_SERVER_COMMANDS && GIT_COMMIT_COMMANDS.has(toolName);
     if (!isFilesystem && !isGitCommit) return null;
 

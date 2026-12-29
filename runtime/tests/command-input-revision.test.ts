@@ -41,7 +41,7 @@ import {
     observeWithRaceRecovery
 } from "../src/mcp/revision-observation-coordination.ts";
 
-function defaultArguments(definition: CommandDefinition): string[] {
+function defaultArguments(definition: CommandDefinition): readonly string[] {
     return resolveCommandInvocation(definition, {}, process.cwd()).argv;
 }
 

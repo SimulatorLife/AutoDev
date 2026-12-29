@@ -1,19 +1,150 @@
-diff --git a/package.json b/package.json
---- a/package.json
-+++ b/package.json
-@@ -40,5 +40,4 @@
-   "dependencies": {
-     "@modelcontextprotocol/sdk": "^1.0.0",
--    "vscode-languageserver-protocol": "^3.18.0",
--    "zod": "^3.25.0"
-+    "vscode-languageserver-protocol": "^3.18.0"
-   },
-
+diff --git a/dist/config/workspace-scope.d.ts b/dist/config/workspace-scope.d.ts
+index ff9f000..f740244 100644
+--- a/dist/config/workspace-scope.d.ts
++++ b/dist/config/workspace-scope.d.ts
+@@ -19,6 +19,10 @@
+  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  * SOFTWARE.
+  */
++export declare const authorizedWorkspace: string | undefined;
++export declare function requireAuthorizedPath(filePath: string): string;
++export declare function isAuthorizedSymbolUri(uri: string): boolean;
++export declare function confineToolPaths(input: Record<string, unknown>): Record<string, unknown>;
+ /**
+  * Determine whether an LSP scope URI belongs to the selected workspace.
+  */
+diff --git a/dist/config/workspace-scope.js b/dist/config/workspace-scope.js
+index 268673b..741dcaa 100644
+--- a/dist/config/workspace-scope.js
++++ b/dist/config/workspace-scope.js
+@@ -21,6 +21,7 @@
+  */
+ import * as fs from 'node:fs';
+ import * as path from 'node:path';
++import { LSPError } from '../types.js';
+ import { strictFileUriToPath } from '../utils/uri.js';
+ function isMissingPathError(error) {
+     if (error === null || typeof error !== 'object') {
+@@ -66,6 +67,70 @@ function canonicalizePotentialPath(filePath) {
+         return path.resolve(canonicalAncestor, ...missingSegments.reverse());
+     }
+ }
++function isContainedPath(root, candidate) {
++    const relative = path.relative(root, candidate);
++    return relative === '' || (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative));
++}
++
++// AutoDev's launcher supplies the admitted workspace independently of its trusted configuration cwd.
++// Standalone upstream use (without the launcher) retains its normal behavior.
++function readAuthorizedWorkspace() {
++    const configured = process.env.AUTODEV_MCP_WORKSPACE;
++    if (configured === undefined) return undefined;
++    if (!path.isAbsolute(configured)) throw new Error('The admitted LSP workspace must be an absolute directory.');
++    const canonical = fs.realpathSync(configured);
++    if (!fs.statSync(canonical).isDirectory()) throw new Error('The admitted LSP workspace must be an absolute directory.');
++    return canonical;
++}
++
++export const authorizedWorkspace = readAuthorizedWorkspace();
++const authorizedIdentity = authorizedWorkspace === undefined ? undefined : fs.statSync(authorizedWorkspace, { bigint: true });
++
++function isOriginalWorkspace() {
++    try {
++        const current = fs.statSync(authorizedWorkspace, { bigint: true });
++        return current.dev === authorizedIdentity.dev && current.ino === authorizedIdentity.ino
++            && canonicalizePotentialPath(authorizedWorkspace) === authorizedWorkspace;
++    }
++    catch {
++        return false;
++    }
++}
++
++export function requireAuthorizedPath(filePath) {
++    if (authorizedWorkspace === undefined) return filePath;
++    if (!path.isAbsolute(filePath)) {
++        throw new LSPError('AUTODEV_WORKSPACE_PATH_REFUSED', 'An absolute file or workspace path is required.', 'Pass an absolute path inside the admitted workspace.', { reason: 'absolute_path_required' });
++    }
++    const canonical = canonicalizePotentialPath(filePath);
++    if (!isOriginalWorkspace() || !canonical || !isContainedPath(authorizedWorkspace, canonical)) {
++        throw new LSPError('AUTODEV_WORKSPACE_PATH_REFUSED', 'The requested path is outside the admitted workspace or could not be resolved safely.', 'Use an absolute path within the admitted workspace.', { reason: 'scope_denied' });
++    }
++    return canonical;
++}
++
++export function isAuthorizedSymbolUri(uri) {
++    if (authorizedWorkspace === undefined) return true;
++    try {
++        requireAuthorizedPath(strictFileUriToPath(uri));
++        return true;
++    }
++    catch {
++        return false;
++    }
++}
++
++/** Validate every explicit path before any semantic operation, including the entire warm-up batch. */
++export function confineToolPaths(input) {
++    if (authorizedWorkspace === undefined) return input;
++    const scoped = { ...input };
++    for (const key of ['file_path', 'workspace_root']) {
++        if (scoped[key] !== undefined) scoped[key] = requireAuthorizedPath(scoped[key]);
++    }
++    if (scoped.files !== undefined) scoped.files = scoped.files.map(requireAuthorizedPath);
++    return scoped;
++}
++
+ /**
+  * Determine whether an LSP scope URI belongs to the selected workspace.
+  */
+@@ -80,11 +145,7 @@ export function isScopeInWorkspace(scopeUri, workspaceRoot) {
+         if (!canonicalRoot || !canonicalScope) {
+             return false;
+         }
+-        const relative = path.relative(canonicalRoot, canonicalScope);
+-        return (relative === '' ||
+-            (relative !== '..' &&
+-                !relative.startsWith(`..${path.sep}`) &&
+-                !path.isAbsolute(relative)));
++        return isContainedPath(canonicalRoot, canonicalScope);
+     }
+     catch {
+         return false;
 diff --git a/dist/index.js b/dist/index.js
-index f3b2d99..4200211 100755
+index f3b2d99..156bfa8 100755
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -512,7 +512,7 @@ const TOOLS = [
+@@ -28,6 +28,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
+ import { CallToolRequestSchema, ListToolsRequestSchema, } from '@modelcontextprotocol/sdk/types.js';
+ import { GotoDefinitionSchema, GotoTypeDefinitionSchema, FindReferencesSchema, FindImplementationsSchema, HoverSchema, SignatureHelpSchema, DocumentSymbolsSchema, WorkspaceSymbolsSchema, DiagnosticsSchema, WorkspaceDiagnosticsSchema, CompletionsSchema, RenameSchema, ServerStatusSchema, StartServerSchema, StopServerSchema, CodeActionsSchema, CallHierarchySchema, TypeHierarchySchema, FormatDocumentSchema, SmartSearchSchema, FindSymbolSchema, FileExportsSchema, FileImportsSchema, RelatedFilesSchema, DocumentHighlightsSchema, InlayHintsSchema, SelectionRangeSchema, FoldingRangesSchema, IndexFilesSchema, } from './schemas/tool-schemas.js';
+ import { handleGotoDefinition, handleGotoTypeDefinition, handleFindReferences, handleFindImplementations, handleHover, handleSignatureHelp, handleDocumentSymbols, handleWorkspaceSymbols, handleFileExports, handleFileImports, handleRelatedFiles, handleDiagnostics, handleWorkspaceDiagnostics, handleCompletions, handleRename, handleServerStatus, handleStartServer, handleStopServer, handleCodeActions, handleCallHierarchy, handleTypeHierarchy, handleFormatDocument, handleSmartSearch, handleFindSymbol, handleDocumentHighlights, handleInlayHints, handleSelectionRange, handleFoldingRanges, handleIndexFiles, setToolContext, } from './tools/index.js';
++import { confineToolPaths } from './config/workspace-scope.js';
+ import { createConnectionManager } from './services/connection-manager.js';
+ import { createDocumentManager } from './services/document-manager.js';
+ import { createDiagnosticsCache } from './services/diagnostics-cache.js';
+@@ -178,7 +179,7 @@ const TOOLS = [
+     },
+     {
+         name: 'lsp_workspace_symbols',
+-        description: 'Find any function, class, interface, or type by name—no file path needed. Start here when exploring a codebase or locating where something is defined. Supports fuzzy matching.',
++        description: 'Search active language-server workspace indexes by name. Supports fuzzy matching. Reports queried roots and incomplete observations; open a known absolute file path first when no server is active.',
+         inputSchema: {
+             type: 'object',
+             properties: {
+@@ -480,11 +481,12 @@ const TOOLS = [
+     },
+     {
+         name: 'lsp_find_symbol',
+-        description: 'Find a symbol by name alone—no file path or position needed. Returns the definition location plus full context (type info, references, call hierarchy). Use when you know a symbol name but not where it is defined.',
++        description: 'Find a symbol by name in active workspace indexes, or directly within an optional absolute file path. Returns the definition location and requested context; workspace coverage is reported and does not guarantee complete indexing.',
+         inputSchema: {
+             type: 'object',
+             properties: {
+                 name: { type: 'string', description: 'Symbol name to search for (supports fuzzy matching)' },
++                file_path: { type: 'string', description: 'Optional absolute file path: search document symbols directly, starting its language server if needed' },
+                 kind: {
+                     type: 'string',
+                     enum: ['File', 'Module', 'Namespace', 'Package', 'Class', 'Method', 'Property', 'Field', 'Constructor', 'Enum', 'Interface', 'Function', 'Variable', 'Constant', 'String', 'Number', 'Boolean', 'Array', 'Object', 'Key', 'Null', 'EnumMember', 'Struct', 'Event', 'Operator', 'TypeParameter'],
+@@ -512,7 +514,7 @@ const TOOLS = [
      },
      {
          name: 'lsp_server_status',
@@ -22,21 +153,310 @@ index f3b2d99..4200211 100755
          inputSchema: {
              type: 'object',
              properties: {
+@@ -670,119 +672,119 @@ const TOOLS = [
+ const toolHandlers = {
+     lsp_goto_definition: {
+         schema: GotoDefinitionSchema,
+-        handler: async (input) => handleGotoDefinition(GotoDefinitionSchema.parse(input)),
++        handler: handleGotoDefinition,
+     },
+     lsp_goto_type_definition: {
+         schema: GotoTypeDefinitionSchema,
+-        handler: async (input) => handleGotoTypeDefinition(GotoTypeDefinitionSchema.parse(input)),
++        handler: handleGotoTypeDefinition,
+     },
+     lsp_find_references: {
+         schema: FindReferencesSchema,
+-        handler: async (input) => handleFindReferences(FindReferencesSchema.parse(input)),
++        handler: handleFindReferences,
+     },
+     lsp_find_implementations: {
+         schema: FindImplementationsSchema,
+-        handler: async (input) => handleFindImplementations(FindImplementationsSchema.parse(input)),
++        handler: handleFindImplementations,
+     },
+     lsp_hover: {
+         schema: HoverSchema,
+-        handler: async (input) => handleHover(HoverSchema.parse(input)),
++        handler: handleHover,
+     },
+     lsp_signature_help: {
+         schema: SignatureHelpSchema,
+-        handler: async (input) => handleSignatureHelp(SignatureHelpSchema.parse(input)),
++        handler: handleSignatureHelp,
+     },
+     lsp_document_symbols: {
+         schema: DocumentSymbolsSchema,
+-        handler: async (input) => handleDocumentSymbols(DocumentSymbolsSchema.parse(input)),
++        handler: handleDocumentSymbols,
+     },
+     lsp_workspace_symbols: {
+         schema: WorkspaceSymbolsSchema,
+-        handler: async (input) => handleWorkspaceSymbols(WorkspaceSymbolsSchema.parse(input)),
++        handler: handleWorkspaceSymbols,
+     },
+     lsp_file_exports: {
+         schema: FileExportsSchema,
+-        handler: async (input) => handleFileExports(FileExportsSchema.parse(input)),
++        handler: handleFileExports,
+     },
+     lsp_file_imports: {
+         schema: FileImportsSchema,
+-        handler: async (input) => handleFileImports(FileImportsSchema.parse(input)),
++        handler: handleFileImports,
+     },
+     lsp_related_files: {
+         schema: RelatedFilesSchema,
+-        handler: async (input) => handleRelatedFiles(RelatedFilesSchema.parse(input)),
++        handler: handleRelatedFiles,
+     },
+     lsp_diagnostics: {
+         schema: DiagnosticsSchema,
+-        handler: async (input) => handleDiagnostics(DiagnosticsSchema.parse(input)),
++        handler: handleDiagnostics,
+     },
+     lsp_workspace_diagnostics: {
+         schema: WorkspaceDiagnosticsSchema,
+-        handler: async (input) => handleWorkspaceDiagnostics(WorkspaceDiagnosticsSchema.parse(input)),
++        handler: handleWorkspaceDiagnostics,
+     },
+     lsp_completions: {
+         schema: CompletionsSchema,
+-        handler: async (input) => handleCompletions(CompletionsSchema.parse(input)),
++        handler: handleCompletions,
+     },
+     lsp_rename: {
+         schema: RenameSchema,
+-        handler: async (input) => handleRename(RenameSchema.parse(input)),
++        handler: handleRename,
+     },
+     lsp_server_status: {
+         schema: ServerStatusSchema,
+-        handler: async (input) => handleServerStatus(ServerStatusSchema.parse(input)),
++        handler: handleServerStatus,
+     },
+     lsp_start_server: {
+         schema: StartServerSchema,
+-        handler: async (input) => handleStartServer(StartServerSchema.parse(input)),
++        handler: handleStartServer,
+     },
+     lsp_stop_server: {
+         schema: StopServerSchema,
+-        handler: async (input) => handleStopServer(StopServerSchema.parse(input)),
++        handler: handleStopServer,
+     },
+     lsp_code_actions: {
+         schema: CodeActionsSchema,
+-        handler: async (input) => handleCodeActions(CodeActionsSchema.parse(input)),
++        handler: handleCodeActions,
+     },
+     lsp_call_hierarchy: {
+         schema: CallHierarchySchema,
+-        handler: async (input) => handleCallHierarchy(CallHierarchySchema.parse(input)),
++        handler: handleCallHierarchy,
+     },
+     lsp_type_hierarchy: {
+         schema: TypeHierarchySchema,
+-        handler: async (input) => handleTypeHierarchy(TypeHierarchySchema.parse(input)),
++        handler: handleTypeHierarchy,
+     },
+     lsp_format_document: {
+         schema: FormatDocumentSchema,
+-        handler: async (input) => handleFormatDocument(FormatDocumentSchema.parse(input)),
++        handler: handleFormatDocument,
+     },
+     lsp_smart_search: {
+         schema: SmartSearchSchema,
+-        handler: async (input) => handleSmartSearch(SmartSearchSchema.parse(input)),
++        handler: handleSmartSearch,
+     },
+     lsp_find_symbol: {
+         schema: FindSymbolSchema,
+-        handler: async (input) => handleFindSymbol(FindSymbolSchema.parse(input)),
++        handler: handleFindSymbol,
+     },
+     lsp_document_highlights: {
+         schema: DocumentHighlightsSchema,
+-        handler: async (input) => handleDocumentHighlights(DocumentHighlightsSchema.parse(input)),
++        handler: handleDocumentHighlights,
+     },
+     lsp_inlay_hints: {
+         schema: InlayHintsSchema,
+-        handler: async (input) => handleInlayHints(InlayHintsSchema.parse(input)),
++        handler: handleInlayHints,
+     },
+     lsp_selection_range: {
+         schema: SelectionRangeSchema,
+-        handler: async (input) => handleSelectionRange(SelectionRangeSchema.parse(input)),
++        handler: handleSelectionRange,
+     },
+     lsp_folding_ranges: {
+         schema: FoldingRangesSchema,
+-        handler: async (input) => handleFoldingRanges(FoldingRangesSchema.parse(input)),
++        handler: handleFoldingRanges,
+     },
+     lsp_index_files: {
+         schema: IndexFilesSchema,
+-        handler: async (input) => handleIndexFiles(IndexFilesSchema.parse(input)),
++        handler: handleIndexFiles,
+     },
+ };
+ // ============================================================================
+@@ -831,7 +833,7 @@ async function main() {
+             '- **Find usages**: `lsp_find_references` instead of grepping for a symbol.',
+             '- **Understand types**: `lsp_hover` instead of reading source to infer types.',
+             '- **File structure**: `lsp_document_symbols` instead of reading an entire file.',
+-            '- **Find by name**: `lsp_workspace_symbols` or `lsp_find_symbol` when you know a symbol name but not its location.',
++            '- **Find by name**: `lsp_workspace_symbols` or `lsp_find_symbol` search active server indexes; `query_coverage` reports observed roots, not a complete repository index. If not ready, open a known absolute file or use the optional file_path.',
+             '- **Check errors**: `lsp_diagnostics` / `lsp_workspace_diagnostics` for quick feedback. Also run the project\'s build and tests when validating changes.',
+             '- **Explore inheritance**: `lsp_find_implementations`, `lsp_type_hierarchy`.',
+             '- **Trace call flow**: `lsp_call_hierarchy`.',
+@@ -876,7 +878,7 @@ async function main() {
+             };
+         }
+         try {
+-            const result = await toolEntry.handler(args);
++            const result = await toolEntry.handler(confineToolPaths(toolEntry.schema.parse(args)));
+             return {
+                 content: [
+                     {
+@@ -897,11 +899,13 @@ async function main() {
+                             text: serializeToolResult(lspError.toJSON(), config.minify),
+                         },
+                     ],
++                    ...(lspError.code === "AUTODEV_WORKSPACE_PATH_REFUSED" && { structuredContent: { status: "refused", reason: lspError.details?.reason } }),
+                     isError: true,
+                 };
+             }
+             // Handle Zod validation errors
+             if (error && typeof error === 'object' && 'issues' in error) {
++                const invalidAbsolutePath = error.issues.some(issue => issue.code === "custom" && (issue.message === "File path must be absolute" || issue.message === "Workspace root must be an absolute path"));
+                 return {
+                     content: [
+                         {
+@@ -915,6 +919,7 @@ async function main() {
+                             }, config.minify),
+                         },
+                     ],
++                    ...(invalidAbsolutePath && { structuredContent: { status: "refused", reason: "absolute_path_required" } }),
+                     isError: true,
+                 };
+             }
+diff --git a/dist/services/connection-manager.js b/dist/services/connection-manager.js
+index 78c3d8f..62e61ad 100644
+--- a/dist/services/connection-manager.js
++++ b/dist/services/connection-manager.js
+@@ -20,6 +20,7 @@
+  * SOFTWARE.
+  */
+ import { LSPError, LSPErrorCode } from '../types.js';
++import { requireAuthorizedPath } from '../config/workspace-scope.js';
+ import { resolveServerConfig } from './typescript-server.js';
+ import { createLSPClient } from './lsp-client.js';
+ import { logger } from '../utils/logger.js';
+@@ -45,7 +46,7 @@ export class ConnectionManagerImpl {
+      * Get or create a client for a file path.
+      */
+     async getClientForFile(filePath) {
+-        const normalizedPath = normalizePath(filePath);
++        const normalizedPath = normalizePath(requireAuthorizedPath(filePath));
+         const ext = getExtension(normalizedPath);
+         // Find the server config for this file extension
+         const serverConfig = this.config.servers.find(s => s.extensions.includes(ext));
+@@ -60,7 +61,7 @@ export class ConnectionManagerImpl {
+      * Get or create a client by explicit language and workspace root.
+      */
+     async getClient(serverId, workspaceRoot) {
+-        const normalizedRoot = normalizePath(workspaceRoot);
++        const normalizedRoot = normalizePath(requireAuthorizedPath(workspaceRoot));
+         const key = createServerKey(serverId, normalizedRoot);
+         // Check if there's already an initialization in progress
+         const existingLock = this.initLocks.get(key);
+diff --git a/dist/services/lsp-client.d.ts b/dist/services/lsp-client.d.ts
+index 64a296a..2cc1c07 100644
+--- a/dist/services/lsp-client.d.ts
++++ b/dist/services/lsp-client.d.ts
+@@ -107,7 +107,7 @@ export declare class LSPClientImpl implements ILSPClient {
+     hover(uri: string, position: Position): Promise<Hover | null>;
+     signatureHelp(uri: string, position: Position): Promise<SignatureHelp | null>;
+     documentSymbols(uri: string): Promise<DocumentSymbol[] | SymbolInformation[] | null>;
+-    workspaceSymbols(query: string): Promise<SymbolInformation[] | WorkspaceSymbol[] | null>;
++    workspaceSymbols(query: string, timeout?: number): Promise<SymbolInformation[] | WorkspaceSymbol[] | null>;
+     completion(uri: string, position: Position): Promise<CompletionList | CompletionItem[] | null>;
+     prepareRename(uri: string, position: Position): Promise<Range | {
+         range: Range;
+diff --git a/dist/services/lsp-client.js b/dist/services/lsp-client.js
+index a11d65b..4d509ee 100644
+--- a/dist/services/lsp-client.js
++++ b/dist/services/lsp-client.js
+@@ -484,10 +484,10 @@ export class LSPClientImpl {
+         };
+         return this.sendRequest(DocumentSymbolRequest.type, params);
+     }
+-    async workspaceSymbols(query) {
++    async workspaceSymbols(query, timeout) {
+         this.ensureCapability('workspaceSymbolProvider', 'workspaceSymbol');
+         const params = { query };
+-        return this.sendRequest(WorkspaceSymbolRequest.type, params);
++        return this.sendRequest(WorkspaceSymbolRequest.type, params, timeout);
+     }
+     async completion(uri, position) {
+         this.ensureCapability('completionProvider', 'completion');
+@@ -671,15 +671,15 @@ export class LSPClientImpl {
+             logger.debug(`Received notification: ${method}`, params);
+         });
+     }
+-    async sendRequest(type, params) {
++    async sendRequest(type, params, timeout) {
+         this.ensureConnection();
+-        return this.sendRequestWithTimeout(type, params);
++        return this.sendRequestWithTimeout(type, params, timeout);
+     }
+     /**
+      * Send a request with the configured timeout. Unlike sendRequest, this does
+      * not require the server to be initialized, so initialize itself can use it.
+      */
+-    async sendRequestWithTimeout(type, params) {
++    async sendRequestWithTimeout(type, params, timeout = this.timeout) {
+         if (!this.connection) {
+             throw new LSPError(LSPErrorCode.SERVER_NOT_READY, 'Language server connection is not open', 'Start the server first.', { server_id: this.config.id });
+         }
+@@ -691,8 +691,9 @@ export class LSPClientImpl {
+             // Create a promise that rejects on timeout
+             const timeoutPromise = new Promise((_, reject) => {
+                 timeoutId = setTimeout(() => {
+-                    reject(new LSPError(LSPErrorCode.SERVER_TIMEOUT, `Request timed out after ${this.timeout}ms`, 'The language server is not responding. Try again or restart the server.', { server_id: this.config.id }));
+-                }, this.timeout);
++                    reject(new LSPError(LSPErrorCode.SERVER_TIMEOUT, `Request timed out after ${timeout}ms`, 'The language server is not responding. Try again or restart the server.', { server_id: this.config.id }));
++                    tokenSource.cancel();
++                }, timeout);
+             });
+             // Race the request against the timeout
+             const result = await Promise.race([
+@@ -707,6 +708,7 @@ export class LSPClientImpl {
+                 clearTimeout(timeoutId);
+             }
+             this.pendingRequests.delete(id);
++            tokenSource.dispose();
+         }
+     }
+     ensureConnection() {
 diff --git a/dist/tools/server.js b/dist/tools/server.js
-index 431b7ac..98055c8 100644
+index 431b7ac..96af18a 100644
 --- a/dist/tools/server.js
 +++ b/dist/tools/server.js
-@@ -19,6 +19,9 @@
+@@ -19,6 +19,10 @@
   * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   * SOFTWARE.
   */
++import { authorizedWorkspace } from '../config/workspace-scope.js';
 +import { accessSync, constants as fsConstants, statSync } from 'node:fs';
 +import path from 'node:path';
 +import { resolveServerConfig } from '../services/typescript-server.js';
  import { getToolContext } from './context.js';
  /**
   * Get capability names from server capabilities.
-@@ -51,12 +54,97 @@ function getCapabilityNames(capabilities) {
+@@ -51,12 +55,97 @@ function getCapabilityNames(capabilities) {
          names.push('formatting');
      return names;
  }
@@ -134,7 +554,7 @@ index 431b7ac..98055c8 100644
      const instances = ctx.connectionManager.listActiveServers();
      // Filter by server_id if specified
      const filtered = server_id
-@@ -85,9 +173,61 @@ export async function handleServerStatus(input) {
+@@ -85,9 +174,61 @@ export async function handleServerStatus(input) {
          if (inst.lastError !== null) {
              result.last_error = inst.lastError;
          }
@@ -151,7 +571,7 @@ index 431b7ac..98055c8 100644
 +    // A running instance already reports its server. The remaining configured
 +    // servers have not started yet and are reported with the command a start
 +    // would use for a workspace this server already serves.
-+    const workspaceRoots = [...new Set([...filtered.map(inst => inst.workspaceRoot).filter(Boolean), process.cwd()])];
++    const workspaceRoots = [...new Set([...filtered.map(inst => inst.workspaceRoot).filter(Boolean), authorizedWorkspace ?? process.cwd()])];
 +    const available = [];
 +    const unavailable = [];
 +    for (const server of configured) {
@@ -197,3 +617,415 @@ index 431b7ac..98055c8 100644
  }
  /**
   * Handle lsp_start_server tool call.
+diff --git a/dist/tools/smart-search.js b/dist/tools/smart-search.js
+index 3b7e3e2..0712a43 100644
+--- a/dist/tools/smart-search.js
++++ b/dist/tools/smart-search.js
+@@ -20,6 +20,7 @@
+  * SOFTWARE.
+  */
+ import { prepareFile, toPosition, convertLocations } from './utils.js';
++import { queryActiveWorkspaceSymbols } from './symbols.js';
+ import { getToolContext } from './context.js';
+ import { fromLspRange, getLineContent } from '../utils/position.js';
+ import { uriToPath } from '../utils/uri.js';
+@@ -359,39 +360,10 @@ async function findSymbolInFile(input) {
+ }
+ async function findSymbolInWorkspace(input) {
+     const { name, kind, include, references_limit } = input;
+-    const ctx = getToolContext();
+-    // Get the first available client to search for symbols
+-    const servers = ctx.connectionManager.listActiveServers();
+-    if (servers.length === 0) {
+-        return {
+-            query: name,
+-            matches_found: 0,
+-            symbol_name: name,
+-        };
+-    }
+-    // Find a running server to query
+-    let client = null;
+-    for (const server of servers) {
+-        if (server.status === 'running' && server.client) {
+-            client = server.client;
+-            break;
+-        }
+-    }
+-    if (!client) {
+-        return {
+-            query: name,
+-            matches_found: 0,
+-            symbol_name: name,
+-        };
+-    }
+-    // Search for symbols matching the name
+-    const symbols = await client.workspaceSymbols(name);
+-    if (!symbols || symbols.length === 0) {
+-        return {
+-            query: name,
+-            matches_found: 0,
+-            symbol_name: name,
+-        };
++    const { symbols, outcome } = await queryActiveWorkspaceSymbols(name);
++    if (!symbols) return { query: name, symbol_name: name, ...outcome };
++    if (symbols.length === 0) {
++        return { query: name, matches_found: 0, symbol_name: name, ...outcome };
+     }
+     // Filter by kind if specified
+     let filtered = symbols;
+@@ -419,6 +391,7 @@ async function findSymbolInWorkspace(input) {
+     const location = getSymbolLocation(bestMatch);
+     if (!location) {
+         return {
++            ...outcome,
+             query: name,
+             matches_found: filtered.length,
+             match: {
+@@ -434,6 +407,7 @@ async function findSymbolInWorkspace(input) {
+     }
+     const filePath = uriToPath(location.uri);
+     const result = {
++        ...outcome,
+         query: name,
+         matches_found: filtered.length,
+         match: {
+diff --git a/dist/tools/symbols.d.ts b/dist/tools/symbols.d.ts
+index 6a23332..057a792 100644
+--- a/dist/tools/symbols.d.ts
++++ b/dist/tools/symbols.d.ts
+@@ -19,6 +19,8 @@
+  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  * SOFTWARE.
+  */
++import type { SymbolInformation, WorkspaceSymbol } from "vscode-languageserver-protocol";
++import type { WorkspaceSymbolQueryOutcome } from "../types.js";
+ import type { DocumentSymbolsInput, WorkspaceSymbolsInput, FileExportsInput, FileImportsInput, RelatedFilesInput } from '../schemas/tool-schemas.js';
+ import type { DocumentSymbolsResponse, WorkspaceSymbolsResponse, FileExportsResponse, FileImportsResponse, RelatedFilesResponse } from '../types.js';
+ /**
+@@ -29,6 +31,7 @@ export declare function handleDocumentSymbols(input: DocumentSymbolsInput): Prom
+  * Handle lsp_workspace_symbols tool call.
+  * Queries ALL active language servers and merges results for polyglot projects.
+  */
++export declare function queryActiveWorkspaceSymbols(query: string): Promise<{ symbols?: (SymbolInformation | WorkspaceSymbol)[]; outcome: WorkspaceSymbolQueryOutcome }>;
+ export declare function handleWorkspaceSymbols(input: WorkspaceSymbolsInput): Promise<WorkspaceSymbolsResponse>;
+ /**
+  * Handle lsp_file_exports tool call.
+diff --git a/dist/tools/symbols.js b/dist/tools/symbols.js
+index c4c80b4..ad4ceff 100644
+--- a/dist/tools/symbols.js
++++ b/dist/tools/symbols.js
+@@ -19,6 +19,8 @@
+  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  * SOFTWARE.
+  */
++import { LSPErrorCode } from '../types.js';
++import { isAuthorizedSymbolUri } from '../config/workspace-scope.js';
+ import { stat } from 'node:fs/promises';
+ import * as path from 'node:path';
+ import { prepareFile, getSymbolKindName, matchesSymbolKind, toPosition } from './utils.js';
+@@ -80,75 +82,74 @@ export async function handleDocumentSymbols(input) {
+     return { symbols };
+ }
+ /**
+- * Handle lsp_workspace_symbols tool call.
+- * Queries ALL active language servers and merges results for polyglot projects.
++ * Query the active server instances, never treating an unattempted or
++ * failed query as evidence that a symbol is absent.
+  */
+-export async function handleWorkspaceSymbols(input) {
+-    const { query, kinds, limit } = input;
+-    const ctx = getToolContext();
+-    // Get all active servers
+-    const servers = ctx.connectionManager.listActiveServers();
+-    if (servers.length === 0) {
+-        return {
+-            symbols: [],
+-            total_count: 0,
+-            returned_count: 0,
+-            has_more: false,
+-        };
+-    }
+-    // Query all active servers in parallel. Cap each server's response at a
+-    // short fixed timeout so one slow/buggy server cannot hold up the call —
+-    // the global request timeout is too generous for a "search all servers" UX.
+-    const PER_SERVER_TIMEOUT_MS = 5000;
+-    const allResults = await Promise.all(servers
+-        .filter(server => server.client && server.status === 'running')
+-        .map(async (server) => {
++export async function queryActiveWorkspaceSymbols(query) {
++    const servers = getToolContext().connectionManager.listActiveServers();
++    const suggestion = 'Open an absolute file path using lsp_document_symbols, or provide file_path to lsp_find_symbol, then retry.';
++    const coverage = await Promise.all(servers.map(async (server) => {
++        const scope = { server_id: server.id, workspace_root: server.workspaceRoot };
++        if (server.status !== 'running' || !server.client) {
++            return { ...scope, status: server.status === 'starting' ? 'starting' : 'unavailable' };
++        }
++        if (!server.client.capabilities.workspaceSymbolProvider) {
++            return { ...scope, status: 'unsupported' };
++        }
+         try {
+-            const queryPromise = server.client.workspaceSymbols(query);
+-            const timeoutPromise = new Promise((resolve) => setTimeout(() => resolve(null), PER_SERVER_TIMEOUT_MS));
+-            return await Promise.race([queryPromise, timeoutPromise]);
++            const result = await server.client.workspaceSymbols(query, 5000);
++            const symbols = (result ?? []).filter(symbol => isAuthorizedSymbolUri(symbol.location.uri));
++            return { ...scope, status: 'observed', symbols, outside_scope_filtered: (result?.length ?? 0) - symbols.length };
+         }
+-        catch {
+-            // Ignore errors from individual servers
+-            return null;
++        catch (error) {
++            return { ...scope, status: error?.code === LSPErrorCode.SERVER_TIMEOUT ? 'timeout' : 'failed' };
+         }
+     }));
+-    // Merge results from all servers
+-    const allSymbols = [];
+-    const seenSymbols = new Set(); // Deduplicate by path:line:name
+-    for (const result of allResults) {
+-        if (!result || result.length === 0) {
+-            continue;
+-        }
+-        for (const symbol of result) {
+-            // Filter by kind if specified
+-            if (!matchesSymbolKind(symbol.kind, kinds)) {
+-                continue;
+-            }
+-            // Get location
++    const observed = coverage.filter(scope => scope.status === 'observed');
++    const query_coverage = coverage.map(({ symbols, ...scope }) => scope);
++    if (!observed.length) {
++        const reason = !servers.length ? 'no_active_server'
++            : coverage.every(scope => scope.status === 'unsupported') ? 'unsupported'
++            : coverage.some(scope => scope.status === 'starting') ? 'starting'
++            : 'no_successful_query';
++        return { outcome: { status: 'not_ready', reason, suggestion, query_coverage } };
++    }
++    const symbols = [];
++    const seen = new Set();
++    for (const scope of observed) {
++        for (const symbol of scope.symbols) {
+             const location = symbol.location;
+-            const path = uriToPath(location.uri);
+-            const line = 'range' in location ? location.range.start.line + 1 : 1;
+-            const column = 'range' in location ? location.range.start.character + 1 : 1;
+-            // Deduplicate
+-            const key = `${path}:${line}:${symbol.name}`;
+-            if (seenSymbols.has(key)) {
+-                continue;
+-            }
+-            seenSymbols.add(key);
+-            const symbolResult = {
+-                name: symbol.name,
+-                kind: getSymbolKindName(symbol.kind),
+-                path,
+-                line,
+-                column,
+-            };
+-            if (symbol.containerName) {
+-                symbolResult.container_name = symbol.containerName;
+-            }
+-            allSymbols.push(symbolResult);
++            const key = JSON.stringify([location.uri, location.range?.start, symbol.name, symbol.kind]);
++            if (seen.has(key)) continue;
++            seen.add(key);
++            symbols.push(symbol);
+         }
+     }
++    return { symbols, outcome: { status: observed.length === coverage.length ? 'observed' : 'partial', query_coverage } };
++}
++/**
++ * Handle lsp_workspace_symbols tool call.
++ * Queries ALL active language servers and merges results for polyglot projects.
++ */
++export async function handleWorkspaceSymbols(input) {
++    const { query, kinds, limit } = input;
++    const { symbols, outcome } = await queryActiveWorkspaceSymbols(query);
++    if (!symbols) return outcome;
++    // Merge results from all servers
++    const allSymbols = [];
++    for (const symbol of symbols) {
++        if (!matchesSymbolKind(symbol.kind, kinds)) continue;
++        const location = symbol.location;
++        const result = {
++            name: symbol.name,
++            kind: getSymbolKindName(symbol.kind),
++            path: uriToPath(location.uri),
++            line: 'range' in location ? location.range.start.line + 1 : 1,
++            column: 'range' in location ? location.range.start.character + 1 : 1,
++        };
++        if (symbol.containerName) result.container_name = symbol.containerName;
++        allSymbols.push(result);
++    }
+     // Sort by relevance (exact matches first, then prefix matches, then others)
+     allSymbols.sort((a, b) => {
+         const aExact = a.name.toLowerCase() === query.toLowerCase();
+@@ -168,6 +169,7 @@ export async function handleWorkspaceSymbols(input) {
+     // Apply limit
+     const limited = allSymbols.slice(0, limit);
+     return {
++        ...outcome,
+         symbols: limited,
+         total_count: allSymbols.length,
+         returned_count: limited.length,
+diff --git a/dist/tools/utils.js b/dist/tools/utils.js
+index e6519c7..feb01d2 100644
+--- a/dist/tools/utils.js
++++ b/dist/tools/utils.js
+@@ -20,6 +20,7 @@
+  * SOFTWARE.
+  */
+ import * as fs from 'node:fs';
++import { requireAuthorizedPath } from '../config/workspace-scope.js';
+ import { LSPError, LSPErrorCode } from '../types.js';
+ import { logger } from '../utils/logger.js';
+ import { uriToPath, readFile, pathToUri, canonicalFilePath } from '../utils/uri.js';
+@@ -34,7 +35,7 @@ export async function prepareFile(filePath) {
+     // rust-analyzer decides crate membership from the real path: a symlinked
+     // spelling can look outside the workspace and lose most assists. Anything
+     // compared with open documents must be canonicalised the same way.
+-    const absolutePath = canonicalFilePath(filePath);
++    const absolutePath = requireAuthorizedPath(canonicalFilePath(requireAuthorizedPath(filePath)));
+     const uri = pathToUri(absolutePath);
+     // A deleted file may still be open and cached; drop that state instead of
+     // answering from stale content.
+diff --git a/dist/types.d.ts b/dist/types.d.ts
+index 3390a8a..0a430a5 100644
+--- a/dist/types.d.ts
++++ b/dist/types.d.ts
+@@ -331,7 +331,17 @@ export interface WorkspaceSymbolResult {
+     column: number;
+     container_name?: string;
+ }
+-export interface WorkspaceSymbolsResponse {
++export interface WorkspaceSymbolQueryCoverage {
++    server_id: string;
++    workspace_root: string;
++    status: 'observed' | 'starting' | 'unavailable' | 'unsupported' | 'timeout' | 'failed';
++    outside_scope_filtered?: number;
++}
++export type WorkspaceSymbolQueryOutcome =
++    | { status: 'not_ready'; reason: 'no_active_server' | 'unsupported' | 'starting' | 'no_successful_query'; suggestion: string; query_coverage: WorkspaceSymbolQueryCoverage[] }
++    | { status: 'observed' | 'partial'; query_coverage: WorkspaceSymbolQueryCoverage[] };
++type ObservedWorkspaceSymbolQuery = Extract<WorkspaceSymbolQueryOutcome, { status: 'observed' | 'partial' }>;
++export type WorkspaceSymbolsResponse = Extract<WorkspaceSymbolQueryOutcome, { status: 'not_ready' }> | ObservedWorkspaceSymbolQuery & {
+     symbols: WorkspaceSymbolResult[];
+     total_count: number;
+     returned_count: number;
+@@ -662,7 +672,10 @@ export interface RelatedFilesResponse {
+     imported_by: string[];
+     note: string;
+ }
+-export interface FindSymbolResponse {
++export type FindSymbolResponse = ({ query: string; symbol_name: string } & Extract<WorkspaceSymbolQueryOutcome, { status: 'not_ready' }>) | ObservedFindSymbolResponse;
++export interface ObservedFindSymbolResponse {
++    status?: 'observed' | 'partial';
++    query_coverage?: WorkspaceSymbolQueryCoverage[];
+     /** The symbol that was searched for */
+     query: string;
+     /** The best matching symbol found */
+diff --git a/dist/utils/workspace.js b/dist/utils/workspace.js
+index 78433e5..0918eac 100644
+--- a/dist/utils/workspace.js
++++ b/dist/utils/workspace.js
+@@ -22,6 +22,7 @@
+ import * as fs from 'node:fs';
+ import * as path from 'node:path';
+ import { DEFAULT_ROOT_MARKERS, ENV } from '../constants.js';
++import { authorizedWorkspace, requireAuthorizedPath } from '../config/workspace-scope.js';
+ import { getDirectory, isDirectory, normalizePath } from './uri.js';
+ /**
+  * Workspace root detection utilities.
+@@ -67,16 +68,21 @@ async function hasMarker(dirPath, markers) {
+  * @returns Workspace root path, or the file's directory if no root found
+  */
+ export async function findWorkspaceRoot(filePath, markers = DEFAULT_ROOT_MARKERS) {
+-    // Check environment variable override
++    const normalizedPath = normalizePath(requireAuthorizedPath(filePath));
+     const envRoot = process.env[ENV.WORKSPACE_ROOT];
+     if (envRoot) {
+-        const resolved = normalizePath(envRoot);
+-        if (await isDirectory(resolved)) {
+-            return resolved;
++        try {
++            const resolved = normalizePath(requireAuthorizedPath(envRoot));
++            const relative = path.relative(resolved, normalizedPath);
++            if (await isDirectory(resolved) && (authorizedWorkspace === undefined ||
++                (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)))) {
++                return resolved;
++            }
++        }
++        catch {
++            // An out-of-scope override cannot expand the admitted workspace.
+         }
+     }
+-    // Normalize the starting path
+-    const normalizedPath = normalizePath(filePath);
+     // Get the starting directory
+     let currentDir;
+     if (await isDirectory(normalizedPath)) {
+@@ -86,14 +92,15 @@ export async function findWorkspaceRoot(filePath, markers = DEFAULT_ROOT_MARKERS
+         currentDir = getDirectory(normalizedPath);
+     }
+     // Walk up the directory tree
+-    const root = path.parse(currentDir).root;
++    const root = authorizedWorkspace ?? path.parse(currentDir).root;
+     let bestMatch = null;
+-    while (currentDir !== root) {
++    while (currentDir !== root || authorizedWorkspace !== undefined) {
+         if (await hasMarker(currentDir, markers)) {
+             // Found a marker - this could be the root
+             // Keep walking up to find the outermost project root
+             bestMatch = currentDir;
+         }
++        if (currentDir === root) break;
+         // Move up one directory
+         const parent = path.dirname(currentDir);
+         if (parent === currentDir) {
+@@ -103,7 +110,7 @@ export async function findWorkspaceRoot(filePath, markers = DEFAULT_ROOT_MARKERS
+         currentDir = parent;
+     }
+     // Return the found root or fall back to the file's directory
+-    return bestMatch ?? getDirectory(normalizedPath);
++    return bestMatch ?? authorizedWorkspace ?? getDirectory(normalizedPath);
+ }
+ /**
+  * Find the workspace root using specific markers for a language server.
+@@ -120,7 +127,7 @@ export async function findWorkspaceRoot(filePath, markers = DEFAULT_ROOT_MARKERS
+  */
+ export async function findWorkspaceRootForLanguage(filePath, rootPatterns) {
+     if (rootPatterns && rootPatterns.length > 0) {
+-        const normalizedPath = normalizePath(filePath);
++        const normalizedPath = normalizePath(requireAuthorizedPath(filePath));
+         const startDir = await isDirectory(normalizedPath)
+             ? normalizedPath
+             : getDirectory(normalizedPath);
+@@ -138,12 +145,13 @@ export async function findWorkspaceRootForLanguage(filePath, rootPatterns) {
+  * Walk up from startDir and return the nearest directory containing marker.
+  */
+ async function findNearestWithMarker(startDir, marker) {
+-    const root = path.parse(startDir).root;
++    const root = authorizedWorkspace ?? path.parse(startDir).root;
+     let currentDir = startDir;
+-    while (currentDir !== root) {
++    while (currentDir !== root || authorizedWorkspace !== undefined) {
+         if (await hasMarker(currentDir, [marker])) {
+             return currentDir;
+         }
++        if (currentDir === root) break;
+         const parent = path.dirname(currentDir);
+         if (parent === currentDir) {
+             break;
+diff --git a/package.json b/package.json
+index 99b3e97..43044ce 100644
+--- a/package.json
++++ b/package.json
+@@ -39,8 +39,7 @@
+   },
+   "dependencies": {
+     "@modelcontextprotocol/sdk": "^1.0.0",
+-    "vscode-languageserver-protocol": "^3.18.0",
+-    "zod": "^3.25.0"
++    "vscode-languageserver-protocol": "^3.18.0"
+   },
+   "devDependencies": {
+     "@types/node": "^20.0.0",

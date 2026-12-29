@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 
-import { createWorkspaceLease, inspectCommandLeaseRoots, inspectCommandLeases } from "../src/mcp/commands-main.ts";
+import { createWorkspaceLease, inspectCommandLeaseRoots, readCommandLeaseDirectory } from "../src/mcp/commands-main.ts";
 import { commandsChecks } from "../src/qualification/checks/commands.ts";
 import type { QualificationContext } from "../src/qualification/types.ts";
 
@@ -62,7 +62,7 @@ test("held command lease in the gateway root cannot pass as a settled receipt", 
         assert.match(prepared.detail ?? "", /1 active/u);
         assert.deepEqual(readFileSync(file), before);
         held.noteCommand(process.pid);
-        assert.equal(inspectCommandLeases(gatewayRun)[0]?.settlement, "unrecorded");
+        assert.equal((readCommandLeaseDirectory(gatewayRun)?.leases ?? [])[0]?.settlement, "unrecorded");
         const active = await qualify(context);
         assert.equal(active.status, "blocked");
         assert.match(active.detail ?? "", /1 active/u);
@@ -95,7 +95,7 @@ test("retained positive nonlaunch proof is not counted as execution settlement",
     const supervisor = exitedProcessId();
     const proof = writeGuard(gatewayRun, "not-launched", `holder=${holder}\nprepared=1\ncommand=${supervisor}\nsupervised-not-started=1\n`);
     const before = readFileSync(proof);
-    const nonlaunch = inspectCommandLeases(gatewayRun)[0];
+    const nonlaunch = (readCommandLeaseDirectory(gatewayRun)?.leases ?? [])[0];
     assert.equal(nonlaunch?.settlement, "settled", "cleanup settlement remains available to the existing scheduler");
     const absentExecution = await qualify(context);
     assert.equal(absentExecution.status, "untested");
@@ -119,7 +119,7 @@ test("retained positive nonlaunch proof is not counted as execution settlement",
 
 test("direct lease inspection never materializes an absent run root", (t) => {
     const { cliRun } = fixture(t);
-    assert.deepEqual(inspectCommandLeases(cliRun), []);
+    assert.deepEqual(readCommandLeaseDirectory(cliRun)?.leases ?? [], []);
     assert.equal(existsSync(cliRun), false);
 });
 
@@ -127,7 +127,7 @@ test("direct lease inspection does not discard a retained recovery guard without
     const { cliRun } = fixture(t);
     const guard = path.join(cliRun, "command-interrupted.lock.recovery");
     mkdirSync(guard, { recursive: true, mode: 0o700 });
-    const evidence = inspectCommandLeases(cliRun);
+    const evidence = readCommandLeaseDirectory(cliRun)?.leases ?? [];
     assert.equal(evidence.length, 1);
     assert.equal(evidence[0]?.workspaceKey, "interrupted");
     assert.equal(evidence[0]?.recoveryGuardPresent, true);
@@ -160,7 +160,7 @@ test("two lexical state roots for the same physical run directory are observed o
 
 test("missing lease roots are untested without creating them, while unsafe or guard-only roots block", async (t) => {
     const { context, cliRun, gatewayRun } = fixture(t);
-    assert.deepEqual(inspectCommandLeases(cliRun), []);
+    assert.deepEqual(readCommandLeaseDirectory(cliRun)?.leases ?? [], []);
     assert.equal(existsSync(cliRun), false);
     const absent = await qualify(context);
     assert.equal(absent.status, "untested");

@@ -198,19 +198,19 @@ test("Providers surfaces observed projects separately without associating them w
     assert.ok(!detailContext.includes('href="/providers/provider-alpha"'));
 });
 
-test("a fresh, known exhausted quota scope gives a healthy provider a yellow non-ready status", () => {
+test("a fresh exhausted collector report does not establish managed readiness", () => {
     const markup = renderProvidersView(quotaReport([exhaustedQuotaProvider()]), ["claude"], [healthyProviderRecord("claude")]);
     const row = rowFor(markup, "claude");
 
-    assert.match(row, /data-status="unavailable"/u);
-    assert.match(row, />Quota exhausted</u);
-    assert.match(row, /bg-warning/u);
+    assert.match(row, /data-status="not-observed"/u);
+    assert.match(row, />Quota report exhausted</u);
+    assert.match(row, /bg-neutral/u);
     assert.match(
         row,
-        /title="Quota exhausted — Quota scope all_models is exhausted \(limiting window: five_hour\)\. This scoped report does not change Runtime health or routing\."/u
+        /title="Quota report exhausted — Reported quota scope all_models is exhausted \(limiting window: five_hour\)\. Runtime allocation quota exclusion was not observed. The report alone does not establish the managed account(?:'|&#x27;)s quota or route readiness\."/u
     );
     assert.doesNotMatch(row, />Ready</u);
-    assert.match(markup, /data-stat-grid="4">[\s\S]*?<dt[^>]*>Ready<\/dt>[\s\S]*?<span[^>]*>0<\/span>/u);
+    assert.match(markup, /data-stat-grid="4">[\s\S]*?<dt[^>]*>Ready<\/dt>[\s\S]*?data-not-observed="true"/u);
 });
 
 test("an exhausted Copilot premium-request allowance is not Ready while chat and completions remain", () => {
@@ -230,7 +230,7 @@ test("an exhausted Copilot premium-request allowance is not Ready while chat and
     };
     const row = rowFor(renderProvidersView(quotaReport([copilot]), ["copilot"], [healthyProviderRecord("copilot")]), "copilot");
 
-    assert.match(row, />Quota exhausted</u);
+    assert.match(row, />Quota report exhausted</u);
     assert.match(row, /limiting window: premium_interactions/u);
     assert.doesNotMatch(row, />Ready</u);
 });
@@ -404,7 +404,7 @@ test("quota status ignores non-routing and single-model scopes when provider-wid
     assert.equal(exhausted.size, 0);
 });
 
-test("MiniMax stays quota-exhausted when either model-family window is exhausted despite an unblocked Runtime model", () => {
+test("MiniMax reports exhaustion of either window without claiming a managed allocation block", () => {
     const weeklyClaude = exhaustedQuotaProvider({
         windows: [
             {
@@ -479,7 +479,8 @@ test("MiniMax stays quota-exhausted when either model-family window is exhausted
     };
     const markup = renderProvidersView(quotaReport([modelScopedMinimax]), ["minimax"], [runtimeReadyMinimax]);
     const row = rowFor(markup, "minimax");
-    assert.match(row, />Quota exhausted</u);
+    assert.match(row, />Quota report exhausted</u);
+    assert.match(row, /Runtime reports no quota exclusion for the configured candidates/u);
     assert.doesNotMatch(row, />Ready</u);
 
     const minimaxFiveHourExhausted: QuotaAxiProvider = {
@@ -505,7 +506,7 @@ test("MiniMax stays quota-exhausted when either model-family window is exhausted
     };
     const fiveHourMarkup = renderProvidersView(quotaReport([minimaxFiveHourExhausted]), ["minimax"], [runtimeReadyMinimax]);
     const fiveHourRow = rowFor(fiveHourMarkup, "minimax");
-    assert.match(fiveHourRow, />Quota exhausted</u);
+    assert.match(fiveHourRow, />Quota report exhausted</u);
     assert.doesNotMatch(fiveHourRow, />Ready</u);
 });
 
@@ -597,7 +598,8 @@ test("an exhausted agy quota scope changes only the route named by its known lim
         ANTIGRAVITY_ROW_IDS.map(healthyProviderRecord)
     );
 
-    assert.match(rowFor(markup, "antigravity-gemini"), /data-status="unavailable"/u);
+    assert.match(rowFor(markup, "antigravity-gemini"), /data-status="not-observed"/u);
+    assert.match(rowFor(markup, "antigravity-gemini"), />Quota report exhausted</u);
     assert.match(rowFor(markup, "antigravity-claude-gpt"), /data-status="ready"/u);
     assert.doesNotMatch(rowFor(markup, "antigravity-claude-gpt"), /Quota exhausted/u);
 });
@@ -1190,7 +1192,7 @@ test("fetchProviders passes the quota-axi report through without reshaping it", 
     assert.deepEqual(result.data.quotaAxi, quotaAxi);
 });
 
-test("ProviderDetailView shows Quota exhausted for a fresh provider-wide exhausted report and Ready otherwise", () => {
+test("ProviderDetailView distinguishes a report-only quota exhaustion from observed health", () => {
     const provider = healthyProviderRecord("claude");
     const report = quotaReport([exhaustedQuotaProvider()]);
     const quotaExhaustion = providerQuotaView(report).exhaustion.get(provider.id);
@@ -1207,7 +1209,7 @@ test("ProviderDetailView shows Quota exhausted for a fresh provider-wide exhaust
             quotaExhaustion
         })
     );
-    assert.match(exhaustedMarkup, />Quota exhausted</);
+    assert.match(exhaustedMarkup, />Quota report exhausted</);
     assert.doesNotMatch(exhaustedMarkup, />Ready</);
     assert.match(exhaustedMarkup, /data-provider-check-form="claude"/);
     assert.match(exhaustedMarkup, /name="returnTo" value="\/providers\/claude"/);
@@ -1228,7 +1230,7 @@ test("ProviderDetailView shows Quota exhausted for a fresh provider-wide exhaust
     assert.match(readyMarkup, /name="returnTo" value="\/providers\/claude"/);
 });
 
-test("Runtime routing exclusions add exhaustion without clearing a fresh exhausted quota scope", () => {
+test("only explicit Runtime routing exclusions establish quota-blocked managed allocation", () => {
     const provider = healthyProviderRecord("claude");
     const blocked = {
         ...provider,
@@ -1250,6 +1252,12 @@ test("Runtime routing exclusions add exhaustion without clearing a fresh exhaust
     assert.match(blockedRow, />Quota exhausted</u);
     assert.doesNotMatch(blockedRow, />Ready</u);
 
+    const report = quotaReport([exhaustedQuotaProvider()]);
+    const authoritativeReportRow = rowFor(renderProvidersView(report, ["claude"], [blocked]), "claude");
+    assert.match(authoritativeReportRow, />Quota exhausted</u);
+    assert.match(authoritativeReportRow, /limiting window: seven_day/u);
+    assert.doesNotMatch(authoritativeReportRow, />Quota report exhausted<|>Ready</u);
+
     const allowed = {
         ...provider,
         routingQuota: { models: [{ model: "claude-opus-4-7", exclusion: null }] }
@@ -1260,8 +1268,43 @@ test("Runtime routing exclusions add exhaustion without clearing a fresh exhaust
     assert.doesNotMatch(allowedRow, />Quota exhausted</u);
 
     const exhaustedReportRow = rowFor(renderProvidersView(quotaReport([exhaustedProvider]), ["claude"], [allowed]), "claude");
-    assert.match(exhaustedReportRow, />Quota exhausted</u);
+    assert.match(exhaustedReportRow, />Quota report exhausted</u);
+    assert.match(exhaustedReportRow, /Runtime reports no quota exclusion for the configured candidates/u);
     assert.doesNotMatch(exhaustedReportRow, />Ready</u);
+});
+
+test("reported Codex exhaustion remains visible without claiming an unverified allocation block", () => {
+    const codex = healthyProviderRecord("codex");
+    const report = quotaReport([exhaustedQuotaProvider({ provider: "codex" })]);
+    const missing = rowFor(renderProvidersView(report, ["codex"], [codex]), "codex");
+    assert.match(missing, />Quota report exhausted</u);
+    assert.match(missing, /Runtime allocation quota exclusion was not observed/u);
+    assert.doesNotMatch(missing, />Ready<|>Quota exhausted</u);
+    const noExclusion = { ...codex, routingQuota: { models: [{ model: "gpt-6-luna", exclusion: null }] } };
+    const explicit = rowFor(renderProvidersView(report, ["codex"], [noExclusion]), "codex");
+    assert.match(explicit, />Quota report exhausted</u);
+    assert.match(explicit, /Runtime reports no quota exclusion for the configured candidates/u);
+    assert.doesNotMatch(explicit, />Ready<|>Quota exhausted</u);
+    assert.match(explicit, /limiting window: five_hour/u);
+    const noHealth = { ...noExclusion, health: null };
+    const noReportOrHealth = rowFor(renderProvidersView(null, ["codex"], [noHealth]), "codex");
+    assert.match(noReportOrHealth, /data-status="not-observed"/u);
+    assert.doesNotMatch(noReportOrHealth, />Ready</u);
+    const mixed = {
+        ...codex,
+        routingQuota: {
+            models: [
+                { model: "gpt-6-luna", exclusion: null },
+                {
+                    model: "gpt-6-luna-mini",
+                    exclusion: { source: "quota-axi" as const, scope: "model:gpt-6-luna-mini", limitingWindowId: "five_hour", resetsAt: null }
+                }
+            ]
+        }
+    };
+    const partial = rowFor(renderProvidersView(report, ["codex"], [mixed]), "codex");
+    assert.match(partial, /Runtime reports quota exclusions for only some configured candidates/u);
+    assert.match(partial, />Quota report exhausted</u);
 });
 
 test("a prior request quota cooldown stays distinct from fresh available Antigravity usage", () => {
@@ -1319,7 +1362,7 @@ test("a prior request quota cooldown stays distinct from fresh available Antigra
     assert.match(geminiRow, /account or profile recovered/u);
     assert.doesNotMatch(geminiRow, />Quota exhausted<|>Ready</u);
     const claudeRow = rowFor(markup, "antigravity-claude-gpt");
-    assert.match(claudeRow, />Quota exhausted</u);
+    assert.match(claudeRow, />Quota report exhausted</u);
     assert.doesNotMatch(claudeRow, />Quota cooldown</u);
 });
 

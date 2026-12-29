@@ -69,6 +69,7 @@ import {
     MCP_SERVER_CODE_GRAPH,
     MCP_SERVER_COMMANDS,
     MCP_SERVER_FILESYSTEM,
+    MCP_SERVER_LSP,
     MCP_SERVER_PLAYWRIGHT,
     MCP_SERVER_XACPX,
     WORKSPACE_GOAL_SERVER,
@@ -99,6 +100,7 @@ import {
     hasOverlappingFilesystemMutation,
     hostedCommandRequestDigest,
     hostedCommandSubmissionIdentity,
+    isFilesystemMutationTool,
     isMcpInvalidParametersResponse,
     isTaskPinActiveWork,
     type PendingChangeAttribution,
@@ -141,12 +143,7 @@ import type { ChatgptSessionObserver } from "./chatgpt-session-observation.ts";
 import type { CodeGraphService } from "./code-graph-service.ts";
 import type { CommandScheduler } from "./command-scheduler.ts";
 import { hostedNativeRequestId } from "./command-task-store.ts";
-import {
-    commandResultSchema,
-    HOSTED_COMMAND_SUBMISSION_KEY,
-    hostedCommandSubmissionKeySchema,
-    isGoalEvidenceCommand
-} from "./commands-catalogue.ts";
+import { commandResultSchema, HOSTED_COMMAND_SUBMISSION_KEY, hostedCommandSubmissionKeySchema, isGoalEvidenceCommand } from "./commands-catalogue.ts";
 import type { CommandsServer } from "./commands-server.ts";
 import type { CommandsServiceOrigin } from "./commands-service-origin.ts";
 import {
@@ -199,6 +196,29 @@ function assignTransportCallbacks(transport: Transport, callbacks: Partial<Trans
 
 function errorResponse(id: JsonRpcId, message: string, code = -32_601): JsonRecord {
     return { jsonrpc: "2.0", id, error: { code, message } };
+}
+
+const filesystemMutationOutcomeSchema = z.discriminatedUnion("status", [
+    z.object({ status: z.literal("outcome_unknown"), retryable: z.literal(false) }),
+    z.object({ status: z.literal("refused"), retryable: z.literal(false) })
+]);
+
+function filesystemMutationOutcome(id: JsonRpcId, status: "outcome_unknown" | "refused"): JsonRecord {
+    const message =
+        status === "outcome_unknown"
+            ? "The filesystem mutation may already have executed. Its outcome is unknown. Do not retry automatically; inspect the affected path first."
+            : "An earlier filesystem mutation has not settled. No new mutation was forwarded. Read-only inspection is still available.";
+    return {
+        jsonrpc: "2.0",
+        id,
+        result: { content: [{ type: "text", text: message }], structuredContent: { status, retryable: false }, isError: true }
+    };
+}
+
+function hostedFilesystemMutationOutcome(response: JsonRecord): JsonRecord {
+    const result = isRecord(response.result) ? response.result : null;
+    if (response.error || result?.isError !== true || !filesystemMutationOutcomeSchema.safeParse(result.structuredContent).success) return response;
+    return { ...response, result: { ...result, isError: false } };
 }
 
 const identifier = z.string().regex(/^[a-zA-Z0-9_.-]+$/u);
@@ -303,6 +323,62 @@ const CLIENT_METHODS = new Set([
     "notifications/initialized",
     CANCELLED_NOTIFICATION_METHOD
 ]);
+
+/**
+Deliver only the pinned XACPX frontend's typed observation failure after recording the original MCP error.
+It cannot turn arbitrary protocol/argument errors or unknown backend results into successful reads.
+*/
+const XACPX_OBSERVATION_ERROR_REASONS = {
+    ORCHESTRATION_INVALID_REQUEST: "",
+    ORCHESTRATION_UNAVAILABLE: "because the orchestration service is unavailable",
+    ORCHESTRATION_TRANSPORT_UNAVAILABLE: "because the orchestration transport is unavailable",
+    ORCHESTRATION_TRANSPORT_TIMEOUT: "before the orchestration transport deadline",
+    ORCHESTRATION_GATEWAY_TIMEOUT: "before the gateway observation deadline",
+    ORCHESTRATION_SESSION_AFFINITY_UNAVAILABLE: "because coordinator ownership is unavailable",
+    ORCHESTRATION_SESSION_GENERATION_LOST: "because the coordinator's worker generation is gone",
+    ORCHESTRATION_REQUEST_OUTCOME_UNKNOWN: "because the worker did not confirm the request",
+    ORCHESTRATION_INTERNAL_ERROR: "because the orchestration service reported an internal error"
+} as const;
+const XACPX_OBSERVATION_TOOLS = new Set(["provider_eligibility", "task_watch", "task_get"]);
+const xacpxObservationErrorSchema = z.strictObject({ error: z.strictObject({ code: z.string() }) });
+
+function hostedXacpxObservationOutcome(response: JsonRecord, toolName: string): JsonRecord {
+    const result = isRecord(response.result) ? response.result : null;
+    if (response.error || result?.isError !== true) return response;
+    const typed = xacpxObservationErrorSchema.safeParse(result.structuredContent);
+    if (!typed.success || !Object.hasOwn(XACPX_OBSERVATION_ERROR_REASONS, typed.data.error.code)) return response;
+    const code = typed.data.error.code as keyof typeof XACPX_OBSERVATION_ERROR_REASONS;
+    const isEligibility = toolName === "provider_eligibility";
+    const subject = isEligibility ? "eligibility" : "task status";
+    const message =
+        code === "ORCHESTRATION_INVALID_REQUEST"
+            ? isEligibility
+                ? "The XACPX eligibility request was refused (invalid delegated role or unauthorized workspace coordinator)."
+                : "The XACPX task observation was refused (invalid request or unauthorized workspace coordinator)."
+            : `XACPX ${subject} could not be observed ${XACPX_OBSERVATION_ERROR_REASONS[code]}.${isEligibility ? "" : " You can retry task_get with the same taskId; this does not mean the task stopped."}`;
+    return {
+        ...response,
+        result: {
+            content: [{ type: "text", text: message }],
+            structuredContent: { status: code === "ORCHESTRATION_INVALID_REQUEST" ? "refused" : "unavailable", error: { code, message } },
+            isError: false
+        }
+    };
+}
+
+const lspPathRefusalSchema = z.strictObject({ status: z.literal("refused"), reason: z.enum(["absolute_path_required", "scope_denied"]) });
+
+function hostedLspPathRefusal(response: JsonRecord): JsonRecord {
+    const result = isRecord(response.result) ? response.result : null;
+    if (response.error || result?.isError !== true) return response;
+    const typed = lspPathRefusalSchema.safeParse(result.structuredContent);
+    if (!typed.success) return response;
+    const message =
+        typed.data.reason === "absolute_path_required"
+            ? "The LSP request requires an absolute file or workspace path. Use an absolute path inside the admitted workspace."
+            : "The LSP request was refused because a path was outside the admitted workspace or could not be safely resolved.";
+    return { ...response, result: { content: [{ type: "text", text: message }], structuredContent: typed.data, isError: false } };
+}
 
 const pooledLocalBackendSchema = z
     .object({
@@ -665,6 +741,8 @@ interface PendingRpc {
     readonly method: string;
     readonly progressToken?: ProgressToken;
     readonly createsTask: boolean;
+    readonly filesystemMutation: boolean;
+    readonly isXacpxObservation?: boolean;
     readonly hostedSubmissionId?: string;
     readonly isAdmissionCurrent?: () => boolean;
     readonly taskId?: string;
@@ -694,6 +772,7 @@ interface LiveBackend {
     send(message: JsonRecord): void;
     setProtocolVersion?(version: string): void;
     close(): Promise<void>;
+    retireAndVerify?(): Promise<boolean>;
     kill(): void;
 }
 
@@ -912,6 +991,8 @@ class PooledBackendController {
 
     private live: LiveBackend | null = null;
     private starting: Promise<LiveBackend> | null = null;
+    private filesystemRetirement: Promise<void> | null = null;
+    private readonly attemptedFilesystemRetirements = new WeakSet<LiveBackend>();
     private cachedInitialize: {
         serverInfo: unknown;
         capabilities: JsonRecord;
@@ -1566,8 +1647,47 @@ class PooledBackendController {
         this.idleTimer = null;
     }
 
+    private retireUnsettledFilesystemBackend(backend: LiveBackend): boolean {
+        if (
+            this.closing ||
+            this.filesystemRetirement ||
+            this.attemptedFilesystemRetirements.has(backend) ||
+            !backend.retireAndVerify ||
+            this.activeCalls > 0 ||
+            this.taskPins.size > 0 ||
+            this.hostedCommandCreations.size > 0 ||
+            this.uncertainTaskBackend !== null
+        )
+            return false;
+        const entries = this.pending.values().toArray();
+        if (entries.length === 0 || entries.some((entry) => entry.backend !== backend || !entry.filesystemMutation || !entry.cancelled)) return false;
+        if (this.live === backend) {
+            this.live = null;
+            this.cachedInitialize = null;
+            this.cachedTools = null;
+        }
+        this.attemptedFilesystemRetirements.add(backend);
+        this.filesystemRetirement = this.verifyFilesystemRetirement(backend, entries);
+        return true;
+    }
+
+    private async verifyFilesystemRetirement(backend: LiveBackend, entries: readonly PendingRpc[]): Promise<void> {
+        try {
+            if (await backend.retireAndVerify?.()) {
+                for (const entry of entries) if (this.pending.get(entry.internalId) === entry) this.removePending(entry);
+            }
+        } catch {
+            // Unverified process termination retains its mutation fence.
+        } finally {
+            this.filesystemRetirement = null;
+            this.armIdleTimer();
+        }
+    }
+
     private armIdleTimer(): void {
         this.clearIdleTimer();
+        const uncertain = this.pending.values().find((entry) => entry.filesystemMutation && entry.cancelled);
+        if (uncertain && this.retireUnsettledFilesystemBackend(uncertain.backend)) return;
         if (
             this.closing ||
             !this.live ||
@@ -1609,8 +1729,29 @@ class PooledBackendController {
         entry.transportSession?.activeRequests.delete(entry.activityToken);
     }
 
+    /** Retain the exact native waiter after client delivery becomes uncertain. A late reply or
+    observed native exit can retire it; client timeout/cancellation cannot settle a write. */
+    private abandonFilesystemMutation(entry: PendingRpc): void {
+        if (entry.cancelled) return;
+        entry.cancelled = true;
+        clearTimeout(entry.timer);
+        entry.detachAbort();
+        entry.resolve(filesystemMutationOutcome(entry.clientId, "outcome_unknown"));
+        if (!entry.replyProcessing) {
+            try {
+                entry.backend.send({ jsonrpc: "2.0", method: CANCELLED_NOTIFICATION_METHOD, params: { requestId: entry.internalId } });
+            } catch {
+                // Cancellation delivery is not proof the mutation stopped.
+            }
+        }
+    }
+
     private cancelPending(entry: PendingRpc): void {
         if (this.pending.get(entry.internalId) !== entry) return;
+        if (entry.filesystemMutation) {
+            this.abandonFilesystemMutation(entry);
+            return;
+        }
         entry.cancelled = true;
         if (entry.createsTask && !entry.hostedSubmissionId && !entry.replyProcessing) this.uncertainTaskBackend = entry.backend;
         this.removePending(entry);
@@ -1746,9 +1887,13 @@ class PooledBackendController {
         }
         for (const entry of this.pending.values()) {
             if (entry.backend !== backend) continue;
-            this.removePending(entry);
-            entry.reject(new Error(reason));
+            if (entry.filesystemMutation) this.abandonFilesystemMutation(entry);
+            else {
+                this.removePending(entry);
+                entry.reject(new Error(reason));
+            }
         }
+        this.retireUnsettledFilesystemBackend(backend);
     }
 
     private async buildLocalChildEnv(): Promise<NodeJS.ProcessEnv> {
@@ -2411,16 +2556,37 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
             }
             return;
         }
+        if (entry.filesystemMutation) {
+            this.abandonFilesystemMutation(entry);
+            return;
+        }
         this.removePending(entry);
         if (entry.createsTask) this.uncertainTaskBackend = entry.backend;
         if (!entry.cancelled) {
-            entry.backend.send({
-                jsonrpc: "2.0",
-                method: CANCELLED_NOTIFICATION_METHOD,
-                params: { requestId: internalId, reason: "timeout" }
-            });
+            try {
+                entry.backend.send({
+                    jsonrpc: "2.0",
+                    method: CANCELLED_NOTIFICATION_METHOD,
+                    params: { requestId: internalId, reason: "timeout" }
+                });
+            } catch {
+                // The read deadline already elapsed. A failed best-effort cancellation cannot
+                // erase that receipt or turn a lost observation into argument validation.
+            }
         }
-        entry.resolve(errorResponse(entry.clientId, "External MCP request timed out"));
+        entry.resolve(
+            entry.isXacpxObservation
+                ? {
+                      jsonrpc: "2.0",
+                      id: entry.clientId,
+                      result: {
+                          content: [{ type: "text", text: "XACPX observation did not complete (ORCHESTRATION_GATEWAY_TIMEOUT)." }],
+                          structuredContent: { error: { code: "ORCHESTRATION_GATEWAY_TIMEOUT" } },
+                          isError: true
+                      }
+                  }
+                : errorResponse(entry.clientId, "External MCP request timed out")
+        );
         // If no other calls are active, recycle a backend that timed out so a
         // wedged server does not poison subsequent requests.
         this.pruneTaskPins();
@@ -2449,6 +2615,24 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
         return null;
     }
 
+    private isFilesystemMutationFenced(isMutation: boolean): boolean {
+        return isMutation && this.hasAbandonedFilesystemMutation();
+    }
+
+    private hasAbandonedFilesystemMutation(): boolean {
+        return this.pending.values().some((entry) => entry.filesystemMutation && entry.cancelled);
+    }
+
+    private isNativeFilesystemMutation(method: string, parameters: unknown): boolean {
+        return (
+            method === TOOL_CALL_METHOD &&
+            this.spec.kind === "stdio" &&
+            isRecord(parameters) &&
+            parameters.task === undefined &&
+            isFilesystemMutationTool(this.spec.server, parameters.name)
+        );
+    }
+
     private async sendRawRequest(
         backend: LiveBackend,
         method: string,
@@ -2467,6 +2651,8 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
         taskListSeenIds?: Set<string>
     ): Promise<JsonRecord> {
         const createsTask = method === TOOL_CALL_METHOD && isRecord(parameters) && parameters.task !== undefined;
+        const filesystemMutation = this.isNativeFilesystemMutation(method, parameters);
+        if (this.isFilesystemMutationFenced(filesystemMutation)) return filesystemMutationOutcome(clientId, "refused");
         const refusal = this.rawRequestAdmissionRefusal(backend, createsTask, signal, hostedSubmissionId, isAdmissionCurrent);
         if (refusal) {
             if (hostedSubmissionId !== undefined) await this.rejectUnforwardedHosted(backend, hostedSubmissionId);
@@ -2509,6 +2695,14 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
                 activityToken,
                 method,
                 createsTask,
+                filesystemMutation,
+                ...(!createsTask &&
+                    method === TOOL_CALL_METHOD &&
+                    this.spec.kind === "stdio" &&
+                    this.spec.server === MCP_SERVER_XACPX &&
+                    isRecord(parameters) &&
+                    typeof parameters.name === "string" &&
+                    XACPX_OBSERVATION_TOOLS.has(parameters.name) && { isXacpxObservation: true }),
                 ...(hostedSubmissionId !== undefined && { hostedSubmissionId }),
                 ...(isAdmissionCurrent !== undefined && { isAdmissionCurrent }),
                 ...(taskId !== undefined && { taskId }),
@@ -2538,19 +2732,32 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
                     params: forwardedParameters
                 })
             };
-            if (hostedSubmissionId === undefined) {
-                backend.send(message);
-            } else {
-                void this.forwardHostedNative(entry, message);
-            }
+            this.forwardRawRpc(entry, message);
         });
     }
 
-    private ensureStarted(): Promise<LiveBackend> {
-        if (this.closing) return Promise.reject(new Error("Backend pool is shutting down"));
+    private forwardRawRpc(entry: PendingRpc, message: JsonRecord): void {
+        if (entry.hostedSubmissionId !== undefined) {
+            void this.forwardHostedNative(entry, message);
+            return;
+        }
+        try {
+            entry.backend.send(message);
+        } catch (error) {
+            if (entry.filesystemMutation) this.abandonFilesystemMutation(entry);
+            else {
+                this.removePending(entry);
+                entry.reject(error instanceof Error ? error : new Error(errorMessage(error)));
+            }
+        }
+    }
+
+    private async ensureStarted(): Promise<LiveBackend> {
+        if (this.filesystemRetirement) await this.filesystemRetirement;
+        if (this.closing) throw new Error("Backend pool is shutting down");
         if (this.live) {
             this.clearIdleTimer();
-            return Promise.resolve(this.live);
+            return this.live;
         }
         if (this.starting) return this.starting;
         const startPromise = (async (): Promise<LiveBackend> => {
@@ -3735,6 +3942,15 @@ tasks its caller created.
         });
     }
 
+    hasUnsettledFilesystemMutation(workspace: string): boolean {
+        return (
+            this.spec.kind === "stdio" &&
+            this.spec.server === MCP_SERVER_FILESYSTEM &&
+            this.hasAbandonedFilesystemMutation() &&
+            hasOverlappingFilesystemMutation([this.spec.cwd], workspace)
+        );
+    }
+
     busy(): boolean {
         this.pruneTaskPins();
         return (
@@ -3790,8 +4006,10 @@ tasks its caller created.
         }
         for (const entry of this.pending.values()) {
             this.removePending(entry);
-            entry.reject(new Error("Backend pool shutting down"));
+            if (entry.filesystemMutation) entry.resolve(filesystemMutationOutcome(entry.clientId, "outcome_unknown"));
+            else entry.reject(new Error("Backend pool shutting down"));
         }
+        if (this.filesystemRetirement) await this.filesystemRetirement;
         const starting = this.starting;
         if (starting) {
             try {
@@ -4274,9 +4492,13 @@ class ScopedController {
 
     private hostedCallOutcome(response: JsonRecord | null, resolution: AdmittedScope, parameters: JsonRecord | null): JsonRecord | null {
         const isHostedChatgptCall = !this.name.startsWith("local.") && chatgptConversationKey(parameters?._meta) !== null;
-        return response && isHostedChatgptCall && resolution.server === MCP_SERVER_COMMANDS && parameters?.task === undefined
-            ? hostedCommandOutcome(response)
-            : response;
+        if (!response || !isHostedChatgptCall || parameters?.task !== undefined) return response;
+        if (resolution.server === MCP_SERVER_COMMANDS) return hostedCommandOutcome(response);
+        if (isFilesystemMutationTool(resolution.server, parameters?.name)) return hostedFilesystemMutationOutcome(response);
+        if (resolution.server === MCP_SERVER_XACPX && typeof parameters?.name === "string" && XACPX_OBSERVATION_TOOLS.has(parameters.name))
+            return hostedXacpxObservationOutcome(response, parameters.name);
+        if (resolution.server === MCP_SERVER_LSP) return hostedLspPathRefusal(response);
+        return response;
     }
     pruneExpiredTaskPins(): void {
         this.catalogue.pruneExpiredTaskPins();
@@ -4360,7 +4582,10 @@ class ScopedController {
     }
 
     isFilesystemMutationActive(workspace: string): boolean {
-        return hasOverlappingFilesystemMutation(this.filesystemMutations.keys(), workspace);
+        return (
+            hasOverlappingFilesystemMutation(this.filesystemMutations.keys(), workspace) ||
+            this.scopes.values().some((controller) => controller.hasUnsettledFilesystemMutation(workspace))
+        );
     }
 
     /** Retire the frontend after the Router has acknowledged coordinator close.

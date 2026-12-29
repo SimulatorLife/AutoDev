@@ -33,6 +33,8 @@ const commandObservationLimits = {
     maxEntries: 150_000,
     maxBytes: 1024 ** 3
 };
+export type InputObservationLimits = typeof commandObservationLimits;
+
 const goalObservationLimits = {
     timeoutMs: 45_000,
     maxEntries: 225_000,
@@ -75,7 +77,6 @@ function observationCapacityFailure(
 }
 
 export function createRevisionObservationAdmission(options: HostObservationAdmissionOptions = {}) {
-    type InputObservationLimits = typeof commandObservationLimits;
     let activeGoalObservations = 0;
     let activeCommandObservations = 0;
 

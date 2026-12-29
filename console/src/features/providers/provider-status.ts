@@ -33,8 +33,11 @@ export type ProviderVerdict =
     | "cooling-down"
     | "unavailable"
     | "quota-exhausted"
+    | "quota-report-exhausted"
     | "not-observed"
     | "ready";
+
+const NOT_OBSERVED_TONE = "not-observed" as const;
 
 export type ProviderStatus = {
     /**
@@ -109,6 +112,35 @@ function activeFailureStatus(activeFailure: ProviderActiveFailure, provider: Con
 }
 
 /**
+Quota reports describe the collector's observed lane; only Runtime's
+explicit candidate exclusions establish the managed route's quota block.
+*/
+function resolveQuotaStatus(provider: ControlApiProviderRecord, reportExhaustion: ProviderQuotaExhaustion | undefined): ProviderStatus | null {
+    const models = provider.routingQuota?.models;
+    const runtimeExhaustion = models?.length && models.every((model) => model.exclusion !== null) ? models[0]?.exclusion : null;
+    if (runtimeExhaustion) {
+        return {
+            verdict: "quota-exhausted",
+            tone: "unavailable",
+            label: "Quota exhausted",
+            title: `Quota scope ${runtimeExhaustion.scope} is exhausted (limiting window: ${runtimeExhaustion.limitingWindowId}). Runtime excludes all configured allocation candidates covered by this evidence.`
+        };
+    }
+    if (!reportExhaustion) return null;
+    const allocation = models?.length
+        ? models.some((model) => model.exclusion !== null)
+            ? "Runtime reports quota exclusions for only some configured candidates."
+            : "Runtime reports no quota exclusion for the configured candidates."
+        : "Runtime allocation quota exclusion was not observed.";
+    return {
+        verdict: "quota-report-exhausted",
+        tone: NOT_OBSERVED_TONE,
+        label: "Quota report exhausted",
+        title: `Reported quota scope ${reportExhaustion.scope} is exhausted (limiting window: ${reportExhaustion.limitingWindowId}). ${allocation} The report alone does not establish the managed account's quota or route readiness.`
+    };
+}
+
+/**
 The blocking state that stops this provider serving a request, or null when it
 can.
 
@@ -119,10 +151,10 @@ credentials before live health. The most fundamental blocker is reported, not
 the most recently discovered one.
 
 Runtime health remains distinct from quota: an unavailable health verdict is
-retained, while an explicit fresh exhausted quota scope replaces `Ready` or
-missing health evidence with a yellow, scoped UI verdict. A configured route
-with no successful observation and no such quota verdict is `Not observed`,
-not `Ready`. A provider whose account must be signed in again -- a web-chat
+retained, while explicit Runtime allocation exclusions establish a scoped
+quota block. Report-only exhaustion is still visible, but does not establish
+the managed route's readiness. A configured route with no successful
+observation and no such quota verdict is `Not observed`, not `Ready`. A provider whose account must be signed in again -- a web-chat
 site signed out in the browser it is driven through -- reads `Sign-in
 required`: it is an action for the operator, not an outage that passes by
 itself.
@@ -158,24 +190,12 @@ export function resolveProviderStatus(provider: ControlApiProviderRecord, quotaE
     const activeFailure = providerActiveFailure(provider.health);
     if (activeFailure !== null) return activeFailureStatus(activeFailure, provider);
     const readiness = providerHealthReadiness(provider.health);
-    const runtimeModels = provider.routingQuota?.models;
-    // Runtime candidate exclusions can add an exhaustion verdict, but they
-    // cannot clear a fresh provider-level quota scope that is already exhausted.
-    const runtimeExhaustion =
-        runtimeModels?.length && runtimeModels.every((model) => model.exclusion !== null) ? (runtimeModels[0]?.exclusion ?? undefined) : undefined;
-    const exhaustion = runtimeExhaustion ?? quotaExhaustion;
-    if (exhaustion !== undefined) {
-        return {
-            verdict: "quota-exhausted",
-            tone: "unavailable",
-            label: "Quota exhausted",
-            title: `Quota scope ${exhaustion.scope} is exhausted (limiting window: ${exhaustion.limitingWindowId}). ${runtimeExhaustion === undefined ? "This scoped report does not change Runtime health or routing." : "Runtime excludes all configured allocation candidates covered by this evidence."}`
-        };
-    }
+    const quotaStatus = resolveQuotaStatus(provider, quotaExhaustion);
+    if (quotaStatus) return quotaStatus;
     if (readiness === "not-observed") {
         return {
             verdict: "not-observed",
-            tone: "not-observed",
+            tone: NOT_OBSERVED_TONE,
             label: NOT_OBSERVED_LABEL,
             title: "No successful provider health observation is available yet."
         };

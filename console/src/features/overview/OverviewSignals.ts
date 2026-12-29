@@ -100,6 +100,7 @@ function providersBody(data: OverviewProviderVerdicts): React.JSX.Element {
     const total = count(data.total);
     const ready = count(data.ready);
     const quotaExhausted = count(data.quotaExhausted);
+    const quotaReportedExhausted = count(data.quotaReportedExhausted);
     const notObserved = count(data.notObserved);
     const unavailable = count(data.unavailable);
     const needsAttention = count(data.needsAttention);
@@ -109,7 +110,8 @@ function providersBody(data: OverviewProviderVerdicts): React.JSX.Element {
         facts([
             fact("Providers", total),
             fact("Ready", ready),
-            fact("Quota exhausted", quotaExhausted, data.quotaEvidence === "partial" ? "Partial data" : undefined),
+            fact("Quota blocked", quotaExhausted),
+            fact("Quota reports exhausted", quotaReportedExhausted, data.quotaEvidence === "partial" ? "Partial data" : undefined),
             fact("Not observed", notObserved),
             fact("Unavailable", unavailable),
             fact("Needs attention", needsAttention)

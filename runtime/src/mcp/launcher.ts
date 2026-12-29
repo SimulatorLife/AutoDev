@@ -438,7 +438,12 @@ async function runMcpCommand(
 ): Promise<number> {
     const command = resolveMcpCommand(name, environment);
     if (!isExecutable(command.binary)) throw new Error(`AutoDev MCP binary is missing or not executable: ${command.binary}`);
-    const serverEnvironment = name === MCP_SERVER_GITHUB ? githubMcpEnvironment(environment) : environment;
+    const serverEnvironment =
+        name === MCP_SERVER_GITHUB
+            ? githubMcpEnvironment(environment)
+            : name === "lsp"
+              ? { ...environment, AUTODEV_MCP_WORKSPACE: physicalPath(workspace) }
+              : environment;
     const childEnvironment =
         command.pathPrepend.length > 0
             ? {

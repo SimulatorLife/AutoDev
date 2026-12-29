@@ -47,6 +47,7 @@ export interface PooledLiveBackend {
     send(message: JsonRecord): void;
     setProtocolVersion?(version: string): void;
     close(): Promise<void>;
+    retireAndVerify?(): Promise<boolean>;
     kill(): void;
 }
 
@@ -476,20 +477,33 @@ export function connectStdioPooledBackend(
     });
     const lines: Interface = createInterface({ input: child.stdout! });
     let isClosed = false;
+    let stopping: Promise<boolean> | undefined;
+    const didStop = (): Promise<boolean> => {
+        if (stopping) return stopping;
+        if (isClosed) return Promise.resolve(child.exitCode !== null || child.signalCode !== null);
+        isClosed = true;
+        lines.close();
+        stopping = didStopChild(child, { termGraceMs: PROCESS_KILL_GRACE_MS, killGraceMs: 1000, group: true });
+        return stopping;
+    };
     const live: PooledLiveBackend = {
         send: (message) => {
             if (isClosed || !child.stdin || child.stdin.destroyed) return;
             child.stdin.write(`${JSON.stringify(message)}\n`);
         },
         close: async () => {
-            if (isClosed) return;
-            isClosed = true;
-            lines.close();
-            await didStopChild(child, {
-                termGraceMs: PROCESS_KILL_GRACE_MS,
-                killGraceMs: 1000,
-                group: true
-            });
+            await didStop();
+        },
+        retireAndVerify: async () => {
+            if (!(await didStop()) || process.platform === "win32" || typeof child.pid !== "number") return false;
+            // Observing the leader exit alone does not rule out a surviving native descendant.
+            // Never signal a group again after its leader has exited; only observe absence.
+            try {
+                process.kill(-child.pid, 0);
+                return false;
+            } catch (error) {
+                return isRecord(error) && error.code === "ESRCH";
+            }
         },
         kill: () => {
             if (isClosed) return;

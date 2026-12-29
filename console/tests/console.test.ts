@@ -3285,8 +3285,8 @@ test("quota exhaustion changes Ready without overriding provider configuration o
     };
 
     const exhausted = resolveProviderStatus(healthyProvider, quotaExhaustion);
-    assert.equal(exhausted.label, "Quota exhausted");
-    assert.equal(exhausted.tone, "unavailable");
+    assert.equal(exhausted.label, "Quota report exhausted");
+    assert.equal(exhausted.tone, "not-observed");
 
     assert.equal(resolveProviderStatus({ ...healthyProvider, disabled: true }, quotaExhaustion).label, "Disabled");
     assert.equal(resolveProviderStatus({ ...healthyProvider, route: null }, quotaExhaustion).label, "Missing CODEX_ROUTE");

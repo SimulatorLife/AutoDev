@@ -26,7 +26,7 @@ import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { externalMcpBackend } from "../src/mcp/chatgpt-filesystem-sandbox.ts";
 import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { createXacpxRecoveryCli } from "../src/operations/host/lifecycle.ts";
-import { REQUIRED_XACPX_PEER_TOOLS, REQUIRED_XACPX_TOOLS } from "../src/platform/mcp-gateway-policy-review.ts";
+import { missingRequiredXacpxTools, REQUIRED_XACPX_PEER_TOOLS } from "../src/platform/mcp-gateway-policy-review.ts";
 import { mcpGatewayAuthPaths } from "../src/platform/mcp-gateway-service.ts";
 import { checkGatewayXacpx } from "../src/platform/mcp-gateway-task-listing.ts";
 import { RouterIngress } from "../src/router/ingress.ts";
@@ -39,12 +39,7 @@ import {
     orchestrationPeerRequestId,
     XACPX_WORKSPACE_RETIRE_METHOD
 } from "../src/shared/xacpx-coordinator-session.ts";
-import {
-    hasXacpxCoordinatorCheckpoint,
-    inspectCoordinatorCheckpoint,
-    openXacpxCoordinatorJournal,
-    xacpxCheckpointRequiredVersion
-} from "../src/xacpx/coordinator-journal.ts";
+import { inspectCoordinatorCheckpoint, openXacpxCoordinatorJournal, xacpxCheckpointRequiredVersion } from "../src/xacpx/coordinator-journal.ts";
 import { ExecutorCleanupFailure } from "../src/xacpx/executor-supervisor.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { startXacpxOrchestrationIpcServer, type XacpxPeerRequestRecord, type XacpxPeerWatchResult } from "../src/xacpx/orchestration-ipc.ts";
@@ -1081,7 +1076,7 @@ test("checkGatewayXacpx verifies live tool surface, peer listing and message loo
             const tools =
                 mode === "missing-peer-tools"
                     ? ["delegate_request", "task_get", "task_list", "task_watch", "task_cancel"]
-                    : [...new Set([...REQUIRED_XACPX_TOOLS, "provider_eligibility", "delegate_batch"])]
+                    : [...new Set([...missingRequiredXacpxTools([]), "provider_eligibility", "delegate_batch"])]
                           .filter((name) => mode !== "missing-eligibility" || name !== "provider_eligibility")
                           .filter((name) => mode !== "missing-batch" || name !== "delegate_batch");
             return {
@@ -1211,8 +1206,8 @@ test("checkGatewayXacpx verifies live tool surface, peer listing and message loo
                 mcpPort: port,
                 policyFile: path.join(REPO_ROOT, ".rulesync/permissions.jsonc"),
                 policyDigest: "0".repeat(64),
-                reviewed: { xacpx: [...REQUIRED_XACPX_TOOLS] },
-                grants: { xacpx: [...REQUIRED_XACPX_TOOLS] }
+                reviewed: { xacpx: [...missingRequiredXacpxTools([])] },
+                grants: { xacpx: [...missingRequiredXacpxTools([])] }
             }) + "\n"
         );
         privateWrite(
@@ -1299,7 +1294,7 @@ test("coordinator journal preserves completed work across IPC worker restart and
         });
     try {
         await register();
-        assert.equal(hasXacpxCoordinatorCheckpoint(journal, coordinatorSession, workspace), false);
+        assert.equal(xacpxCheckpointRequiredVersion(journal, coordinatorSession, workspace), null);
         const first = await spawnWorker(socketPath, coordinatorSession, "explorer", workspace);
         const peer = await rpcOk<XacpxPeerRequestRecord>(socketPath, "peer.delegate", {
             coordinatorSession,
@@ -1311,8 +1306,8 @@ test("coordinator journal preserves completed work across IPC worker restart and
         });
         assert.equal(peer.status, "needs_confirmation");
         await ipc.close();
-        assert.equal(hasXacpxCoordinatorCheckpoint(journal, coordinatorSession, workspace), true);
-        assert.equal(hasXacpxCoordinatorCheckpoint(journal, coordinatorSession, foreign), false);
+        assert.notEqual(xacpxCheckpointRequiredVersion(journal, coordinatorSession, workspace), null);
+        assert.equal(xacpxCheckpointRequiredVersion(journal, coordinatorSession, foreign), null);
         ipc = await start();
         await register();
         const restored = await rpcOk<{ status: string; resultText: string }>(socketPath, "task.get", { coordinatorSession, taskId: first.taskId });
@@ -1874,11 +1869,11 @@ test("shutdown checkpoints idle coordinators independently of unsettled work in 
         // Wait for the idle owner's lease to be released, while the other
         // coordinator's turn intentionally remains unsettled.
         const deadline = Date.now() + 5000;
-        while (!hasXacpxCoordinatorCheckpoint(journal, "idle", root) && Date.now() < deadline) {
+        while (xacpxCheckpointRequiredVersion(journal, "idle", root) === null && Date.now() < deadline) {
             await new Promise<void>((resolve) => setTimeout(resolve, 10));
         }
-        assert.equal(hasXacpxCoordinatorCheckpoint(journal, "idle", root), true);
-        assert.equal(hasXacpxCoordinatorCheckpoint(journal, "busy", root), false);
+        assert.notEqual(xacpxCheckpointRequiredVersion(journal, "idle", root), null);
+        assert.equal(xacpxCheckpointRequiredVersion(journal, "busy", root), null);
         const checkpoint = openXacpxCoordinatorJournal(journal, "idle", root);
         try {
             assert.equal(checkpoint.previous?.mayHaveExecuted, false);

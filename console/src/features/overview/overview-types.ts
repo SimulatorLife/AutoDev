@@ -31,9 +31,15 @@ export interface OverviewProviderVerdicts {
     readonly total: number;
     readonly ready: number;
     /**
-  `null` when the quota report has no usable fresh evidence: not observed, not zero.
+  Count of primary Runtime quota-blocked verdicts; null when managed
+  allocation quota coverage is absent or incomplete.
   */
     readonly quotaExhausted: number | null;
+    /**
+  Independent count of configured providers with a fresh exhausted quota
+  report, including reports that do not establish managed route readiness.
+  */
+    readonly quotaReportedExhausted: number | null;
     readonly notObserved: number;
     /**
   Failing health or cooldown, excluding quota exhaustion.
@@ -44,7 +50,7 @@ export interface OverviewProviderVerdicts {
   */
     readonly needsAttention: number;
     /**
-  Quality of the quota evidence behind `quotaExhausted`.
+  Quality of the collector evidence behind `quotaReportedExhausted`.
   */
     readonly quotaEvidence: QuotaExhaustionEvidence;
 }

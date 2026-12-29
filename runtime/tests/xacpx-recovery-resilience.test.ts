@@ -34,7 +34,7 @@ import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { type ProcessRecord } from "../src/mcp/command-process-ledger.ts";
 import { CommandProcessTree, readProcessStartIdentitySync, startProcessTreeObserver } from "../src/mcp/command-process-tree.ts";
 import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
-import { createWorkspaceLease, inspectCommandLeases } from "../src/mcp/commands-main.ts";
+import { createWorkspaceLease, readCommandLeaseDirectory } from "../src/mcp/commands-main.ts";
 import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { createXacpxRecoveryCli } from "../src/operations/host/lifecycle.ts";
 import { createOpencliHealthServer } from "../src/providers/opencli.ts";
@@ -1163,7 +1163,7 @@ test("[host] Commands MCP lease detects PID reuse via OS start identity and sche
             ].join("\n") + "\n",
             { mode: 0o600 }
         );
-        const reports = inspectCommandLeases(runDirectory);
+        const reports = readCommandLeaseDirectory(runDirectory)?.leases ?? [];
         assert.equal(reports.length, 1);
         assert.equal(reports[0]?.isHolderAlive, false, "PID with mismatched start identity must not look alive");
         assert.equal(reports[0]?.isCommandAlive, false, "command PID with mismatched start identity must not look alive");
