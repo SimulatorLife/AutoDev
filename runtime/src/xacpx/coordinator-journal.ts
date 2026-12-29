@@ -14,10 +14,8 @@ import {
     resolvePathWithExistingAncestor,
     tryAcquireDirectoryLease
 } from "@simulatorlife/autodev-data/files";
-import { runCommand } from "@simulatorlife/autodev-data/subprocess";
 import { z } from "zod";
 
-import { isRecordedProcessAlive } from "../mcp/command-process-tree.ts";
 import { xacpxTaskProvenanceSchema } from "../shared/execution-context.ts";
 import {
     assertPrivateDirectory,
@@ -187,7 +185,7 @@ const diagnosticSchema = z.discriminatedUnion("event", [
 
 export interface ExecutorReceiptEvidence {
     readonly ticketId: string;
-    readonly state: "settled" | "unrecorded" | "failed" | "invalid" | "unreadable";
+    readonly state: "settled" | "unrecorded" | "failed" | "invalid" | "unreadable" | "unverified";
     readonly reason?: string;
     readonly recordDigest?: string;
     readonly diagnostics?: readonly z.infer<typeof diagnosticSchema>[];
@@ -219,17 +217,6 @@ export interface XacpxBlockingScope {
     readonly readOnly?: boolean;
     readonly settlementState: string;
     readonly failureReason?: string;
-}
-
-/**
-Whether an offline ticket cannot establish the process evidence the existing
-ACP settlement authority requires. OpenCLI can instead ask its own authority
-using retained ticket metadata; a live coordinator can still settle receipts.
-*/
-function hasMissingOfflineProcessEvidence(receipt: ExecutorReceiptEvidence, transport: XacpxBlockingScope["transport"]): boolean {
-    if (transport === "opencli") return false;
-    const requiresProcessEvidence = receipt.state === "unrecorded" || (receipt.state === "failed" && receipt.reason === "observation_failed");
-    return requiresProcessEvidence && (transport !== "acp" || receipt.diagnosticsState !== undefined || !receipt.diagnostics?.length);
 }
 
 function classifyCheckpointRecovery(
@@ -320,12 +307,12 @@ function classifyCheckpointRecovery(
                 "One or more executor receipts are unreadable or corrupted. Inspect the receipts and verify subprocesses manually before reconciling."
         };
     }
-    if (!hasLiveOwner && unresolved.some((receipt, index) => hasMissingOfflineProcessEvidence(receipt, blockingScopes[index]?.transport))) {
+    if (unresolved.some((receipt) => receipt.state === "unverified")) {
         return {
             recoveryState: "missing_evidence",
             blockingScopes,
             recommendedAction:
-                "Offline executor recovery is missing required process diagnostics. Await an authoritative settlement receipt, or independently verify prior executors before operator reconciliation."
+                "A retained legacy process-exit settlement was inferred from diagnostics, not verified executor cleanup. Independently verify complete executor cleanup before operator reconciliation."
         };
     }
     if (unresolved.some((receipt) => receipt.state === "failed" && receipt.reason === "observation_failed")) {
@@ -333,7 +320,7 @@ function classifyCheckpointRecovery(
             recoveryState: "failed_process_observation",
             blockingScopes,
             recommendedAction:
-                "Process-tree observation failed during prior cleanup. Recovery settles it once no process holds the receipt and the recorded processes have exited; if it persists, verify the reported PIDs and run `autodev xacpx reconcile`."
+                "Process-tree observation failed during prior cleanup. Root process diagnostics cannot prove detached descendant cleanup. Await an authoritative settlement receipt, or independently verify complete executor cleanup before operator reconciliation."
         };
     }
     if (unresolved.some((receipt) => receipt.state === "failed")) {
@@ -342,6 +329,14 @@ function classifyCheckpointRecovery(
             blockingScopes,
             recommendedAction:
                 "Executor cleanup reported a failure. Verify no lingering worker subprocesses exist, then run `autodev xacpx reconcile`."
+        };
+    }
+    if (!hasLiveOwner && blockingScopes.some((scope) => scope.transport !== "opencli")) {
+        return {
+            recoveryState: "missing_evidence",
+            blockingScopes,
+            recommendedAction:
+                "No authoritative executor settlement receipt is available. Process diagnostics may help locate prior executors but cannot prove cleanup. Await the supervisor receipt, or independently verify complete executor cleanup before operator reconciliation."
         };
     }
     const areAllOpencliUnrecorded = blockingScopes.every((scope) => scope.transport === "opencli");
@@ -357,7 +352,7 @@ function classifyCheckpointRecovery(
         recoveryState: "active_cleanup",
         blockingScopes,
         recommendedAction:
-            "Detached executor supervisor has not yet written its settlement receipt; recovery unblocks once it settles or, if it is gone, once its recorded processes have exited."
+            "Detached executor supervisor has not yet written its settlement receipt. Await authoritative settlement, or independently verify complete executor cleanup before operator reconciliation."
     };
 }
 
@@ -511,6 +506,17 @@ function inspectTicketInDirectory(journalDirectory: string, ticketId: string): E
         if (raw.length > 32_768) return { ...receipt, diagnosticsDigest, diagnosticsState: "invalid" };
         try {
             const diagnostics = raw.split("\n").map((line) => diagnosticSchema.parse(JSON.parse(line)));
+            // Historical process-exit recovery wrote the same settled marker
+            // as the supervisor. Where its explicit provenance survives, do
+            // not mistake it for positive cleanup unless an independent ACP
+            // producer also recorded successful durable settlement.
+            const settlements = diagnostics.filter((event) => event.event === "settlement");
+            if (
+                receipt.state === "settled" &&
+                settlements.some((event) => event.outcome === "settled" && event.source === "process_exit") &&
+                settlements.every((event) => event.outcome !== "settled" || (event.source !== undefined && event.source !== "acp"))
+            )
+                return { ...receipt, state: "unverified", reason: "legacy_process_exit", diagnosticsDigest, diagnostics };
             return { ...receipt, diagnosticsDigest, diagnostics };
         } catch {
             return { ...receipt, diagnosticsDigest, diagnosticsState: "invalid" };
@@ -518,74 +524,6 @@ function inspectTicketInDirectory(journalDirectory: string, ticketId: string): E
     } catch {
         return { ...receipt, diagnosticsState: "unreadable" };
     }
-}
-
-/**
-Host evidence that an ACP executor ticket can no longer change. The detached
-supervisor receives the receipt as an inherited descriptor, so a receipt no
-process holds open can never be written again; the recorded process
-identities then prove the supervisor and its executor root are gone.
-*/
-export interface ExecutorProcessObservation {
-    /**
-    False only when no process holds the receipt open; null when the host
-    cannot tell, which never counts as proof.
-    */
-    readonly isReceiptHeld: (receiptPath: string) => Promise<boolean | null>;
-    /**
-    True when the recorded process may still be running (fail-closed).
-    */
-    readonly isProcessAlive: (pid: number, start: string | null) => boolean;
-}
-
-const HOST_EXECUTOR_PROCESS_OBSERVATION: ExecutorProcessObservation = {
-    async isReceiptHeld(receiptPath) {
-        if (process.platform === "win32") return null;
-        // lsof walks every process; never run it on the event loop.
-        const result = await runCommand("lsof", ["-w", "-t", "--", receiptPath], { maxOutput: 64 * 1024, timeoutMs: 15_000 });
-        if (result.status === 0) return result.stdout.trim().length > 0 ? true : null;
-        return result.status === 1 && !result.stdout.trim() && !result.stderr.trim() ? false : null;
-    },
-    isProcessAlive: isRecordedProcessAlive
-};
-
-/**
-The settlement reason for an ACP ticket whose supervisor can no longer
-settle it, or null while any evidence is missing or a recorded process may
-still run. It covers an unrecorded receipt and a cleanup whose process
-observation failed; every other failure stays for an operator.
-*/
-async function exitedAcpTicketSettlement(
-    journalDirectory: string,
-    receipt: ExecutorReceiptEvidence,
-    meta: ExecutorTicketMetadata | undefined,
-    observation: ExecutorProcessObservation
-): Promise<"processes_exited" | "never_started" | null> {
-    const isObservationFailure = receipt.state === "failed" && receipt.reason === "observation_failed";
-    if (!isObservationFailure && receipt.state !== "unrecorded") return null;
-    const diagnostics = receipt.diagnostics;
-    if (!diagnostics || receipt.diagnosticsState) return null;
-    const admitted = diagnostics.find((event) => event.event === "admitted");
-    if ((meta?.transport ?? admitted?.attribution.transport) !== "acp") return null;
-    const identity = diagnostics.find((event) => event.event === "process_identity");
-    const processes: Array<readonly [number, string | null]> = identity
-        ? [
-              [identity.supervisorPid, identity.supervisorStart],
-              [identity.executorPid, identity.executorStart]
-          ]
-        : diagnostics.flatMap((event): Array<readonly [number, string | null]> => {
-              if (event.event === "supervisor_started") return [[event.supervisorPid, null]];
-              if (event.event === "executor_spawned") return [[event.executorPid, null]];
-              return [];
-          });
-    // The cheap process check runs first, so a ticket that is still running
-    // never costs a receipt-holder scan.
-    if (
-        processes.some(([pid, start]) => observation.isProcessAlive(pid, start)) ||
-        (await observation.isReceiptHeld(ticketPathInDirectory(journalDirectory, receipt.ticketId))) !== false
-    )
-        return null;
-    return diagnostics.some((event) => event.event === "supervisor_started") ? "processes_exited" : "never_started";
 }
 
 /**
@@ -659,7 +597,6 @@ export function openXacpxCoordinatorJournal(
     ticketsSettled(ids: readonly string[]): boolean;
     inspectTickets(ids: readonly string[] | undefined): ExecutorReceiptEvidence[] | null;
     recordAuthoritativeSettlement(ticketId: string, source: "opencli", reason?: string): boolean;
-    settleExitedAcpTickets(ids: readonly string[], observation?: ExecutorProcessObservation): Promise<readonly string[]>;
     discardTickets(ids: readonly string[]): void;
     recordOperatorReconciliation(digest: string, evidence: string, receipts: readonly ExecutorReceiptEvidence[] | null): void;
     recordTaskNativeCodexOrigin(task: XacpxTaskRecord, origin: NativeCodexOrigin): void;
@@ -677,7 +614,6 @@ export function openXacpxCoordinatorJournal(
         let isClosed = false;
         const ticketFile = (id: string): string => ticketPathInDirectory(journalDirectory, id);
         const diagnosticFile = (id: string): string => diagnosticPathInDirectory(journalDirectory, id);
-        const inspectReceipt = (ticketId: string): ExecutorReceiptEvidence => inspectReceiptInDirectory(journalDirectory, ticketId);
         const inspectTicket = (ticketId: string): ExecutorReceiptEvidence => inspectTicketInDirectory(journalDirectory, ticketId);
         const allocateTicket = (record: (id: string) => void, attribution?: ExecutorAttribution): ExecutorTicket => {
             if (isClosed) throw new Error(JOURNAL_CLOSED_MESSAGE);
@@ -707,8 +643,8 @@ export function openXacpxCoordinatorJournal(
                 throw error;
             }
         };
-        const writeSettlement = (ticketId: string, mode: number, source: "opencli" | "process_exit", reason: string | undefined): void => {
-            const receiptFd = openSync(ticketFile(ticketId), constants.O_WRONLY | mode | constants.O_NOFOLLOW, 0o600);
+        const writeSettlement = (ticketId: string, source: "opencli", reason: string | undefined): void => {
+            const receiptFd = openSync(ticketFile(ticketId), constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW, 0o600);
             try {
                 writeAndSyncPrivateRecord(receiptFd, ACP_EXECUTOR_SETTLED);
             } finally {
@@ -787,7 +723,7 @@ export function openXacpxCoordinatorJournal(
             },
             ticketsSettled(ids) {
                 if (isClosed || new Set(ids).size !== ids.length) return false;
-                return ids.every((id) => inspectReceipt(id).state === "settled");
+                return ids.every((id) => inspectTicket(id).state === "settled");
             },
             inspectTickets(ids) {
                 if (isClosed) throw new Error(JOURNAL_CLOSED_MESSAGE);
@@ -795,27 +731,11 @@ export function openXacpxCoordinatorJournal(
             },
             recordAuthoritativeSettlement(ticketId, source, reason) {
                 if (isClosed) throw new Error(JOURNAL_CLOSED_MESSAGE);
-                const current = inspectReceipt(ticketId);
+                const current = inspectTicket(ticketId);
                 if (current.state === "settled") return true;
                 if (current.state !== "unrecorded") return false;
-                writeSettlement(ticketId, constants.O_APPEND, source, reason);
+                writeSettlement(ticketId, source, reason);
                 return true;
-            },
-            async settleExitedAcpTickets(ids, observation = HOST_EXECUTOR_PROCESS_OBSERVATION) {
-                if (isClosed) throw new Error(JOURNAL_CLOSED_MESSAGE);
-                const checkpoint = privateRead(file);
-                const metadata = checkpoint ? (decode(checkpoint, session, workspace).ticketMetadata ?? {}) : {};
-                const settled: string[] = [];
-                for (const ticketId of ids) {
-                    const receipt = inspectTicket(ticketId);
-                    // eslint-disable-next-line no-await-in-loop -- one receipt-holder scan at a time.
-                    const reason = await exitedAcpTicketSettlement(journalDirectory, receipt, metadata[ticketId], observation);
-                    if (!reason || isClosed) continue;
-                    // An unrecorded receipt is completed; a failed observation is replaced.
-                    writeSettlement(ticketId, receipt.state === "unrecorded" ? constants.O_APPEND : constants.O_TRUNC, "process_exit", reason);
-                    settled.push(ticketId);
-                }
-                return settled;
             },
             discardTickets(ids) {
                 if (isClosed) return;
@@ -1533,12 +1453,11 @@ type JournalReconcileResult =
 /**
 Reconciles one journal whose exclusive lease is held.
 */
-async function reconcileJournal(
+function reconcileJournal(
     journal: ReturnType<typeof openXacpxCoordinatorJournal>,
     snapshot: XacpxCoordinatorCheckpoint,
-    verifiedOpencli: Map<string, string | undefined>,
-    observation: ExecutorProcessObservation
-): Promise<JournalReconcileResult> {
+    verifiedOpencli: Map<string, string | undefined>
+): JournalReconcileResult {
     try {
         const current = journal.readCurrent();
         if (!current || !current.mayHaveExecuted) return { outcome: "skipped" };
@@ -1551,7 +1470,6 @@ async function reconcileJournal(
                 journal.recordAuthoritativeSettlement(ticketId, "opencli", reason);
             }
         }
-        await journal.settleExitedAcpTickets(tickets, observation);
         if (!journal.ticketsSettled(tickets)) {
             return { outcome: "dirty", coordinatorSession: current.coordinatorSession };
         }
@@ -1576,10 +1494,10 @@ async function reconcileJournal(
 /**
 Safely auto-reconcile unleased dirty coordinator journals whose admitted
 executors have all produced authoritative settlement proof: ACP `settled=1`
-receipts on disk, confirmed settled OpenCLI executions, or ACP tickets whose
-receipt no process holds and whose recorded processes have exited.
-Never touches leased journals, legacy dirty checkpoints, failed receipts, or
-unverified executions.
+receipts on disk or confirmed settled OpenCLI executions. A receipt with no
+holder and best-effort process-root diagnostics cannot establish that detached
+descendants are gone or a launch never happened. Never touches leased journals,
+legacy dirty checkpoints, failed receipts, or unverified executions.
 */
 export async function reconcileUnleasedCoordinatorJournals(
     root: string,
@@ -1588,7 +1506,6 @@ export async function reconcileUnleasedCoordinatorJournals(
             executionId: string,
             expected: OpencliSettlementCandidate
         ) => Promise<{ readonly settled: boolean; readonly reason?: string } | null>;
-        readonly processObservation?: ExecutorProcessObservation;
         readonly signal?: AbortSignal;
     } = {}
 ): Promise<{
@@ -1635,7 +1552,7 @@ export async function reconcileUnleasedCoordinatorJournals(
             for await (const settled of opencliSettlementOutcomes(options.reconcileOpencli, candidates, options.signal)) {
                 verifiedOpencli.set(settled.ticketId, settled.reason);
             }
-            result = await reconcileJournal(journal, current, verifiedOpencli, options.processObservation ?? HOST_EXECUTOR_PROCESS_OBSERVATION);
+            result = reconcileJournal(journal, current, verifiedOpencli);
         } finally {
             journal.close();
         }

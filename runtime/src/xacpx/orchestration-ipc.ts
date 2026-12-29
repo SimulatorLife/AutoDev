@@ -958,10 +958,8 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         const initialReceipts = journal.inspectTickets(tickets) ?? [];
         const metadataMap = ticketMetadata.get(session);
         await settleOpencliReceipts(journal, initialReceipts, metadataMap, attemptState);
-        // ACP tickets whose supervisor is gone and whose recorded processes
-        // exited can never be settled by that supervisor; a live one still
-        // holds its receipt open and is left alone.
-        await journal.settleExitedAcpTickets(tickets);
+        // ACP recovery consumes only the durable supervisor/nonlaunch receipt.
+        // Best-effort process logs cannot establish detached descendant cleanup.
 
         const updatedReceipts = journal.inspectTickets(tickets) ?? [];
         const uncertainWorkers = retireSettledWorkers(session, updatedReceipts, metadataMap);

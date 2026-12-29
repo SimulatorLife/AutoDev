@@ -50,8 +50,8 @@ import { COOLDOWNS } from "../src/router/cooldown/index.ts";
 import { RoutingPolicy } from "../src/router/routing.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { type ProcessRecord } from "../src/shared/os-observation.ts";
+import { writeAndSyncPrivateRecord } from "../src/shared/private-service-files.ts";
 import {
-    type ExecutorProcessObservation,
     findCoordinatorForPeerRequest,
     listCoordinatorJournals,
     openXacpxCoordinatorJournal,
@@ -1020,10 +1020,7 @@ test("unleased ACP recovery with missing diagnostics is missing evidence, not ac
                 journal.close();
                 const offline = listCoordinatorJournals(journalDirectory).find((entry) => entry.coordinatorSession === coordinator);
                 assert.equal(offline?.liveOwner, false);
-                assert.equal(
-                    offline?.recoveryState,
-                    mode === "opencli" ? "recoverable_interruption" : mode === "valid" ? "active_cleanup" : "missing_evidence"
-                );
+                assert.equal(offline?.recoveryState, mode === "opencli" ? "recoverable_interruption" : "missing_evidence");
                 assert.equal(offline?.mayHaveExecuted, true);
                 assert.equal(offline?.blockingScopes[0]?.settlementState, "unrecorded");
                 assert.equal(readFileSync(path.join(journalDirectory, directory, "checkpoint.json"), "utf8"), before);
@@ -1037,94 +1034,133 @@ test("unleased ACP recovery with missing diagnostics is missing evidence, not ac
     }
 });
 
-test("offline recovery settles ACP tickets only when no process holds the receipt and the recorded processes exited", async () => {
-    const root = makeTemporaryRoot("autodev-acp-exited-");
+test("offline ACP recovery requires a durable settlement receipt, not process diagnostics", async () => {
+    const root = makeTemporaryRoot("autodev-acp-incomplete-proof-");
     const journalDirectory = path.join(root, "journal");
     const ws = path.join(root, "ws");
     mkdirSync(ws);
     const at = new Date().toISOString();
-    const started = [
-        { event: "supervisor_started", at, supervisorPid: 41_001 },
-        { event: "executor_spawned", at, executorPid: 41_002 },
-        {
-            event: "process_identity",
-            at,
-            supervisorPid: 41_001,
-            supervisorStart: "Sat Dec 19 09:31:18 2026",
-            executorPid: 41_002,
-            executorStart: "Sat Dec 19 09:31:19 2026"
-        }
-    ];
+    const identity = {
+        event: "process_identity",
+        at,
+        supervisorPid: 41_001,
+        supervisorStart: "supervisor-start",
+        executorPid: 41_002,
+        executorStart: "executor-start"
+    };
+    const roots = [{ event: "supervisor_started", at, supervisorPid: 41_001 }, { event: "executor_spawned", at, executorPid: 41_002 }, identity];
     try {
-        const exited = journalWithAcpTicket(journalDirectory, ws, "coord-exited", "", started);
-        const neverStarted = journalWithAcpTicket(journalDirectory, ws, "coord-never-started", "", []);
-        const observationFailed = journalWithAcpTicket(journalDirectory, ws, "coord-observation-failed", "failed=observation_failed\n", started);
-        const held = journalWithAcpTicket(journalDirectory, ws, "coord-held", "", started);
-        const alive = journalWithAcpTicket(journalDirectory, ws, "coord-alive", "", [
-            { event: "supervisor_started", at, supervisorPid: 42_001 },
-            { event: "process_identity", at, supervisorPid: 42_001, supervisorStart: "start-a", executorPid: 42_002, executorStart: "start-b" }
+        journalWithAcpTicket(journalDirectory, ws, "coord-admitted-only", "", []);
+        journalWithAcpTicket(journalDirectory, ws, "coord-supervisor-only", "", [roots[0]!]);
+        journalWithAcpTicket(journalDirectory, ws, "coord-contradictory", "", [
+            roots[0]!,
+            { event: "executor_spawned", at, executorPid: 42_002 },
+            identity
         ]);
-        const unknown = journalWithAcpTicket(journalDirectory, ws, "coord-unknown", "", started);
-        journalWithAcpTicket(journalDirectory, ws, "coord-termination-failed", "failed=termination_failed\n", started);
-        const observed: Array<readonly [number, string | null]> = [];
-        const observation: ExecutorProcessObservation = {
-            isReceiptHeld: async (receiptPath) => (receiptPath.includes(held) ? true : receiptPath.includes(unknown) ? null : false),
-            isProcessAlive: (pid, start) => {
-                observed.push([pid, start]);
-                return pid === 42_002;
-            }
-        };
-
-        const result = await reconcileUnleasedCoordinatorJournals(journalDirectory, { processObservation: observation });
-
-        assert.deepEqual([...result.reconciled].sort(compareStrings), ["coord-exited", "coord-never-started", "coord-observation-failed"]);
-        assert.deepEqual([...result.remainingDirty].sort(compareStrings), ["coord-alive", "coord-held", "coord-termination-failed", "coord-unknown"]);
-        assert.ok(
-            observed.some(([pid, start]) => pid === 41_002 && start === "Sat Dec 19 09:31:19 2026"),
-            "a recorded identity is checked with its start time, so a reused PID never counts"
-        );
-        const states = new Map(listCoordinatorJournals(journalDirectory).map((entry) => [entry.coordinatorSession, entry.recoveryState]));
-        assert.equal(states.get("coord-exited"), "none");
-        assert.equal(states.get("coord-observation-failed"), "none");
-        assert.equal(states.get("coord-alive"), "active_cleanup");
-        assert.equal(states.get("coord-termination-failed"), "genuinely_unresolved");
-        assert.ok(exited && neverStarted && observationFailed && alive);
+        journalWithAcpTicket(journalDirectory, ws, "coord-double-identity", "failed=observation_failed\n", [
+            roots[0]!,
+            identity,
+            { ...identity, executorPid: 42_002, executorStart: "other-start" }
+        ]);
+        journalWithAcpTicket(journalDirectory, ws, "coord-observed-roots", "", roots);
+        journalWithAcpTicket(journalDirectory, ws, "coord-failed-observation", "failed=observation_failed\n", roots);
+        journalWithAcpTicket(journalDirectory, ws, "coord-termination-failed", "failed=termination_failed\n", roots);
+        journalWithAcpTicket(journalDirectory, ws, "coord-terminal-receipt", ACP_EXECUTOR_SETTLED, roots);
+        journalWithAcpTicket(journalDirectory, ws, "coord-unspawned-receipt", ACP_EXECUTOR_SETTLED, []);
+        const inferred = { event: "settlement", at, outcome: "settled", source: "process_exit", reason: "processes_exited" };
+        const supervisor = { event: "settlement", at, outcome: "settled" };
+        const definiteUnspawned = { ...supervisor, source: "acp", reason: "executable_not_found" };
+        const legacyTicket = journalWithAcpTicket(journalDirectory, ws, "coord-legacy-inferred", ACP_EXECUTOR_SETTLED, [...roots, inferred]);
+        journalWithAcpTicket(journalDirectory, ws, "coord-legacy-supervisor-proof", ACP_EXECUTOR_SETTLED, [...roots, inferred, supervisor]);
+        journalWithAcpTicket(journalDirectory, ws, "coord-legacy-unspawned-proof", ACP_EXECUTOR_SETTLED, [inferred, definiteUnspawned]);
+        const before = new Map(listCoordinatorJournals(journalDirectory).map((entry) => [entry.coordinatorSession, entry]));
+        assert.equal(before.get("coord-legacy-inferred")?.blockingScopes[0]?.settlementState, "unverified");
+        const legacyOwner = openXacpxCoordinatorJournal(journalDirectory, "coord-legacy-inferred", ws);
+        try {
+            assert.equal(legacyOwner.ticketsSettled([legacyTicket]), false);
+            assert.equal(legacyOwner.inspectTickets([legacyTicket])?.[0]?.reason, "legacy_process_exit");
+        } finally {
+            legacyOwner.close();
+        }
+        const result = await reconcileUnleasedCoordinatorJournals(journalDirectory);
+        assert.deepEqual([...result.reconciled].sort(compareStrings), [
+            "coord-legacy-supervisor-proof",
+            "coord-legacy-unspawned-proof",
+            "coord-terminal-receipt",
+            "coord-unspawned-receipt"
+        ]);
+        assert.deepEqual([...result.remainingDirty].sort(compareStrings), [
+            "coord-admitted-only",
+            "coord-contradictory",
+            "coord-double-identity",
+            "coord-failed-observation",
+            "coord-legacy-inferred",
+            "coord-observed-roots",
+            "coord-supervisor-only",
+            "coord-termination-failed"
+        ]);
+        const after = new Map(listCoordinatorJournals(journalDirectory).map((entry) => [entry.coordinatorSession, entry]));
+        for (const session of result.remainingDirty) {
+            assert.equal(after.get(session)?.mayHaveExecuted, true);
+            assert.equal(
+                after.get(session)?.checkpointDigest,
+                before.get(session)?.checkpointDigest,
+                "no inferred terminal receipt or altered checkpoint"
+            );
+        }
+        for (const session of ["coord-admitted-only", "coord-supervisor-only", "coord-contradictory", "coord-observed-roots"]) {
+            assert.equal(after.get(session)?.recoveryState, "missing_evidence");
+            assert.equal(after.get(session)?.blockingScopes[0]?.settlementState, "unrecorded");
+        }
+        for (const session of ["coord-double-identity", "coord-failed-observation"]) {
+            assert.equal(after.get(session)?.recoveryState, "failed_process_observation");
+            assert.equal(after.get(session)?.blockingScopes[0]?.failureReason, "observation_failed");
+        }
+        assert.equal(after.get("coord-legacy-inferred")?.recoveryState, "missing_evidence");
+        assert.equal(after.get("coord-legacy-inferred")?.blockingScopes[0]?.settlementState, "unverified");
+        assert.equal(after.get("coord-legacy-inferred")?.blockingScopes[0]?.failureReason, "legacy_process_exit");
+        assert.equal(after.get("coord-legacy-supervisor-proof")?.recoveryState, "none");
+        assert.equal(after.get("coord-legacy-unspawned-proof")?.recoveryState, "none");
+        assert.equal(after.get("coord-termination-failed")?.recoveryState, "genuinely_unresolved");
+        assert.equal(after.get("coord-terminal-receipt")?.recoveryState, "none");
+        assert.equal(after.get("coord-unspawned-receipt")?.recoveryState, "none");
     } finally {
         rmSync(root, { recursive: true, force: true });
     }
 });
 
-test(
-    "[host] unleased reconciliation waits for an open receipt and settles it after close",
-    { skip: process.platform === "win32" || !existsSync("/usr/sbin/lsof") },
-    async () => {
-        const root = makeTemporaryRoot("autodev-receipt-held-");
-        const journalDirectory = path.join(root, "journal");
-        const ws = path.join(root, "ws");
-        mkdirSync(ws);
-        journalWithAcpTicket(journalDirectory, ws, "coord-host-receipt", "", []);
+test("unleased reconciliation waits for a durable receipt even after its original descriptor closes", async () => {
+    const root = makeTemporaryRoot("autodev-receipt-held-");
+    const journalDirectory = path.join(root, "journal");
+    const ws = path.join(root, "ws");
+    mkdirSync(ws);
+    journalWithAcpTicket(journalDirectory, ws, "coord-host-receipt", "", []);
 
-        let descriptor: number | undefined;
-        try {
-            const coordinatorDirectory = path.join(journalDirectory, readdirSync(journalDirectory)[0]!);
-            const receiptName = readdirSync(coordinatorDirectory).find((name) => name.startsWith("executor-") && name.endsWith(".receipt"));
-            assert.ok(receiptName, "the coordinator ticket has a receipt");
-            const receiptPath = path.join(coordinatorDirectory, receiptName);
-            descriptor = openSync(receiptPath, "a");
+    let descriptor: number | undefined;
+    try {
+        const coordinatorDirectory = path.join(journalDirectory, readdirSync(journalDirectory)[0]!);
+        const receiptName = readdirSync(coordinatorDirectory).find((name) => name.startsWith("executor-") && name.endsWith(".receipt"));
+        assert.ok(receiptName, "the coordinator ticket has a receipt");
+        const receiptPath = path.join(coordinatorDirectory, receiptName);
+        descriptor = openSync(receiptPath, "a");
 
-            const held = await reconcileUnleasedCoordinatorJournals(journalDirectory);
-            assert.deepEqual(held.remainingDirty, ["coord-host-receipt"]);
-
-            closeSync(descriptor);
-            descriptor = undefined;
-            const released = await reconcileUnleasedCoordinatorJournals(journalDirectory);
-            assert.deepEqual(released.reconciled, ["coord-host-receipt"]);
-        } finally {
-            if (descriptor !== undefined) closeSync(descriptor);
-            rmSync(root, { recursive: true, force: true });
-        }
+        assert.deepEqual((await reconcileUnleasedCoordinatorJournals(journalDirectory)).remainingDirty, ["coord-host-receipt"]);
+        closeSync(descriptor);
+        descriptor = undefined;
+        assert.deepEqual((await reconcileUnleasedCoordinatorJournals(journalDirectory)).remainingDirty, ["coord-host-receipt"]);
+        assert.equal(readFileSync(receiptPath, "utf8"), "");
+        // Simulate an authoritative receipt writer, not a successful lsof
+        // observation: only the durable settlement marker unblocks recovery.
+        descriptor = openSync(receiptPath, "a");
+        writeAndSyncPrivateRecord(descriptor, ACP_EXECUTOR_SETTLED);
+        closeSync(descriptor);
+        descriptor = undefined;
+        assert.deepEqual((await reconcileUnleasedCoordinatorJournals(journalDirectory)).reconciled, ["coord-host-receipt"]);
+    } finally {
+        if (descriptor !== undefined) closeSync(descriptor);
+        rmSync(root, { recursive: true, force: true });
     }
-);
+});
 
 test("offline recovery periodically reconciles a late durable browser settlement without another caller", { timeout: 20_000 }, async () => {
     const root = makeTemporaryRoot("autodev-unleased-late-");
