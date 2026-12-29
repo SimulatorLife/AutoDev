@@ -85,7 +85,6 @@ import {
     resolveSupergateway,
     verifyPublishedInventory
 } from "../src/platform/mcp-gateway-service.ts";
-import { observed as observedValue, unavailable as unavailableObservation } from "../src/platform/os-observation.ts";
 import { withXacpxDiscoveryProbe } from "../src/router/xacpx-discovery.ts";
 import { autodevRunDirectory } from "../src/shared/autodev-home.ts";
 import { didStopChild } from "../src/shared/bounded-wait.ts";
@@ -95,6 +94,7 @@ import { resolveCocoIndexBinary, resolveCommandOnPath } from "../src/shared/exec
 import { roleContract } from "../src/shared/execution-contract.ts";
 import { localAdmissionPaths } from "../src/shared/local-admission.ts";
 import { resolveManagedToolchain } from "../src/shared/managed-toolchain.ts";
+import { observed as observedValue, unavailable as unavailableObservation } from "../src/shared/os-observation.ts";
 import { MCP_SERVER_AUTODEV, WORKSPACE_GOAL_TOOL_NAMES } from "../src/shared/tool-names.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../src/shared/xacpx-socket-path.ts";
 import { openXacpxCoordinatorJournal, XACPX_COORDINATOR_JOURNAL_ENV } from "../src/xacpx/coordinator-journal.ts";
@@ -894,6 +894,10 @@ test("externalMcpBackend resolves wrapper Node shims to the direct Node binary f
 test("[host] OS sandbox denies protected file reads and loopback network", { skip: process.platform !== "darwin" }, async () => {
     const { createServer } = await import("node:net");
     const root = createTemporaryRoot("external-mcp-sandbox-");
+    const home = path.join(root, "home");
+    const codexHome = path.join(root, "codex-home");
+    mkdirSync(home, { mode: 0o700 });
+    mkdirSync(codexHome, { mode: 0o700 });
     const workspace = path.join(root, "workspace");
     const nested = path.join(workspace, "console");
     mkdirSync(nested, { recursive: true });
@@ -921,9 +925,7 @@ test("[host] OS sandbox denies protected file reads and loopback network", { ski
         const node = realpathSync(process.execPath);
         // The public backend owns the confinement profile the filesystem MCP
         // server runs under.
-        const backend = externalMcpBackend("filesystem", repository, workspace, node, path.join(root, "home"), path.join(root, "codex-home"), {
-            readOnly: true
-        });
+        const backend = externalMcpBackend("filesystem", repository, workspace, node, home, codexHome, { readOnly: true });
         assert.equal(backend.command, "/usr/bin/sandbox-exec");
         const profile = backend.args[1];
         assert.ok(profile);
@@ -1111,7 +1113,7 @@ lines.on("line", line => {
     } else if (m.params.name === "image") {
       reply(m.id,{content:[{type:"image",data:"aGVsbG8=",mimeType:"image/png"}],structuredContent:{value:42}});
     } else {
-      reply(m.id,{content:[{type:"text",text:mode}]});
+      reply(m.id,{content:[{type:"text",text:mode}],structuredContent:{changed}});
       if (m.params.arguments?.change) { changed = true; send({method:"notifications/tools/list_changed"}); }
       if (m.params.arguments?.exit) setTimeout(() => process.exit(0),30);
     }
@@ -1126,7 +1128,7 @@ lines.on("line", line => {
 `;
 
 test(
-    "real combined MCP protocol: pagination, images, cancellation, list changes and backend failure/recovery",
+    "real combined shared-backend MCP protocol: pagination, images, cancellation, list changes and backend failure/recovery",
     {
         skip: process.env.AUTODEV_TEST_SUPERGATEWAY !== "1",
         timeout: 180_000
@@ -1171,11 +1173,31 @@ test(
                     args: [fixture, "conditional", marker]
                 }
             };
-            writeFileSync(
-                path.join(path.dirname(config), "backend-pool.json"),
-                renderChatgptBackendPoolConfig(catalogue, [{ role: "orchestrator", grants, reviewed: grants }], workspace),
-                { mode: 0o600 }
-            );
+            // These two synthetic processes are intentionally shared transport
+            // fixtures, not workspace-dependent local MCP servers. Preserve the
+            // reviewed public route and exercise the pool's shared protocol;
+            // separate admitted-scope coverage uses the installer manifest.
+            const fixturePool = {
+                version: 1,
+                surface: {
+                    primaryRole: "orchestrator",
+                    servers: {
+                        stable: { orchestrator: "orchestrator.stable" },
+                        conditional: { orchestrator: "orchestrator.conditional" }
+                    }
+                },
+                servers: {
+                    "orchestrator.stable": { kind: "stdio", server: "stable", ...catalogue.stable, cwd: workspace, tools: grants.stable },
+                    "orchestrator.conditional": {
+                        kind: "stdio",
+                        server: "conditional",
+                        ...catalogue.conditional,
+                        cwd: workspace,
+                        tools: grants.conditional
+                    }
+                }
+            };
+            writeFileSync(path.join(path.dirname(config), "backend-pool.json"), JSON.stringify(fixturePool), { mode: 0o600 });
             writeFileSync(
                 config,
                 renderChatgptSupergatewayConfig(catalogue, [{ role: "orchestrator", grants: grants, reviewed: grants }], workspace, {
@@ -1277,6 +1299,96 @@ test(
         }
     }
 );
+
+test("private admitted secondary-role backend changes cannot invalidate the public catalogue or another workspace", { timeout: 15_000 }, async () => {
+    const root = createTemporaryRoot("external-mcp-private-notifications-");
+    const home = path.join(root, "home");
+    const codexHome = path.join(home, ".codex");
+    const workspaceA = path.join(root, "workspace-a");
+    const workspaceB = path.join(root, "workspace-b");
+    for (const directory of [codexHome, workspaceA, workspaceB]) mkdirSync(directory, { recursive: true });
+    const script = path.join(root, "fixture.mjs");
+    writeFileSync(script, fixtureSource);
+    const launch = (workspace: string) => ({ command: process.execPath, args: [script, "stable", path.join(workspace, "marker")] });
+    const catalogue = { stable: launch(workspaceA) };
+    const grants = { stable: ["read", "changed"] };
+    const conversations = [
+        { id: "private-notification-a", workspace: workspaceA },
+        { id: "private-notification-b", workspace: workspaceB }
+    ];
+    for (const { id, workspace } of conversations) {
+        admitExternalConversation({ home, codexHome, workspace, role: "explorer", conversationId: id });
+    }
+    const admission = createGatewayAdmission({
+        repositoryRoot: repository,
+        node: process.execPath,
+        home,
+        codexHome,
+        catalogueWorkspace: workspaceA,
+        runtimeSource: path.join(repository, "runtime", "src"),
+        backend: (server, _repositoryRoot, workspace) => {
+            assert.equal(server, "stable");
+            assert.ok([workspaceA, workspaceB].includes(workspace));
+            return launch(workspace);
+        }
+    });
+    const roles = admission.workspaceControl?.conversationRoles;
+    assert.ok(roles);
+    for (const { id } of conversations) {
+        const challenge = roles.issueChallenge("explorer");
+        assert.ok(roles.confirm(challenge.challenge, conversationDigest(id)));
+    }
+    const clients: Client[] = [];
+    try {
+        const manifest = JSON.parse(
+            renderChatgptBackendPoolConfig(
+                catalogue,
+                [
+                    { role: "orchestrator", grants, reviewed: grants },
+                    { role: "explorer", grants, reviewed: grants }
+                ],
+                workspaceA
+            )
+        );
+        const pool = await startChatgptBackendPool(manifest, { admission, gatewayEnv: { HOME: home, CODEX_HOME: codexHome } });
+        try {
+            const notifications: string[] = [];
+            for (const { id } of conversations) {
+                const client = new Client({ name: id, version: "1" });
+                clients.push(client);
+                await client.connect(
+                    new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/chatgpt.stable`), {
+                        requestInit: { headers: { Authorization: `Bearer ${pool.token}` } }
+                    })
+                );
+                client.setNotificationHandler(ToolListChangedNotificationSchema, async () => {
+                    notifications.push(id);
+                });
+            }
+            const [clientA, clientB] = clients;
+            assert.ok(clientA && clientB);
+            const [a, b] = conversations;
+            assert.ok(a && b);
+            const callA = inConversation(clientA, a.id);
+            const callB = inConversation(clientB, b.id);
+            const names = async (client: Client) => (await client.listTools()).tools.map(({ name }) => name);
+            assert.deepEqual(await names(clientA), ["read"]);
+            assert.deepEqual(await names(clientB), ["read"]);
+            await callA({ name: "read", arguments: { change: true } });
+            assert.deepEqual((await callA({ name: "read", arguments: {} })).structuredContent, { changed: true });
+            assert.deepEqual((await callB({ name: "read", arguments: {} })).structuredContent, { changed: false });
+            assert.deepEqual(await names(clientA), ["read"]);
+            assert.deepEqual(await names(clientB), ["read"]);
+            await delay(100);
+            assert.deepEqual(notifications, []);
+        } finally {
+            await Promise.allSettled(clients.map((client) => client.close()));
+            await pool.close();
+        }
+    } finally {
+        rmSync(root, { force: true, recursive: true });
+    }
+});
 
 function doesFileExist(file: string): boolean {
     try {

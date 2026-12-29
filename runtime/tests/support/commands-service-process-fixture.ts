@@ -113,7 +113,7 @@ export async function sendHostedFixtureTask(transport: CommandsServiceClientTran
             if (parsed.success) completion.resolve(parsed.data.task.taskId);
             else completion.reject(new Error("Native fixture task refused."));
         } else if ("id" in message && message.id === requestId && "error" in message) {
-            completion.reject(new Error("Native fixture task refused."));
+            completion.reject(new Error(`Native fixture task refused: ${message.error.code} ${message.error.message}`));
         } else {
             nativeMessage?.(message);
         }

@@ -391,119 +391,191 @@ test("the gateway adapter names the server and role the gateway does not publish
     }
 });
 
-test("gateway adapter prefers MCP Roots over launch cwd, serves rootless discovery, and refuses unbound calls", { timeout: 15_000 }, async () => {
-    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-gateway-client-roots-"));
-    const home = realpathSync(root.path);
-    const codexHome = path.join(home, ".codex");
-    const projectA = path.join(home, "project-a");
-    const projectB = path.join(home, "project-b");
-    const projectC = path.join(home, "project-c");
-    const projectD = path.join(home, "project-d");
-    const projectE = path.join(home, "project-e");
-    const projectF = path.join(home, "project-f");
-    mkdirSync(projectA);
-    mkdirSync(projectB);
-    mkdirSync(projectC);
-    mkdirSync(projectD);
-    mkdirSync(projectE);
-    mkdirSync(projectF);
-    mkdirSync(path.join(home, ".autodev", "config"), { recursive: true, mode: 0o700 });
-    ensureLocalAdmission(codexHome);
-    const secret = readLocalAdmission(codexHome)!.secret;
+interface GatewayRootsFixture {
+    readonly home: string;
+    readonly projectA: string;
+    readonly projectB: string;
+    readonly projectC: string;
+    readonly projectD: string;
+    readonly projectE: string;
+    readonly projectF: string;
+    readonly projectG: string;
+    readonly projectH: string;
+    readonly createTransport: (cwd: string, environmentOverrides?: Record<string, string>) => StdioClientTransport;
+    readonly readCatalog: () => ReturnType<typeof readObservedProjectCatalog>;
+    readonly assertNoProjectObservation: () => void;
+    readonly observedCalls: readonly { workspace: string; session: string; name: string }[];
+    readonly observedListings: readonly string[];
+    readonly heldObservation: PromiseWithResolvers<() => void>;
+    readonly waitForObservedProject: (checkoutRoot: string) => Promise<void>;
+}
 
-    const observedCalls: Array<{ workspace: string; session: string; name: string }> = [];
-    const observedListings: string[] = [];
-    const heldObservation = Promise.withResolvers<() => void>();
-    const server = createServer((request, response) => {
-        if (request.method === "DELETE") {
-            response.writeHead(204).end();
-            return;
-        }
-        if (request.method !== "POST") {
-            response.writeHead(405).end();
-            return;
-        }
-        const chunks: Buffer[] = [];
-        request.on("data", (chunk: Buffer) => {
-            chunks.push(chunk);
+function testGatewayRootsScenario(name: string, run: (fixture: GatewayRootsFixture) => Promise<void>): void {
+    // Each scenario has its own unchanged 15s failure boundary; unrelated
+    // real process startups cannot consume one shared aggregate deadline.
+    test(name, { timeout: 15_000 }, async (context) => {
+        const root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-gateway-client-roots-"));
+        const transports = new Set<StdioClientTransport>();
+        const lifecycle: { closeGateway?: () => Promise<void> } = {};
+        context.after(async () => {
+            try {
+                await Promise.allSettled(Array.from(transports, (transport) => transport.close()));
+                await lifecycle.closeGateway?.();
+            } finally {
+                root.remove();
+            }
         });
-        request.on("end", () => {
-            const message = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-            if (message.id === undefined) {
-                response.writeHead(202).end();
+        const home = realpathSync(root.path);
+        const codexHome = path.join(home, ".codex");
+        const projectA = path.join(home, "project-a");
+        const projectB = path.join(home, "project-b");
+        const projectC = path.join(home, "project-c");
+        const projectD = path.join(home, "project-d");
+        const projectE = path.join(home, "project-e");
+        const projectF = path.join(home, "project-f");
+        mkdirSync(projectA);
+        mkdirSync(projectB);
+        mkdirSync(projectC);
+        mkdirSync(projectD);
+        mkdirSync(projectE);
+        mkdirSync(projectF);
+        const projectG = path.join(home, "project-g");
+        const projectH = path.join(home, "project-h");
+        mkdirSync(projectG);
+        mkdirSync(projectH);
+        mkdirSync(path.join(home, ".autodev", "config"), { recursive: true, mode: 0o700 });
+        ensureLocalAdmission(codexHome);
+        const secret = readLocalAdmission(codexHome)!.secret;
+
+        const observedCalls: Array<{ workspace: string; session: string; name: string }> = [];
+        const observedListings: string[] = [];
+        const heldObservation = Promise.withResolvers<() => void>();
+        const server = createServer((request, response) => {
+            if (request.method === "DELETE") {
+                response.writeHead(204).end();
                 return;
             }
-            const reply = (result: unknown) => {
-                response
-                    .writeHead(200, {
-                        "content-type": "application/json",
-                        "mcp-session-id": "roots-fixture-session"
-                    })
-                    .end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
-            };
-            if (message.method === "initialize") {
-                reply({
-                    protocolVersion: message.params.protocolVersion,
-                    capabilities: { tools: {} },
-                    serverInfo: { name: "gateway-fixture", version: "1" }
-                });
-            } else if (message.method === "tools/list") {
-                const claims = verifySessionGrant(secret, message.params?._meta?.[SESSION_GRANT_META_KEY]);
-                if (claims) observedListings.push(claims.workspace);
-                reply({
-                    tools: [{ name: "ping_workspace", description: "fixture", inputSchema: { type: "object" } }]
-                });
-            } else if (message.method === "tools/call") {
-                const claims = verifySessionGrant(secret, message.params._meta?.[SESSION_GRANT_META_KEY]);
-                assert.ok(claims, "upstream only sees valid verified session grants");
-                observedCalls.push({
-                    workspace: claims.workspace,
-                    session: claims.session,
-                    name: message.params.name
-                });
-                if (message.params.name === "hold_scope") {
-                    heldObservation.resolve(() => {
-                        reply({ content: [{ type: "text", text: claims.workspace }] });
-                    });
+            if (request.method !== "POST") {
+                response.writeHead(405).end();
+                return;
+            }
+            const chunks: Buffer[] = [];
+            request.on("data", (chunk: Buffer) => {
+                chunks.push(chunk);
+            });
+            request.on("end", () => {
+                const message = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+                if (message.id === undefined) {
+                    response.writeHead(202).end();
                     return;
                 }
-                reply({ content: [{ type: "text", text: claims.workspace }] });
-            } else {
-                reply({});
+                const reply = (result: unknown) => {
+                    response
+                        .writeHead(200, {
+                            "content-type": "application/json",
+                            "mcp-session-id": "roots-fixture-session"
+                        })
+                        .end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
+                };
+                if (message.method === "initialize") {
+                    reply({
+                        protocolVersion: message.params.protocolVersion,
+                        capabilities: { tools: {} },
+                        serverInfo: { name: "gateway-fixture", version: "1" }
+                    });
+                } else if (message.method === "tools/list") {
+                    const claims = verifySessionGrant(secret, message.params?._meta?.[SESSION_GRANT_META_KEY]);
+                    if (claims) observedListings.push(claims.workspace);
+                    reply({
+                        tools: [{ name: "ping_workspace", description: "fixture", inputSchema: { type: "object" } }]
+                    });
+                } else if (message.method === "tools/call") {
+                    const claims = verifySessionGrant(secret, message.params._meta?.[SESSION_GRANT_META_KEY]);
+                    assert.ok(claims, "upstream only sees valid verified session grants");
+                    observedCalls.push({
+                        workspace: claims.workspace,
+                        session: claims.session,
+                        name: message.params.name
+                    });
+                    if (message.params.name === "hold_scope") {
+                        heldObservation.resolve(() => {
+                            reply({ content: [{ type: "text", text: claims.workspace }] });
+                        });
+                        return;
+                    }
+                    reply({ content: [{ type: "text", text: claims.workspace }] });
+                } else {
+                    reply({});
+                }
+            });
+        });
+        lifecycle.closeGateway = async () => {
+            const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+            server.closeAllConnections();
+            await closed;
+        };
+        server.listen(0, "127.0.0.1");
+        await once(server, "listening");
+        const address = server.address();
+        assert.ok(address && typeof address !== "string");
+        writeFileSync(path.join(codexHome, "mcp-gateway", "gateway.json"), JSON.stringify({ mcpPort: address.port }), { mode: 0o600 });
+
+        const baseEnvironment = {
+            HOME: home,
+            CODEX_HOME: codexHome,
+            AUTODEV_HOME: path.join(home, ".autodev")
+        };
+
+        const readCatalog = () => readObservedProjectCatalog({ environment: baseEnvironment, home });
+        const initialCatalog = readCatalog();
+        assert.equal(initialCatalog.status, "unavailable", "an isolated fixture starts with no observed project catalogue");
+        const assertNoProjectObservation = (): void => {
+            assert.deepEqual(readCatalog(), initialCatalog, "an unobserved selection must not create or populate the catalogue");
+        };
+        const createTransport = (cwd: string, environmentOverrides: Record<string, string> = {}): StdioClientTransport => {
+            const transport = new StdioClientTransport({
+                command: process.execPath,
+                args: [path.resolve(import.meta.dirname, "../src/mcp/gateway-client.ts"), "autodev"],
+                cwd,
+                env: { ...baseEnvironment, ...environmentOverrides },
+                stderr: "pipe"
+            });
+            transports.add(transport);
+            return transport;
+        };
+
+        const waitForObservedProject = async (checkoutRoot: string): Promise<void> => {
+            for (let attempt = 0; attempt < 40; attempt += 1) {
+                if (readCatalog().projects.some((project) => project.checkoutRoot === checkoutRoot)) return;
+                await delay(25);
             }
+            assert.fail("The admitted local selection was not durably observed.");
+        };
+        await run({
+            home,
+            projectA,
+            projectB,
+            projectC,
+            projectD,
+            projectE,
+            projectF,
+            projectG,
+            projectH,
+            createTransport,
+            readCatalog,
+            assertNoProjectObservation,
+            observedCalls,
+            observedListings,
+            heldObservation,
+            waitForObservedProject
         });
     });
-    server.listen(0, "127.0.0.1");
-    await once(server, "listening");
-    const address = server.address();
-    assert.ok(address && typeof address !== "string");
-    writeFileSync(path.join(codexHome, "mcp-gateway", "gateway.json"), JSON.stringify({ mcpPort: address.port }), { mode: 0o600 });
+}
 
-    const baseEnvironment = {
-        HOME: home,
-        CODEX_HOME: codexHome,
-        AUTODEV_HOME: path.join(home, ".autodev")
-    };
-
-    const waitForObservedProject = async (checkoutRoot: string): Promise<void> => {
-        for (let attempt = 0; attempt < 40; attempt += 1) {
-            if (readObservedProjectCatalog({ environment: baseEnvironment, home }).projects.some((project) => project.checkoutRoot === checkoutRoot))
-                return;
-            await delay(25);
-        }
-        assert.fail("The admitted local selection was not durably observed.");
-    };
-
-    try {
-        // 1. A rootless client launched in `/` (like a macOS GUI app) connects
-        //    and lists tools cleanly, while scoped calls are refused locally.
-        const rootlessTransport = new StdioClientTransport({
-            command: process.execPath,
-            args: [path.resolve(import.meta.dirname, "../src/mcp/gateway-client.ts"), "autodev"],
-            cwd: "/",
-            env: baseEnvironment,
-            stderr: "pipe"
-        });
+testGatewayRootsScenario(
+    "gateway Roots adapter serves rootless discovery and refuses unbound calls",
+    async ({ createTransport, assertNoProjectObservation, observedCalls }) => {
+        const rootlessTransport = createTransport("/");
         const rootlessClient = new Client({ name: "gui-no-roots", version: "1" });
         try {
             await rootlessClient.connect(rootlessTransport, { timeout: 10_000 });
@@ -517,6 +589,7 @@ test("gateway adapter prefers MCP Roots over launch cwd, serves rootless discove
                 /AutoDev MCP is unavailable here: The home directory and its ancestors are never a workspace/u
             );
             assert.equal(observedCalls.length, 0);
+            assertNoProjectObservation();
         } finally {
             try {
                 await rootlessClient.close();
@@ -524,19 +597,16 @@ test("gateway adapter prefers MCP Roots over launch cwd, serves rootless discove
                 // Best effort cleanup.
             }
         }
+    }
+);
 
-        // 2. A client launched in projectB prefers its selected Roots projectA,
-        //    caches across calls, and rebinds on roots/list_changed.
+testGatewayRootsScenario(
+    "gateway adapter prefers MCP Roots over launch cwd and rebinds without accepting stale roots",
+    async ({ home, projectA, projectB, projectC, createTransport, readCatalog, observedCalls, observedListings, waitForObservedProject }) => {
         let currentRoots = [{ uri: pathToFileURL(home).href }, { uri: pathToFileURL(projectA).href }];
         let rootsListRequests = 0;
         let isRootsUnavailable = false;
-        const rootsTransport = new StdioClientTransport({
-            command: process.execPath,
-            args: [path.resolve(import.meta.dirname, "../src/mcp/gateway-client.ts"), "autodev"],
-            cwd: projectB,
-            env: baseEnvironment,
-            stderr: "pipe"
-        });
+        const rootsTransport = createTransport(projectB);
         const rootsClient = new Client({ name: "gui-with-roots", version: "1" }, { capabilities: { roots: { listChanged: true } } });
         rootsClient.setRequestHandler(ListRootsRequestSchema, () => {
             rootsListRequests += 1;
@@ -550,7 +620,7 @@ test("gateway adapter prefers MCP Roots over launch cwd, serves rootless discove
             assert.equal(rootsListRequests, 1, "the first scoped listing resolves the selected Roots workspace");
             assert.equal(observedListings[0], projectA, "selected Roots scope workspace-specific tool discovery");
             await waitForObservedProject(projectA);
-            const selectedCatalog = readObservedProjectCatalog({ environment: baseEnvironment, home });
+            const selectedCatalog = readCatalog();
             assert.equal(selectedCatalog.status, "valid");
             assert.deepEqual(
                 selectedCatalog.projects.map((project) => project.checkoutRoot),
@@ -576,7 +646,7 @@ test("gateway adapter prefers MCP Roots over launch cwd, serves rootless discove
             assert.equal(observedCalls[2]!.workspace, projectB);
             assert.notEqual(observedCalls[2]!.session, observedCalls[0]!.session);
             await waitForObservedProject(projectB);
-            const enrolledRoots = readObservedProjectCatalog({ environment: baseEnvironment, home });
+            const enrolledRoots = readCatalog();
             assert.equal(enrolledRoots.status, "valid");
             assert.deepEqual(
                 enrolledRoots.projects.map((project) => project.checkoutRoot).sort(ROOT_TEST_PATH_COLLATOR.compare),
@@ -613,7 +683,7 @@ test("gateway adapter prefers MCP Roots over launch cwd, serves rootless discove
             await staleRootsCall;
             assert.equal(rootsListRequests, 4, "the in-flight stale roots response is retried once");
             assert.equal(observedCalls.at(-1)?.workspace, projectB);
-            const refreshedCatalog = readObservedProjectCatalog({ environment: baseEnvironment, home });
+            const refreshedCatalog = readCatalog();
             assert.equal(refreshedCatalog.status, "valid");
             assert.deepEqual(
                 refreshedCatalog.projects.map((project) => project.checkoutRoot).sort(ROOT_TEST_PATH_COLLATOR.compare),
@@ -649,16 +719,13 @@ test("gateway adapter prefers MCP Roots over launch cwd, serves rootless discove
                 // Best effort cleanup.
             }
         }
+    }
+);
 
-        // 3. A nonempty Roots response containing only `$HOME` refuses even
-        //    when the process launch directory itself is admissible.
-        const homeRootsTransport = new StdioClientTransport({
-            command: process.execPath,
-            args: [path.resolve(import.meta.dirname, "../src/mcp/gateway-client.ts"), "autodev"],
-            cwd: projectB,
-            env: baseEnvironment,
-            stderr: "pipe"
-        });
+testGatewayRootsScenario(
+    "gateway Roots adapter refuses home-only selection despite an admissible cwd",
+    async ({ home, projectB, createTransport, assertNoProjectObservation, observedCalls }) => {
+        const homeRootsTransport = createTransport(projectB);
         const homeRootsClient = new Client({ name: "gui-home-roots", version: "1" }, { capabilities: { roots: { listChanged: true } } });
         homeRootsClient.setRequestHandler(ListRootsRequestSchema, () => ({ roots: [{ uri: pathToFileURL(home).href }] }));
         try {
@@ -667,7 +734,8 @@ test("gateway adapter prefers MCP Roots over launch cwd, serves rootless discove
                 homeRootsClient.callTool({ name: "ping_workspace", arguments: {} }),
                 /AutoDev MCP is unavailable here: The home directory and its ancestors are never a workspace/u
             );
-            assert.equal(observedCalls.length, 4, "a refused selected root never falls back to the launch directory");
+            assert.equal(observedCalls.length, 0, "a refused selected root never falls back to the launch directory");
+            assertNoProjectObservation();
         } finally {
             try {
                 await homeRootsClient.close();
@@ -675,31 +743,20 @@ test("gateway adapter prefers MCP Roots over launch cwd, serves rootless discove
                 // Best effort cleanup.
             }
         }
+    }
+);
 
-        // 4. Empty Roots with Roots support does not enroll or use the launch
-        //    directory as a substitute for the client's project selection.
-        const emptyRootsTransport = new StdioClientTransport({
-            command: process.execPath,
-            args: [path.resolve(import.meta.dirname, "../src/mcp/gateway-client.ts"), "autodev"],
-            cwd: projectD,
-            env: baseEnvironment,
-            stderr: "pipe"
-        });
+testGatewayRootsScenario(
+    "gateway Roots adapter refuses empty initial selection without enrolling cwd",
+    async ({ projectD, createTransport, assertNoProjectObservation, observedCalls }) => {
+        const emptyRootsTransport = createTransport(projectD);
         const emptyRootsClient = new Client({ name: "gui-empty-roots", version: "1" }, { capabilities: { roots: { listChanged: true } } });
         emptyRootsClient.setRequestHandler(ListRootsRequestSchema, () => ({ roots: [] }));
         try {
             await emptyRootsClient.connect(emptyRootsTransport, { timeout: 10_000 });
-            const observedCallCount = observedCalls.length;
             await assert.rejects(emptyRootsClient.callTool({ name: "ping_workspace", arguments: {} }));
-            assert.equal(observedCalls.length, observedCallCount);
-            const launchCatalog = readObservedProjectCatalog({ environment: baseEnvironment, home });
-            assert.equal(launchCatalog.status, "valid");
-            if (launchCatalog.status === "valid") {
-                assert.equal(
-                    launchCatalog.projects.some((project) => project.checkoutRoot === projectD),
-                    false
-                );
-            }
+            assert.equal(observedCalls.length, 0);
+            assertNoProjectObservation();
         } finally {
             try {
                 await emptyRootsClient.close();
@@ -707,15 +764,13 @@ test("gateway adapter prefers MCP Roots over launch cwd, serves rootless discove
                 // Best effort cleanup.
             }
         }
+    }
+);
 
-        // 5. A failed Roots request also refuses the launch directory.
-        const unavailableRootsTransport = new StdioClientTransport({
-            command: process.execPath,
-            args: [path.resolve(import.meta.dirname, "../src/mcp/gateway-client.ts"), "autodev"],
-            cwd: projectD,
-            env: baseEnvironment,
-            stderr: "pipe"
-        });
+testGatewayRootsScenario(
+    "gateway Roots adapter refuses failed initial selection without enrolling cwd",
+    async ({ projectD, createTransport, assertNoProjectObservation, observedCalls }) => {
+        const unavailableRootsTransport = createTransport(projectD);
         const unavailableRootsClient = new Client(
             { name: "gui-unavailable-roots", version: "1" },
             { capabilities: { roots: { listChanged: true } } }
@@ -723,17 +778,9 @@ test("gateway adapter prefers MCP Roots over launch cwd, serves rootless discove
         unavailableRootsClient.setRequestHandler(ListRootsRequestSchema, () => Promise.reject(new Error("roots unavailable")));
         try {
             await unavailableRootsClient.connect(unavailableRootsTransport, { timeout: 10_000 });
-            const observedCallCount = observedCalls.length;
             await assert.rejects(unavailableRootsClient.callTool({ name: "ping_workspace", arguments: {} }));
-            assert.equal(observedCalls.length, observedCallCount);
-            const unavailableCatalog = readObservedProjectCatalog({ environment: baseEnvironment, home });
-            assert.equal(unavailableCatalog.status, "valid");
-            if (unavailableCatalog.status === "valid") {
-                assert.equal(
-                    unavailableCatalog.projects.some((project) => project.checkoutRoot === projectD),
-                    false
-                );
-            }
+            assert.equal(observedCalls.length, 0);
+            assertNoProjectObservation();
         } finally {
             try {
                 await unavailableRootsClient.close();
@@ -741,16 +788,13 @@ test("gateway adapter prefers MCP Roots over launch cwd, serves rootless discove
                 // Best effort cleanup.
             }
         }
+    }
+);
 
-        // 6. Without Roots support, the admitted unoverridden launch directory
-        //    supplies the local project selection.
-        const unsupportedRootsTransport = new StdioClientTransport({
-            command: process.execPath,
-            args: [path.resolve(import.meta.dirname, "../src/mcp/gateway-client.ts"), "autodev"],
-            cwd: projectC,
-            env: baseEnvironment,
-            stderr: "pipe"
-        });
+testGatewayRootsScenario(
+    "gateway Roots adapter admits launch cwd only when Roots are unsupported",
+    async ({ projectC, createTransport, readCatalog, observedCalls, waitForObservedProject }) => {
+        const unsupportedRootsTransport = createTransport(projectC);
         const unsupportedRootsClient = new Client({ name: "gui-without-roots", version: "1" });
         try {
             await unsupportedRootsClient.connect(unsupportedRootsTransport, { timeout: 10_000 });
@@ -758,11 +802,12 @@ test("gateway adapter prefers MCP Roots over launch cwd, serves rootless discove
             await unsupportedRootsClient.callTool({ name: "ping_workspace", arguments: {} });
             assert.equal(observedCalls.at(-1)?.workspace, projectC);
             await waitForObservedProject(projectC);
-            const fallbackCatalog = readObservedProjectCatalog({ environment: baseEnvironment, home });
+            const fallbackCatalog = readCatalog();
             assert.equal(fallbackCatalog.status, "valid");
-            if (fallbackCatalog.status === "valid") {
-                assert.equal(fallbackCatalog.projects.filter((project) => project.checkoutRoot === projectC).length, 1);
-            }
+            assert.deepEqual(
+                fallbackCatalog.projects.map((project) => project.checkoutRoot),
+                [projectC]
+            );
         } finally {
             try {
                 await unsupportedRootsClient.close();
@@ -770,36 +815,31 @@ test("gateway adapter prefers MCP Roots over launch cwd, serves rootless discove
                 // Best effort cleanup.
             }
         }
+    }
+);
 
-        // Multiple distinct admissible projects do not prove a selected
-        // observation. Ordinary first-admitted scope is unchanged.
+testGatewayRootsScenario(
+    "gateway Roots adapter does not observe ambiguous projects until a unique selection",
+    async ({ projectA, projectB, projectD, createTransport, readCatalog, assertNoProjectObservation, observedCalls, waitForObservedProject }) => {
         const ambiguousClient = new Client({ name: "gui-ambiguous-roots", version: "1" }, { capabilities: { roots: { listChanged: true } } });
         let ambiguousRoots = [projectD, projectA];
         ambiguousClient.setRequestHandler(ListRootsRequestSchema, () => ({
             roots: ambiguousRoots.map((directory) => ({ uri: pathToFileURL(directory).href }))
         }));
         try {
-            await ambiguousClient.connect(
-                new StdioClientTransport({
-                    command: process.execPath,
-                    args: [path.resolve(import.meta.dirname, "../src/mcp/gateway-client.ts"), "autodev"],
-                    cwd: projectB,
-                    env: baseEnvironment,
-                    stderr: "pipe"
-                }),
-                { timeout: 10_000 }
-            );
+            await ambiguousClient.connect(createTransport(projectB), { timeout: 10_000 });
             await ambiguousClient.callTool({ name: "ping_workspace", arguments: {} });
             assert.equal(observedCalls.at(-1)?.workspace, projectD);
             await delay(75);
-            assert.equal(
-                readObservedProjectCatalog({ environment: baseEnvironment, home }).projects.some((project) => project.checkoutRoot === projectD),
-                false
-            );
+            assertNoProjectObservation();
             ambiguousRoots = [projectD];
             await ambiguousClient.sendRootsListChanged();
             await ambiguousClient.callTool({ name: "ping_workspace", arguments: {} });
             await waitForObservedProject(projectD);
+            assert.deepEqual(
+                readCatalog().projects.map((project) => project.checkoutRoot),
+                [projectD]
+            );
         } finally {
             try {
                 await ambiguousClient.close();
@@ -807,20 +847,15 @@ test("gateway adapter prefers MCP Roots over launch cwd, serves rootless discove
                 // Best effort cleanup.
             }
         }
+    }
+);
 
-        // Observation is not a side effect of minting the local grant.
+testGatewayRootsScenario(
+    "gateway Roots adapter observes a project only after a real scoped call completes",
+    async ({ projectE, createTransport, readCatalog, assertNoProjectObservation, heldObservation, waitForObservedProject }) => {
         const heldClient = new Client({ name: "gui-held-forward", version: "1" });
         try {
-            await heldClient.connect(
-                new StdioClientTransport({
-                    command: process.execPath,
-                    args: [path.resolve(import.meta.dirname, "../src/mcp/gateway-client.ts"), "autodev"],
-                    cwd: projectE,
-                    env: baseEnvironment,
-                    stderr: "pipe"
-                }),
-                { timeout: 10_000 }
-            );
+            await heldClient.connect(createTransport(projectE), { timeout: 10_000 });
             const call = heldClient.callTool({ name: "hold_scope", arguments: {} });
             const result = (async () => {
                 try {
@@ -831,15 +866,16 @@ test("gateway adapter prefers MCP Roots over launch cwd, serves rootless discove
             })();
             const release = await heldObservation.promise;
             try {
-                assert.equal(
-                    readObservedProjectCatalog({ environment: baseEnvironment, home }).projects.some((project) => project.checkoutRoot === projectE),
-                    false
-                );
+                assertNoProjectObservation();
             } finally {
                 release();
             }
             assert.ok("result" in (await result));
             await waitForObservedProject(projectE);
+            assert.deepEqual(
+                readCatalog().projects.map((project) => project.checkoutRoot),
+                [projectE]
+            );
         } finally {
             try {
                 await heldClient.close();
@@ -847,28 +883,19 @@ test("gateway adapter prefers MCP Roots over launch cwd, serves rootless discove
                 // Best effort cleanup.
             }
         }
+    }
+);
 
-        // A managed/explicit role environment is not ordinary local selection
-        // evidence even if its role legitimately holds the requested tools.
+testGatewayRootsScenario(
+    "gateway Roots adapter does not observe managed role selection",
+    async ({ projectF, createTransport, assertNoProjectObservation, observedCalls }) => {
         const managedClient = new Client({ name: "managed-role", version: "1" });
         try {
-            await managedClient.connect(
-                new StdioClientTransport({
-                    command: process.execPath,
-                    args: [path.resolve(import.meta.dirname, "../src/mcp/gateway-client.ts"), "autodev"],
-                    cwd: projectF,
-                    env: { ...baseEnvironment, AUTODEV_AGENT_ROLE: "orchestrator" },
-                    stderr: "pipe"
-                }),
-                { timeout: 10_000 }
-            );
+            await managedClient.connect(createTransport(projectF, { AUTODEV_AGENT_ROLE: "orchestrator" }), { timeout: 10_000 });
             await managedClient.callTool({ name: "ping_workspace", arguments: {} });
             assert.equal(observedCalls.at(-1)?.workspace, projectF);
             await delay(75);
-            assert.equal(
-                readObservedProjectCatalog({ environment: baseEnvironment, home }).projects.some((project) => project.checkoutRoot === projectF),
-                false
-            );
+            assertNoProjectObservation();
         } finally {
             try {
                 await managedClient.close();
@@ -876,23 +903,20 @@ test("gateway adapter prefers MCP Roots over launch cwd, serves rootless discove
                 // Best effort cleanup.
             }
         }
+    }
+);
 
-        const projectG = path.join(home, "project-g");
-        const projectH = path.join(home, "project-h");
-        mkdirSync(projectG);
-        mkdirSync(projectH);
-        const catalog = readObservedProjectCatalog({ environment: baseEnvironment, home });
+testGatewayRootsScenario(
+    "gateway Roots adapter retries busy catalogue observation without replaying calls or stale selections",
+    async ({ projectB, projectF, projectG, projectH, createTransport, readCatalog, observedCalls, waitForObservedProject }) => {
+        mkdirSync(readCatalog().directory, { mode: 0o700 });
+        const catalog = readCatalog();
         assert.equal(catalog.status, "valid");
+        assert.deepEqual(catalog.projects, []);
         const busyRootsClient = new Client({ name: "gui-busy-catalog", version: "1" }, { capabilities: { roots: { listChanged: true } } });
         let busyRoot = projectF;
         busyRootsClient.setRequestHandler(ListRootsRequestSchema, () => ({ roots: [{ uri: pathToFileURL(busyRoot).href }] }));
-        const busyRootsTransport = new StdioClientTransport({
-            command: process.execPath,
-            args: [path.resolve(import.meta.dirname, "../src/mcp/gateway-client.ts"), "autodev"],
-            cwd: projectB,
-            env: baseEnvironment,
-            stderr: "pipe"
-        });
+        const busyRootsTransport = createTransport(projectB);
         let lease: number | null = null;
         let waitForBusy = Promise.withResolvers<void>();
         let busyStderr = "";
@@ -927,7 +951,7 @@ test("gateway adapter prefers MCP Roots over launch cwd, serves rootless discove
             await awaitBusy();
             assert.equal(observedCalls.length, callCount + 1);
             assert.equal(
-                readObservedProjectCatalog({ environment: baseEnvironment, home }).projects.some((project) => project.checkoutRoot === projectF),
+                readCatalog().projects.some((project) => project.checkoutRoot === projectF),
                 false
             );
             closeSync(lease!);
@@ -950,26 +974,28 @@ test("gateway adapter prefers MCP Roots over launch cwd, serves rootless discove
             await waitForObservedProject(projectH);
             await delay(400);
             assert.equal(observedCalls.length, callCount + 3);
-            assert.equal(
-                readObservedProjectCatalog({ environment: baseEnvironment, home }).projects.some((project) => project.checkoutRoot === projectG),
-                false
+            assert.deepEqual(
+                readCatalog()
+                    .projects.map((project) => project.checkoutRoot)
+                    .sort(ROOT_TEST_PATH_COLLATOR.compare),
+                [projectF, projectH].sort(ROOT_TEST_PATH_COLLATOR.compare),
+                "only the current selections are observed after the lease releases"
             );
         } finally {
             if (lease !== null) closeSync(lease);
             await busyRootsClient.close();
         }
+    }
+);
 
-        // 7. Explicit AUTODEV_MCP_WORKSPACE pointing at `$HOME` still fails fast.
-        const badEnvironmentTransport = new StdioClientTransport({
-            command: process.execPath,
-            args: [path.resolve(import.meta.dirname, "../src/mcp/gateway-client.ts"), "autodev"],
-            cwd: projectA,
-            env: { ...baseEnvironment, AUTODEV_MCP_WORKSPACE: home },
-            stderr: "pipe"
-        });
+testGatewayRootsScenario(
+    "gateway Roots adapter refuses explicit inadmissible workspace at initialization",
+    async ({ home, projectA, createTransport, assertNoProjectObservation }) => {
+        const badEnvironmentTransport = createTransport(projectA, { AUTODEV_MCP_WORKSPACE: home });
         const badEnvironmentClient = new Client({ name: "explicit-bad-workspace", version: "1" });
         try {
             await assert.rejects(badEnvironmentClient.connect(badEnvironmentTransport, { timeout: 10_000 }));
+            assertNoProjectObservation();
         } finally {
             try {
                 await badEnvironmentClient.close();
@@ -977,9 +1003,5 @@ test("gateway adapter prefers MCP Roots over launch cwd, serves rootless discove
                 // Best effort cleanup.
             }
         }
-    } finally {
-        const closed = new Promise<void>((resolve) => server.close(() => resolve()));
-        server.closeAllConnections();
-        await closed;
     }
-});
+);

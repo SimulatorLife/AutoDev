@@ -28,6 +28,13 @@ import {
 import { SERVICE_TEMPORARY_FAILURE_EXIT_CODE } from "@simulatorlife/autodev-runtime/shared/service-lifecycle";
 
 import {
+    type Observation,
+    observeProcessCommandLine,
+    observeProcessStart,
+    observeTcpListeners,
+    observeWorkingDirectory
+} from "../shared/os-observation.ts";
+import {
     isRuntimeSourceGenerationName,
     readVerifiedRuntimeRelease,
     resolveRuntimeWorkerRelease,
@@ -41,7 +48,6 @@ import { buildConsole } from "./console-build.ts";
 import { LABEL_AUTODEV_CONSOLE as CONSOLE_SERVICE_LABEL } from "./console-ensure.ts";
 import { ingressControlSocketPath, readIngressControlSecret } from "./install-state.ts";
 import { LaunchdClient } from "./macos/launchd.ts";
-import { type Observation, observeProcessCommandLine, observeProcessStart, observeTcpListeners, observeWorkingDirectory } from "./os-observation.ts";
 import { ingressRuntimeFingerprint } from "./runtime-module-closure.ts";
 import { RUNTIME_SOURCE_LINK } from "./runtime-source-generation.ts";
 import { sleep } from "./sleep.ts";

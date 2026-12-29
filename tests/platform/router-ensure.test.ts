@@ -17,7 +17,7 @@ import {
     runRouterEnsure
 } from "@simulatorlife/autodev-runtime/platform/router-ensure";
 
-import { observed } from "../../runtime/src/platform/os-observation.ts";
+import { observed } from "../../runtime/src/shared/os-observation.ts";
 import { temporaryDirectory } from "../../runtime/tests/support/temporary-directory.ts";
 
 function withTemporaryHome<T>(callback: (home: string) => T): T {

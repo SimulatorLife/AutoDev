@@ -46,7 +46,11 @@ test("resource navigation warms the destination it is about to route to, in full
     // for the visit, so a partial answer would have been thrown away, and the
     // request the prefetch saves is one the page has to make anyway.
     assert.match(navigationLinkSource, /prefetch:\s*false/u);
-    assert.match(navigationIntentSource, /warmUpWholePage\(\s*router,\s*destination\s*\)/u, "the warm-up has to ask for the destination's whole page");
+    assert.match(
+        navigationIntentSource,
+        /warmUpWholePage\(\s*router,\s*destination\s*\)/u,
+        "the warm-up has to ask for the destination's whole page"
+    );
     assert.match(wholePageNavigationSource, /router\.prefetch\(href\)/u, "the whole-page owner asks for the page Next.js prefetches by default");
     assert.doesNotMatch(wholePageNavigationSource, /kind:\s*["']auto["']/u, "the warm-up must never ask for a partial answer");
     assert.match(

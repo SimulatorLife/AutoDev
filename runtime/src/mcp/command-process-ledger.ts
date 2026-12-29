@@ -8,7 +8,7 @@ the host lives in `command-process-tree.ts`; this module owns the ledger it
 keeps.
 */
 
-import type { ProcessRecord } from "../platform/os-observation.ts";
+import type { ProcessRecord } from "../shared/os-observation.ts";
 
 export const CLEANUP_BUDGET_MS = 15_000;
 

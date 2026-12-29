@@ -847,6 +847,10 @@ owner can still name.
 */
 interface LogicalSession {
     readonly id: string;
+    /**
+    Present only for a transport established through a combined public surface.
+    */
+    readonly publicSurface?: string;
     sse?: ServerResponse | undefined;
     lastSeen: number;
     /**
@@ -872,6 +876,15 @@ Finds a logical session another route owns. Role routes behind the shared
 ChatGPT surface deliver progress to the session the surface route created.
 */
 type SessionResolver = (sessionId: string) => LogicalSession | undefined;
+
+/**
+Resolution of request-owned sessions is independent of the public catalogue
+subscriber set. Private provisioned scopes receive only the former.
+*/
+interface RouteSessionAccess {
+    readonly resolve: SessionResolver;
+    readonly publicSubscribers?: () => Iterable<LogicalSession>;
+}
 
 function parseJson(value: string): JsonRecord | null {
     try {
@@ -1012,6 +1025,7 @@ class PooledBackendController {
     private uncertainTaskBackend: LiveBackend | null = null;
     private readonly sessions = new Map<string, LogicalSession>();
     private readonly resolveSession: SessionResolver | undefined;
+    private readonly publicSubscribers: RouteSessionAccess["publicSubscribers"];
 
     readonly name: string;
 
@@ -1020,7 +1034,7 @@ class PooledBackendController {
         spec: PooledBackendSpec,
         options: ChatgptBackendPoolOptions,
         discovery?: ControllerDiscoveryOptions,
-        resolveSession?: SessionResolver
+        sessionAccess?: RouteSessionAccess
     ) {
         this.name = name;
         this.spec = spec;
@@ -1050,7 +1064,8 @@ class PooledBackendController {
         this.goals = options.admission?.workspaceControl?.goals;
         this.codeGraph = options.codeGraph;
         this.ensureCocoIndexDaemon = options.ensureCocoIndexDaemon;
-        this.resolveSession = resolveSession;
+        this.resolveSession = sessionAccess?.resolve;
+        this.publicSubscribers = sessionAccess?.publicSubscribers;
     }
 
     /**
@@ -1601,6 +1616,13 @@ class PooledBackendController {
 
     private broadcastNotification(message: JsonRecord): void {
         for (const session of this.sessions.values()) {
+            this.sendNotification(session, message);
+        }
+        // A non-primary public role can change the combined catalogue even
+        // though the primary role owns its clients' HTTP transport sessions.
+        // This callback is never granted to a private provisioned scope.
+        const subscribers = this.publicSubscribers?.() ?? [];
+        for (const session of subscribers) {
             this.sendNotification(session, message);
         }
     }
@@ -3756,7 +3778,7 @@ tasks its caller created.
     admission is refused explicitly instead of evicting a live request or an
     SSE owner.
     */
-    createSession(): SessionAdmission {
+    createSession(publicSurface?: string): SessionAdmission {
         if (this.sessions.size >= MAX_SESSIONS_PER_SERVER) {
             const idle = this.idleTransportSession();
             if (!idle) {
@@ -3771,6 +3793,7 @@ tasks its caller created.
         }
         const session: LogicalSession = {
             id: randomUUID(),
+            ...(publicSurface !== undefined && { publicSurface }),
             lastSeen: Date.now(),
             activeRequests: new Set(),
             retainedTasks: new Set()
@@ -3781,6 +3804,10 @@ tasks its caller created.
 
     findSession(sessionId: string): LogicalSession | undefined {
         return this.sessions.get(sessionId) ?? this.resolveSession?.(sessionId);
+    }
+
+    publicSurfaceSessions(surface: string): Iterable<LogicalSession> {
+        return this.sessions.values().filter((session) => session.publicSurface === surface);
     }
 
     getSession(sessionId: string): LogicalSession | undefined {
@@ -4182,7 +4209,7 @@ class ScopedController {
     private readonly filesystemMutations = new Map<string, number>();
     private readonly allowUnscopedSessionCancellation: boolean;
     private readonly resolve: (message: JsonRecord, isSettlementProbe?: boolean) => ScopeResolution;
-    private readonly sharedSessions: SessionResolver | undefined;
+    private readonly sharedSessions: RouteSessionAccess | undefined;
     private readonly isDiscoveryScoped: boolean;
     readonly name: string;
 
@@ -4193,7 +4220,7 @@ class ScopedController {
         options: ChatgptBackendPoolOptions,
         catalogueDiscovery?: ControllerDiscoveryOptions,
         isUnscopedSessionCancellationAllowed = false,
-        sharedSessions?: SessionResolver
+        sharedSessions?: RouteSessionAccess
     ) {
         this.name = name;
         this.resolve = resolve;
@@ -4264,13 +4291,9 @@ class ScopedController {
             this.scopes.delete(idle[0]);
             void idle[1].close();
         }
-        const controller = new PooledBackendController(
-            this.name,
-            spec(),
-            this.options,
-            undefined,
-            (sessionId) => this.sharedSessions?.(sessionId) ?? this.catalogue.findSession(sessionId)
-        );
+        const controller = new PooledBackendController(this.name, spec(), this.options, undefined, {
+            resolve: (sessionId) => this.sharedSessions?.resolve(sessionId) ?? this.catalogue.findSession(sessionId)
+        });
         this.scopes.set(key, controller);
         return controller;
     }
@@ -4505,13 +4528,17 @@ class ScopedController {
         for (const controller of this.scopes.values()) controller.pruneExpiredTaskPins();
     }
 
-    createSession(): SessionAdmission {
+    createSession(publicSurface?: string): SessionAdmission {
         this.pruneExpiredTaskPins();
-        return this.catalogue.createSession();
+        return this.catalogue.createSession(publicSurface);
     }
 
     findSession(sessionId: string): LogicalSession | undefined {
         return this.catalogue.findSession(sessionId);
+    }
+
+    publicSurfaceSessions(surface: string): Iterable<LogicalSession> {
+        return this.catalogue.publicSurfaceSessions(surface);
     }
 
     getSession(sessionId: string): LogicalSession | undefined {
@@ -4633,7 +4660,7 @@ function conversationScoped(
     name: string,
     spec: ConversationScopedSpec,
     options: ChatgptBackendPoolOptions,
-    sharedSessions?: SessionResolver
+    sharedSessions?: RouteSessionAccess
 ): ScopedController {
     const scoped = (scope: string): PooledBackendSpec => {
         const variable = spec.conversationScopedEnv;
@@ -4918,7 +4945,7 @@ function admitted(
     spec: AdmittedBackendSpec | ExternalAdmittedBackendSpec,
     options: ChatgptBackendPoolOptions,
     discoveryCache: CatalogueDiscoveryCache,
-    sharedSessions?: SessionResolver
+    sharedSessions?: RouteSessionAccess
 ): ScopedController {
     const admission = options.admission;
     if (!admission) throw new Error(`${name} needs gateway admission, which is not configured`);
@@ -4988,7 +5015,7 @@ function backendRoute(
     spec: PooledBackendSpec | AdmittedBackendSpec | ExternalAdmittedBackendSpec,
     options: ChatgptBackendPoolOptions,
     discoveryCache: CatalogueDiscoveryCache,
-    sharedSessions?: SessionResolver
+    sharedSessions?: RouteSessionAccess
 ): BackendRoute {
     if (spec.kind === "admitted" || spec.kind === "external-admitted") return admitted(name, spec, options, discoveryCache, sharedSessions);
     return spec.kind === "stdio" && spec.conversationScopedEnv !== undefined
@@ -5131,7 +5158,7 @@ class ConversationRoleRoute {
             seen.add(route);
             route.pruneExpiredTaskPins();
         }
-        return this.sessionOwner.createSession();
+        return this.sessionOwner.createSession(this.name);
     }
 
     getSession(sessionId: string): LogicalSession | undefined {
@@ -5216,13 +5243,16 @@ function chatgptSurfaceRoutes(
 /**
 The session owner of the shared-surface route a role route sits behind.
 */
-function surfaceSessionOwnerKey(surface: ChatgptBackendPoolConfig["surface"], key: string): string | null {
+function sharedSurfaceSessionOwner(
+    surface: ChatgptBackendPoolConfig["surface"],
+    key: string
+): { readonly key: string; readonly surface: string } | null {
     if (!surface) return null;
-    for (const byRole of Object.values(surface.servers)) {
+    for (const [server, byRole] of Object.entries(surface.servers)) {
         const keys = Object.values(byRole);
         if (!keys.includes(key)) continue;
         const owner = byRole[surface.primaryRole] ?? keys[0]!;
-        return owner === key ? null : owner;
+        return owner === key ? null : { key: owner, surface: chatgptSurfaceServerKey(server) };
     }
     return null;
 }
@@ -5356,7 +5386,7 @@ export async function startChatgptBackendPool(
     }
 
     for (const [name, spec] of Object.entries(config.servers)) {
-        const sessionOwner = surfaceSessionOwnerKey(config.surface, name);
+        const sessionOwner = sharedSurfaceSessionOwner(config.surface, name);
         controllers.set(
             name,
             backendRoute(
@@ -5370,7 +5400,12 @@ export async function startChatgptBackendPool(
                     changeExternalWorkspace
                 },
                 discoveryCache,
-                sessionOwner === null ? undefined : (sessionId) => controllers.get(sessionOwner)?.findSession(sessionId)
+                sessionOwner === null
+                    ? undefined
+                    : {
+                          resolve: (sessionId) => controllers.get(sessionOwner.key)?.findSession(sessionId),
+                          publicSubscribers: () => controllers.get(sessionOwner.key)?.publicSurfaceSessions(sessionOwner.surface) ?? []
+                      }
             )
         );
     }

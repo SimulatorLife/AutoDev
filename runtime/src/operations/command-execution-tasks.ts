@@ -27,12 +27,6 @@ The server name of the owner-scoped Commands execution lifecycle surface.
 const COMMAND_EXECUTION_TASKS_SERVER = "command-execution-tasks";
 
 /**
-The canonical operation names of this surface. The set is exact: a Commands
-execution is read, listed, cancelled, or none of these.
-*/
-const COMMAND_EXECUTION_TASK_OPERATIONS = ["execution_get", "execution_result", "execution_list", "execution_cancel"] as const;
-
-/**
 The longest opaque execution identity one operation accepts. The identity is
 opaque here: only the verified session knows whether it names one execution.
 */

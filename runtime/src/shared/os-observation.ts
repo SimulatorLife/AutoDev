@@ -257,6 +257,17 @@ function absentOrUnreadable<T>(pid: number, host: ObservationHost, unreadable: O
     return exists.value ? unreadable : observed(null);
 }
 
+function observeLinuxWorkingDirectory(pid: number, host: ObservationHost): Observation<string | null> {
+    try {
+        return observed(host.readLink(`/proc/${pid}/cwd`));
+    } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === "ENOENT") return absentOrUnreadable(pid, host, unavailable("unsupported", "/proc is not available."));
+        if (code === "EACCES" || code === "EPERM") return unavailable(ACCESS_DENIED, `The working directory of ${pid} is not readable.`);
+        return unavailable(COMMAND_FAILED, `Reading the working directory of ${pid} failed.`);
+    }
+}
+
 /**
 The current working directory of a process, `null` when the process does
 not exist. Windows has no safe observation of it.
@@ -264,16 +275,7 @@ not exist. Windows has no safe observation of it.
 export function observeWorkingDirectory(pid: number, host: ObservationHost = systemObservationHost): Observation<string | null> {
     if (!isValidPid(pid)) return observed(null);
     if (host.platform === "win32") return unavailable("unsupported", "A process working directory cannot be observed on Windows.");
-    if (host.platform === "linux") {
-        try {
-            return observed(host.readLink(`/proc/${pid}/cwd`));
-        } catch (error) {
-            const code = (error as NodeJS.ErrnoException).code;
-            if (code === "ENOENT") return absentOrUnreadable(pid, host, unavailable("unsupported", "/proc is not available."));
-            if (code === "EACCES" || code === "EPERM") return unavailable(ACCESS_DENIED, `The working directory of ${pid} is not readable.`);
-            return unavailable(COMMAND_FAILED, `Reading the working directory of ${pid} failed.`);
-        }
-    }
+    if (host.platform === "linux") return observeLinuxWorkingDirectory(pid, host);
     const command = lsofCommand(host);
     const result = host.run(command, ["-a", "-p", String(pid), "-d", "cwd", "-Fn"], queryOptions(host));
     const failure = commandFailure(command, result);

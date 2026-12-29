@@ -14,7 +14,7 @@ import {
     observedExecutorGate,
     observeExecutorGate
 } from "../src/mcp/command-process-tree.ts";
-import { parsePosixProcessSnapshot, type ProcessRecord } from "../src/platform/os-observation.ts";
+import { parsePosixProcessSnapshot, type ProcessRecord } from "../src/shared/os-observation.ts";
 
 const BROKER = "10 1 10 S broker-start";
 const ROOT = "20 10 20 S root-start";

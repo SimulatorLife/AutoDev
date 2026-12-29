@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { LABEL_AUTODEV_CONSOLE } from "../src/platform/console-ensure.ts";
-import { type Observation, observed, unavailable } from "../src/platform/os-observation.ts";
 import { __testing as router, type RouterEnsureDependencies, type RouterEnsureOptions } from "../src/platform/router-ensure.ts";
 import { __serviceRestartTesting as restart, type ServiceRestartDependencies, type ServiceRestartOptions } from "../src/platform/service-restart.ts";
+import { type Observation, observed, unavailable } from "../src/shared/os-observation.ts";
 
 const denied = () => unavailable("access-denied", "denied");
 

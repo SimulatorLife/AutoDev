@@ -25,10 +25,12 @@ import {
     CONTROL_API_SKILLS_OPERATION_NAME,
     CONTROL_API_WORKSPACE_CATALOG_REMOVE_OPERATION_NAME,
     CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME,
+    controlApiWorkspacePatchResponseSchema,
     PLAYTESTS_ANALYST_ROLE,
     playtestVisualEpisodeRecordId,
     SESSION_EVENTS_PAGE_DEFAULT,
     SESSION_ITEMS_PAGE_DEFAULT,
+    trimOperationHistory,
     USAGE_OPERATION_RANGES
 } from "@simulatorlife/autodev-core";
 import { Cli, Mcp, Schema, z } from "incur";
@@ -38,12 +40,14 @@ import {
     readControlApiModelCatalog,
     setControlApiProviderModelDiscoverySource
 } from "../src/control-api/model-catalog.ts";
+import { historyForResource } from "../src/control-api/operation-audit.ts";
 import { readControlApiProviderCatalogSnapshot } from "../src/control-api/provider-catalog.ts";
 import { createProviderRoutingRpcHandler } from "../src/control-api/provider-routing-mutations.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { readControlApiRoutingView } from "../src/control-api/routing-view.ts";
 import { type AutoDevelopmentDiagnosticsQuery, createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { createAutoDevelopmentControlCli } from "../src/operations/control-api.ts";
+import { WORKSPACE_CATALOG_AUDIT_RESOURCE } from "../src/operations/workspace-catalog.ts";
 import { type WorkspaceGoalOperationsContext } from "../src/operations/workspace-goals.ts";
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import { playtestMcpSessionProvider } from "../src/playtesting/mcp-main.ts";
@@ -113,20 +117,9 @@ async function isResolvedAsFalse(promise: Promise<unknown>): Promise<boolean> {
 }
 
 async function runIncurCli(cli: ReturnType<typeof createAutoDevelopmentCli>, argv: string[]): Promise<string> {
-    const chunks: string[] = [];
-    const originalWrite = process.stdout.write;
-    const previousExitCode = process.exitCode;
-    process.stdout.write = ((chunk: string | Uint8Array) => {
-        chunks.push(String(chunk));
-        return true;
-    }) as typeof process.stdout.write;
-    try {
-        await cli.serve(argv);
-    } finally {
-        process.stdout.write = originalWrite;
-        process.exitCode = previousExitCode;
-    }
-    return chunks.join("");
+    const result = await runIncurCliWithExit(cli, argv);
+    assert.equal(result.exitCode ?? 0, 0, result.output);
+    return result.output;
 }
 
 async function runIncurCliWithExit(
@@ -1251,6 +1244,30 @@ async function assertProviderRouting(client: McpTestClient): Promise<void> {
     assert.equal(typeof updatedInventory.observedAt, "string");
     assert.ok(Array.isArray(updatedInventory.providers), "general routing updates return the Runtime provider inventory");
 }
+
+test("CLI parity captures only Incur output without replacing the test runner stdout", async () => {
+    const originalStdoutWrite = process.stdout.write;
+    let observedStdoutWrite: typeof originalStdoutWrite | undefined;
+    const query = { kind: "recent", limit: 3 } as const;
+    const cli = createAutoDevelopmentCli({
+        environment: {
+            ...process.env,
+            AUTODEV_AGENT_ROLE: "orchestrator",
+            AUTODEV_MCP_WORKSPACE: REPOSITORY_ROOT,
+            AUTODEV_INTERNAL_REPO_ROOT: REPOSITORY_ROOT,
+            AUTODEV_XACPX_COORDINATOR_SESSION: "isolated-cli-output"
+        },
+        diagnostics: async (input) => {
+            observedStdoutWrite = process.stdout.write;
+            assert.deepEqual(input, query);
+            return diagnosticsResult(input);
+        }
+    });
+    const output = await runIncurCli(cli, ["list-recent-sessions", "--limit", "3", "--json"]);
+    assert.equal(observedStdoutWrite, originalStdoutWrite, "the operation must not intercept unrelated process stdout writes");
+    const envelope = JSON.parse(output) as { readonly data?: unknown };
+    assert.deepEqual(envelope.data ?? envelope, diagnosticsResult(query));
+});
 
 test("Incur derives AutoDev MCP tools and validated results from the operation definitions", async (t) => {
     const temporaryDirectory = createShortTemporaryDirectory("autodev-mcp-", DAEMON_SOCKET_RESERVED_BYTES);
@@ -2874,6 +2891,10 @@ test("workspace catalog writes preserve CLI and MCP parity while authenticated D
         assert.notEqual(seed?.isError, true, "MCP seeds the workspace catalog before updating its canonical configuration");
         const seededWorkspace = objectResult(seed);
         assert.equal(typeof seededWorkspace.revision, "string");
+        // A CLI instance targets an isolated repository, but all three
+        // interfaces deliberately share this process's bounded audit ring.
+        // Snapshot the catalog history after the fixture's successful seed.
+        const priorHistory = historyForResource(WORKSPACE_CATALOG_AUDIT_RESOURCE);
         const input = {
             workspaceId: "owner/parity",
             expectedRevision: seededWorkspace.revision as string,
@@ -2906,8 +2927,30 @@ test("workspace catalog writes preserve CLI and MCP parity while authenticated D
                 observed = response.body.data;
             });
         }
+        const patch = controlApiWorkspacePatchResponseSchema.parse(observed);
+        const { history, status } = patch.reconciliation;
+        assert.ok(status.lastApplyAt, label + " reports the successful application timestamp");
+        assert.deepEqual(
+            history,
+            trimOperationHistory([
+                {
+                    action: "update_workspace_catalog_entry",
+                    actor: "operation-parity-operator",
+                    resource: "/control/workspaces/owner/parity",
+                    outcome: "ok",
+                    reason: null,
+                    timestamp: status.lastApplyAt,
+                    changes: { desiredGeneration: null, observedGeneration: null, restartRequired: false }
+                },
+                ...priorHistory
+            ]),
+            label + " prepends exactly its successful update to the existing bounded catalog history"
+        );
         updateInputs.push({
-            expected: comparable("update-workspace-catalog-entry", observed)
+            expected: comparable("update-workspace-catalog-entry", {
+                ...patch,
+                reconciliation: { status, history: history.slice(0, 1) }
+            })
         });
     }
     assert.deepEqual(updateInputs[1]?.expected, updateInputs[0]?.expected, "MCP workspace catalog update matches CLI execution");

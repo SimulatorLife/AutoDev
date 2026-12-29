@@ -27,7 +27,7 @@ import {
 } from "@simulatorlife/autodev-runtime/shared/router-ingress-client";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "@simulatorlife/autodev-runtime/shared/short-temporary-directory";
 
-import { observed } from "../../runtime/src/platform/os-observation.ts";
+import { observed } from "../../runtime/src/shared/os-observation.ts";
 import { runtimeSourceGenerationName, type RuntimeSourceTree } from "../../runtime/src/shared/runtime-source-release.ts";
 
 test("service restart options strictly validate Console address and bounded retry settings", () => {

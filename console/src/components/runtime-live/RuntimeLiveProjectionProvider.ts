@@ -63,11 +63,7 @@ that shows no live counts polls nothing. The children are the surface's own
 server-rendered content: the provider adds the live reading to it rather
 than replacing it.
 */
-export function RuntimeLiveProjectionProvider({
-    initial,
-    initialReading,
-    children
-}: RuntimeLiveProjectionProviderProperties): React.JSX.Element {
+export function RuntimeLiveProjectionProvider({ initial, initialReading, children }: RuntimeLiveProjectionProviderProperties): React.JSX.Element {
     const [reading, setReading] = React.useState<RuntimeLiveProjectionReading>(
         () => initialReading ?? (initial === undefined ? { status: "pending" } : { status: "observed", projection: initial })
     );

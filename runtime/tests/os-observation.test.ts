@@ -15,7 +15,7 @@ import {
     observeTcpListeners,
     observeWorkingDirectory,
     parsePosixProcessSnapshot
-} from "../src/platform/os-observation.ts";
+} from "../src/shared/os-observation.ts";
 
 function outcome(fields: Partial<CommandOutcome>): CommandOutcome {
     return { status: 0, stdout: "", stderr: "", ...fields };

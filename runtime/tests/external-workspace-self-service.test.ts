@@ -1,11 +1,23 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdirSync, mkdtempDisposableSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+    existsSync,
+    mkdirSync,
+    mkdtempDisposableSync,
+    readFileSync,
+    realpathSync,
+    rmSync,
+    symlinkSync,
+    truncateSync,
+    unlinkSync,
+    writeFileSync
+} from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -29,9 +41,9 @@ import { observeCommandWorkspaceRevision } from "../src/mcp/command-input-revisi
 import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
 import { hostedNativeRequestId } from "../src/mcp/command-task-store.ts";
 import { type CommandInputCoverage, parseCommandCatalogue } from "../src/mcp/commands-catalogue.ts";
-import { commandWorkspaceKey } from "../src/mcp/commands-execution.ts";
-import { resolveCommandsScope } from "../src/mcp/commands-main.ts";
-import { issueCommandsServiceGrantToken, startRuntimeCommandsService } from "../src/mcp/commands-service.ts";
+import { commandWorkspaceKey, prepareCommand, SANDBOX } from "../src/mcp/commands-execution.ts";
+import { resolveCommandsScope, type ResolvedCommandsScope } from "../src/mcp/commands-main.ts";
+import { issueCommandsServiceGrantToken, type RuntimeCommandsService, startRuntimeCommandsService } from "../src/mcp/commands-service.ts";
 import { createCommandsServiceOriginAuthority } from "../src/mcp/commands-service-origin.ts";
 import { CommandsServiceClientTransport } from "../src/mcp/commands-service-transport.ts";
 import { createExternalProjectPolicy } from "../src/mcp/external-project-policy.ts";
@@ -42,6 +54,7 @@ import { SESSION_GRANT_META_KEY, SESSION_GRANT_TTL_MS } from "../src/mcp/session
 import { createWorkspaceControlOperations, nominatedWorkspacePaths, WORKSPACE_CONTROL_TOOLS } from "../src/mcp/workspace-control.ts";
 import { createWorkspaceGoalOperations, type WorkspaceGoalOperationsContext } from "../src/operations/workspace-goals.ts";
 import { autodevRunDirectory } from "../src/shared/autodev-home.ts";
+import { didWaitForProbe } from "../src/shared/bounded-wait.ts";
 import { createChatgptConversationRoleStore } from "../src/shared/chatgpt-conversation-roles.ts";
 import { mcpGatewayDirectory, readLocalAdmission } from "../src/shared/local-admission.ts";
 import { createShortTemporaryDirectory } from "../src/shared/short-temporary-directory.ts";
@@ -1552,7 +1565,155 @@ test("a goal binds the sole eligible workspace and continuation claims recheck w
     }
 });
 
-test("a restarted gateway reconciles an uncollected hosted Commands result only for its original goal admission", async () => {
+test("hosted Commands without a launchable execution boundary records a durable refusal", async () => {
+    await exerciseHostedCommandsRecovery(false);
+});
+
+test(
+    "[host] a restarted gateway reconciles an uncollected hosted Commands result only for its original goal admission",
+    { skip: process.platform !== "darwin" || !existsSync(SANDBOX) },
+    async () => {
+        await exerciseHostedCommandsRecovery(true);
+    }
+);
+
+async function createHostedTask(transport: CommandsServiceClientTransport, submissionId: string): Promise<string> {
+    const requestId = hostedNativeRequestId(submissionId);
+    await transport.requestHostedRecovery({ operation: "prepare", submissionId, commandId: "test" });
+    await transport.requestHostedRecovery({ operation: "register", submissionId, requestId });
+    return sendHostedFixtureTask(transport, requestId);
+}
+
+async function assertUnavailableHostedCommand(options: {
+    readonly commandScope: ResolvedCommandsScope;
+    readonly taskClient: Client;
+    readonly taskTransport: CommandsServiceClientTransport;
+    readonly serviceConnection: CommandsServiceBackendOptions;
+    readonly service: RuntimeCommandsService;
+    readonly assertNoGoalEvidence: () => void;
+}): Promise<void> {
+    const { commandScope, taskClient, taskTransport, serviceConnection, service, assertNoGoalEvidence } = options;
+    const testSubmissionId = randomUUID();
+    assert.throws(
+        () => prepareCommand(commandScope.scope, commandScope.catalogue.commands.test!, [], commandScope.scope.scratch),
+        process.platform === "darwin"
+            ? existsSync(SANDBOX)
+                ? /not in the trusted toolchain/u
+                : { code: "ENOENT" }
+            : /requires qualified macOS process confinement/u
+    );
+    const available = await taskClient.listTools();
+    assert.equal(
+        available.tools.some(({ name }) => name === "test"),
+        false,
+        "unlaunchable commands must not be advertised"
+    );
+    await assert.rejects(createHostedTask(taskTransport, testSubmissionId), /Native fixture task refused: -32602.*Invalid task creation result/u);
+    await taskTransport.requestHostedRecovery({ operation: "forget", requestId: hostedNativeRequestId(testSubmissionId) });
+
+    const recover = async (transport: CommandsServiceClientTransport) => {
+        const result = await transport.requestHostedRecovery({ operation: "recover", submissionId: testSubmissionId, commandId: "test" });
+        if (result.operation !== "recover") throw new Error("Commands service returned a mismatched recovery operation.");
+        assert.partialDeepStrictEqual(result.receipt, {
+            notAdmitted: true,
+            task: { taskId: testSubmissionId.replaceAll("-", ""), status: "failed" },
+            result: {
+                isError: true,
+                structuredContent: {
+                    commandId: "test",
+                    status: "startup_failure",
+                    exitCode: null,
+                    cleanupVerified: true,
+                    workspaceMayHaveChanged: false
+                }
+            }
+        });
+        assert.ok(result.receipt?.expiresAt);
+        assert.equal(result.receipt.admissionPending, undefined);
+        return result.receipt;
+    };
+    const assertNoExecution = (): void => {
+        assert.equal(existsSync(path.join(commandScope.workspace, "unexpected-start")), false, "a refused native request cannot start the command");
+        assertNoGoalEvidence();
+    };
+    const refusal = await recover(taskTransport);
+    assertNoExecution();
+    await taskClient.close();
+    assert.equal(
+        await didWaitForProbe({ probe: async () => service.snapshot().activeConnections === 0, sleep: delay }, 5000),
+        true,
+        "the original frontend disconnects before recovery"
+    );
+    const continuedTransport = new CommandsServiceClientTransport(serviceConnection);
+    const continuedClient = new Client({ name: "hosted-refusal-recovery-owner", version: "1" });
+    try {
+        await continuedClient.connect(continuedTransport);
+        assert.deepEqual(await recover(continuedTransport), refusal, "reconnection preserves the original proven non-admission");
+        assertNoExecution();
+    } finally {
+        await Promise.allSettled([continuedClient.close(), continuedTransport.close()]);
+    }
+}
+
+function hostedCommandsRecoveryScope(f: ReturnType<typeof fixture>, resolved: ResolvedCommandsScope, shouldExecute: boolean): ResolvedCommandsScope {
+    const commandScopeBase = createProcessFixtureScope(path.join(f.home, "commands-service-scope"));
+    return {
+        ...commandScopeBase,
+        catalogue: parseCommandCatalogue({
+            version: 1,
+            commands: {
+                test: {
+                    description: "Harmless hosted recovery evidence fixture",
+                    executable: "node",
+                    args: [
+                        "-e",
+                        shouldExecute ? 'console.log("fixture completed")' : 'require("node:fs").writeFileSync("unexpected-start", "started")'
+                    ],
+                    parameters: {},
+                    timeoutMs: 60_000,
+                    executionClass: "validation",
+                    concurrency: "read_only",
+                    coalescing: "verified_inputs",
+                    cacheScope: "execution"
+                },
+                format_check: {
+                    description: "Harmless validation selector fixture",
+                    executable: "node",
+                    args: ["-e", "process.exit(2)", { each: "paths", prefix: "./" }],
+                    parameters: {},
+                    selectors: {
+                        paths: {
+                            description: "Selected workspace files",
+                            kinds: ["file"],
+                            mustExist: true,
+                            maxItems: 16
+                        }
+                    },
+                    timeoutMs: 60_000,
+                    executionClass: "validation",
+                    concurrency: "read_only",
+                    coalescing: "verified_inputs",
+                    cacheScope: "execution"
+                }
+            }
+        }),
+        role: ROLE,
+        workspace: f.projectA,
+        scope: {
+            ...commandScopeBase.scope,
+            workspace: f.projectA,
+            // Linux and Windows lack the qualified native process sandbox.
+            // Exercise the same real registration refusal on macOS with a
+            // missing trusted executable, without weakening the sandbox.
+            ...(!shouldExecute && process.platform === "darwin" && { executables: {} })
+        },
+        runDirectory: resolved.runDirectory,
+        taskDirectory: resolved.taskDirectory,
+        workspaceKey: commandWorkspaceKey(f.projectA)
+    };
+}
+
+async function exerciseHostedCommandsRecovery(shouldExecute: boolean): Promise<void> {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-hosted-goal-recovery-"));
     const f = fixture(root.path);
     mkdirSync(path.join(f.projectA, "docs"), { recursive: true });
@@ -1611,51 +1772,7 @@ test("a restarted gateway reconciles an uncollected hosted Commands result only 
     assert.ok(resolved.taskDirectory.startsWith(`${resolved.runDirectory}${path.sep}`));
     const otherRoleScope = resolveCommandsScope({ ...scopeOptions, args: ["--role", "worker", "--workspace", f.projectA] });
     assert.notEqual(resolved.taskDirectory, otherRoleScope.taskDirectory);
-    const commandScopeBase = createProcessFixtureScope(path.join(f.home, "commands-service-scope"));
-    const commandScope = {
-        ...commandScopeBase,
-        catalogue: parseCommandCatalogue({
-            version: 1,
-            commands: {
-                test: {
-                    description: "Harmless hosted recovery evidence fixture",
-                    executable: "node",
-                    args: ["-e", 'console.log("fixture completed")'],
-                    parameters: {},
-                    timeoutMs: 60_000,
-                    executionClass: "validation",
-                    concurrency: "read_only",
-                    coalescing: "verified_inputs",
-                    cacheScope: "execution"
-                },
-                format_check: {
-                    description: "Harmless validation selector fixture",
-                    executable: "node",
-                    args: ["-e", "process.exit(2)", { each: "paths", prefix: "./" }],
-                    parameters: {},
-                    selectors: {
-                        paths: {
-                            description: "Selected workspace files",
-                            kinds: ["file"],
-                            mustExist: true,
-                            maxItems: 16
-                        }
-                    },
-                    timeoutMs: 60_000,
-                    executionClass: "validation",
-                    concurrency: "read_only",
-                    coalescing: "verified_inputs",
-                    cacheScope: "execution"
-                }
-            }
-        }),
-        role: ROLE,
-        workspace: f.projectA,
-        scope: { ...commandScopeBase.scope, workspace: f.projectA },
-        runDirectory: resolved.runDirectory,
-        taskDirectory: resolved.taskDirectory,
-        workspaceKey: commandWorkspaceKey(f.projectA)
-    };
+    const commandScope = hostedCommandsRecoveryScope(f, resolved, shouldExecute);
     // The service's Unix socket has to fit in a sun_path, so it lives in a
     // directory short enough for one, not in the test's own temporary root.
     const serviceSocketDirectory = createShortTemporaryDirectory("adws-", Buffer.byteLength("/commands.sock"));
@@ -1702,7 +1819,8 @@ test("a restarted gateway reconciles an uncollected hosted Commands result only 
         resolveScope: () => commandScope,
         isGrantCurrent: (grant) => grant.generation === serviceGeneration
     });
-    const claims = serviceAdmission.resolveExternal?.(conversationKey, ROLE);
+    assert.ok(serviceAdmission.resolveExternal);
+    const claims = serviceAdmission.resolveExternal(conversationKey, ROLE);
     assert.ok(claims);
     const serviceConnection = serviceAdmission.commandsServiceConnection!({
         role: ROLE,
@@ -1716,16 +1834,22 @@ test("a restarted gateway reconciles an uncollected hosted Commands result only 
     const taskClient = new Client({ name: "hosted-goal-recovery-owner", version: "1" });
     try {
         await taskClient.connect(taskTransport);
-        const createHostedTask = async (submissionId_: string): Promise<string> => {
-            const requestId = hostedNativeRequestId(submissionId_);
-            await taskTransport.requestHostedRecovery({ operation: "prepare", submissionId: submissionId_, commandId: "test" });
-            await taskTransport.requestHostedRecovery({ operation: "register", submissionId: submissionId_, requestId });
-            return sendHostedFixtureTask(taskTransport, requestId);
-        };
+        if (!shouldExecute) {
+            await assertUnavailableHostedCommand({
+                commandScope,
+                taskClient,
+                taskTransport,
+                serviceConnection,
+                service,
+                assertNoGoalEvidence: () =>
+                    assert.deepEqual(goals.get(binding).goal?.observedChecks, [], "refusal cannot become executed validation evidence")
+            });
+            return;
+        }
         const testSubmissionId = randomUUID();
         const submissionId = randomUUID();
-        const testTaskId = await createHostedTask(testSubmissionId);
-        const nativeTaskId = await createHostedTask(submissionId);
+        const testTaskId = await createHostedTask(taskTransport, testSubmissionId);
+        const nativeTaskId = await createHostedTask(taskTransport, submissionId);
         await new Promise((resolve) => setTimeout(resolve, 500));
         const testTask = await taskClient.request({ method: "tasks/get", params: { taskId: testTaskId } }, TaskSchema);
         const nativeTask = await taskClient.request({ method: "tasks/get", params: { taskId: nativeTaskId } }, TaskSchema);
@@ -1965,7 +2089,7 @@ test("a restarted gateway reconciles an uncollected hosted Commands result only 
         await Promise.allSettled([taskClient.close(), taskTransport.close(), service.close()]);
         rmSync(serviceSocketDirectory, { recursive: true, force: true });
     }
-});
+}
 
 test("a restarted gateway verifies a budget-paused goal after unfinished Commands work settles", async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-command-goal-restart-"));

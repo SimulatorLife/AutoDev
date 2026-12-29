@@ -31,7 +31,6 @@ import type { AcpProviderLaunchSpec } from "../src/acp/provider-profiles.ts";
 import { createXacpxRecoveryCommandBackend } from "../src/cli/xacpx-recovery.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
-import { type ProcessRecord } from "../src/platform/os-observation.ts";
 import { CommandProcessTree, readProcessStartIdentitySync, startProcessTreeObserver } from "../src/mcp/command-process-tree.ts";
 import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
 import { createWorkspaceLease, readCommandLeaseDirectory } from "../src/mcp/commands-main.ts";
@@ -50,6 +49,7 @@ import { OpencliCommandError } from "../src/providers/opencli-turn.ts";
 import { COOLDOWNS } from "../src/router/cooldown/index.ts";
 import { RoutingPolicy } from "../src/router/routing.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
+import { type ProcessRecord } from "../src/shared/os-observation.ts";
 import {
     type ExecutorProcessObservation,
     findCoordinatorForPeerRequest,

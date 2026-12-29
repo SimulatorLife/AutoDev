@@ -58,6 +58,7 @@ import { didWaitForProbe } from "../shared/bounded-wait.ts";
 import { resolveCommandOnPath, runtimeBinDirectory } from "../shared/executables.ts";
 import { declaredRoleNames, roleContract } from "../shared/execution-contract.ts";
 import { localAdmissionPaths, mcpGatewayDirectory, mcpGatewayLogsDirectory, readLocalAdmission } from "../shared/local-admission.ts";
+import { type Observation, observeParentPid, observeTcpListeners } from "../shared/os-observation.ts";
 import { ensurePrivateDirectory, isPrivateOwnedDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
 import { MCP_SERVER_XACPX } from "../shared/tool-names.ts";
 import type { XacpxDiscoveryProbe } from "../shared/xacpx-discovery.ts";
@@ -79,7 +80,6 @@ import {
     type GatewayReplacementDrainOutcome,
     gatewayReplacementStatusFile
 } from "./mcp-gateway-replacement.ts";
-import { type Observation, observeParentPid, observeTcpListeners } from "./os-observation.ts";
 import { RUNTIME_SOURCE_LINK } from "./runtime-source-generation.ts";
 import { sleep } from "./sleep.ts";
 

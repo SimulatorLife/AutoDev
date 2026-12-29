@@ -11,14 +11,14 @@ import { Writable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
+import { isEntryPoint } from "../shared/entry-point.ts";
 import {
     type Observation,
     observeProcessSnapshotAsync,
     observeProcessStart,
     observeRecordedProcess,
     type ProcessRecord
-} from "../platform/os-observation.ts";
-import { isEntryPoint } from "../shared/entry-point.ts";
+} from "../shared/os-observation.ts";
 import { CLEANUP_BUDGET_MS, CommandProcessLedger, type CommandProcessNode } from "./command-process-ledger.ts";
 
 interface TerminationState {

@@ -33,10 +33,16 @@ import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point"
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 
+import {
+    type Observation,
+    observeProcessCommandLine,
+    observeProcessExists,
+    observeProcessStart,
+    observeTcpListeners
+} from "../shared/os-observation.ts";
 import { httpHealthProbe } from "./health-probe.ts";
 import { LaunchdClient, launchdJobPid } from "./macos/launchd.ts";
 import { didEnsureOpencliProxy } from "./opencli-ensure.ts";
-import { type Observation, observeProcessCommandLine, observeProcessExists, observeProcessStart, observeTcpListeners } from "./os-observation.ts";
 import { sleep } from "./sleep.ts";
 
 export interface RouterEnsurePaths {

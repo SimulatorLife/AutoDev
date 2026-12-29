@@ -14,7 +14,13 @@ the audit envelope already strips those, and this adapter asserts the
 shape before forwarding.
 */
 
-import { CONTROL_API_OPERATION_HISTORY_OUTCOMES, isRecord, type OperationHistoryEntry, type ReconciliationDiff } from "@simulatorlife/autodev-core";
+import {
+    CONTROL_API_OPERATION_HISTORY_OUTCOMES,
+    isRecord,
+    type OperationHistoryEntry,
+    type ReconciliationDiff,
+    trimOperationHistory
+} from "@simulatorlife/autodev-core";
 
 const AUDIT_SCHEMA = "autodev-control-api-audit-v1";
 const RESOURCE_MAX_LEN = 200;
@@ -134,7 +140,7 @@ export function auditEnvelopesToHistory(envelopes: readonly unknown[]): readonly
         if (!isControlApiAuditEnvelope(value)) continue;
         entries.push(auditEnvelopeToHistoryEntry(value));
     }
-    return entries.slice(0, 10);
+    return trimOperationHistory(entries);
 }
 
 /**

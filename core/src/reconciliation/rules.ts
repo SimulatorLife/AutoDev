@@ -8,7 +8,14 @@ Runtime uses `buildReconciliationView` to derive the shared contract from
 evidence; Console consumes that status and history instead of re-deriving it.
 */
 
-import type { ConvergenceStatus, OperationHistoryEntry, ReconciliationEvidence, ReconciliationStatus, ReconciliationView } from "./types.ts";
+import {
+    type ConvergenceStatus,
+    OPERATION_HISTORY_LIMIT,
+    type OperationHistoryEntry,
+    type ReconciliationEvidence,
+    type ReconciliationStatus,
+    type ReconciliationView
+} from "./types.ts";
 
 /**
 Stable, human-readable message that Console can render alongside the
@@ -126,7 +133,7 @@ come first so the surface is forward-looking; older history stays in the
 audit sink rather than in the response.
 */
 export function trimOperationHistory(entries: readonly OperationHistoryEntry[]): readonly OperationHistoryEntry[] {
-    return entries.slice(0, 10);
+    return entries.slice(0, OPERATION_HISTORY_LIMIT);
 }
 
 /**
