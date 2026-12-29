@@ -935,6 +935,159 @@ test("a stopped turn pauses the goal once; a turn without a final response only 
     assert.deepEqual(h.goals.get(SCOPE_A), stopped);
 });
 
+for (const [scenario, outcome] of [
+    ["current", "stopped"],
+    ["revoked", "stopped"],
+    ["replaced_enrollment", "stopped"],
+    ["replaced_goal", "stopped"],
+    ["revoked", "unavailable"],
+    ["replaced_enrollment", "completed"],
+    ["replaced_goal", "closed"],
+    ["binding_unavailable", "stopped"],
+    ["updated_goal", "stopped"]
+] as const) {
+    test(
+        `a delayed verified page observation only affects its current enrollment and goal (${scenario}, ${outcome})`,
+        { timeout: 5000 },
+        async () => {
+            const h = harness();
+            using _root = h.root;
+            setGoal(h.goals, SCOPE_A);
+            const session = "autodev-goal-00000000000a";
+            const tab = h.addTab(session, BROWSER_A);
+            const original = verify(h.enrollments, BROWSER_A, SCOPE_A, session);
+            const entered = Promise.withResolvers<void>();
+            const release = Promise.withResolvers<Awaited<ReturnType<ChatgptBrowserTabDriver["observe"]>>>();
+            const coordinator = h.coordinator({
+                driver: {
+                    ...fakeDriver(h.tabs),
+                    async observe() {
+                        entered.resolve();
+                        return release.promise;
+                    }
+                }
+            });
+            const tick = coordinator.tick();
+            try {
+                await entered.promise;
+                if (scenario === "revoked" || scenario === "replaced_enrollment") {
+                    assert.equal(h.enrollments.revoke(original.id, "Operator removed the original page.", h.clock.now)?.status, "revoked");
+                    if (scenario === "replaced_enrollment") {
+                        const replacementSession = "autodev-goal-00000000000b";
+                        h.addTab(replacementSession, BROWSER_A);
+                        verify(h.enrollments, BROWSER_A, SCOPE_A, replacementSession);
+                    }
+                } else if (scenario === "replaced_goal") {
+                    h.goals.clear(SCOPE_A, { expectedRevision: h.goals.get(SCOPE_A).revision, idempotencyKey: "clear-during-page-observe" });
+                    h.goals.set(
+                        SCOPE_A,
+                        chatgptGoalSetInputSchema.parse({
+                            expectedRevision: h.goals.get(SCOPE_A).revision,
+                            idempotencyKey: "replace-during-page-observe",
+                            title: "Replacement goal"
+                        })
+                    );
+                } else if (scenario === "binding_unavailable") {
+                    h.bindings.delete(SCOPE_A.conversationKey);
+                } else if (scenario === "updated_goal") {
+                    const prior = h.goals.get(SCOPE_A);
+                    h.goals.update(SCOPE_A, {
+                        expectedRevision: prior.revision,
+                        idempotencyKey: "update-during-page-observe",
+                        providerWaitRole: "worker"
+                    });
+                    assert.equal(h.goals.get(SCOPE_A).revision, prior.revision + 1);
+                }
+                const before = h.goals.get(SCOPE_A);
+                const enrollmentBefore = h.enrollments.list();
+                const observation =
+                    outcome === "stopped"
+                        ? { ...tab.state, journal: { ...tab.state.journal, stopActivatedAt: h.clock.now - 15_000 } }
+                        : outcome === "closed"
+                          ? TAB_GONE
+                          : outcome === "unavailable"
+                            ? { kind: "observation_error" as const, reason: "Bridge disconnected" }
+                            : tab.state;
+                release.resolve(observation);
+                await tick;
+                if (scenario === "current") {
+                    assert.partialDeepStrictEqual(h.goals.get(SCOPE_A).goal, { status: "paused", stopReason: { code: "browser_turn_cancelled" } });
+                } else {
+                    assert.deepEqual(h.goals.get(SCOPE_A), before);
+                    assert.deepEqual(h.enrollments.list(), enrollmentBefore);
+                }
+                assert.deepEqual(tab.sent, []);
+            } finally {
+                release.resolve(tab.state);
+                await tick;
+            }
+        }
+    );
+}
+
+for (const [scenario, rebindSucceeds] of [
+    ["current", true],
+    ["current", false],
+    ["replaced_goal", true],
+    ["replaced_goal", false],
+    ["revoked", true]
+] as const) {
+    test(`a delayed verified page rebind only affects its current authority (${scenario}, ${rebindSucceeds})`, { timeout: 5000 }, async () => {
+        const h = harness();
+        using _root = h.root;
+        setGoal(h.goals, SCOPE_A);
+        const session = "autodev-goal-00000000000a";
+        const tab = h.addTab(session, BROWSER_A);
+        const original = verify(h.enrollments, BROWSER_A, SCOPE_A, session);
+        tab.unavailable = { kind: "tab_missing", reason: "Verified page temporarily unavailable" };
+        const entered = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<Awaited<ReturnType<NonNullable<ChatgptBrowserTabDriver["rebindConversation"]>>>>();
+        const coordinator = h.coordinator({
+            driver: {
+                ...fakeDriver(h.tabs),
+                async rebindConversation() {
+                    entered.resolve();
+                    return release.promise;
+                }
+            }
+        });
+        const tick = coordinator.tick();
+        try {
+            await entered.promise;
+            if (scenario === "revoked") {
+                assert.equal(h.enrollments.revoke(original.id, "Operator removed page during rebind", h.clock.now)?.status, "revoked");
+            } else if (scenario === "replaced_goal") {
+                h.goals.clear(SCOPE_A, { expectedRevision: h.goals.get(SCOPE_A).revision, idempotencyKey: "clear-during-page-rebind" });
+                h.goals.set(
+                    SCOPE_A,
+                    chatgptGoalSetInputSchema.parse({
+                        expectedRevision: h.goals.get(SCOPE_A).revision,
+                        idempotencyKey: "replace-during-page-rebind",
+                        title: "Replacement goal"
+                    })
+                );
+            }
+            const before = h.goals.get(SCOPE_A);
+            const enrollmentBefore = h.enrollments.list();
+            release.resolve(rebindSucceeds ? { url: `https://chatgpt.com/c/${BROWSER_A}`, pageId: original.pageId!, state: tab.state } : null);
+            await tick;
+            if (scenario === "current") {
+                assert.equal(
+                    h.goals.get(SCOPE_A).goal?.liveness?.nextRecoveryAction,
+                    rebindSucceeds ? "dispatch_on_readiness" : "recover_browser_enrollment"
+                );
+            } else {
+                assert.deepEqual(h.goals.get(SCOPE_A), before);
+                assert.deepEqual(h.enrollments.list(), enrollmentBefore);
+            }
+            assert.deepEqual(tab.sent, []);
+        } finally {
+            release.resolve(null);
+            await tick;
+        }
+    });
+}
+
 test("an unobserved submission becomes ambiguous, is never resent and blocks further continuation", async () => {
     const h = harness();
     using _root = h.root;

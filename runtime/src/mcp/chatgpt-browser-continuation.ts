@@ -355,9 +355,10 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
 
     /*
     Try to rebind the original conversation's tab; true when recovery was
-    settled or advanced.
+    advanced or the original authority is no longer current.
     */
-    async function didRebindOrAdvance(enrollment: BrowserTabEnrollment, scope: ChatgptGoalScope | null, nowMs: number): Promise<boolean> {
+    async function didRebindOrAdvance(owner: VerifiedOwner, nowMs: number): Promise<boolean> {
+        const { enrollment, scope } = owner;
         if (!dependencies.driver.rebindConversation || !enrollment.contextId) return false;
         // Reuse the durable borrowed lease rather than competing with our
         // own still-bound page after a transient gateway/bridge failure.
@@ -368,6 +369,7 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
         } catch {
             // A failed rebind is retried at the next backoff.
         }
+        if (!currentVerifiedOwner(owner)) return true;
         if (rebound?.state.conversationId !== enrollment.browserConversationId) return false;
         const contextId = rebound.contextId ?? enrollment.contextId;
         if (enrollment.contextId !== null && contextId !== enrollment.contextId) {
@@ -399,6 +401,7 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
             const advanced = await didIssueRecoveryChallenge(enrollment, scope, freshSession, rebound.pageId, contextId, rebound.state, nowMs);
             if (advanced) return true;
         }
+        if (!currentVerifiedOwner(owner)) return true;
         try {
             await dependencies.driver.unbind({ openCliSession: freshSession, contextId, pageId: rebound.pageId });
         } catch {
@@ -457,16 +460,16 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
         }
     }
 
-    async function handleUnavailableTransport(enrollment: BrowserTabEnrollment, unavailable: ChatgptTabUnavailableResult): Promise<void> {
-        const nowMs = now();
-        const nowIso = new Date(nowMs).toISOString();
-        const scope = enrollment.conversationKey && enrollment.role ? dependencies.resolveScope(enrollment.conversationKey, enrollment.role) : null;
+    async function handleUnavailableTransport(candidate: BrowserTabEnrollment, unavailable: ChatgptTabUnavailableResult): Promise<void> {
+        const owner = readVerifiedOwner(candidate);
+        if (!owner) return;
+        const { enrollment, scope } = owner;
         if (enrollment.inFlight) {
             // Keep the delivery reconciliation fence intact; settle ambiguous once window passes.
             settleInFlight(enrollment, enrollment.inFlight, scope, null, null);
             return;
         }
-        const goal = scope ? dependencies.goals.get(scope).goal : null;
+        const goal = owner.goal?.goal ?? null;
         if (goal && goal.status !== "open") {
             note(enrollment, "goal_not_eligible", null, `The goal is ${goal.status}.`);
             return;
@@ -476,6 +479,8 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
             return;
         }
 
+        const nowMs = now();
+        const nowIso = new Date(nowMs).toISOString();
         if (unavailable.kind === "profile_unverified") {
             suspendUnverifiedProfile(enrollment, unavailable, scope, goal, nowIso);
             return;
@@ -494,7 +499,7 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
             return;
         }
 
-        if (unavailable.kind === "tab_missing" && (await didRebindOrAdvance(enrollment, scope, nowMs))) return;
+        if (unavailable.kind === "tab_missing" && ((await didRebindOrAdvance(owner, nowMs)) || !currentVerifiedOwner(owner))) return;
 
         const nextAttempts = attempts + 1;
         const backoffMs = Math.min(BROWSER_RECOVERY_MAX_BACKOFF_MS, BROWSER_RECOVERY_BASE_BACKOFF_MS * 2 ** Math.min(attempts, 4));
@@ -913,32 +918,77 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
         }
     }
 
-    async function observeRecoverableEnrollment(enrollment: BrowserTabEnrollment): Promise<{ readonly state: ChatgptTurnState | null } | null> {
-        const result = await observe(enrollment);
-        if (isChatgptTabGone(result)) {
-            await recoverClosedTabEnrollment(enrollment);
+    function currentVerifiedPage(enrollment: BrowserTabEnrollment): BrowserTabEnrollment | null {
+        if (!enrollment.conversationKey || !enrollment.role) return null;
+        const current = dependencies.enrollments.verifiedFor(enrollment.conversationKey, enrollment.role);
+        return current?.id === enrollment.id &&
+            current.pageId === enrollment.pageId &&
+            current.contextId === enrollment.contextId &&
+            current.openCliSession === enrollment.openCliSession &&
+            current.browserConversationId === enrollment.browserConversationId &&
+            current.conversationIdentity === enrollment.conversationIdentity
+            ? current
+            : null;
+    }
+
+    function readVerifiedOwner(enrollment: BrowserTabEnrollment) {
+        const current = currentVerifiedPage(enrollment);
+        if (!current?.conversationKey || !current.role || !current.conversationIdentity) return null;
+        const scope = dependencies.resolveScope(current.conversationKey, current.role);
+        const goal = scope ? dependencies.goals.get(scope) : null;
+        return { enrollment: current, scope, goal };
+    }
+
+    type VerifiedOwner = NonNullable<ReturnType<typeof readVerifiedOwner>>;
+
+    function currentVerifiedOwner(owner: VerifiedOwner): VerifiedOwner | null {
+        const current = readVerifiedOwner(owner.enrollment);
+        if (
+            !current ||
+            current.scope?.workspace !== owner.scope?.workspace ||
+            current.scope?.session !== owner.scope?.session ||
+            current.scope?.conversationKey !== owner.scope?.conversationKey ||
+            current.scope?.role !== owner.scope?.role ||
+            current.goal?.goal?.id !== owner.goal?.goal?.id ||
+            current.goal?.revision !== owner.goal?.revision
+        )
             return null;
-        }
-        if (isChatgptTabUnavailable(result)) {
-            await handleUnavailableTransport(enrollment, result);
-            return null;
-        }
-        if (enrollment.recovery?.confirmedClosedAt) {
-            await handleUnavailableTransport(enrollment, { kind: "tab_missing", reason: BROWSER_TAB_CLOSED_REASON });
-            return null;
-        }
-        return { state: result };
+        return current;
     }
 
     async function continueEnrollment(enrollment: BrowserTabEnrollment): Promise<void> {
-        const { conversationKey, role, conversationIdentity } = enrollment;
-        if (!conversationKey || !role || !conversationIdentity) return;
-        const observation = await observeRecoverableEnrollment(enrollment);
-        if (!observation) return;
-        const { state } = observation;
-        const activeEnrollment = state && enrollment.recovery ? clearRecovery(enrollment) : enrollment;
-        const currentScope = dependencies.resolveScope(conversationKey, role);
-        const currentGoal = currentScope ? dependencies.goals.get(currentScope).goal : null;
+        const owner = readVerifiedOwner(enrollment);
+        if (!owner) return;
+        const state = await observe(owner.enrollment);
+        // A browser observation may finish after a goal or its verified page
+        // has changed. Re-read the owners before any stop, liveness, recovery
+        // or send effects, not merely at the submission boundary.
+        const latest = currentVerifiedOwner(owner);
+        if (!latest) return;
+        await continueObservedEnrollment(latest.enrollment, latest.scope, latest.goal?.goal ?? null, state);
+    }
+
+    async function continueObservedEnrollment(
+        latest: BrowserTabEnrollment,
+        currentScope: ChatgptGoalScope | null,
+        currentGoal: ChatgptGoal | null,
+        state: Awaited<ReturnType<typeof observe>>
+    ): Promise<void> {
+        const { conversationIdentity } = latest;
+        if (!conversationIdentity) return;
+        if (isChatgptTabGone(state)) {
+            await recoverClosedTabEnrollment(latest);
+            return;
+        }
+        if (isChatgptTabUnavailable(state)) {
+            await handleUnavailableTransport(latest, state);
+            return;
+        }
+        if (latest.recovery?.confirmedClosedAt) {
+            await handleUnavailableTransport(latest, { kind: "tab_missing", reason: BROWSER_TAB_CLOSED_REASON });
+            return;
+        }
+        const activeEnrollment = state && latest.recovery ? clearRecovery(latest) : latest;
         const currentGoalId = currentGoal?.id ?? null;
         const nowMs = now();
         const nowIso = new Date(nowMs).toISOString();
