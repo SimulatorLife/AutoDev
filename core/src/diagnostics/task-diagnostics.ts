@@ -17,6 +17,7 @@ is model output and does not belong in an operator-facing record.
 import { z } from "zod";
 
 import { exactTaskId } from "./execution-ids.ts";
+import { type ScopedCodexTurnDiagnostics, scopedCodexTurnDiagnosticsSchema } from "./native-transcript.ts";
 
 /**
 The states a delegated task can be in.
@@ -114,7 +115,9 @@ export interface DelegatedTaskEvidence {
 The outcome of a delegated-task lookup.
 */
 export type DelegatedTaskLookup =
-    { readonly status: "resolved"; readonly task: DelegatedTaskEvidence } | { readonly status: "unresolved" } | { readonly status: "conflict" };
+    | { readonly status: "resolved"; readonly task: DelegatedTaskEvidence; readonly diagnostics?: ScopedCodexTurnDiagnostics | undefined }
+    | { readonly status: "unresolved" }
+    | { readonly status: "conflict" };
 
 const exactTaskIdSchema = z.string().refine((id) => exactTaskId(id) === id);
 
@@ -154,7 +157,8 @@ export const delegatedTaskSchema = z
 const resolvedTaskLookupSchema = z
     .object({
         status: z.literal("resolved"),
-        task: delegatedTaskSchema
+        task: delegatedTaskSchema,
+        diagnostics: scopedCodexTurnDiagnosticsSchema.optional()
     })
     .strict();
 

@@ -83,6 +83,7 @@ import {
     type XacpxCoordinatorCheckpoint
 } from "./coordinator-journal.ts";
 import type { XacpxSessionManager } from "./manager.ts";
+import { FRESH_CODEX_TURN_ORIGIN } from "./native-codex-origin.ts";
 import {
     parseValidatorVerdict,
     TERMINAL_XACPX_AGENT_MESSAGE_STATES,
@@ -1108,6 +1109,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
     const finishDelegatedTurn = async (task: XacpxTaskRecord, execution: DelegatedExecution, outcome: DelegatedTurnOutcome): Promise<void> => {
         execution.isFinishing = true;
         let cleanupError: unknown;
+        let isClosedEphemeralWorker = false;
         try {
             if (execution.cancellation) {
                 const failure = await execution.cancellation;
@@ -1121,7 +1123,10 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                     hasFollowUp &&
                     ("result" in outcome || execution.interruptedForMessage === true) &&
                     manager.canReuseIdleSession(task.workerSession);
-                if (!canContinue) await manager.closeSession(task.workerSession);
+                if (!canContinue) {
+                    const wasClosed = await manager.closeSession(task.workerSession);
+                    isClosedEphemeralWorker = task.ephemeralWorkerSession === true && !hasFollowUp && wasClosed;
+                }
             }
             if (!("result" in outcome) && outcome.error instanceof AcpSessionCleanupFailure) {
                 cleanupError = outcome.error;
@@ -1136,6 +1141,26 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
             summary: task.summary,
             ...(message && { message })
         });
+        if (
+            !isClosedEphemeralWorker ||
+            task.status !== "completed" ||
+            execution.controller.signal.aborted ||
+            execution.cancellation ||
+            !("result" in outcome) ||
+            outcome.result.kind !== "acp" ||
+            outcome.result.session.sessionId !== task.workerSession ||
+            outcome.result.session.parentSessionId !== task.coordinatorSession ||
+            outcome.result.session.cwd !== task.cwd
+        )
+            return;
+        const origin = outcome.result[FRESH_CODEX_TURN_ORIGIN];
+        if (!origin || origin.nativeThreadId !== outcome.result.acpSessionId) return;
+        try {
+            journals.get(task.coordinatorSession)?.recordTaskNativeCodexOrigin(task, origin);
+        } catch {
+            // Diagnostic metadata is optional; an absent/invalid
+            // receipt never changes a completed task's outcome.
+        }
     };
 
     const activeChildCount = (coordinatorSession: string): number => {

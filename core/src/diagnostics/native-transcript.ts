@@ -249,6 +249,40 @@ function hasConsistentOperations(operations: NativeTurnOperationsEvidence, isSna
     return true;
 }
 
+/**
+Content-free projection of one explicitly completed turn in an authorized
+fresh Codex worker interval. Unavailable never means zero observed activity.
+*/
+const scopedCodexTurnMetricsSchema = z.strictObject({
+    requests: rowCount,
+    successfulRequests: rowCount,
+    apiErrorRequests: rowCount,
+    unknownOutcomeRequests: rowCount,
+    usage: nativeUsageEvidence,
+    operations: nativeTurnOperationsEvidenceSchema
+});
+
+export const scopedCodexTurnDiagnosticsSchema = z
+    .discriminatedUnion("coverage", [
+        z.strictObject({ coverage: z.literal("unavailable"), metrics: z.null() }),
+        z.strictObject({ coverage: z.enum(["observed", "partial"]), metrics: scopedCodexTurnMetricsSchema })
+    ])
+    .superRefine((evidence, context) => {
+        if (evidence.coverage === "unavailable") return;
+        const { metrics } = evidence;
+        const expectedCoverage = metrics.usage.coverage === "observed" && metrics.operations.coverage === "observed" ? "observed" : "partial";
+        if (
+            metrics.requests !== metrics.successfulRequests + metrics.apiErrorRequests + metrics.unknownOutcomeRequests ||
+            !hasConsistentUsageCounts(metrics.usage, metrics.requests, true) ||
+            !hasConsistentOperations(metrics.operations, true) ||
+            evidence.coverage !== expectedCoverage
+        ) {
+            context.addIssue({ code: "custom", message: "Inconsistent scoped Codex turn diagnostics" });
+        }
+    });
+
+export type ScopedCodexTurnDiagnostics = z.infer<typeof scopedCodexTurnDiagnosticsSchema>;
+
 function hasConsistentTurnSegment(
     segment: NativeTurnSegment,
     index: number,

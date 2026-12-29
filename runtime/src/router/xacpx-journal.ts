@@ -10,6 +10,7 @@ layer keeps owning the journal itself. The journal handle, its lease and its
 checkpoint format stay behind this surface.
 */
 import type { DelegatedTaskEvidence, DelegatedTaskLookup } from "@simulatorlife/autodev-core";
+import { readScopedCodexTurnDiagnostics } from "@simulatorlife/autodev-data/diagnostics";
 
 import type { ScopedCoordinatorTaskLookup } from "../shared/scoped-task-evidence.ts";
 import {
@@ -18,7 +19,7 @@ import {
     inspectCoordinatorCheckpoint,
     listCoordinatorJournals,
     lookupCoordinatorTask,
-    lookupScopedCoordinatorTask,
+    lookupScopedCoordinatorTaskEvidence,
     openXacpxCoordinatorJournal,
     reconcileCoordinatorCheckpoint,
     searchCoordinatorTasks,
@@ -145,8 +146,28 @@ export function lookupRetainedTaskEvidence(root: string, taskId: string): Delega
 Read one task's retained lifecycle metadata under the current trusted
 coordinator/binding scope. Never fall back to the operator's global lookup.
 */
-export function lookupRetainedScopedTaskEvidence(root: string, scope: ScopedCoordinatorTaskLookup, taskId: string): DelegatedTaskLookup {
-    return lookupScopedCoordinatorTask(root, scope, taskId);
+export function lookupRetainedScopedTaskEvidence(
+    root: string,
+    scope: ScopedCoordinatorTaskLookup,
+    taskId: string,
+    shouldIncludeDiagnostics = false
+): DelegatedTaskLookup {
+    const { lifecycle, diagnostic, nativeOrigin } = lookupScopedCoordinatorTaskEvidence(root, scope, taskId, shouldIncludeDiagnostics);
+    if (!shouldIncludeDiagnostics || lifecycle.status !== "resolved") return lifecycle;
+    if (!diagnostic || !nativeOrigin || diagnostic.interval.status !== "candidate") {
+        return { ...lifecycle, diagnostics: { coverage: "unavailable", metrics: null } };
+    }
+    return {
+        ...lifecycle,
+        diagnostics: readScopedCodexTurnDiagnostics({
+            nativeRoot: nativeOrigin.nativeRoot,
+            nativeThreadId: nativeOrigin.nativeThreadId,
+            cwd: nativeOrigin.cwd,
+            rolloutPath: nativeOrigin.rolloutPath,
+            startExclusive: diagnostic.interval.startExclusive,
+            endExclusive: diagnostic.interval.endExclusive
+        })
+    };
 }
 
 /**

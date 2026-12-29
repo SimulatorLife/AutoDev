@@ -9298,6 +9298,7 @@ export interface operations {
         parameters: {
             query: {
                 taskId: string;
+                includeDiagnostics?: boolean | string;
             };
             header?: never;
             path?: never;
@@ -9382,6 +9383,70 @@ export interface operations {
                                               | null;
                                       }[];
                                   };
+                                  diagnostics?:
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            coverage: "unavailable";
+                                            metrics: null;
+                                        }
+                                      | {
+                                            /**
+                                @enum {string}
+                                */
+                                            coverage: "observed" | "partial";
+                                            metrics: {
+                                                requests: number;
+                                                successfulRequests: number;
+                                                apiErrorRequests: number;
+                                                unknownOutcomeRequests: number;
+                                                usage: {
+                                                    /**
+                                        @enum {string}
+                                        */
+                                                    coverage: "observed" | "partial" | "unavailable";
+                                                    completeRequests: number;
+                                                    input: {
+                                                        observedRequests: number;
+                                                        tokens: number | null;
+                                                    };
+                                                    cacheReadInput: {
+                                                        observedRequests: number;
+                                                        tokens: number | null;
+                                                    };
+                                                    cacheCreationInput: {
+                                                        observedRequests: number;
+                                                        tokens: number | null;
+                                                    };
+                                                    output: {
+                                                        observedRequests: number;
+                                                        tokens: number | null;
+                                                    };
+                                                    totalTokens: number | null;
+                                                };
+                                                operations: {
+                                                    /**
+                                        @enum {string}
+                                        */
+                                                    coverage: "observed" | "partial" | "unavailable";
+                                                    totalOperations: number;
+                                                    conflictingOperations: number;
+                                                    unidentifiedOperations: number;
+                                                    byCategory: {
+                                                        file_read: number;
+                                                        file_write: number;
+                                                        shell: number;
+                                                        search: number;
+                                                        web: number;
+                                                        mcp: number;
+                                                        agent: number;
+                                                        planning: number;
+                                                        other: number;
+                                                    };
+                                                };
+                                            };
+                                        };
                               }
                             | {
                                   /**

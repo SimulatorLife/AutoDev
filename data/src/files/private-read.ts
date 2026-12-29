@@ -1,4 +1,4 @@
-import { type BigIntStats, closeSync, constants, fstatSync, lstatSync, openSync, readSync, type Stats } from "node:fs";
+import { type BigIntStats, closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, type Stats } from "node:fs";
 import path from "node:path";
 
 import { hasModeBits } from "@simulatorlife/autodev-core";
@@ -7,7 +7,7 @@ const READ_CHUNK_BYTES = 64 * 1024;
 const PRIVATE_DISALLOWED_MODE_BITS = 0o077;
 const CURRENT_USER_OWNER_POLICY = "current-user";
 
-export type PrivateDirectoryPolicy = "private-owned" | "none";
+export type PrivateDirectoryPolicy = "private-owned" | "private-ancestor" | "none";
 
 export type PrivateOwnerPolicy =
     | typeof CURRENT_USER_OWNER_POLICY
@@ -98,10 +98,21 @@ export interface PrivateFileReadFilesystem {
 export interface PrivateFileReadOptions {
     readonly maxBytes: number;
     readonly directoryPolicy: PrivateDirectoryPolicy;
+    /**
+    For a source-owned file whose producer uses group/world read bits inside
+    a truly private root. Requires exact inode and first-line admission, and
+    verifies all intervening directory components. Never alters default policy.
+    */
+    readonly privateAncestor?: string;
     readonly ownerPolicy?: PrivateOwnerPolicy;
     readonly expectedIdentity?: PrivateFileIdentity;
     readonly platform?: NodeJS.Platform;
     readonly filesystem?: PrivateFileReadFilesystem;
+    /**
+    Optional source-identity gate evaluated on the first complete UTF-8 line
+    of the same opened descriptor before reading any subsequent bytes.
+    */
+    readonly firstLineAdmission?: { readonly maxBytes: number; readonly accept: (line: string) => boolean };
 }
 
 const DEFAULT_FILESYSTEM: PrivateFileReadFilesystem = {
@@ -199,6 +210,38 @@ function checkParentDirectory(
     return null;
 }
 
+function checkPrivateAncestorDirectory(
+    file: string,
+    ancestor: string,
+    ownerPolicy: PrivateOwnerPolicy,
+    platform: NodeJS.Platform,
+    filesystem: PrivateFileReadFilesystem
+): PrivateFileReadFailure | null {
+    const failure: PrivateFileReadFailure = {
+        ok: false,
+        status: "unsafe",
+        reason: "unsafe_parent_directory",
+        file,
+        detail: "Private ancestor directory could not be verified."
+    };
+    try {
+        if (platform === "win32" || !path.isAbsolute(ancestor) || path.resolve(file) !== file || realpathSync(ancestor) !== ancestor) return failure;
+        const relative = path.relative(ancestor, file);
+        if (!relative || relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) return failure;
+        if (!isPrivateOwnedDirectoryStat(filesystem.lstatSync(ancestor), ownerPolicy, platform)) return failure;
+        let directory = ancestor;
+        const parentComponents = relative.split(path.sep).slice(0, -1);
+        for (const component of parentComponents) {
+            directory = path.join(directory, component);
+            const stat = filesystem.lstatSync(directory);
+            if (!stat.isDirectory() || hasModeBits(stat.mode, 0o022, platform) || !isMatchingOwner(stat.uid, ownerPolicy, platform)) return failure;
+        }
+        return null;
+    } catch {
+        return failure;
+    }
+}
+
 function openPrivateDescriptor(
     file: string,
     filesystem: PrivateFileReadFilesystem
@@ -290,7 +333,8 @@ function validateOpenedFileStat(
     maxBytes: number,
     ownerPolicy: PrivateOwnerPolicy,
     platform: NodeJS.Platform,
-    expectedIdentity: PrivateFileIdentity | undefined
+    expectedIdentity: PrivateFileIdentity | undefined,
+    disallowedModeBits: number
 ): PrivateFileReadFailure | null {
     if (!stat.isFile()) {
         return {
@@ -310,7 +354,7 @@ function validateOpenedFileStat(
             detail: `Private file must have a single link: ${file}`
         };
     }
-    if (hasModeBits(Number(stat.mode), PRIVATE_DISALLOWED_MODE_BITS, platform)) {
+    if (hasModeBits(Number(stat.mode), disallowedModeBits, platform)) {
         return {
             ok: false,
             status: "unsafe",
@@ -378,6 +422,47 @@ function readBoundedDescriptor(
 }
 
 /**
+Read exactly through the first newline (not a read-ahead chunk), because a
+foreign file's later content must not be observed before admitting its header.
+The bounded byte-at-a-time path is only used for explicit identity gates.
+*/
+function admitFirstLine(
+    descriptor: number,
+    expectedSize: number,
+    admission: NonNullable<PrivateFileReadOptions["firstLineAdmission"]>,
+    filesystem: PrivateFileReadFilesystem
+): Buffer | null {
+    const budget = Math.min(admission.maxBytes, expectedSize);
+    const prefix = Buffer.allocUnsafe(budget);
+    for (let offset = 0; offset < budget; offset++) {
+        if (filesystem.readSync(descriptor, prefix, offset, 1, null) !== 1) return null;
+        if (prefix[offset] === 10) {
+            const line = prefix.subarray(0, offset + 1);
+            const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(line);
+            return admission.accept(text) ? line : null;
+        }
+    }
+    return null;
+}
+
+function hasUnchangedFileSnapshot(before: BigIntStats, observed: BigIntStats): boolean {
+    return observed.size === before.size && observed.mtimeNs === before.mtimeNs && observed.ctimeNs === before.ctimeNs;
+}
+
+function assertPrivateReadBudget(maxBytes: number, firstLineAdmission: PrivateFileReadOptions["firstLineAdmission"]): void {
+    if (!Number.isSafeInteger(maxBytes) || maxBytes < 0 || maxBytes >= Number.MAX_SAFE_INTEGER) {
+        throw new RangeError(`maxBytes must be a non-negative safe integer below MAX_SAFE_INTEGER: ${String(maxBytes)}`);
+    }
+
+    if (
+        firstLineAdmission &&
+        (!Number.isSafeInteger(firstLineAdmission.maxBytes) || firstLineAdmission.maxBytes < 1 || firstLineAdmission.maxBytes > maxBytes)
+    ) {
+        throw new RangeError("First-line admission requires a positive bounded byte budget.");
+    }
+}
+
+/**
 Read UTF-8 text from a private, single-link, owned regular file without
 following a leaf symlink or blocking on a FIFO, enforcing `maxBytes` during
 the actual descriptor read and verifying the inode did not change mid-read.
@@ -386,30 +471,57 @@ export function readPrivateTextFile(file: string, options: PrivateFileReadOption
     const {
         maxBytes,
         directoryPolicy,
+        privateAncestor,
         ownerPolicy = CURRENT_USER_OWNER_POLICY,
         expectedIdentity,
+        firstLineAdmission,
         platform = process.platform,
         filesystem = DEFAULT_FILESYSTEM
     } = options;
-    if (!Number.isSafeInteger(maxBytes) || maxBytes < 0 || maxBytes >= Number.MAX_SAFE_INTEGER) {
-        throw new RangeError(`maxBytes must be a non-negative safe integer below MAX_SAFE_INTEGER: ${String(maxBytes)}`);
-    }
+    assertPrivateReadBudget(maxBytes, firstLineAdmission);
 
-    if (directoryPolicy === "private-owned") {
-        const directoryFailure = checkParentDirectory(file, ownerPolicy, platform, filesystem);
-        if (directoryFailure) return directoryFailure;
+    const hasPrivateAncestorPolicy = directoryPolicy === "private-ancestor";
+    if (hasPrivateAncestorPolicy && (!privateAncestor || !expectedIdentity || !firstLineAdmission)) {
+        return {
+            ok: false,
+            status: "unsafe",
+            reason: "unsafe_parent_directory",
+            file,
+            detail: "Private ancestor access requires exact source identity and header admission."
+        };
     }
+    const verifyDirectory = () =>
+        hasPrivateAncestorPolicy
+            ? checkPrivateAncestorDirectory(file, privateAncestor!, ownerPolicy, platform, filesystem)
+            : directoryPolicy === "private-owned"
+              ? checkParentDirectory(file, ownerPolicy, platform, filesystem)
+              : null;
+    const directoryFailure = verifyDirectory();
+    if (directoryFailure) return directoryFailure;
+    // Read-only group/world bits cannot be reached beneath a verified 0700
+    // root. No other caller gains this exception, and writes/execute remain
+    // forbidden for group/world even inside that root.
+    const disallowedModeBits = hasPrivateAncestorPolicy ? 0o033 : PRIVATE_DISALLOWED_MODE_BITS;
 
     const opened = openPrivateDescriptor(file, filesystem);
     if (!opened.ok) return opened;
 
     try {
         const before = filesystem.fstatSync(opened.descriptor, { bigint: true });
-        const beforeFailure = validateOpenedFileStat(file, before, maxBytes, ownerPolicy, platform, expectedIdentity);
+        const beforeFailure = validateOpenedFileStat(file, before, maxBytes, ownerPolicy, platform, expectedIdentity, disallowedModeBits);
         if (beforeFailure) return beforeFailure;
 
         const expectedSize = Number(before.size);
-        const { buffer, totalBytes } = readBoundedDescriptor(opened.descriptor, expectedSize, filesystem);
+        const prefix = firstLineAdmission ? admitFirstLine(opened.descriptor, expectedSize, firstLineAdmission, filesystem) : null;
+        if (firstLineAdmission) {
+            const admittedStat = filesystem.fstatSync(opened.descriptor, { bigint: true });
+            if (!prefix || !hasUnchangedFileSnapshot(before, admittedStat) || (hasPrivateAncestorPolicy && verifyDirectory() !== null)) {
+                return { ok: false, status: "unsafe", reason: "identity_mismatch", file, detail: "Private file header admission failed." };
+            }
+        }
+        const tail = readBoundedDescriptor(opened.descriptor, expectedSize - (prefix?.length ?? 0), filesystem);
+        const totalBytes = (prefix?.length ?? 0) + tail.totalBytes;
+        const buffer = prefix ? Buffer.concat([prefix, tail.buffer], totalBytes) : tail.buffer;
         const after = filesystem.fstatSync(opened.descriptor, { bigint: true });
 
         if (totalBytes > maxBytes || after.size > BigInt(maxBytes)) {
@@ -425,13 +537,12 @@ export function readPrivateTextFile(file: string, options: PrivateFileReadOption
 
         if (
             BigInt(totalBytes) !== before.size ||
-            after.size !== before.size ||
-            after.mtimeNs !== before.mtimeNs ||
-            after.ctimeNs !== before.ctimeNs ||
+            !hasUnchangedFileSnapshot(before, after) ||
             !after.isFile() ||
             after.nlink !== 1n ||
-            hasModeBits(Number(after.mode), PRIVATE_DISALLOWED_MODE_BITS, platform) ||
-            !isMatchingOwner(after.uid, ownerPolicy, platform)
+            hasModeBits(Number(after.mode), disallowedModeBits, platform) ||
+            !isMatchingOwner(after.uid, ownerPolicy, platform) ||
+            (hasPrivateAncestorPolicy && verifyDirectory() !== null)
         ) {
             return {
                 ok: false,

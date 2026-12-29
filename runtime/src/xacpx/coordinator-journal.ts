@@ -2,7 +2,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { closeSync, constants, lstatSync, openSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 
-import type { DelegatedTaskEvidence, DelegatedTaskLookup, TaskLifecycleEvent } from "@simulatorlife/autodev-core";
+import {
+    type DelegatedTaskEvidence,
+    type DelegatedTaskLookup,
+    safeAutoDevelopmentSessionId,
+    type TaskLifecycleEvent
+} from "@simulatorlife/autodev-core";
 import {
     isPathWithin,
     resolveExistingPhysicalDirectory,
@@ -13,6 +18,7 @@ import { runCommand } from "@simulatorlife/autodev-data/subprocess";
 import { z } from "zod";
 
 import { isRecordedProcessAlive } from "../mcp/command-process-tree.ts";
+import { xacpxTaskProvenanceSchema } from "../shared/execution-context.ts";
 import {
     assertPrivateDirectory,
     ensurePrivateDirectory,
@@ -23,7 +29,10 @@ import {
 import { type ScopedCoordinatorTaskLookup, scopedTaskEvidenceSchema } from "../shared/scoped-task-evidence.ts";
 import { isSameXacpxCoordinatorSession } from "../shared/xacpx-coordinator-session.ts";
 import { ACP_EXECUTOR_FAILURE_REASONS, ACP_EXECUTOR_SETTLED, type ExecutorAttribution, type ExecutorTicket } from "./executor-supervisor.ts";
+import { type NativeCodexOrigin, nativeCodexOriginSchema } from "./native-codex-origin.ts";
 import {
+    TERMINAL_XACPX_AGENT_MESSAGE_STATES,
+    TERMINAL_XACPX_PEER_STATES,
     TERMINAL_XACPX_TASK_STATES,
     type XacpxAgentMessageRecord,
     xacpxAgentMessageRecordSchema,
@@ -633,6 +642,7 @@ export function openXacpxCoordinatorJournal(
     settleExitedAcpTickets(ids: readonly string[], observation?: ExecutorProcessObservation): Promise<readonly string[]>;
     discardTickets(ids: readonly string[]): void;
     recordOperatorReconciliation(digest: string, evidence: string, receipts: readonly ExecutorReceiptEvidence[] | null): void;
+    recordTaskNativeCodexOrigin(task: XacpxTaskRecord, origin: NativeCodexOrigin): void;
     close(): void;
 } {
     ensurePrivateDirectory(root);
@@ -718,6 +728,36 @@ export function openXacpxCoordinatorJournal(
                 const encoded = JSON.stringify(checkpoint);
                 decode(encoded, session, workspace);
                 privateWrite(file, encoded);
+            },
+            recordTaskNativeCodexOrigin(task, origin) {
+                if (isClosed) throw new Error(JOURNAL_CLOSED_MESSAGE);
+                // The task's terminal event must already be durably present.
+                // The existing worker finalizer subsequently certifies the
+                // clean checkpoint; a dirty or lost checkpoint never suffices.
+                const current = privateRead(file);
+                const checkpoint = current ? decode(current, session, workspace) : null;
+                const recorded = checkpoint?.tasks.find((entry) => entry.taskId === task.taskId);
+                if (!checkpoint || !recorded || !hasMatchingNativeTaskOrigin(recorded, task, origin)) return;
+                const receipt = nativeTaskOriginReceiptSchema.parse({
+                    taskId: task.taskId,
+                    coordinatorSession: session,
+                    workerSession: task.workerSession,
+                    workspace: checkpoint.workspaceRoot,
+                    provenance: task.provenance,
+                    createdAt: task.createdAt,
+                    terminalAt: task.updatedAt,
+                    origin
+                });
+                const receiptFd = openSync(
+                    nativeTaskOriginFile(journalDirectory, task.taskId),
+                    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+                    0o600
+                );
+                try {
+                    writeAndSyncPrivateRecord(receiptFd, JSON.stringify(receipt) + "\n");
+                } finally {
+                    closeSync(receiptFd);
+                }
             },
             createTicket(record) {
                 return allocateTicket(record).receipt;
@@ -853,7 +893,10 @@ function workspaceLabel(workspace: string): string | null {
     return label.length > 0 && label.length <= 128 ? label : null;
 }
 
-function toDelegatedTaskEvidence(task: XacpxCoordinatorCheckpoint["tasks"][number], isSharedWorker: boolean): DelegatedTaskEvidence {
+function toDelegatedTaskEvidence(task: XacpxCoordinatorCheckpoint["tasks"][number], isSharedWorker: boolean): DelegatedTaskEvidence | null {
+    const createdAt = retainedTimestamp(task.createdAt);
+    const updatedAt = retainedTimestamp(task.updatedAt);
+    if (createdAt === null || updatedAt === null) return null;
     const end = taskEnd(task);
     const events = task.events
         .map((event) => lifecycleEventOf(event))
@@ -870,8 +913,8 @@ function toDelegatedTaskEvidence(task: XacpxCoordinatorCheckpoint["tasks"][numbe
         groupId: task.groupId ?? null,
         goalId: task.provenance?.goal?.id ?? null,
         admittedAt: task.provenance?.admittedAt ?? null,
-        createdAt: new Date(task.createdAt).toISOString(),
-        updatedAt: new Date(task.updatedAt).toISOString(),
+        createdAt,
+        updatedAt,
         endedAt: end.endedAt,
         durationMs: end.durationMs,
         sharedWorker: isSharedWorker,
@@ -921,28 +964,61 @@ export function lookupCoordinatorTask(root: string, taskId: string): DelegatedTa
     for (const task of tasks) {
         if (task.taskId !== taskId) continue;
         if (match) return { status: "conflict" };
-        match = {
-            status: "resolved",
-            task: toDelegatedTaskEvidence(task, (workerTaskCounts.get(task.workerSession) ?? 0) > 1)
-        };
+        const evidence = toDelegatedTaskEvidence(task, (workerTaskCounts.get(task.workerSession) ?? 0) > 1);
+        if (!evidence) throw new Error("Coordinator task evidence has invalid timestamps.");
+        match = { status: "resolved", task: evidence };
     }
     return match ?? { status: "unresolved" };
 }
 
+const nativeTaskOriginReceiptSchema = z.strictObject({
+    taskId: z.string().min(1),
+    coordinatorSession: z.string().min(1),
+    workerSession: z.string().min(1),
+    workspace: z.string().min(1),
+    provenance: xacpxTaskProvenanceSchema.refine((value) => value.conversation !== null),
+    createdAt: z.iso.datetime(),
+    terminalAt: z.iso.datetime(),
+    origin: nativeCodexOriginSchema
+});
+
+function nativeTaskOriginFile(journalDirectory: string, taskId: string): string {
+    return path.join(journalDirectory, "task-diagnostic-" + createHash("sha256").update(taskId).digest("hex") + ".json");
+}
+
+function hasMatchingNativeTaskOrigin(recorded: XacpxTaskRecord, task: XacpxTaskRecord, origin: NativeCodexOrigin): boolean {
+    return (
+        recorded.status === "completed" &&
+        task.status === "completed" &&
+        recorded.ephemeralWorkerSession === true &&
+        task.ephemeralWorkerSession === true &&
+        !recorded.failureKind &&
+        !recorded.cancelRequestedAt &&
+        !recorded.cancelCompletedAt &&
+        recorded.workerSession === task.workerSession &&
+        recorded.coordinatorSession === task.coordinatorSession &&
+        recorded.cwd === task.cwd &&
+        origin.cwd === task.cwd &&
+        recorded.createdAt === task.createdAt &&
+        recorded.updatedAt === task.updatedAt &&
+        task.provenance?.conversation != null &&
+        JSON.stringify(recorded.provenance) === JSON.stringify(task.provenance) &&
+        scopedTaskTerminalAt(recorded) === recorded.updatedAt
+    );
+}
+
 /**
-Read the metadata of an exact task in the active binding's own checkpoint.
-Unattested, foreign and earlier-binding tasks are indistinguishable from an
-unknown task. No other coordinator's journal is opened, and an invalid or
-unreadable checkpoint cannot establish a result.
+Resolve the exact owner once for both the public lifecycle projection and
+internal scoped diagnostic candidates. Never enumerate other journals.
 */
-export function lookupScopedCoordinatorTask(root: string, scope: ScopedCoordinatorTaskLookup, taskId: string): DelegatedTaskLookup {
+function resolveScopedCoordinatorTask(root: string, scope: ScopedCoordinatorTaskLookup, taskId: string) {
     const admittedAt = Date.parse(scope.admittedAt);
     if (!scopedTaskEvidenceSchema.safeParse(scope).success || !Number.isFinite(admittedAt)) {
         throw new Error("Scoped task lookup has an invalid binding.");
     }
     const checkpoint = readXacpxCoordinatorCheckpoint(root, scope.coordinatorSession, scope.workspace);
     if (checkpoint === "unavailable") throw new Error("Scoped task evidence is unavailable.");
-    if (!checkpoint) return { status: "unresolved" };
+    if (!checkpoint) return null;
     const task = checkpoint.tasks.find((candidate) => candidate.taskId === taskId);
     const taskAdmittedAt = Date.parse(task?.provenance?.admittedAt ?? "");
     if (
@@ -951,13 +1027,249 @@ export function lookupScopedCoordinatorTask(root: string, scope: ScopedCoordinat
         !Number.isFinite(taskAdmittedAt) ||
         taskAdmittedAt < admittedAt
     ) {
-        return { status: "unresolved" };
+        return null;
     }
     // Include earlier retained work when detecting worker reuse within this
     // coordinator. This fact is not proof of exclusive transcript ownership:
     // other checkpoints, evicted work and peer turns are outside this lookup.
     const isSharedWorker = checkpoint.tasks.some((candidate) => candidate.taskId !== taskId && candidate.workerSession === task.workerSession);
-    return { status: "resolved", task: toDelegatedTaskEvidence(task, isSharedWorker) };
+    return { checkpoint, task, admittedAt: task.provenance.admittedAt, isSharedWorker };
+}
+
+type ScopedTaskIntervalUnavailableReason =
+    | "workspace_unavailable"
+    | "task_not_completed"
+    | "worker_not_exclusive"
+    | "history_unavailable"
+    | "coordinator_unsettled"
+    | "invalid_lifecycle"
+    | "competing_work";
+
+/**
+A journal reservation candidate for further diagnostic attribution. It is
+not authorization to read a transcript: the reader must independently prove
+its exact worker/pin/file identity and place observations inside the bounds.
+This internal receipt may carry physical paths; never publish it as MCP data.
+*/
+interface ScopedTaskDiagnosticReceipt {
+    readonly taskId: string;
+    readonly coordinatorSession: string;
+    readonly workerSession: string;
+    readonly workspace: string;
+    readonly cwd: string | null;
+    readonly admittedAt: string;
+    readonly createdAt: string | null;
+    readonly terminalAt: string | null;
+    readonly interval:
+        | { readonly status: "candidate"; readonly startExclusive: string; readonly endExclusive: string }
+        | { readonly status: "unavailable"; readonly reason: ScopedTaskIntervalUnavailableReason };
+}
+
+const retainedTimestampSchema = z.iso.datetime();
+
+function retainedTimestamp(value: string | undefined): string | null {
+    const parsed = retainedTimestampSchema.safeParse(value);
+    if (!parsed.success) return null;
+    const at = Date.parse(parsed.data);
+    return Number.isFinite(at) ? new Date(at).toISOString() : null;
+}
+
+function scopedTaskPhysicalCwd(task: XacpxTaskRecord, workspace: string): string | null {
+    try {
+        const cwd = resolveExistingPhysicalDirectory(task.cwd, { rejectLeafSymlink: true });
+        return cwd === task.cwd && isPathWithin(workspace, cwd) ? cwd : null;
+    } catch {
+        return null;
+    }
+}
+
+/**
+The actual task terminal event, not the lifecycle summary's updatedAt fallback.
+*/
+function scopedTaskTerminalAt(task: XacpxTaskRecord): string | null {
+    const last = task.events.at(-1);
+    return last?.type === "status_changed" && last.status === task.status && TERMINAL_XACPX_TASK_STATES.has(task.status)
+        ? retainedTimestamp(last.at)
+        : null;
+}
+
+function hasCompleteTaskLifecycle(task: XacpxTaskRecord, start: string, end: string): boolean {
+    const first = task.events[0];
+    if (
+        first?.type !== "created" ||
+        first.status !== "running" ||
+        retainedTimestamp(first.at) !== start ||
+        retainedTimestamp(task.updatedAt) !== end ||
+        task.events.length !== task.eventSeq
+    )
+        return false;
+    let lastTime = start;
+    for (const [index, event] of task.events.entries()) {
+        const time = retainedTimestamp(event.at);
+        if (
+            time === null ||
+            event.seq !== index + 1 ||
+            (index > 0 && event.type === "created") ||
+            time < lastTime ||
+            time > end ||
+            (event.status !== undefined && TERMINAL_XACPX_TASK_STATES.has(event.status) && index !== task.events.length - 1) ||
+            event.type === "cancel_requested"
+        )
+            return false;
+        lastTime = time;
+    }
+    return true;
+}
+
+function isCleanDiagnosticCheckpoint(checkpoint: XacpxCoordinatorCheckpoint): boolean {
+    return (
+        !checkpoint.mayHaveExecuted &&
+        checkpoint.recoveryTickets?.length === 0 &&
+        Object.keys(checkpoint.ticketMetadata ?? {}).length === 0 &&
+        checkpoint.tasks.every((task) => TERMINAL_XACPX_TASK_STATES.has(task.status)) &&
+        checkpoint.peers.every((peer) => TERMINAL_XACPX_PEER_STATES.has(peer.status)) &&
+        (checkpoint.messages ?? []).every((message) => TERMINAL_XACPX_AGENT_MESSAGE_STATES.has(message.status) && message.status !== "uncertain")
+    );
+}
+
+/**
+No other retained task, peer turn or message may claim the candidate worker.
+An unresolved peer alias or an unknown target is not proof of different work.
+*/
+function hasCompetingWorkerEvidence(checkpoint: XacpxCoordinatorCheckpoint, workerSession: string): boolean {
+    const knownWorkers = new Set(checkpoint.tasks.map((task) => task.workerSession));
+    return (
+        checkpoint.peers.some(
+            (peer) =>
+                peer.target.alias === workerSession ||
+                peer.targetTransportSession === undefined ||
+                peer.targetTransportSession === workerSession ||
+                !knownWorkers.has(peer.targetTransportSession)
+        ) || (checkpoint.messages ?? []).some((message) => message.targetSession === workerSession || !knownWorkers.has(message.targetSession))
+    );
+}
+
+function unavailableTaskInterval(reason: ScopedTaskIntervalUnavailableReason): ScopedTaskDiagnosticReceipt["interval"] {
+    return { status: "unavailable", reason };
+}
+
+function resolveDiagnosticTaskInterval(
+    resolved: NonNullable<ReturnType<typeof resolveScopedCoordinatorTask>>,
+    cwd: string | null,
+    start: string | null,
+    end: string | null
+): ScopedTaskDiagnosticReceipt["interval"] {
+    const { checkpoint, task, admittedAt, isSharedWorker } = resolved;
+    if (cwd === null) return unavailableTaskInterval("workspace_unavailable");
+    if (
+        task.status !== "completed" ||
+        task.failureKind !== undefined ||
+        task.cancelRequestedAt !== undefined ||
+        task.cancelCompletedAt !== undefined
+    ) {
+        return unavailableTaskInterval("task_not_completed");
+    }
+    // Parallel admission explicitly bypasses reusable workers. An ordinary
+    // completed task (even with no other retained task) cannot prove that its
+    // worker was fresh. Do not infer history from sharedWorker=false.
+    if (isSharedWorker || !task.ephemeralWorkerSession || safeAutoDevelopmentSessionId(task.workerSession) !== task.workerSession) {
+        return unavailableTaskInterval("worker_not_exclusive");
+    }
+    if (checkpoint.messages === undefined || checkpoint.recoveryTickets === undefined) return unavailableTaskInterval("history_unavailable");
+    if (!isCleanDiagnosticCheckpoint(checkpoint)) return unavailableTaskInterval("coordinator_unsettled");
+    const admitted = retainedTimestamp(admittedAt);
+    const created = retainedTimestamp(checkpoint.createdAt);
+    if (
+        start === null ||
+        end === null ||
+        admitted === null ||
+        created === null ||
+        admitted < created ||
+        start < admitted ||
+        end <= start ||
+        !hasCompleteTaskLifecycle(task, start, end)
+    ) {
+        return unavailableTaskInterval("invalid_lifecycle");
+    }
+    if (hasCompetingWorkerEvidence(checkpoint, task.workerSession)) return unavailableTaskInterval("competing_work");
+    return { status: "candidate", startExclusive: start, endExclusive: end };
+}
+
+function diagnosticReceiptFromResolved(resolved: NonNullable<ReturnType<typeof resolveScopedCoordinatorTask>>): ScopedTaskDiagnosticReceipt {
+    const { checkpoint, task, admittedAt } = resolved;
+    const cwd = scopedTaskPhysicalCwd(task, checkpoint.workspaceRoot);
+    const createdAt = retainedTimestamp(task.createdAt);
+    const terminalAt = scopedTaskTerminalAt(task);
+    return {
+        taskId: task.taskId,
+        coordinatorSession: task.coordinatorSession,
+        workerSession: task.workerSession,
+        workspace: checkpoint.workspaceRoot,
+        cwd,
+        admittedAt,
+        createdAt,
+        terminalAt,
+        interval: resolveDiagnosticTaskInterval(resolved, cwd, createdAt, terminalAt)
+    };
+}
+
+/**
+Read an immutable native origin only for this already-resolved checkpoint's
+clean ephemeral interval. Legacy and corrupt/absent sidecars are ordinary
+unavailable; no global scan or old pin-ledger inference.
+*/
+function readNativeOriginFromResolved(
+    root: string,
+    resolved: NonNullable<ReturnType<typeof resolveScopedCoordinatorTask>>,
+    interval: ScopedTaskDiagnosticReceipt
+): NativeCodexOrigin | null {
+    if (interval.interval.status !== "candidate") return null;
+    try {
+        const journalDirectory = directory(root, resolved.task.coordinatorSession);
+        assertPrivateDirectory(journalDirectory);
+        const raw = privateRead(nativeTaskOriginFile(journalDirectory, resolved.task.taskId), 16_384);
+        const receipt = nativeTaskOriginReceiptSchema.parse(JSON.parse(raw));
+        if (
+            receipt.taskId !== resolved.task.taskId ||
+            receipt.coordinatorSession !== interval.coordinatorSession ||
+            receipt.workerSession !== interval.workerSession ||
+            receipt.workspace !== interval.workspace ||
+            receipt.createdAt !== interval.createdAt ||
+            receipt.terminalAt !== interval.terminalAt ||
+            JSON.stringify(receipt.provenance) !== JSON.stringify(resolved.task.provenance) ||
+            receipt.origin.cwd !== interval.cwd
+        )
+            return null;
+        return Object.freeze(receipt.origin);
+    } catch {
+        return null;
+    }
+}
+
+/**
+One exact checkpoint observation owns both lifecycle and optional internal
+diagnostic qualification. A turn cannot appear running in the lifecycle
+while its numeric evidence comes from a later completed checkpoint.
+The caller's existing trusted scope is required even for lifecycle only;
+no sidecar is read unless diagnostics were explicitly requested.
+*/
+export function lookupScopedCoordinatorTaskEvidence(
+    root: string,
+    scope: ScopedCoordinatorTaskLookup,
+    taskId: string,
+    shouldIncludeDiagnostics = false
+): {
+    readonly lifecycle: DelegatedTaskLookup;
+    readonly diagnostic: ScopedTaskDiagnosticReceipt | null;
+    readonly nativeOrigin: NativeCodexOrigin | null;
+} {
+    const resolved = resolveScopedCoordinatorTask(root, scope, taskId);
+    const task = resolved && toDelegatedTaskEvidence(resolved.task, resolved.isSharedWorker);
+    if (!resolved || !task) return { lifecycle: { status: "unresolved" }, diagnostic: null, nativeOrigin: null };
+    const lifecycle: DelegatedTaskLookup = { status: "resolved", task };
+    if (!shouldIncludeDiagnostics) return { lifecycle, diagnostic: null, nativeOrigin: null };
+    const diagnostic = diagnosticReceiptFromResolved(resolved);
+    return { lifecycle, diagnostic, nativeOrigin: readNativeOriginFromResolved(root, resolved, diagnostic) };
 }
 
 /**
@@ -975,7 +1287,11 @@ export function searchCoordinatorTasks(root: string, query: string, limit: numbe
         return words.every((word) => haystack.includes(word));
     });
     matched.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
-    return matched.slice(0, limit).map((task) => toDelegatedTaskEvidence(task, (workerTaskCounts.get(task.workerSession) ?? 0) > 1));
+    return matched.slice(0, limit).map((task) => {
+        const evidence = toDelegatedTaskEvidence(task, (workerTaskCounts.get(task.workerSession) ?? 0) > 1);
+        if (!evidence) throw new Error("Coordinator task evidence has invalid timestamps.");
+        return evidence;
+    });
 }
 
 export interface CoordinatorJournalSummary {

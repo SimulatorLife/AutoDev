@@ -54,6 +54,7 @@ import {
     type ExecutorTicket,
     startExecutor
 } from "./executor-supervisor.ts";
+import { resolveNativeCodexOrigin } from "./native-codex-origin.ts";
 
 /**
 The installed file an ACP launch spawns, or null when the executor is not
@@ -795,8 +796,16 @@ export async function connectLiveAcpSession(
         const servedModel = await confirmAcpSessionAllocation(connection, activeSession, launch, observe, optionsForRequest);
         signal?.throwIfAborted();
         startupSignal.throwIfAborted();
+        const nativeCodexOrigin = resolveNativeCodexOrigin(
+            launch,
+            initialized.agentInfo,
+            activeSession.sessionId,
+            activeSession.meta,
+            acpTransportFactory === defaultAcpTransportFactory
+        );
         return {
             transport,
+            ...(nativeCodexOrigin && { nativeCodexOrigin }),
             ...(binding && { executorId: binding.id }),
             connection,
             activeSession,

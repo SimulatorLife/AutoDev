@@ -24,6 +24,7 @@ import type { OpencliRoleTaskSpec } from "../providers/opencli-role.ts";
 import type { ProviderPhaseTiming } from "../telemetry/provider-phases.ts";
 import type { AcpCompactionCollector, AcpCompactionObservation } from "./compaction.ts";
 import { ExecutorCleanupFailure } from "./executor-supervisor.ts";
+import type { FRESH_CODEX_TURN_ORIGIN, NativeCodexOrigin } from "./native-codex-origin.ts";
 
 export interface XacpxBinaries {
     readonly xacpxBin: string;
@@ -236,6 +237,7 @@ export interface SessionTurnResult {
     readonly stopReason: string;
     readonly acpSessionId: string | null;
     readonly conversationId?: string;
+    readonly [FRESH_CODEX_TURN_ORIGIN]?: NativeCodexOrigin;
 }
 
 /**
@@ -625,5 +627,6 @@ export interface LiveAcpSessionHandle {
     readonly servedModel: string | null;
     readonly systemPrompt: string;
     readonly injectSystemPromptOnFirstTurn: boolean;
+    readonly nativeCodexOrigin?: NativeCodexOrigin;
     promptSent: boolean;
 }

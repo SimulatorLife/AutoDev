@@ -1,5 +1,5 @@
 diff --git a/dist/index.js b/dist/index.js
-index a0c6624..412b145 100755
+index a0c6624..449f2eb 100755
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -39963,6 +39963,13 @@ var CodexAcpClient = class _CodexAcpClient {
@@ -16,7 +16,15 @@ index a0c6624..412b145 100755
      });
      this.threadSkillRoots.remember(response.thread.id, skillRoots);
      const codexModels = await this.fetchAvailableModels();
-@@ -40186,9 +40193,20 @@ var CodexAcpClient = class _CodexAcpClient {
+@@ -39978,6 +39985,7 @@ var CodexAcpClient = class _CodexAcpClient {
+       ...response.thread.status?.type === "active" ? { threadStatus: response.thread.status } : {},
+       rewindable: isRewindableThread(response.thread),
+       rolloutPath: response.thread.path,
++      autoDevNativeOrigin: autoDevNativeCodexOrigin(this.getHomePath(), response.thread, request.cwd, request.mcpServers),
+       modelProvider: response.modelProvider,
+       currentServiceTier: response.serviceTier ?? null,
+       additionalDirectories,
+@@ -40186,9 +40194,20 @@ var CodexAcpClient = class _CodexAcpClient {
      const localServers = overrides["mcp_servers"];
      const requestedServers = normalizeMcpServers(mcpServers, this.verifiedMcpBridge);
      let serversToConfigure = requestedServers;
@@ -37,7 +45,7 @@ index a0c6624..412b145 100755
      }
      const skippedMcpServers = requestedServers.filter((mcp) => !serversToConfigure.includes(mcp)).map((mcp) => mcp.name);
      if (skippedMcpServers.length > 0) {
-@@ -40200,7 +40218,20 @@ var CodexAcpClient = class _CodexAcpClient {
+@@ -40200,7 +40219,20 @@ var CodexAcpClient = class _CodexAcpClient {
      if (serversToConfigure.length === 0) {
        return { config: config2, skippedMcpServers, ...permissionProfileMetadata };
      }
@@ -59,7 +67,7 @@ index a0c6624..412b145 100755
      const configured = prepared.filter((server) => "config" in server);
      const failures = prepared.flatMap((server) => "failure" in server ? [server.failure] : []);
      const features = config2["features"];
-@@ -40212,23 +40243,31 @@ var CodexAcpClient = class _CodexAcpClient {
+@@ -40212,23 +40244,31 @@ var CodexAcpClient = class _CodexAcpClient {
            features: { ...isJsonObject4(features) ? features : {}, [STATELESS_MCP_FEATURE]: true }
          },
          ...configured.length > 0 && { mcp_servers: {
@@ -95,7 +103,7 @@ index a0c6624..412b145 100755
    }
    async readWorkspaceConfig(projectPath, additionalDirectories) {
      const [permissionProfiles, configRequirements] = await Promise.all([
-@@ -40663,6 +40702,42 @@ function formatUriAsLink(name, uri) {
+@@ -40663,6 +40703,64 @@ function formatUriAsLink(name, uri) {
    }
    return uri;
  }
@@ -104,9 +112,31 @@ index a0c6624..412b145 100755
 +const autoDevExecFileAsync = autoDevPromisify(autoDevExecFile);
 +function isAutoDevSignedGateway(server) {
 +  const gatewayClient = process.env.AUTODEV_MANAGED_GATEWAY_CLIENT;
-+  return !!gatewayClient && server.type === "stdio" && server.command === process.execPath &&
++  // ACP v1 stdio registrations are untagged on the wire; Codex adds the
++  // "stdio" tag only when normalizing its native MCP configuration.
++  return !!gatewayClient && (server.type === void 0 || server.type === "stdio") && server.command === process.execPath &&
 +    server.args.length === 2 && server.args[0] === gatewayClient && server.args[1] === server.name &&
 +    server.env.some(({ name, value }) => name === "AUTODEV_MCP_GRANT" && typeof value === "string" && value.length > 0);
++}
++// Only the managed AutoDev ACP client consumes this transport metadata.
++// The native app-server's initialize and thread/start responses are the
++// identity authority; never infer its root from Runtime environment variables.
++function autoDevNativeCodexOrigin(home, thread, cwd, servers) {
++  if (shouldDeduplicateMcpConflicts() || !servers?.some(isAutoDevSignedGateway) ||
++      typeof home !== "string" || !path5.isAbsolute(home) || home.includes("\0") ||
++      !isUuidV7(thread.id) || thread.cwd !== cwd || !path5.isAbsolute(cwd) || cwd.includes("\0")) return void 0;
++  const rolloutPath = thread.path ?? null;
++  if (rolloutPath !== null) {
++    if (typeof rolloutPath !== "string" || !path5.isAbsolute(rolloutPath) || rolloutPath.includes("\0") ||
++        !path5.basename(rolloutPath).startsWith("rollout-") ||
++        !path5.basename(rolloutPath).endsWith("-" + thread.id + ".jsonl")) return void 0;
++    const isInNativeRoot = ["sessions", "archived_sessions"].some((directory) => {
++      const relative = path5.relative(path5.join(home, directory), rolloutPath);
++      return relative !== "" && relative !== ".." && !relative.startsWith(".." + path5.sep) && !path5.isAbsolute(relative);
++    });
++    if (!isInNativeRoot) return void 0;
++  }
++  return { version: 1, source: "codex-thread-start", nativeThreadId: thread.id, cwd, codexHome: home, rolloutPath };
 +}
 +async function readAutoDevSignedGatewayTools(server, cwd) {
 +  try {
@@ -138,7 +168,7 @@ index a0c6624..412b145 100755
  function shouldDeduplicateMcpConflicts() {
    const disabledByEnv = process.env["DISABLE_MCP_CONFIG_FILTERING"] === "true";
    return !disabledByEnv;
-@@ -50858,7 +50933,7 @@ function toV1ClientCapabilitiesView(capabilities) {
+@@ -50858,7 +50956,7 @@ function toV1ClientCapabilitiesView(capabilities) {
  }
  
  // src/mcp/McpServerStatusList.ts
@@ -147,7 +177,7 @@ index a0c6624..412b145 100755
    const servers = [];
    const seenCursors = /* @__PURE__ */ new Set();
    let cursor = null;
-@@ -50872,6 +50947,7 @@ async function listMcpServerStatus(codexAcpClient, threadId) {
+@@ -50872,6 +50970,7 @@ async function listMcpServerStatus(codexAcpClient, threadId) {
      cursor = page.nextCursor;
      if (cursor !== null) {
        if (seenCursors.has(cursor)) {
@@ -155,7 +185,15 @@ index a0c6624..412b145 100755
          logger.log(`MCP server status list repeated the cursor ${cursor}`);
          break;
        }
-@@ -56430,15 +56506,38 @@ You have been logged out. Please try again.`);
+@@ -56394,6 +56493,7 @@ You have been logged out. Please try again.`);
+       totalTokenUsage: null,
+       promptTokenUsage: null,
+       threadHasHistory: operation !== "new",
++      ...operation === "new" && sessionMetadata.autoDevNativeOrigin && { autoDevNativeOrigin: sessionMetadata.autoDevNativeOrigin },
+       hasTurn: false,
+       lastEndedTurnId: null,
+       endCursorEntity: null,
+@@ -56430,15 +56530,38 @@ You have been logged out. Please try again.`);
      if (request.configOptions?.length) await this.applyInitialConfigOptions(sessionState, request.configOptions);
      const canPublishSessionUpdates = operation !== "fork";
      if (requestedMcpServers.length > 0) {
@@ -195,3 +233,18 @@ index a0c6624..412b145 100755
          } catch (err) {
            await this.closeSession({ sessionId }).catch((closeError) => {
              logger.error(`Failed to close session ${sessionId} after a failed MCP startup wait`, closeError);
+@@ -57579,11 +57702,13 @@ You have been logged out. Please try again.`);
+       modelId: modelState.currentModelId,
+       availableModelCount: modelState.availableModels.length
+     });
++    const sessionState = this.getSessionState(sessionId);
+     return {
+       sessionId,
+       models: modelState,
+       modes: modeState,
+-      ...this.createSessionConfigOptionsResponse(this.getSessionState(sessionId))
++      ...this.createSessionConfigOptionsResponse(sessionState),
++      ...sessionState.autoDevNativeOrigin && { _meta: { "autodev/native-codex-origin": sessionState.autoDevNativeOrigin } }
+     };
+   }
+   async newSessionV2(params) {

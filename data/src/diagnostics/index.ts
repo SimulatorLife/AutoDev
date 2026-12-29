@@ -19,6 +19,7 @@ export * from "./hook-denials.ts";
 export * from "./live-context.ts";
 export * from "./rollout-discovery.ts";
 export * from "./router-events.ts";
+export * from "./scoped-codex-rollout.ts";
 export * from "./session-report.ts";
 export * from "./session-search.ts";
 export * from "./thread-tracer.ts";

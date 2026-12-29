@@ -115,7 +115,10 @@ const delegatedTaskLookupOptionsSchema = z
         taskId: z
             .string()
             .trim()
-            .refine((value) => exactTaskId(value) !== null, "Enter a valid delegated task ID.")
+            .refine((value) => exactTaskId(value) !== null, "Enter a valid delegated task ID."),
+        includeDiagnostics: operationBooleanOptionSchema
+            .optional()
+            .describe("Request bounded numeric native evidence only for a trusted scoped MCP task, when available.")
     })
     .strict();
 
@@ -377,7 +380,14 @@ export function registerTelemetryAndStatusOperations(operations: Cli.Cli, contex
                     const root = resolveAutoDevelopmentCodexHome(environment);
                     try {
                         if (context.fullDiagnosticsAccess) {
-                            return delegatedTaskLookupSchema.parse(lookupAutoDevelopmentTaskEvidence(options.taskId, root));
+                            const lifecycle = lookupAutoDevelopmentTaskEvidence(options.taskId, root);
+                            // The operator's global lookup does not carry an
+                            // authenticated scoped admission for a native read.
+                            return delegatedTaskLookupSchema.parse(
+                                lifecycle.status === "resolved" && options.includeDiagnostics === true
+                                    ? { ...lifecycle, diagnostics: { coverage: "unavailable", metrics: null } }
+                                    : lifecycle
+                            );
                         }
                         if (
                             mcp &&
@@ -386,7 +396,12 @@ export function registerTelemetryAndStatusOperations(operations: Cli.Cli, contex
                             scopedTaskEvidence.coordinatorSession === scope.coordinatorSession
                         ) {
                             return delegatedTaskLookupSchema.parse(
-                                lookupRetainedScopedTaskEvidence(coordinatorJournalDirectory(root), scopedTaskEvidence, options.taskId)
+                                lookupRetainedScopedTaskEvidence(
+                                    coordinatorJournalDirectory(root),
+                                    scopedTaskEvidence,
+                                    options.taskId,
+                                    options.includeDiagnostics === true
+                                )
                             );
                         }
                     } catch {

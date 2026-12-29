@@ -88,6 +88,7 @@ import {
     ExecutorStartFailure,
     type ExecutorTicket
 } from "./executor-supervisor.ts";
+import { FRESH_CODEX_TURN_ORIGIN } from "./native-codex-origin.ts";
 import {
     buildOpencliDispatchPlan,
     executeOpencliAdmittedTurn,
@@ -651,6 +652,7 @@ export class XacpxSessionManager {
         signal?.addEventListener("abort", onAbort, { once: true });
         let promptResponse: Awaited<ReturnType<ActiveSession["prompt"]>>;
         let outputText: string;
+        const freshNativeOrigin = handle.promptSent ? undefined : handle.nativeCodexOrigin;
         const turnPrompt =
             !handle.promptSent && handle.injectSystemPromptOnFirstTurn && handle.systemPrompt.trim().length > 0
                 ? `<system_instructions>\n${handle.systemPrompt.trim()}\n</system_instructions>\n\n${request.promptOrTask}`
@@ -697,7 +699,8 @@ export class XacpxSessionManager {
             kind: "acp",
             outputText,
             stopReason: promptResponse.stopReason,
-            acpSessionId: handle.acpSessionId
+            acpSessionId: handle.acpSessionId,
+            ...(freshNativeOrigin && { [FRESH_CODEX_TURN_ORIGIN]: freshNativeOrigin })
         };
     }
 

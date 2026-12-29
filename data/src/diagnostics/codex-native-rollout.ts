@@ -21,7 +21,9 @@ import {
     type NativeTurnOrigin,
     type NativeTurnSegment,
     normalizeNativeTranscriptTimestamp,
-    resolveNativeTranscriptUsageTotals
+    resolveNativeTranscriptUsageTotals,
+    type ScopedCodexTurnDiagnostics,
+    scopedCodexTurnDiagnosticsSchema
 } from "@simulatorlife/autodev-core";
 
 const BOUNDED_ID = /^[A-Za-z0-9_.:-]{1,256}$/u;
@@ -682,4 +684,227 @@ export function summarizeCodexRolloutTurns(
     state.isComplete = isComplete;
     for (const raw of rows) foldCodexRolloutTurnRecord(state, raw);
     return summarizeCodexRolloutTurnState(state, expected);
+}
+
+/**
+The caller must prove a fresh worker's exact physical transcript identity
+independently of its contents. This fold does not authorize a file read or
+infer identity from a filename, task timestamp, or provider/model.
+*/
+interface ScopedCodexRolloutExpectation {
+    readonly threadId: string;
+    readonly sessionId: string;
+    readonly cwd: string;
+    readonly startExclusive: string;
+    readonly endExclusive: string;
+    readonly freshSession: true;
+}
+
+function unavailableScopedCodexTurn(): ScopedCodexTurnDiagnostics {
+    return { coverage: "unavailable", metrics: null };
+}
+
+/**
+The ordinary operator adapter accepts resets and last-only samples. With a
+fresh scoped session we can count only a complete, monotonic cumulative
+series: a missing component or reset would make its baseline ambiguous.
+The existing fold remains the sole delta/operation accumulator.
+*/
+function hasScopedCumulativeBaseline(state: CodexRolloutTurnState, payload: Record<string, unknown>): boolean {
+    const info = isRecord(payload.info) ? payload.info : null;
+    const usage = info && isRecord(info.total_token_usage) ? info.total_token_usage : null;
+    if (!usage) return false;
+    const input = nonNegInt(usage.input_tokens);
+    const cached = nonNegInt(usage.cached_input_tokens);
+    const output = nonNegInt(usage.output_tokens);
+    const total = nonNegInt(usage.total_tokens);
+    const creation = usage.cache_creation_input_tokens === undefined ? null : nonNegInt(usage.cache_creation_input_tokens);
+    if (
+        input === null ||
+        cached === null ||
+        output === null ||
+        total === null ||
+        (creation === null && usage.cache_creation_input_tokens !== undefined) ||
+        // Native Codex also emits cache_write_input_tokens. Zero is compatible
+        // with the existing token projection; nonzero or malformed values
+        // have no verified accounting law here and must not become zero.
+        (usage.cache_write_input_tokens !== undefined && (usage.cache_write_input_tokens !== 0 || (creation !== null && creation !== 0))) ||
+        cached > input ||
+        total !== input + output + (creation ?? 0)
+    )
+        return false;
+    const previous = state.cumulative;
+    return (
+        !previous.hasPrev ||
+        (previous.input !== null &&
+            previous.cached !== null &&
+            previous.output !== null &&
+            previous.total !== null &&
+            input >= previous.input &&
+            cached >= previous.cached &&
+            output >= previous.output &&
+            total >= previous.total &&
+            (creation === null ? previous.creation === null : previous.creation !== null && creation >= previous.creation))
+    );
+}
+
+type ScopedCodexRow = Readonly<{ raw: Record<string, unknown>; type: string; payload: Record<string, unknown>; at: string }>;
+
+type ScopedTurnWindow =
+    | Readonly<{ stage: "waiting" }>
+    | Readonly<{ stage: "complete"; id: string }>
+    | { readonly stage: "active"; readonly id: string; readonly startedAt: string; lastMetricAt: string | null };
+
+function parseScopedCodexRow(raw: unknown, previousAt: string | null): ScopedCodexRow | null {
+    if (!isRecord(raw) || typeof raw.type !== "string" || !isRecord(raw.payload)) return null;
+    const at = normalizeNativeTranscriptTimestamp(raw.timestamp);
+    if (at === null || (previousAt !== null && at < previousAt)) return null;
+    return { raw, type: raw.type, payload: raw.payload, at };
+}
+
+function hasScopedRolloutHeader(row: ScopedCodexRow, expected: ScopedCodexRolloutExpectation): boolean {
+    const { type, payload, at } = row;
+    const { threadId, sessionId, cwd, startExclusive, endExclusive } = expected;
+    // The native payload timestamp is session creation, whereas the outer
+    // envelope is emitted when its rollout materializes (often on the first
+    // prompt). Both must be within the authorized task, in that order.
+    const createdAt = payload.timestamp === undefined ? at : normalizeNativeTranscriptTimestamp(payload.timestamp);
+    // A genuine first header may omit session_id only when the expected
+    // canonical session and thread are the same identity.
+    return (
+        type === "session_meta" &&
+        at > startExclusive &&
+        at < endExclusive &&
+        payload.id === threadId &&
+        (payload.session_id === undefined ? threadId : payload.session_id) === sessionId &&
+        payload.cwd === cwd &&
+        createdAt !== null &&
+        createdAt > startExclusive &&
+        createdAt <= at
+    );
+}
+
+/**
+Verify the first decoded record before the scoped reader may touch its body.
+*/
+export function hasMatchingScopedCodexRolloutHeader(raw: unknown, expected: ScopedCodexRolloutExpectation): boolean {
+    const row = parseScopedCodexRow(raw, null);
+    return row !== null && hasValidScopedExpectation(expected) && hasScopedRolloutHeader(row, expected);
+}
+
+function isScopedRolloutIdentityConsistent(row: ScopedCodexRow, expected: ScopedCodexRolloutExpectation): boolean {
+    return (
+        row.at > expected.startExclusive &&
+        row.at < expected.endExclusive &&
+        (row.payload.session_id === undefined || row.payload.session_id === expected.sessionId) &&
+        (row.payload.thread_id === undefined || row.payload.thread_id === expected.threadId)
+    );
+}
+
+function finishScopedTurn(window: ScopedTurnWindow, row: ScopedCodexRow): ScopedTurnWindow | null {
+    if (
+        window.stage !== "active" ||
+        row.payload.turn_id !== window.id ||
+        (row.payload.error !== undefined && row.payload.error !== null) ||
+        row.at <= window.startedAt ||
+        (window.lastMetricAt !== null && row.at <= window.lastMetricAt)
+    )
+        return null;
+    return { stage: "complete", id: window.id };
+}
+
+function foldScopedTurnRow(state: CodexRolloutTurnState, window: ScopedTurnWindow, row: ScopedCodexRow): ScopedTurnWindow | null {
+    const { raw, payload, at, type } = row;
+    const event = type === "event_msg" ? payload.type : null;
+    if (event === "turn_aborted") return null;
+    if (event === "task_started") {
+        const id = safeId(payload.turn_id);
+        if (id === null || window.stage !== "waiting") return null;
+        foldCodexRolloutTurnRecord(state, raw);
+        return { stage: "active", id, startedAt: at, lastMetricAt: null };
+    }
+    if (event === "task_complete") return finishScopedTurn(window, row);
+    const id = window.stage === "waiting" ? null : window.id;
+    if (payload.turn_id !== undefined && payload.turn_id !== id) return null;
+    const isMetric =
+        event === "token_count" || (type === "response_item" && (payload.type === "function_call" || payload.type === "custom_tool_call"));
+    if (!isMetric) return window;
+    if (window.stage !== "active" || at <= window.startedAt) return null;
+    if (event === "token_count" && !hasScopedCumulativeBaseline(state, payload)) return null;
+    window.lastMetricAt = at;
+    foldCodexRolloutTurnRecord(state, raw);
+    return window;
+}
+
+function hasValidScopedExpectation(expected: ScopedCodexRolloutExpectation): boolean {
+    const { threadId, sessionId, cwd, startExclusive, endExclusive } = expected;
+    return (
+        expected.freshSession === true &&
+        cwd.length > 0 &&
+        startExclusive < endExclusive &&
+        safeId(threadId) === threadId &&
+        safeId(sessionId) === sessionId &&
+        normalizeNativeTranscriptTimestamp(startExclusive) === startExclusive &&
+        normalizeNativeTranscriptTimestamp(endExclusive) === endExclusive
+    );
+}
+
+/**
+Conservative first scoped projection. Admit one complete fresh-session turn,
+strictly inside the verified journal interval. Do not reuse the permissive
+operator time-window baseline: preceding usage or turns contradict freshness.
+Rows after the exclusive end do not reach the accumulator. All decoded rows
+must be placeable in monotone source order, within the fixed row budget.
+A physical reader must independently establish the full snapshot and identity.
+*/
+export function summarizeScopedCodexRolloutTurn(
+    rows: Iterable<unknown>,
+    expected: ScopedCodexRolloutExpectation,
+    isComplete: boolean
+): ScopedCodexTurnDiagnostics {
+    if (!isComplete || !hasValidScopedExpectation(expected)) return unavailableScopedCodexTurn();
+    const state = createCodexRolloutTurnState();
+    let rowsRead = 0;
+    let previousAt: string | null = null;
+    let window: ScopedTurnWindow = { stage: "waiting" };
+    for (const raw of rows) {
+        if (++rowsRead > MAX_NATIVE_TRANSCRIPT_ROWS) return unavailableScopedCodexTurn();
+        const row = parseScopedCodexRow(raw, previousAt);
+        if (row === null) return unavailableScopedCodexTurn();
+        previousAt = row.at;
+        if (rowsRead === 1) {
+            if (!hasScopedRolloutHeader(row, expected)) return unavailableScopedCodexTurn();
+            foldCodexRolloutBaselineRecord(state, raw);
+            continue;
+        }
+        // A second header is ambiguous even if it lies beyond the interval.
+        if (row.type === "session_meta") return unavailableScopedCodexTurn();
+        if (row.at > expected.endExclusive) continue;
+        if (!isScopedRolloutIdentityConsistent(row, expected)) return unavailableScopedCodexTurn();
+        const next = foldScopedTurnRow(state, window, row);
+        if (next === null) return unavailableScopedCodexTurn();
+        window = next;
+    }
+    if (window.stage !== "complete") return unavailableScopedCodexTurn();
+    return projectScopedNumericEvidence(state, expected);
+}
+
+function projectScopedNumericEvidence(state: CodexRolloutTurnState, expected: ScopedCodexRolloutExpectation): ScopedCodexTurnDiagnostics {
+    const result = summarizeCodexRolloutTurnState(state, expected);
+    const segment = result.segments[0];
+    if (!segment || result.totalStarts !== 1 || result.unattributedRequests !== 0 || result.truncated || !state.isComplete)
+        return unavailableScopedCodexTurn();
+    const metrics = {
+        requests: segment.requests,
+        successfulRequests: segment.successfulRequests,
+        apiErrorRequests: segment.apiErrorRequests,
+        unknownOutcomeRequests: segment.unknownOutcomeRequests,
+        usage: segment.usage,
+        operations: segment.operations
+    };
+    const evidence = scopedCodexTurnDiagnosticsSchema.safeParse({
+        coverage: metrics.usage.coverage === "observed" && metrics.operations.coverage === "observed" ? "observed" : "partial",
+        metrics
+    });
+    return evidence.success ? evidence.data : unavailableScopedCodexTurn();
 }

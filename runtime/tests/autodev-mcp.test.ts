@@ -60,7 +60,7 @@ import { providerControlCatalogRpcRequestSchema } from "../src/shared/provider-c
 import { readScopedTaskEvidence, SCOPED_TASK_EVIDENCE_ENV } from "../src/shared/scoped-task-evidence.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import { WORKSPACE_GOAL_TOOL_NAMES } from "../src/shared/tool-names.ts";
-import { openXacpxCoordinatorJournal, xacpxCoordinatorJournalDirectory } from "../src/xacpx/coordinator-journal.ts";
+import { openXacpxCoordinatorJournal, type XacpxCoordinatorCheckpoint, xacpxCoordinatorJournalDirectory } from "../src/xacpx/coordinator-journal.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { requestXacpxOrchestration } from "../src/xacpx/orchestration-client.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
@@ -1296,13 +1296,42 @@ test("only a trusted MCP-launch scope can look up its retained task evidence", a
     const admittedAt = "2026-12-01T00:00:00.000Z";
     const scope = { coordinatorSession, workspace, conversationDigest: "a".repeat(64), admittedAt };
     const root = xacpxCoordinatorJournalDirectory(codexHome);
+    const nativeRoot = path.join(codexHome, "native-fixture");
+    const sessionsRoot = path.join(nativeRoot, "sessions");
+    mkdirSync(sessionsRoot, { recursive: true, mode: 0o700 });
+    const thread = "01a2c352-ea80-7fd0-9b12-bb0a91b6f52b";
+    const transcriptFile = path.join(sessionsRoot, "rollout-fixture-" + thread + ".jsonl");
+    const createdAt = "2026-12-01T00:00:01.000Z";
+    const terminalAt = "2026-12-01T00:00:10.000Z";
+    const legacyId = "task-fc1d24ba-806";
+    const transcript =
+        [
+            { timestamp: "2026-12-01T00:00:02.000Z", type: "session_meta", payload: { id: thread, cwd: workspace } },
+            { timestamp: "2026-12-01T00:00:03.000Z", type: "event_msg", payload: { type: "task_started", turn_id: "PRIVATE_TURN" } },
+            {
+                timestamp: "2026-12-01T00:00:04.000Z",
+                type: "event_msg",
+                payload: {
+                    type: "token_count",
+                    info: { total_token_usage: { input_tokens: 10, cached_input_tokens: 2, output_tokens: 3, total_tokens: 13 } }
+                }
+            },
+            {
+                timestamp: "2026-12-01T00:00:05.000Z",
+                type: "event_msg",
+                payload: { type: "task_complete", turn_id: "PRIVATE_TURN", last_agent_message: "PRIVATE NATIVE RESULT" }
+            }
+        ]
+            .map((row) => JSON.stringify(row))
+            .join("\n") + "\n";
+    writeFileSync(transcriptFile, transcript, { mode: 0o600 });
     for (const [session, id, conversation] of [
         [coordinatorSession, taskId, scope.conversationDigest],
         ["foreign-coordinator", "task-fc1d24ba-804", "b".repeat(64)]
     ] as const) {
         const journal = openXacpxCoordinatorJournal(root, session, workspace);
         try {
-            journal.save({
+            const snapshot: XacpxCoordinatorCheckpoint = {
                 version: 1,
                 coordinatorSession: session,
                 workspaceRoot: workspace,
@@ -1311,29 +1340,56 @@ test("only a trusted MCP-launch scope can look up its retained task evidence", a
                 recoveryTickets: [],
                 groups: [],
                 peers: [],
+                messages: [],
                 tasks: [
                     {
                         taskId: id,
                         sourceHandle: session,
-                        sourceKind: "coordinator",
+                        sourceKind: "coordinator" as const,
                         coordinatorSession: session,
-                        workerSession: "shared-worker",
+                        workerSession: "child-worker-1234abcd",
                         workspace,
                         cwd: workspace,
                         targetAgent: "codex",
                         role: "worker",
                         task: "PRIVATE PROMPT",
-                        status: "running",
+                        status: "completed" as const,
+                        ephemeralWorkerSession: true,
                         summary: "PRIVATE SUMMARY",
                         resultText: "PRIVATE OUTPUT",
-                        createdAt: admittedAt,
-                        updatedAt: admittedAt,
-                        eventSeq: 1,
-                        events: [],
+                        createdAt,
+                        updatedAt: terminalAt,
+                        eventSeq: 2,
+                        events: [
+                            { seq: 1, at: createdAt, type: "created" as const, status: "running" as const },
+                            { seq: 2, at: terminalAt, type: "status_changed" as const, status: "completed" as const }
+                        ],
                         provenance: { operationId: "12345678-1234-4123-8123-123456789abc", operationIndex: 0, admittedAt, conversation, goal: null }
                     }
                 ]
-            });
+            };
+            if (session === coordinatorSession) {
+                const firstTask = snapshot.tasks[0]!;
+                assert.ok(firstTask.provenance);
+                snapshot.tasks.push({
+                    ...firstTask,
+                    taskId: legacyId,
+                    workerSession: "child-worker-5678abcd",
+                    provenance: { ...firstTask.provenance, operationIndex: 1 }
+                });
+            }
+            journal.save(snapshot);
+            if (session === coordinatorSession)
+                journal.recordTaskNativeCodexOrigin(snapshot.tasks[0]!, {
+                    version: 1,
+                    provider: "codex",
+                    transport: "acp",
+                    adapterVersion: "2.16.1",
+                    nativeThreadId: thread,
+                    cwd: workspace,
+                    nativeRoot,
+                    rolloutPath: transcriptFile
+                });
         } finally {
             journal.close();
         }
@@ -1356,8 +1412,24 @@ test("only a trusted MCP-launch scope can look up its retained task evidence", a
     const own = objectResult(await mcpToolCall(client, "get-delegated-task-lookup", { taskId }));
     assert.equal(own.status, "resolved");
     assert.doesNotMatch(JSON.stringify(own), /PRIVATE (PROMPT|SUMMARY|OUTPUT)/u);
+    assert.equal(own.diagnostics, undefined, "plain lifecycle lookup remains unchanged");
+    const diagnostic = objectResult(await mcpToolCall(client, "get-delegated-task-lookup", { taskId, includeDiagnostics: true }));
+    if (process.platform === "win32") {
+        assert.deepEqual(diagnostic.diagnostics, { coverage: "unavailable", metrics: null });
+    } else {
+        assert.equal((diagnostic.diagnostics as { coverage: string }).coverage, "observed");
+        assert.equal((diagnostic.diagnostics as { metrics: { usage: { totalTokens: number } } }).metrics.usage.totalTokens, 13);
+    }
+    assert.doesNotMatch(JSON.stringify(diagnostic), /PRIVATE|native-fixture|rollout-fixture|01a2c352/u);
+    const legacy = objectResult(await mcpToolCall(client, "get-delegated-task-lookup", { taskId: legacyId, includeDiagnostics: true }));
+    assert.deepEqual(legacy.diagnostics, { coverage: "unavailable", metrics: null });
+    const untrustedMetrics = await mcpToolCall(await connectMcp(untrusted), "get-delegated-task-lookup", { taskId, includeDiagnostics: true });
+    assert.equal(untrustedMetrics?.isError, true);
     for (const foreign of ["task-fc1d24ba-804", "task-fc1d24ba-805"]) {
         assert.deepEqual(objectResult(await mcpToolCall(client, "get-delegated-task-lookup", { taskId: foreign })), { status: "unresolved" });
+        assert.deepEqual(objectResult(await mcpToolCall(client, "get-delegated-task-lookup", { taskId: foreign, includeDiagnostics: true })), {
+            status: "unresolved"
+        });
     }
     const http = await cli.fetch(new Request(`http://autodev.test/get-delegated-task-lookup?taskId=${taskId}`));
     assert.notEqual(http.status, 200);

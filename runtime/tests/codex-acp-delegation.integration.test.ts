@@ -14,12 +14,17 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { isRecord } from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
-import { type SseEvent, startRecorder } from "../../.rulesync/skills/autodev-request-capture/scripts/responses-recorder.ts";
+import { sseBody, type SseEvent, startRecorder } from "../../.rulesync/skills/autodev-request-capture/scripts/responses-recorder.ts";
 import { buildAcpProviderLaunchSpec } from "../src/acp/provider-profiles.ts";
 import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { SESSION_GRANT_META_KEY, verifySessionGrant } from "../src/mcp/session-grant.ts";
+import { lookupRetainedScopedTaskEvidence } from "../src/router/xacpx-journal.ts";
 import { readLocalAdmission } from "../src/shared/local-admission.ts";
 import { createAcpRoleClient } from "../src/xacpx/acp-permissions.ts";
+import { lookupScopedCoordinatorTaskEvidence } from "../src/xacpx/coordinator-journal.ts";
+import { XacpxSessionManager } from "../src/xacpx/manager.ts";
+import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
+import { createSeededRoutingPolicy, issueTestDelegationContext, rpcOk } from "./support/xacpx-ipc.ts";
 
 const MODEL = "gpt-5.4";
 const ROOT_PROMPT = "Check which delegation tools are available.";
@@ -245,7 +250,8 @@ async function runScenarioSession(
     registrations: ReturnType<typeof buildAcpProviderLaunchSpec>["acpMcpServers"],
     program: string,
     arguments_: readonly string[],
-    environment: NodeJS.ProcessEnv
+    environment: NodeJS.ProcessEnv,
+    inspectSession?: (session: { sessionId: string; _meta?: Record<string, unknown> | null }) => void
 ): Promise<string> {
     const child = spawn(program, arguments_, {
         cwd: fixture.workspace,
@@ -278,9 +284,15 @@ async function runScenarioSession(
             return stderr;
         }
         const session = await client.agent.request(AGENT_METHODS.session_new, { cwd: fixture.workspace, mcpServers: registrations }, requestOptions);
-        assert.ok(session && typeof session === "object" && "sessionId" in session);
+        assert.ok(isRecord(session));
         const sessionId = session.sessionId;
         assert.ok(typeof sessionId === "string");
+        if (inspectSession) {
+            const meta = session._meta;
+            assert.ok(meta === undefined || meta === null || isRecord(meta));
+            inspectSession({ sessionId, ...(meta !== undefined && { _meta: meta }) });
+            return stderr;
+        }
         const result = await client.agent.request(
             AGENT_METHODS.session_prompt,
             { sessionId, prompt: [{ type: "text", text: ROOT_PROMPT }] },
@@ -485,4 +497,379 @@ test("[host] pinned Codex ACP enforces role-scoped native MCP discovery and call
         await runScenario(scenario, fixture);
     }
     assertObservedGatewayCalls(observedCalls, delegationArguments, workspace);
+});
+
+type OriginCase = "reported" | "not-materialized" | "missing-home" | "relative-home" | "foreign-path" | "foreign-cwd" | "unmanaged";
+
+/**
+Drive the actual pinned adapter and native app-server. The small transport
+recorder replaces only the app-server's typed initialize/thread-start fields,
+so tests can distinguish native response evidence from inherited environment.
+No prompt is sent and its configured provider endpoint is loopback.
+*/
+function writeOriginRecordingServer(wrapper: string, binary: string, recording: string, originCase: OriginCase, reportedHome: string) {
+    writeFileSync(
+        wrapper,
+        String.raw`#!${process.execPath}
+const { spawn } = require("node:child_process");
+const { createInterface } = require("node:readline");
+const { appendFileSync } = require("node:fs");
+const path = require("node:path");
+const binary = ${JSON.stringify(binary)};
+const recording = ${JSON.stringify(recording)};
+const originCase = ${JSON.stringify(originCase)};
+const reportedHome = ${JSON.stringify(reportedHome)};
+const record = (value) => appendFileSync(recording, JSON.stringify(value) + "\n");
+record({ type: "environment", home: process.env.HOME ?? null, codexHome: process.env.CODEX_HOME ?? null, userProfile: process.env.USERPROFILE ?? null });
+const child = spawn(binary, process.argv.slice(2), { env: process.env, stdio: ["pipe", "pipe", "inherit"] });
+const requests = new Map();
+createInterface({ input: process.stdin }).on("line", (line) => {
+    try {
+        const message = JSON.parse(line);
+        if (message.id !== undefined && typeof message.method === "string") requests.set(message.id, message.method);
+        if (message.method === "turn/start") record({ type: "unexpected-prompt" });
+    } catch {}
+    child.stdin.write(line + "\n");
+}).on("close", () => child.stdin.end());
+createInterface({ input: child.stdout }).on("line", (line) => {
+    let message;
+    try { message = JSON.parse(line); } catch { process.stdout.write(line + "\n"); return; }
+    const isResponse = "result" in message || "error" in message;
+    const method = isResponse ? requests.get(message.id) : undefined;
+    if (isResponse) requests.delete(message.id);
+    if (method === "initialize" && message.result) {
+        record({ type: "native-home", value: message.result.codexHome ?? null });
+        if (originCase === "missing-home") delete message.result.codexHome;
+        else if (originCase === "relative-home") message.result.codexHome = "relative-home";
+        else message.result.codexHome = reportedHome;
+    }
+    if (method === "thread/start" && message.result?.thread) {
+        const thread = message.result.thread;
+        const rolloutPath = path.join(reportedHome, "sessions", "rollout-fixture-" + thread.id + ".jsonl");
+        thread.path = originCase === "not-materialized" ? null : originCase === "foreign-path" ? path.join(path.dirname(reportedHome), "foreign", path.basename(rolloutPath)) : rolloutPath;
+        if (originCase === "foreign-cwd") thread.cwd = path.join(path.dirname(reportedHome), "foreign");
+        record({ type: "native-thread", id: thread.id, cwd: thread.cwd, path: thread.path });
+    }
+    process.stdout.write(JSON.stringify(message) + "\n");
+});
+child.on("error", () => process.exit(1));
+child.on("close", (code) => process.exit(code ?? 1));
+process.on("SIGTERM", () => child.kill("SIGTERM"));
+`,
+        { mode: 0o700 }
+    );
+}
+
+test("[host] pinned Codex ACP emits only managed native-origin evidence from actual app-server responses", { timeout: 120_000 }, async (t) => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-codex-origin-"));
+    const home = realpathSync(root.path);
+    const nativeHome = path.join(home, ".codex");
+    const codexHome = path.join(home, "runtime-only");
+    const reportedHome = path.join(home, "native-reported");
+    const workspace = path.join(home, "workspace");
+    for (const directory of [nativeHome, codexHome, reportedHome, workspace]) mkdirSync(directory, { mode: 0o700 });
+    ensureLocalAdmission(codexHome);
+    const admission = readLocalAdmission(codexHome);
+    assert.ok(admission);
+    const observedCalls: ObservedGatewayCall[] = [];
+    const gateway = createGatewayServer(admission, observedCalls, () => false);
+    gateway.listen(0, LOCAL_HOST);
+    await once(gateway, "listening");
+    await using _gatewayLifetime = gateway;
+    const address = gateway.address();
+    assert.ok(address && typeof address !== "string");
+    writeFileSync(path.join(codexHome, "mcp-gateway", "gateway.json"), JSON.stringify({ mcpPort: address.port }), { mode: 0o600 });
+
+    const delegationArguments = { targetAgent: "explorer", task: "Must not execute.", workingDirectory: workspace };
+    const fixture: DelegationFixture = {
+        home,
+        codexHome,
+        workspace,
+        admission,
+        delegationArguments,
+        observedCalls,
+        signal: t.signal,
+        setDocumentationServerOmitted: () => {}
+    };
+    const definition = createScenarioDefinition("managed", home, delegationArguments);
+    await using recorder = await startRecorder({
+        record: definition.record,
+        shouldReplay: isScenarioRequest,
+        turns: [completedTurn("resp_origin_unexpected")]
+    });
+    const recorderAddress = recorder.address();
+    assert.ok(recorderAddress && typeof recorderAddress !== "string");
+    writeScenarioConfig(nativeHome, definition, recorderAddress.port);
+
+    for (const originCase of ["reported", "not-materialized", "missing-home", "relative-home", "foreign-path", "foreign-cwd", "unmanaged"] as const) {
+        await t.test(originCase, async () => {
+            if (originCase === "unmanaged")
+                writeScenarioConfig(nativeHome, createScenarioDefinition("native-v1", home, delegationArguments), recorderAddress.port);
+            const spec = buildAcpProviderLaunchSpec({
+                provider: "codex",
+                role: "orchestrator",
+                model: MODEL,
+                cwd: workspace,
+                systemPrompt: ROOT_PROMPT,
+                sessionId: "origin-" + originCase,
+                env: { HOME: home, CODEX_HOME: codexHome, PATH: process.env.PATH }
+            });
+            const nativeBinary = spec.env.CODEX_PATH;
+            assert.ok(nativeBinary);
+            assert.equal(spec.env.CODEX_HOME, undefined, "Runtime-only home must not be injected into the native executor");
+            const registrations = spec.acpMcpServers.filter(({ name }) => name === "xacpx");
+            const wrapper = path.join(home, "native-recorder-" + originCase);
+            const recording = wrapper + ".jsonl";
+            writeOriginRecordingServer(wrapper, nativeBinary, recording, originCase, reportedHome);
+            const environment = {
+                ...spec.env,
+                CODEX_PATH: wrapper,
+                CODEX_API_KEY: "fixture-key",
+                DEFAULT_AUTH_REQUEST: JSON.stringify({ methodId: "api-key" }),
+                INITIAL_AGENT_MODE: "workspace-write",
+                CODEX_ACP_PROMPT_SUGGESTIONS: "false",
+                ...(originCase === "unmanaged" && { DISABLE_MCP_CONFIG_FILTERING: "false" })
+            };
+            await runScenarioSession(
+                definition,
+                fixture,
+                originCase === "unmanaged" ? [] : registrations,
+                spec.program,
+                [...spec.programArgs, ...spec.args],
+                environment,
+                (session) => {
+                    const origin = session._meta?.["autodev/native-codex-origin"];
+                    if (originCase === "reported" || originCase === "not-materialized") {
+                        assert.deepEqual(origin, {
+                            version: 1,
+                            source: "codex-thread-start",
+                            nativeThreadId: session.sessionId,
+                            cwd: workspace,
+                            codexHome: reportedHome,
+                            rolloutPath:
+                                originCase === "not-materialized"
+                                    ? null
+                                    : path.join(reportedHome, "sessions", "rollout-fixture-" + session.sessionId + ".jsonl")
+                        });
+                    } else assert.equal(origin, undefined);
+                }
+            );
+            const observations = readFileSync(recording, "utf8")
+                .trim()
+                .split("\n")
+                .map((line) => JSON.parse(line) as Record<string, unknown>);
+            assert.ok(observations.some((entry) => entry.type === "native-home" && entry.value === nativeHome));
+            assert.ok(observations.some((entry) => entry.type === "native-thread"));
+            assert.deepEqual(
+                observations.find((entry) => entry.type === "environment"),
+                { type: "environment", home, codexHome: null, userProfile: null }
+            );
+            assert.equal(
+                observations.some((entry) => entry.type === "unexpected-prompt"),
+                false
+            );
+        });
+    }
+    assert.equal(observedCalls.length, 0);
+});
+
+/**
+A controlled loopback Responses turn with explicit usage and a delayed
+assistant stream. No account keys or real provider endpoints are used.
+*/
+function nativeReceiptSuccess(id: string): SseEvent[] {
+    const response = { id, model: MODEL };
+    const message = {
+        id: "msg-" + id,
+        type: "message",
+        role: "assistant",
+        status: "completed",
+        content: [{ type: "output_text", text: "fixture completion", annotations: [] }]
+    };
+    return [
+        { type: "response.created", response: { ...response, status: "in_progress", output: [] } },
+        { type: "response.output_item.added", output_index: 0, item: { ...message, status: "in_progress", content: [] } },
+        {
+            type: "response.content_part.added",
+            output_index: 0,
+            item_id: message.id,
+            content_index: 0,
+            part: { type: "output_text", text: "", annotations: [] }
+        },
+        { type: "response.output_text.delta", output_index: 0, item_id: message.id, content_index: 0, delta: "fixture completion" },
+        { type: "response.output_text.done", output_index: 0, item_id: message.id, content_index: 0, text: "fixture completion" },
+        { type: "response.content_part.done", output_index: 0, item_id: message.id, content_index: 0, part: message.content[0]! },
+        { type: "response.output_item.done", output_index: 0, item: message },
+        {
+            type: "response.completed",
+            response: {
+                ...response,
+                status: "completed",
+                output: [message],
+                usage: {
+                    input_tokens: 10,
+                    input_tokens_details: { cached_tokens: 2 },
+                    output_tokens: 3,
+                    output_tokens_details: { reasoning_tokens: 0 },
+                    total_tokens: 13
+                }
+            }
+        }
+    ];
+}
+
+test("[host] actual signed Codex manager records only fresh closed ephemeral native task evidence", { timeout: 180_000 }, async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-codex-mgr-"));
+    const home = realpathSync(root.path);
+    const codexHome = path.join(home, ".codex");
+    const workspace = path.join(home, "workspace");
+    const socketPath = path.join(home, "ipc.sock");
+    const journalRoot = path.join(home, "journal");
+    mkdirSync(workspace, { mode: 0o700 });
+    ensureLocalAdmission(codexHome);
+    const admission = readLocalAdmission(codexHome);
+    assert.ok(admission);
+    const admissionSecret = admission.secret;
+    const gatewayCalls: ObservedGatewayCall[] = [];
+    const gateway = createGatewayServer(admission, gatewayCalls, () => false);
+    gateway.listen(0, LOCAL_HOST);
+    await once(gateway, "listening");
+    await using _gatewayLifetime = gateway;
+    const gatewayAddress = gateway.address();
+    assert.ok(gatewayAddress && typeof gatewayAddress !== "string");
+    writeFileSync(path.join(codexHome, "mcp-gateway", "gateway.json"), JSON.stringify({ mcpPort: gatewayAddress.port }), { mode: 0o600 });
+
+    let nextResponse = 0;
+    let shouldFailTask = false;
+    const provider = createServer(async (request, response) => {
+        const chunks: Buffer[] = [];
+        for await (const chunk of request) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        let body: unknown;
+        try {
+            body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+        } catch {
+            body = null;
+        }
+        if (shouldFailTask || !isScenarioRequest({ url: request.url, body })) {
+            response.writeHead(400, { "content-type": "application/json" });
+            response.end(JSON.stringify({ error: { message: "fixture refusal", type: "invalid_request_error", code: "fixture_refusal" } }));
+            return;
+        }
+        response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+        const events = nativeReceiptSuccess("resp-fixture-" + ++nextResponse);
+        for (const event of events) {
+            if (response.destroyed) return;
+            response.write(sseBody([event]));
+            // Source timestamps at the turn start/end boundaries must not be
+            // collapsed by an instantaneous synthetic provider response.
+            await new Promise<void>((resolve) => setTimeout(resolve, 25));
+        }
+        response.end();
+    });
+    provider.listen(0, LOCAL_HOST);
+    await once(provider, "listening");
+    await using _providerLifetime = provider;
+    const providerAddress = provider.address();
+    assert.ok(providerAddress && typeof providerAddress !== "string");
+    writeScenarioConfig(
+        codexHome,
+        createScenarioDefinition("docs", home, { targetAgent: "explorer", task: "fixture", workingDirectory: workspace }),
+        providerAddress.port
+    );
+
+    // Route only to the real pinned Codex adapter. The custom native model
+    // provider points at our loopback endpoint and requires no OpenAI auth.
+    // Never supply real credentials or a scripted AcpTransportFactory.
+    const environment = { HOME: home, CODEX_HOME: codexHome, PATH: process.env.PATH };
+    const policy = createSeededRoutingPolicy(environment);
+    policy.setDiscoveredProviderModels("codex", [{ id: MODEL, displayName: MODEL, routeability: { status: "supported" } }], { status: "observed" });
+    const manager = new XacpxSessionManager({ policy });
+    const ipc = await startXacpxOrchestrationIpcServer({
+        socketPath,
+        manager,
+        authorizedWorkspaceRoot: workspace,
+        repositoryRoot: realpathSync(new URL("../../", import.meta.url)),
+        coordinatorJournalDirectory: journalRoot,
+        env: environment,
+        executionContextSecret: () => admissionSecret
+    });
+    const conversationDigest = "a".repeat(64);
+    async function register(coordinatorSession: string) {
+        const admittedAt = new Date().toISOString();
+        await rpcOk(socketPath, "coordinator.register_external", { coordinatorSession, workspace });
+        return { coordinatorSession, workspace, conversationDigest, admittedAt };
+    }
+    async function delegate(coordinatorSession: string, isParallel: boolean) {
+        const created = await rpcOk<{ taskId: string; workerSession: string }>(socketPath, "delegate.request", {
+            sourceHandle: coordinatorSession,
+            targetAgent: "docs-researcher",
+            cwd: workspace,
+            task: "Return the fixture completion. No tools.",
+            parallel: isParallel,
+            routingConstraint: { provider: "codex", model: MODEL },
+            executionContext: issueTestDelegationContext(coordinatorSession, workspace, {
+                secret: admissionSecret,
+                conversation: conversationDigest
+            })
+        });
+        const deadline = Date.now() + 60_000;
+        for (;;) {
+            const watched = await rpcOk<{ status: string; task?: { status: string } }>(socketPath, "task.watch", {
+                coordinatorSession,
+                taskId: created.taskId,
+                mode: "until_attention_or_terminal",
+                timeoutMs: 5000
+            });
+            if (watched.status === "terminal") return { ...created, task: watched.task! };
+            assert.ok(Date.now() < deadline, "fixture delegated turn never settled");
+        }
+    }
+
+    try {
+        const fresh = await register("native-fresh");
+        const first = await delegate(fresh.coordinatorSession, true);
+        assert.equal(first.task.status, "completed");
+        assert.equal(
+            await rpcOk(socketPath, "task.list", {
+                coordinatorSession: fresh.coordinatorSession,
+                filter: { coordinatorSession: fresh.coordinatorSession, activityOnly: true, workspace }
+            }),
+            "idle"
+        );
+        assert.equal(manager.getPinnedSession(first.workerSession), null);
+        const receipt = lookupScopedCoordinatorTaskEvidence(journalRoot, fresh, first.taskId, true).nativeOrigin;
+        assert.ok(receipt, "actual successful fresh task must emit a clean origin receipt");
+        assert.equal(receipt.nativeRoot, codexHome);
+        assert.equal(receipt.cwd, workspace);
+        const raw = await rpcOk(socketPath, "task.get", { coordinatorSession: fresh.coordinatorSession, taskId: first.taskId });
+        assert.doesNotMatch(JSON.stringify(raw), /nativeRoot|nativeThreadId|rolloutPath|autodev\/native-codex-origin/u);
+        const publicResult = lookupRetainedScopedTaskEvidence(journalRoot, fresh, first.taskId, true);
+        assert.equal(publicResult.status, "resolved");
+        if (publicResult.status === "resolved") {
+            assert.equal(publicResult.diagnostics?.coverage, "observed", "actual native transcript must qualify without synthesized rows");
+            assert.equal(publicResult.diagnostics?.metrics?.usage.totalTokens, 13);
+        }
+        assert.doesNotMatch(JSON.stringify(publicResult), /nativeRoot|nativeThreadId|rolloutPath|fixture completion/u);
+
+        const persistent = await register("native-persistent");
+        const second = await delegate(persistent.coordinatorSession, false);
+        assert.equal(second.task.status, "completed");
+        const third = await delegate(persistent.coordinatorSession, false);
+        assert.equal(third.task.status, "completed");
+        assert.equal(second.workerSession, third.workerSession, "fixture must exercise actual reused worker");
+        await rpcOk(socketPath, "coordinator.close", { coordinatorSession: persistent.coordinatorSession });
+        assert.equal(lookupScopedCoordinatorTaskEvidence(journalRoot, persistent, second.taskId, true).nativeOrigin, null);
+        assert.equal(lookupScopedCoordinatorTaskEvidence(journalRoot, persistent, third.taskId, true).nativeOrigin, null);
+
+        const failed = await register("native-failed");
+        shouldFailTask = true;
+        const fourth = await delegate(failed.coordinatorSession, true);
+        assert.equal(fourth.task.status, "failed");
+        assert.equal(lookupScopedCoordinatorTaskEvidence(journalRoot, failed, fourth.taskId, true).nativeOrigin, null);
+        assert.equal(gatewayCalls.length, 0, "fixture only discovers fake tools; it makes no gateway tool calls");
+        assert.ok(nextResponse >= 3, "the three successful turns were served only by our loopback provider");
+    } finally {
+        await ipc.close();
+        await manager.closeAllSessions();
+    }
 });
