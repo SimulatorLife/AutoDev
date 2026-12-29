@@ -3,7 +3,6 @@ Local observation ingress routes for skill-read telemetry and native session lif
 Local enrollment credentials authorize observations only, never execution.
 */
 
-import { timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { CHATGPT_OBSERVED_PROVIDER } from "@simulatorlife/autodev-core";
@@ -14,6 +13,7 @@ import type { LiveFeedRecorder } from "@simulatorlife/autodev-runtime/router/liv
 import { getDefaultUsageTracker, safePrivacyWorkspace } from "@simulatorlife/autodev-runtime/router/usage";
 
 import { resolveExternalWorkspaceGrant } from "../mcp/external-workspace-state.ts";
+import { isExactBearerHeader, readExactAuthorizationHeader } from "../shared/bearer-credential.ts";
 import { readLocalAdmission } from "../shared/local-admission.ts";
 import {
     NATIVE_SESSION_EVENT_LIMIT,
@@ -34,7 +34,7 @@ import { didRecordSkillReadTelemetry } from "./telemetry.ts";
 
 export interface ObservationRouteDependencies {
     readonly codexHome: string;
-    readonly readRequestBody: (request: IncomingMessage, maxBytes: number) => Promise<string>;
+    readonly readRequestBody: (request: IncomingMessage, response: ServerResponse, maxBytes: number) => Promise<string>;
     readonly recordLiveFeedEvent: (event: Parameters<LiveFeedRecorder["record"]>[0]) => void;
 }
 
@@ -55,16 +55,11 @@ Whether a loopback request carries the local enrollment credential, which
 authorizes observations only, not execution.
 */
 function isLocalObservationAuthorized(request: IncomingMessage, codexHome: string): boolean {
+    if (!isLoopbackAddress(request.socket.remoteAddress)) return false;
+    const authorization = readExactAuthorizationHeader(request, { headerPolicy: "raw-headers-only" });
+    if (authorization === null) return false;
     const admission = readLocalAdmission(codexHome);
-    const header = request.headers.authorization;
-    const expected = admission ? `Bearer ${admission.key}` : "";
-    return (
-        expected !== "" &&
-        isLoopbackAddress(request.socket.remoteAddress) &&
-        typeof header === "string" &&
-        Buffer.byteLength(header) === Buffer.byteLength(expected) &&
-        timingSafeEqual(Buffer.from(header), Buffer.from(expected))
-    );
+    return admission !== null && isExactBearerHeader(authorization, admission.key);
 }
 
 async function handleSkillReadObservation(
@@ -79,7 +74,7 @@ async function handleSkillReadObservation(
     let observed: SkillReadObservation;
     try {
         if (request.headers["content-encoding"]) throw new Error("Encoded observations are not supported");
-        const rawBody = await dependencies.readRequestBody(request, SKILL_READ_EVENT_LIMIT);
+        const rawBody = await dependencies.readRequestBody(request, response, SKILL_READ_EVENT_LIMIT);
         observed = skillReadObservationSchema.parse(JSON.parse(rawBody));
     } catch {
         sendJson(response, 400, errorBody("Invalid skill read observation", "invalid_request_error"));
@@ -134,7 +129,7 @@ async function handleNativeSessionObservation(
         if (request.headers["content-encoding"]) {
             throw new Error("Encoded lifecycle payloads are not supported");
         }
-        const rawBody = await dependencies.readRequestBody(request, NATIVE_SESSION_EVENT_LIMIT);
+        const rawBody = await dependencies.readRequestBody(request, response, NATIVE_SESSION_EVENT_LIMIT);
         const observed = nativeSessionObservationSchema.parse(JSON.parse(rawBody));
         if (observed.workspaceBinding) {
             // The local observation credential alone cannot turn delayed

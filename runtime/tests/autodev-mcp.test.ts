@@ -847,7 +847,7 @@ function diagnosticsResult(query: AutoDevelopmentDiagnosticsQuery): Record<strin
         };
     }
     return {
-        schema: "autodev-session-hook-denials-v1",
+        schema: "autodev-session-hook-denials-v2",
         summary: {
             logFile: "",
             sinceDays: query.sinceDays,
@@ -857,7 +857,16 @@ function diagnosticsResult(query: AutoDevelopmentDiagnosticsQuery): Record<strin
             byPolicy: {},
             byRole: {},
             byReason: [],
-            topCommands: []
+            topCommands: [],
+            coverage: {
+                status: "complete",
+                fileBytes: 0,
+                startOffset: 0,
+                endOffset: 0,
+                scannedBytes: 0,
+                oversizedLines: 0,
+                reasons: []
+            }
         }
     };
 }

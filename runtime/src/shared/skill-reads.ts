@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { resolveRuntimeSourceRoot } from "./runtime-source-root.ts";
 import { tokenize } from "./shell-tokenize.ts";
+import { hasMcpNamespacePrefix, MCP_SERVER_FILESYSTEM, parseMcpToolName } from "./tool-names.ts";
 
 /**
 Discover the installed skill roots used by read attribution and filesystem grants.
@@ -173,18 +174,23 @@ function directReadPaths(arguments_: Record<string, unknown>): string[] {
     return [];
 }
 
-const FILESYSTEM_TOOL_PREFIX = /^(?:mcp__)?filesystem(?:__|[-/.])/u;
+const NATIVE_FILESYSTEM_TOOL_PREFIX = /^filesystem(?:__|[-/.])/u;
 
 /**
 The bare `filesystem` tool a host-reported name calls, or `null` for any
-other tool.
+other tool. Canonical `mcp__...` names are parsed through the shared MCP
+identity owner; non-canonical provider-native `filesystem` aliases retain
+their prefix matching.
 */
 export function filesystemMcpBareToolName(toolName: unknown): string | null {
-    const name = String(toolName ?? "")
-        .trim()
-        .toLowerCase();
-    const prefix = FILESYSTEM_TOOL_PREFIX.exec(name);
-    return prefix ? name.slice(prefix[0].length) : null;
+    const raw = String(toolName ?? "").trim();
+    if (hasMcpNamespacePrefix(raw)) {
+        const parsed = parseMcpToolName(raw);
+        return parsed && parsed.server === MCP_SERVER_FILESYSTEM ? parsed.tool.toLowerCase() : null;
+    }
+    const lowered = raw.toLowerCase();
+    const prefix = NATIVE_FILESYSTEM_TOOL_PREFIX.exec(lowered);
+    return prefix ? lowered.slice(prefix[0].length) : null;
 }
 
 /**

@@ -538,7 +538,7 @@ async function reconcile(
     const binary = dependencies.tunnelBinary(dependencyEnvironment(environment));
     const launchValues = dependencies.launchValues(paths);
     const node = launchValues.nodeBin;
-    const port = servicePort(environment[CHATGPT_TUNNEL_PORT_ENV]?.trim() || prior?.port, defaultPort, CHATGPT_TUNNEL_PORT_ENV);
+    const port = servicePort(environment[CHATGPT_TUNNEL_PORT_ENV] ?? prior?.port, defaultPort, CHATGPT_TUNNEL_PORT_ENV);
     if (port === gateway.mcpPort) throw new Error(`${CHATGPT_TUNNEL_PORT_ENV} must differ from the MCP gateway port`);
     const servicePath = serviceSearchPath(paths.home, [node, binary]);
     const cleanEnvironment = { HOME: paths.home, PATH: servicePath };

@@ -4,10 +4,12 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 
+import { serviceEndpointUrl } from "@simulatorlife/autodev-core";
 import {
     createOpencliHealthServer,
     OpencliPassiveDiscoveryUnavailableError,
     processRunner,
+    resolveOpencliProxyListener,
     routedSiteTabs
 } from "@simulatorlife/autodev-runtime/providers/opencli";
 import {
@@ -22,6 +24,25 @@ import {
     replyFromRow
 } from "@simulatorlife/autodev-runtime/providers/opencli-turn";
 import { ROUTES } from "@simulatorlife/autodev-runtime/router/routing-state";
+
+test("OpenCLI listener configuration uses strict typed ports and hosts", () => {
+    assert.deepEqual(resolveOpencliProxyListener({}), { host: "127.0.0.1", port: 4004 });
+    assert.deepEqual(resolveOpencliProxyListener({ OPENCLI_PROXY_PORT: "", OPENCLI_PROXY_HOST: "" }), {
+        host: "127.0.0.1",
+        port: 4004
+    });
+
+    const ipv6 = resolveOpencliProxyListener({ OPENCLI_PROXY_PORT: "4005", OPENCLI_PROXY_HOST: "[::1]" });
+    assert.equal(ipv6.host, "::1");
+    assert.equal(serviceEndpointUrl(ipv6.host, ipv6.port, "/health"), "http://[::1]:4005/health");
+
+    for (const port of ["4100abc", "0x0fa4", "+4004", "4004.0", "0", "65536"]) {
+        assert.throws(() => resolveOpencliProxyListener({ OPENCLI_PROXY_PORT: port }), RangeError, port);
+    }
+    for (const host of ["http://127.0.0.1", "127.0.0.1:4004", "[::1", "bad host"]) {
+        assert.throws(() => resolveOpencliProxyListener({ OPENCLI_PROXY_HOST: host }), RangeError, host);
+    }
+});
 
 test("opencli health server reports liveliness, browser errors, and discovered models without /v1/responses", async () => {
     let isBrowserReady = true;

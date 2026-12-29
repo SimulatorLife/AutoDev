@@ -12,9 +12,13 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 
 import { CALLOUT_BAR_WARNING_CLASS } from "../../components/layout/Callout.ts";
 import { MUTED_BODY_CLASS } from "../../components/ui/text-classes.ts";
+import { readBoundedJsonResponse } from "../../lib/bounded-response.ts";
 import { isTerminal, PlaytestingActiveRunsPanel, readRunStatus, type UsePlaytestingActiveRunsResult } from "./active-runs/index.ts";
 import { responseMessage } from "./playtesting-run-messages.ts";
 import type { PlaytestingScope } from "./playtesting-url.ts";
+
+const PLAYTESTING_LIVE_RUN_MAX_BYTES = 4 * 1024 * 1024;
+const PLAYTESTING_LIVE_RUN_READ_TIMEOUT_MS = 10_000;
 
 /**
 The response body as JSON, or `null` when the body is not JSON at all.
@@ -23,11 +27,12 @@ A body the browser cannot parse is not a fact the surface can show, so the
 reply's own status is what the caller reads instead.
 */
 async function readJsonOrNull(response: Response): Promise<unknown> {
-    try {
-        return await response.json();
-    } catch {
-        return null;
-    }
+    const result = await readBoundedJsonResponse(response, {
+        maxBytes: PLAYTESTING_LIVE_RUN_MAX_BYTES,
+        timeoutMs: PLAYTESTING_LIVE_RUN_READ_TIMEOUT_MS,
+        label: "Playtesting run response"
+    });
+    return result.kind === "ok" ? result.data : null;
 }
 
 async function postCancel(workspaceId: string, batchId: string): Promise<{ ok: true } | { ok: false; message: string }> {

@@ -12,6 +12,7 @@ produces the report lives in `@simulatorlife/autodev-data/diagnostics`.
 */
 
 import type { SessionChangeAttributionReport } from "./change-attribution.ts";
+import type { NativeTranscriptTurnsEvidence, NativeTurnSegment } from "./native-transcript.ts";
 import {
     classifyToolFailure,
     type FleetSessionRow,
@@ -294,6 +295,9 @@ function renderThreadSection(
     if (options.efficiency && thread.efficiency) {
         lines.push(...renderThreadEfficiency(thread.efficiency));
     }
+    if (thread.turnEvidence) {
+        lines.push(...renderNativeTranscriptTurnsLines(thread.turnEvidence, thread.turnEvidence.coverage === "observed" ? "observed" : "partial"));
+    }
     if (thread.anomalies && thread.anomalies.tagOnlyMessages > 0) {
         lines.push(`${INDENT}ANOMALY tag-only assistant messages: ${thread.anomalies.tagOnlyMessages} (${thread.anomalies.samples.join(", ")})`);
     }
@@ -357,18 +361,66 @@ function renderAcpPinsSection(pins: NonNullable<SessionDiagnosticsReport["acpPin
     return lines;
 }
 
+function formatNativeTurnCategories(segment: NativeTurnSegment): string {
+    return Object.entries(segment.operations.byCategory)
+        .filter(([, count]) => count > 0)
+        .map(([category, count]) => `${category}=${count}`)
+        .join(" ");
+}
+
+function formatNativeTokenField(field: NativeTurnSegment["usage"]["input"], requestCount: number, snapshotCoverage: "observed" | "partial"): string {
+    const isPartial = snapshotCoverage === "partial" || field.observedRequests !== requestCount;
+    const value = field.tokens === null ? DASH : `${isPartial ? "≥ " : ""}${field.tokens}`;
+    return `${value} (${field.observedRequests}/${requestCount} requests)`;
+}
+
+function renderNativeTurnSegmentLines(segment: NativeTurnSegment, snapshotCoverage: "observed" | "partial"): string[] {
+    const categories = formatNativeTurnCategories(segment);
+    const opModifiers = [
+        segment.operations.conflictingOperations > 0 ? `conflicts=${segment.operations.conflictingOperations}` : null,
+        segment.operations.unidentifiedOperations > 0 ? `unidentified=${segment.operations.unidentifiedOperations}` : null
+    ]
+        .filter((part): part is string => part !== null)
+        .join(" ");
+    const opDetails = [segment.operations.coverage, opModifiers, categories].filter((part) => part.length > 0).join(" ");
+    const { usage } = segment;
+    const summaryLine =
+        `${INDENT}${INDENT}turn #${segment.index + 1} origin=${segment.origin} boundary=${segment.boundary}` +
+        ` started=${segment.startedAt ?? DASH} window=${segment.firstRequestAt ?? DASH}→${segment.lastRequestAt ?? DASH}` +
+        ` provider=${segment.provider ?? DASH} models=${segment.models.join(",") || DASH}` +
+        ` requests=${segment.requests} (ok=${segment.successfulRequests} err=${segment.apiErrorRequests} unk=${segment.unknownOutcomeRequests})` +
+        ` tokens=${usage.totalTokens ?? DASH} (${usage.coverage})` +
+        ` ops=${segment.operations.totalOperations} (${opDetails})`;
+    const tokenLine =
+        `${INDENT}${INDENT}${INDENT}tokens input=${formatNativeTokenField(usage.input, segment.requests, snapshotCoverage)}` +
+        ` cache-read=${formatNativeTokenField(usage.cacheReadInput, segment.requests, snapshotCoverage)}` +
+        ` cache-creation=${formatNativeTokenField(usage.cacheCreationInput, segment.requests, snapshotCoverage)}` +
+        ` output=${formatNativeTokenField(usage.output, segment.requests, snapshotCoverage)}`;
+    return [summaryLine, tokenLine];
+}
+
+function renderNativeTranscriptTurnsLines(turns: NativeTranscriptTurnsEvidence, snapshotCoverage: "observed" | "partial"): string[] {
+    const header =
+        `${INDENT}per-turn segments coverage=${turns.coverage} starts=${turns.totalStarts} shown=${turns.segments.length}` +
+        `${turns.truncated ? " truncated=true" : ""}` +
+        `${turns.unattributedRequests > 0 ? ` unattributed-requests=${turns.unattributedRequests}` : ""}`;
+    return [header, ...turns.segments.flatMap((segment) => renderNativeTurnSegmentLines(segment, snapshotCoverage))];
+}
+
 function renderNativeTranscriptLines(transcript: NonNullable<NonNullable<SessionDiagnosticsReport["nativeSession"]>["transcript"]>): string[] {
-    const { requests, userEvents, host } = transcript;
+    const { requests, userEvents, host, turns } = transcript;
     if (requests === null || userEvents === null || host === null) return ["Claude Desktop transcript evidence not observed."];
     const usage = requests.usage;
-    const tokens = (field: typeof usage.input) => `${field.tokens ?? DASH} (${field.observedRequests}/${requests.requests} requests)`;
-    return [
+    const snapshotCoverage = requests.coverage === "observed" && userEvents.coverage === "observed" ? "observed" : "partial";
+    const lines = [
         `Claude Desktop transcript evidence: ${transcript.status} (recorded snapshot, not managed Router usage).`,
         `${INDENT}provider requests=${requests.requests} coverage=${requests.coverage} successful responses=${requests.successfulRequests} API errors=${requests.apiErrorRequests} unknown outcomes=${requests.unknownOutcomeRequests}`,
-        `${INDENT}native tokens coverage=${usage.coverage} total=${usage.totalTokens ?? DASH} input=${tokens(usage.input)} cache-read=${tokens(usage.cacheReadInput)} cache-creation=${tokens(usage.cacheCreationInput)} output=${tokens(usage.output)}`,
+        `${INDENT}native tokens coverage=${usage.coverage} total=${usage.totalTokens ?? DASH} input=${formatNativeTokenField(usage.input, requests.requests, requests.coverage)} cache-read=${formatNativeTokenField(usage.cacheReadInput, requests.requests, requests.coverage)} cache-creation=${formatNativeTokenField(usage.cacheCreationInput, requests.requests, requests.coverage)} output=${formatNativeTokenField(usage.output, requests.requests, requests.coverage)}`,
         `${INDENT}user events coverage=${userEvents.coverage} human starts=${userEvents.humanStarts} host synthetic=${userEvents.hostSyntheticStarts} task notifications=${userEvents.taskNotificationStarts} peer starts=${userEvents.peerStarts} unknown starts=${userEvents.unknownStarts} tool-result continuations=${userEvents.toolResultContinuations}`,
         `${INDENT}transcript runtime versions=${host.transcriptVersions.join(",") || DASH} Desktop app version=not observed`
     ];
+    if (turns) lines.push(...renderNativeTranscriptTurnsLines(turns, snapshotCoverage));
+    return lines;
 }
 
 /**
@@ -594,9 +646,17 @@ export function renderFleetScanReport(report: SessionFleetScanResponse): string 
 Render the hook-denial summary as text.
 */
 export function renderHookDenialsReport(summary: HookDenialSummary): string {
+    let coverageText: string;
+    if (summary.coverage.status === "partial") {
+        coverageText = `coverage=partial (${summary.coverage.reasons.join(",")}; scanned ${summary.coverage.scannedBytes}/${summary.coverage.fileBytes} bytes)`;
+    } else if (summary.coverage.status === "missing") {
+        coverageText = "coverage=missing";
+    } else {
+        coverageText = "coverage=complete";
+    }
     const lines = [
         `== hook denials (${summary.logFile}) since=${summary.cutoff} (${summary.sinceDays}d)`,
-        `${INDENT}lines=${summary.totalLines} preToolUseDenials=${summary.preToolUseDenials}`
+        `${INDENT}lines=${summary.totalLines} preToolUseDenials=${summary.preToolUseDenials} ${coverageText}`
     ];
     if (summary.preToolUseDenials === 0) {
         lines.push(

@@ -44,6 +44,7 @@ import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point"
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { isReadOnlyRole } from "@simulatorlife/autodev-runtime/shared/execution-contract";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
+import { isMalformedMcpToolName } from "@simulatorlife/autodev-runtime/shared/tool-names";
 
 import { type HookDenialPolicy, logPreToolUseDenial } from "./hook-log.ts";
 import { extractHookContext, extractHookToolCall, formatPreToolUseDenyResponse, type HookSessionOrigin, parseHookPayload } from "./hook-payload.ts";
@@ -89,6 +90,20 @@ function evaluateRoleSandboxDetailed(rawInput: string, environment: NodeJS.Proce
     const session = context.sessionId;
     const turn = context.turnId;
     const tool = toolName || null;
+    if (extracted?.invalidMcpIdentity === true || isMalformedMcpToolName(toolName)) {
+        return {
+            denied: true,
+            reason: "Refused MCP tool call with an invalid or ambiguous canonical MCP identity.",
+            policy: role === "orchestrator" ? "orchestrator-git-history" : "read-only",
+            origin: context.origin,
+            role: role === "orchestrator" ? "root" : (role ?? context.runtimeRole),
+            model,
+            session,
+            turn,
+            tool,
+            toolInput
+        };
+    }
     const call = { toolName, toolInput };
     if (role === "orchestrator") {
         const decision = evaluateOrchestratorToolCall(call);

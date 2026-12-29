@@ -17,6 +17,7 @@ through; the model then calls the app's native MCP tools, exactly as it would
 in a hand-written ChatGPT conversation.
 */
 
+import { resolveServiceHost, resolveServicePort, serviceEndpointUrl } from "@simulatorlife/autodev-core";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import {
@@ -33,6 +34,7 @@ import {
 } from "@simulatorlife/autodev-runtime/telemetry/provider-phases";
 import { z } from "zod";
 
+import { readBoundedJsonResponse } from "../shared/bounded-response.ts";
 import { type ChatgptConversationRoleBinding, roleBindingPrompt } from "../shared/chatgpt-conversation-roles.ts";
 import {
     OPENCLI_EXECUTION_STATES,
@@ -371,16 +373,26 @@ export function resolveOpencliServiceEndpoint(environment: NodeJS.ProcessEnv = p
     if (!token) {
         throw new OpencliRoleTurnRejected("OpenCLI Runtime service credential is missing; reconcile the installer.", "AUTH_REQUIRED", null);
     }
-    const host = environment.CODEX_OPENCLI_PROXY_HOST?.trim() || "127.0.0.1";
-    if (!["127.0.0.1", "::1", "[::1]", "localhost"].includes(host)) {
-        throw new OpencliRoleTurnRejected("OpenCLI role execution requires a loopback browser service.", "COMMAND_EXEC", null);
+    try {
+        const host = resolveServiceHost(environment.CODEX_OPENCLI_PROXY_HOST, "127.0.0.1", "CODEX_OPENCLI_PROXY_HOST");
+        // Enforce loopback-only policy for OpenCLI role endpoint
+        if (!["127.0.0.1", "::1", "localhost"].includes(host)) {
+            throw new OpencliRoleTurnRejected("OpenCLI role execution requires a loopback browser service.", "COMMAND_EXEC", null);
+        }
+        const port = resolveServicePort(environment.CODEX_OPENCLI_PROXY_PORT, {
+            kind: "client-address",
+            name: "CODEX_OPENCLI_PROXY_PORT",
+            fallback: OPENCLI_DEFAULT_PORT
+        });
+        const baseUrl = serviceEndpointUrl(host, port, "/").slice(0, -1);
+        return { baseUrl, token };
+    } catch (error) {
+        if (error instanceof OpencliRoleTurnRejected) throw error;
+        if (error instanceof RangeError) {
+            throw new OpencliRoleTurnRejected(error.message, "COMMAND_EXEC", null);
+        }
+        throw error;
     }
-    const port = Number(environment.CODEX_OPENCLI_PROXY_PORT || OPENCLI_DEFAULT_PORT);
-    if (!Number.isSafeInteger(port) || port < 1 || port > 65_535) {
-        throw new OpencliRoleTurnRejected("Invalid OpenCLI service port.", "COMMAND_EXEC", null);
-    }
-    const authority = host === "::1" ? "[::1]" : host;
-    return { baseUrl: `http://${authority}:${port}`, token };
 }
 
 type OpencliRoleTurnLookupOptions = {
@@ -423,12 +435,17 @@ async function lookupOpencliRoleTurn(
     } catch (error) {
         return { status: "unavailable", message: errorMessage(error) };
     }
-    const payload: unknown = await readJsonOrNull(response);
-    const parsed = executionLookupResponseSchema.safeParse(payload);
+    const bodyRead = await readBoundedJsonResponse(response, {
+        maxBytes: OPENCLI_LOOKUP_MAX_BYTES,
+        signal: requestSignal,
+        label: `OpenCLI ${action} response`
+    });
+    const parsed = executionLookupResponseSchema.safeParse(bodyRead.kind === "ok" ? bodyRead.data : null);
     if (!parsed.success) {
+        const detail = bodyRead.kind === "ok" ? `invalid payload (HTTP ${response.status})` : `${bodyRead.message} (HTTP ${response.status})`;
         return {
             status: "unavailable",
-            message: `OpenCLI ${action} endpoint returned an invalid payload (HTTP ${response.status}).`
+            message: `OpenCLI ${action} endpoint returned an ${detail}.`
         };
     }
     if (parsed.data.ok) {
@@ -460,16 +477,8 @@ export function cancelOpencliRoleTurn(executionId: string, options: OpencliRoleT
     return lookupOpencliRoleTurn(executionId, "cancel", options);
 }
 
-/**
-The response body as JSON, or null when the body is not JSON.
-*/
-async function readJsonOrNull(response: Response): Promise<unknown> {
-    try {
-        return (await response.json()) as unknown;
-    } catch {
-        return null;
-    }
-}
+const OPENCLI_LOOKUP_MAX_BYTES = 1024 * 1024;
+const OPENCLI_ROLE_TURN_MAX_BYTES = 2 * 1024 * 1024;
 
 /**
 Run the Gemini ask command, falling back through the thinking level and then
@@ -772,11 +781,22 @@ export async function runOpencliRoleTurn(task: OpencliRoleTaskSpec, signal?: Abo
     } catch {
         return recoverFromAuthority(opencliTransportFailure(signal, deadline, body.executionId));
     }
-    const bodyResult: unknown = await readJsonOrNull(response);
-    const parsed = responseSchema.safeParse(bodyResult);
+    const bodyRead = await readBoundedJsonResponse(response, {
+        maxBytes: OPENCLI_ROLE_TURN_MAX_BYTES,
+        signal: requestSignal,
+        label: "OpenCLI role-turn response"
+    });
+    if (bodyRead.kind === "aborted" || bodyRead.kind === "timed-out") {
+        return recoverFromAuthority(opencliTransportFailure(signal, deadline, body.executionId));
+    }
+    const parsed = responseSchema.safeParse(bodyRead.kind === "ok" ? bodyRead.data : null);
     if (!parsed.success) {
+        const detail =
+            bodyRead.kind === "ok"
+                ? `OpenCLI browser service returned an invalid result (HTTP ${response.status}).`
+                : `${bodyRead.message} (HTTP ${response.status})`;
         return recoverFromAuthority(
-            new OpencliCommandError(`OpenCLI browser service returned an invalid result (HTTP ${response.status}).`, "INVALID_OUTPUT", null, {
+            new OpencliCommandError(detail, "INVALID_OUTPUT", null, {
                 settled: false,
                 executionId: body.executionId
             })

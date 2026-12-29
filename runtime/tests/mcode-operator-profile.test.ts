@@ -540,3 +540,33 @@ test("the model-API profile keeps keys MiniMax Code writes and replaces a linked
         assert.deepEqual(reconcileModelApi(fixture, true).drifted, []);
     });
 });
+
+test("enrollMcodeOperatorProfile refuses dangling symlink profiles or enrollment records", () => {
+    withFixture((fixture) => {
+        const danglingManaged = path.join(fixture.home, "dangling-managed-profile");
+        symlinkSync(path.join(fixture.home, "nonexistent-target"), danglingManaged);
+        assert.throws(
+            () =>
+                enrollMcodeOperatorProfile({
+                    repositoryRoot: REPO_ROOT,
+                    home: fixture.home,
+                    managedProfileDirectory: danglingManaged,
+                    enrollmentRecord: fixture.record
+                }),
+            (error: NodeJS.ErrnoException) => error.code === "ENOENT"
+        );
+
+        const danglingRecord = path.join(fixture.home, "dangling-enrollment-record.json");
+        symlinkSync(path.join(fixture.home, "nonexistent-record.json"), danglingRecord);
+        assert.throws(
+            () =>
+                enrollMcodeOperatorProfile({
+                    repositoryRoot: REPO_ROOT,
+                    home: fixture.home,
+                    managedProfileDirectory: fixture.managedProfile,
+                    enrollmentRecord: danglingRecord
+                }),
+            (error: NodeJS.ErrnoException) => error.code === "ENOENT"
+        );
+    });
+});

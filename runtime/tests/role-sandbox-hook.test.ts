@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { sanitizeCommandHead } from "../src/hooks/hook-log.ts";
+import { extractHookToolCall } from "../src/hooks/hook-payload.ts";
 import { evaluateRoleSandboxHook, runRoleSandboxHook } from "../src/hooks/role-sandbox.ts";
 import { CODEX_HOST_ARGUMENT } from "../src/shared/codex-host-argument.ts";
 
@@ -425,4 +426,59 @@ test("sanitizeCommandHead redacts credentials and truncates long commands", () =
     assert.match(sanitized, /Bearer \[REDACTED\]/u);
     assert.match(sanitized, /--token=\[REDACTED\]/u);
     assert.ok(sanitized.length <= 120);
+});
+
+test("call_mcp_tool provider aliases unwrap valid identities and deny invalid wrappers in managed sessions without promoting bare names", () => {
+    const aliasCall = extractHookToolCall({
+        toolCall: {
+            name: "Call-Mcp-Tool",
+            arguments: {
+                ServerName: "code-graph",
+                ToolName: "find_symbols",
+                Arguments: { query: "parseMcpToolName" }
+            }
+        }
+    });
+    assert.equal(aliasCall?.toolName, "mcp__code-graph__find_symbols");
+    assert.equal(aliasCall?.invalidMcpIdentity, undefined);
+
+    const invalidWrapper = JSON.stringify({
+        toolCall: {
+            name: "call-mcp-tool",
+            arguments: {
+                ServerName: "bad__server",
+                ToolName: "read_file",
+                Arguments: { path: "README.md" }
+            }
+        }
+    });
+    const invalidExtracted = extractHookToolCall(JSON.parse(invalidWrapper));
+    assert.equal(invalidExtracted?.invalidMcpIdentity, true);
+    assert.notEqual(invalidExtracted?.toolName, "read_file");
+
+    // Denied in every managed session (read-only runtime, non-read-only runtime, and enrolled Codex root).
+    assert.equal(
+        evaluateRoleSandboxHook(invalidWrapper, {
+            AUTODEV_SESSION_ID: "runtime-1",
+            AUTODEV_AGENT_ROLE: "explorer",
+            AUTODEV_PROVIDER: "antigravity"
+        }).denied,
+        true
+    );
+    assert.equal(
+        evaluateRoleSandboxHook(invalidWrapper, {
+            AUTODEV_SESSION_ID: "runtime-2",
+            AUTODEV_AGENT_ROLE: "worker",
+            AUTODEV_PROVIDER: "antigravity"
+        }).denied,
+        true
+    );
+    assert.equal(evaluateInCodex(invalidWrapper).denied, true);
+
+    // Malformed mcp__ tool names are also denied in managed sessions.
+    const malformedDirect = payload({ agentType: "worker", toolName: "mcp__code-graph__bad__tool", toolInput: {} });
+    assert.equal(evaluateInCodex(malformedDirect).denied, true);
+
+    // Unmanaged native chats are left alone.
+    assert.equal(evaluateRoleSandboxHook(invalidWrapper, {}).denied, false);
 });

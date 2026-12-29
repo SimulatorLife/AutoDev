@@ -9,24 +9,20 @@ import {
     isRecord,
     PLAYTESTS_MAX_ANALYSIS_SESSIONS
 } from "@simulatorlife/autodev-core";
-import {
-    isControlApiPlaytestingAnalysesResponse,
-    isControlApiPlaytestingAnalysisDispatchResponse
-} from "@simulatorlife/autodev-core/control-api/playtesting-guards";
+import { isControlApiPlaytestingAnalysisDispatchResponse } from "@simulatorlife/autodev-core/control-api/playtesting-guards";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 
 import { Button } from "../../components/forms/Button.ts";
 import { CALLOUT_BAR_WARNING_CLASS } from "../../components/layout/Callout.ts";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
+import { requestLiveRevalidation } from "../../components/live-poll/live-poll.ts";
 import { MUTED_BODY_CLASS } from "../../components/ui/text-classes.ts";
+import { readBoundedJsonResponse } from "../../lib/bounded-response.ts";
+import { type AnalystRuns, startAnalystStatusPoll } from "./playtesting-analysis-poll.ts";
 import { responseMessage } from "./playtesting-run-messages.ts";
 import type { PlaytestingScope } from "./playtesting-url.ts";
 import { PlaytestingAnalysisResults } from "./PlaytestingAnalysisResults.ts";
-
-const ANALYSIS_STATUS_POLL_MS = 1500;
-const ANALYSIS_STATUS_MAX_POLL_MS = 8000;
-const ANALYSIS_RUN_COLLATOR = new Intl.Collator(undefined, { numeric: true });
 
 /**
 The response body as JSON, or `null` when the body is not JSON at all.
@@ -34,12 +30,16 @@ The response body as JSON, or `null` when the body is not JSON at all.
 A body the browser cannot parse is not a fact the surface can show, so the
 reply's own status is what the caller reads instead.
 */
+const ANALYST_DISPATCH_MAX_BYTES = 4 * 1024 * 1024;
+const ANALYST_DISPATCH_READ_TIMEOUT_MS = 10_000;
+
 async function readJsonOrNull(response: Response): Promise<unknown> {
-    try {
-        return await response.json();
-    } catch {
-        return null;
-    }
+    const result = await readBoundedJsonResponse(response, {
+        maxBytes: ANALYST_DISPATCH_MAX_BYTES,
+        timeoutMs: ANALYST_DISPATCH_READ_TIMEOUT_MS,
+        label: "Playtesting analyst dispatch response"
+    });
+    return result.kind === "ok" ? result.data : null;
 }
 
 export async function dispatchAnalystReview(
@@ -78,6 +78,27 @@ export async function dispatchAnalystReview(
     return { ok: true, data };
 }
 
+/**
+Dispatch an analyst review, update retained local runs on success, and notify
+the shared live-poll revalidation boundary so active or idle observations pick
+up the new run immediately without restarting the polling effect.
+*/
+export async function performAnalystReviewDispatch(options: {
+    readonly workspaceId: string;
+    readonly episodeIds: readonly string[];
+    readonly currentRuns: AnalystRuns;
+    readonly onDispatched: (data: ControlApiPlaytestingAnalysisDispatchResponse, nextRuns: AnalystRuns | null) => void;
+    readonly revalidationTarget?: EventTarget;
+}): Promise<{ readonly ok: true } | { readonly ok: false; readonly message: string }> {
+    const outcome = await dispatchAnalystReview(options.workspaceId, options.episodeIds);
+    if (!outcome.ok) return outcome;
+    const analysis = outcome.data.analysis;
+    const nextRuns = analysis === null ? null : [analysis, ...options.currentRuns.filter((run) => run.analysisId !== analysis.analysisId)];
+    options.onDispatched(outcome.data, nextRuns);
+    requestLiveRevalidation(options.revalidationTarget);
+    return { ok: true };
+}
+
 export interface PlaytestingSelectionPanelProperties {
     readonly scope: PlaytestingScope;
     readonly selectedEpisodeIds: readonly string[];
@@ -107,7 +128,6 @@ export function PlaytestingSelectionPanel({
         readonly workspaceId: string;
         readonly stale: boolean;
     } | null>(null);
-    const [watchGeneration, setWatchGeneration] = useState(0);
     const knownRuns = useRef<{
         readonly workspaceId: string;
         readonly runs: ControlApiPlaytestingAnalysesResponse["runs"];
@@ -124,93 +144,51 @@ export function PlaytestingSelectionPanel({
 
     useEffect(() => {
         if (!workspaceId) return () => {};
-        let isCancelled = false;
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        let delay = ANALYSIS_STATUS_POLL_MS;
-        let hasSuccessfulRead = false;
-        let isLastKnownActive = false;
-        let isKeepPolling = true;
-        const controller = new AbortController();
-
-        const poll = async (): Promise<void> => {
-            try {
-                const response = await fetch(`/api/playtesting/analyses?workspaceId=${encodeURIComponent(workspaceId)}`, {
-                    headers: { accept: "application/json" },
-                    signal: controller.signal
-                });
-                const payload: unknown = await readJsonOrNull(response);
-                const envelope = isRecord(payload) ? payload : null;
-                const data = envelope?.kind === "ok" ? envelope.data : null;
-                if (!response.ok || !isControlApiPlaytestingAnalysesResponse(data) || data.workspaceId !== workspaceId) {
-                    throw new Error(responseMessage(payload));
+        return startAnalystStatusPoll({
+            workspaceId,
+            getRetainedRuns: () => (knownRuns.current?.workspaceId === workspaceId ? knownRuns.current.runs : []),
+            onReading: (reading) => {
+                if (reading.runs.length > 0 || !reading.stale) {
+                    knownRuns.current = {
+                        workspaceId,
+                        runs: reading.runs
+                    };
+                    setRunsState({
+                        workspaceId,
+                        runs: reading.runs
+                    });
                 }
-                if (isCancelled) return;
-                hasSuccessfulRead = true;
-                const incomingRuns = data.runs;
-                const previousRuns = knownRuns.current?.workspaceId === workspaceId ? knownRuns.current.runs : [];
-                const incomingIds = new Set(incomingRuns.map((run) => run.analysisId));
-                const missingActiveRuns = previousRuns.filter((run) => run.status === "running" && !incomingIds.has(run.analysisId));
-                const nextRuns = [...incomingRuns, ...missingActiveRuns].sort((left, right) =>
-                    ANALYSIS_RUN_COLLATOR.compare(right.createdAt, left.createdAt)
-                );
-                knownRuns.current = {
-                    workspaceId,
-                    runs: nextRuns
-                };
-                setRunsState({
-                    workspaceId,
-                    runs: nextRuns
-                });
-                setStatusState({ workspaceId, stale: missingActiveRuns.length > 0 });
-                isLastKnownActive = nextRuns.some((run) => run.status === "running");
-                isKeepPolling = isLastKnownActive;
-            } catch {
-                if (isCancelled) return;
-                setStatusState({ workspaceId, stale: true });
-                // Keep retrying after a failed read if the last known list was active;
-                // an initial failure also gets bounded retries until one source read works.
-                isKeepPolling = !hasSuccessfulRead || isLastKnownActive;
+                setStatusState({ workspaceId, stale: reading.stale });
             }
-            if (isCancelled || !isKeepPolling) {
-                return;
-            }
-
-            timer = setTimeout(() => void poll(), delay);
-            delay = Math.min(ANALYSIS_STATUS_MAX_POLL_MS, delay * 2);
-        };
-
-        void poll();
-        return () => {
-            isCancelled = true;
-            controller.abort();
-            if (timer) clearTimeout(timer);
-        };
-    }, [workspaceId, watchGeneration]);
+        });
+    }, [workspaceId]);
 
     const start = useCallback(async () => {
         if (!workspaceId || selectedEpisodeIds.length === 0) return;
         setPending(true);
         setError(null);
         try {
-            const outcome = await dispatchAnalystReview(workspaceId, selectedEpisodeIds);
-            if (outcome.ok) {
-                setResultState({ workspaceId, selectionKey, data: outcome.data });
-                const analysis = outcome.data.analysis;
-                if (analysis !== null) {
-                    const currentRuns = knownRuns.current?.workspaceId === workspaceId ? knownRuns.current.runs : [];
-                    const nextRuns = [analysis, ...currentRuns.filter((run) => run.analysisId !== analysis.analysisId)];
-                    knownRuns.current = {
-                        workspaceId,
-                        runs: nextRuns
-                    };
-                    setRunsState({
-                        workspaceId,
-                        runs: nextRuns
-                    });
+            const currentRuns = knownRuns.current?.workspaceId === workspaceId ? knownRuns.current.runs : [];
+            const outcome = await performAnalystReviewDispatch({
+                workspaceId,
+                episodeIds: selectedEpisodeIds,
+                currentRuns,
+                onDispatched: (data, nextRuns) => {
+                    setResultState({ workspaceId, selectionKey, data });
+                    if (nextRuns !== null) {
+                        knownRuns.current = {
+                            workspaceId,
+                            runs: nextRuns
+                        };
+                        setRunsState({
+                            workspaceId,
+                            runs: nextRuns
+                        });
+                    }
+                    setStatusState({ workspaceId, stale: false });
                 }
-                setStatusState({ workspaceId, stale: false });
-                setWatchGeneration((generation) => generation + 1);
-            } else {
+            });
+            if (!outcome.ok) {
                 setError(outcome.message);
             }
         } finally {

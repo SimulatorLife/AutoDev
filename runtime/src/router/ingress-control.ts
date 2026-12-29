@@ -1,17 +1,19 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { closeSync, realpathSync, rmSync } from "node:fs";
 import { lstat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import path from "node:path";
 
-import { hasModeBits, isRecord } from "@simulatorlife/autodev-core";
+import { hasModeBits, isClientAddressPort, isRecord } from "@simulatorlife/autodev-core";
 import { atomicWriteSync, tryAcquireDirectoryLease } from "@simulatorlife/autodev-data/files";
 import { ConstantBackoff, ExponentialBackoff, handleAll, handleWhen, retry } from "cockatiel";
 
+import { isExactBearerHeader, readExactAuthorizationHeader } from "../shared/bearer-credential.ts";
 import { didStopChild } from "../shared/bounded-wait.ts";
 import { errorMessage } from "../shared/error-message.ts";
 import type { HostPressureReading } from "../shared/host-pressure/host-pressure-monitor.ts";
+import { readHttpRequestBody } from "../shared/http-request-body.ts";
 import { writeErrorLine } from "../shared/output.ts";
 import { controlTokenFileForSocket, privateRead, readControlTokenFile, replaceControlTokenFile } from "../shared/private-service-files.ts";
 import {
@@ -366,13 +368,10 @@ export class RouterIngressSupervisor {
     }
 
     private authorized(request: IncomingMessage): boolean {
-        const authorization = request.headers.authorization;
-        if (typeof authorization !== "string" || !authorization.startsWith("Bearer ")) return false;
+        const authorization = readExactAuthorizationHeader(request, { headerPolicy: "raw-headers-only" });
+        if (authorization === null) return false;
         const token = readControlTokenFile(this.controlTokenFile);
-        if (!token) return false;
-        const expected = Buffer.from(token);
-        const actual = Buffer.from(authorization.slice(7));
-        return actual.length === expected.length && timingSafeEqual(actual, expected);
+        return token !== null && isExactBearerHeader(authorization, token);
     }
 
     private json(response: ServerResponse, status: number, body: unknown): void {
@@ -383,20 +382,14 @@ export class RouterIngressSupervisor {
         response.end(JSON.stringify(body));
     }
 
-    private async readBody(request: IncomingMessage): Promise<unknown> {
-        const chunks: Buffer[] = [];
-        let length = 0;
-        for await (const chunk of request) {
-            length += (chunk as Buffer).length;
-            if (length > 4096) throw new Error("Request body too large");
-            chunks.push(chunk as Buffer);
-        }
-        return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+    private async readBody(request: IncomingMessage, response: ServerResponse): Promise<unknown> {
+        const body = await readHttpRequestBody(request, response, { maxBytes: 4096 });
+        return JSON.parse(body.toString("utf8")) as unknown;
     }
 
-    private async readBodyOrNull(request: IncomingMessage): Promise<unknown> {
+    private async readBodyOrNull(request: IncomingMessage, response: ServerResponse): Promise<unknown> {
         try {
-            return await this.readBody(request);
+            return await this.readBody(request, response);
         } catch {
             return null;
         }
@@ -513,14 +506,7 @@ export class RouterIngressSupervisor {
                     }
                     return;
                 }
-                if (
-                    payload.type === "autodev-router-worker-listening" &&
-                    payload.generationId === id &&
-                    typeof payload.port === "number" &&
-                    Number.isSafeInteger(payload.port) &&
-                    payload.port > 0 &&
-                    payload.port <= 65_535
-                ) {
+                if (payload.type === "autodev-router-worker-listening" && payload.generationId === id && isClientAddressPort(payload.port)) {
                     announceListener(payload.port, payload.xacpxSocket, payload.xacpxJournalVersion);
                 }
             };
@@ -1109,7 +1095,7 @@ export class RouterIngressSupervisor {
     }
 
     private async handleXacpxOperatorRecovery(request: IncomingMessage, response: ServerResponse): Promise<void> {
-        const input = operatorRecoveryRequestSchema.safeParse(await this.readBodyOrNull(request));
+        const input = operatorRecoveryRequestSchema.safeParse(await this.readBodyOrNull(request, response));
         if (!input.success) {
             this.json(response, 400, { error: "invalid_xacpx_recovery_request" });
             return;
@@ -1196,7 +1182,7 @@ export class RouterIngressSupervisor {
     private async handleActivation(isRollback: boolean, request: IncomingMessage, response: ServerResponse): Promise<void> {
         let input: unknown;
         try {
-            input = await this.readBody(request);
+            input = await this.readBody(request, response);
         } catch {
             input = null;
         }

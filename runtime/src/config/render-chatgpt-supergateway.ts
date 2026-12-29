@@ -24,6 +24,7 @@ import {
     MCP_SERVER_FILESYSTEM,
     MCP_SERVER_LSP,
     MCP_SERVER_XACPX,
+    parseMcpPermissionKey,
     WORKSPACE_GOAL_SERVER,
     WORKSPACE_GOAL_TOOL_NAMES,
     WORKSPACE_GOAL_TOOL_PREFIX
@@ -677,29 +678,25 @@ Apply one canonical `.rulesync/permissions.jsonc` MCP rule to the grants and
 denials the tunnel publishes.
 */
 function applyRulesyncExternalMcpRule(key: string, rule: unknown, state: RulesyncExternalMcpState): void {
-    if (!rule || typeof rule !== "object" || !key.startsWith("mcp__") || Array.isArray(rule)) return;
+    if (!rule || typeof rule !== "object" || Array.isArray(rule)) return;
     const verdict = (rule as Record<string, unknown>)["*"];
     if (verdict !== "allow" && verdict !== "deny") return;
-    const remainder = key.slice(5);
-    const separator = remainder.indexOf("__");
-    if (separator === -1) {
-        if (!identifier.safeParse(remainder).success) return;
+    const parsed = parseMcpPermissionKey(key);
+    if (parsed === null) return;
+    if (parsed.kind === "server") {
         if (verdict === "deny") {
-            state.deniedServers.add(remainder);
-            state.allowedServers.delete(remainder);
-        } else if (!state.deniedServers.has(remainder)) {
-            state.allowedServers.add(remainder);
+            state.deniedServers.add(parsed.server);
+            state.allowedServers.delete(parsed.server);
+        } else if (!state.deniedServers.has(parsed.server)) {
+            state.allowedServers.add(parsed.server);
         }
         return;
     }
-    const server = remainder.slice(0, separator);
-    const tool = remainder.slice(separator + 2);
-    if (!identifier.safeParse(server).success || !toolIdentifier.safeParse(tool).success) return;
     if (verdict === "deny") {
-        denyRulesyncExternalMcpTool(state, server, tool);
-    } else if (!state.deniedServers.has(server) && !state.deniedTools[server]?.has(tool)) {
-        const list = (state.allowedTools[server] ??= []);
-        if (!list.includes(tool)) list.push(tool);
+        denyRulesyncExternalMcpTool(state, parsed.server, parsed.tool);
+    } else if (!state.deniedServers.has(parsed.server) && !state.deniedTools[parsed.server]?.has(parsed.tool)) {
+        const list = (state.allowedTools[parsed.server] ??= []);
+        if (!list.includes(parsed.tool)) list.push(parsed.tool);
     }
 }
 

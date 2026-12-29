@@ -2,8 +2,9 @@ import { once } from "node:events";
 import { createServer } from "node:net";
 
 import { defineConfig, devices } from "@playwright/test";
+import { type ListenerPort, resolveServicePort } from "@simulatorlife/autodev-core";
 
-async function availablePort(): Promise<number> {
+async function allocateEphemeralPort(): Promise<ListenerPort> {
     const server = createServer();
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
@@ -12,27 +13,39 @@ async function availablePort(): Promise<number> {
         server.close();
         throw new Error("Playwright could not reserve an available local port.");
     }
-    const port = address.port;
+    const port = resolveServicePort(address.port, {
+        kind: "listener",
+        name: "Playwright allocated port",
+        fallback: 1
+    });
     const closed = once(server, "close");
     server.close();
     await closed;
     return port;
 }
 
-function configuredPort(value: string | undefined, name: string): number | null {
-    if (value === undefined) return null;
-    const port = Number(value);
-    if (!Number.isSafeInteger(port) || port < 1 || port > 65_535) {
-        throw new Error(`${name} must be between 1 and 65535.`);
+function resolveConfiguredPort(value: string | undefined, name: string): ListenerPort | null {
+    if (value === undefined || value === "") return null;
+    try {
+        return resolveServicePort(value, {
+            kind: "listener",
+            name,
+            fallback: 1
+        });
+    } catch (error) {
+        if (error instanceof RangeError) {
+            throw new Error(`${name}: ${error.message}`, { cause: error });
+        }
+        throw error;
     }
-    return port;
 }
 
-const fixturePort = configuredPort(process.env.AUTODEV_PLAYTEST_FIXTURE_PORT, "AUTODEV_PLAYTEST_FIXTURE_PORT") ?? (await availablePort());
-const consolePort = configuredPort(process.env.AUTODEV_CONSOLE_PORT, "AUTODEV_CONSOLE_PORT") ?? (await availablePort());
+const fixturePort =
+    resolveConfiguredPort(process.env.AUTODEV_PLAYTEST_FIXTURE_PORT, "AUTODEV_PLAYTEST_FIXTURE_PORT") ?? (await allocateEphemeralPort());
+const consolePort = resolveConfiguredPort(process.env.AUTODEV_CONSOLE_PORT, "AUTODEV_CONSOLE_PORT") ?? (await allocateEphemeralPort());
 const usageFixturePort =
-    configuredPort(process.env.AUTODEV_OPENLIT_USAGE_FIXTURE_PORT, "AUTODEV_OPENLIT_USAGE_FIXTURE_PORT") ?? (await availablePort());
-const stateProxyPort = configuredPort(process.env.AUTODEV_STATE_PROXY_PORT, "AUTODEV_STATE_PROXY_PORT") ?? (await availablePort());
+    resolveConfiguredPort(process.env.AUTODEV_OPENLIT_USAGE_FIXTURE_PORT, "AUTODEV_OPENLIT_USAGE_FIXTURE_PORT") ?? (await allocateEphemeralPort());
+const stateProxyPort = resolveConfiguredPort(process.env.AUTODEV_STATE_PROXY_PORT, "AUTODEV_STATE_PROXY_PORT") ?? (await allocateEphemeralPort());
 /**
 The ports the acceptance's own fixtures and the Console are reached on.
 
@@ -41,10 +54,10 @@ and Playwright's workers inherit the configuration process's environment, so
 the ports are published here rather than passed to each spec.
 */
 function publishPorts(ports: {
-    readonly fixturePort: number;
-    readonly consolePort: number;
-    readonly usageFixturePort: number;
-    readonly stateProxyPort: number;
+    readonly fixturePort: ListenerPort;
+    readonly consolePort: ListenerPort;
+    readonly usageFixturePort: ListenerPort;
+    readonly stateProxyPort: ListenerPort;
 }): void {
     process.env.AUTODEV_PLAYTEST_FIXTURE_PORT = String(ports.fixturePort);
     process.env.AUTODEV_CONSOLE_PORT = String(ports.consolePort);

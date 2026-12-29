@@ -10,6 +10,7 @@ import { readEnvironmentFileValue } from "@simulatorlife/autodev-runtime/shared/
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 import { DelegateBackoff, handleWhen, retry } from "cockatiel";
 
+import { readBoundedJsonResponse } from "../shared/bounded-response.ts";
 import {
     CONTROL_API_CONTRACT,
     CONTROL_API_CONTRACT_OPERATION_NAME,
@@ -227,20 +228,19 @@ async function verifyControlApiCompatibilityOnce(
     const request: ControlApiProbe = async (pathAndQuery, init) => {
         const requestHeaders = new Headers(headers);
         if (init?.body !== undefined && init.body !== null) requestHeaders.set("content-type", "application/json");
+        const probeSignal = AbortSignal.timeout(Math.max(1, probeTimeoutMs));
         const response = await fetchImpl(`${config.baseUrl}${pathAndQuery}`, {
             method: init?.method ?? "GET",
             headers: requestHeaders,
             ...(init?.body !== undefined && init.body !== null && { body: init.body }),
-            signal: AbortSignal.timeout(Math.max(1, probeTimeoutMs))
+            signal: probeSignal
         });
-        let body: unknown;
-        try {
-            body = await response.json();
-        } catch {
-            // A body that is not JSON is reported by the schema check.
-            body = null;
-        }
-        return { response, body };
+        const bodyRead = await readBoundedJsonResponse(response, {
+            maxBytes: 256 * 1024,
+            signal: probeSignal,
+            label: "Control API preflight response"
+        });
+        return { response, body: bodyRead.kind === "ok" ? bodyRead.data : null };
     };
 
     let contract: Awaited<ReturnType<typeof request>>;

@@ -12,21 +12,14 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import {
-    commandFailureMessage,
-    type CommandOptions,
-    type CommandOutcome,
-    runCheckedCommand,
-    runCommandSync
-} from "@simulatorlife/autodev-data/subprocess";
-
-import { isEntryPoint } from "../shared/entry-point.ts";
-import {
-    CLEANUP_BUDGET_MS,
-    CommandProcessLedger,
-    type CommandProcessNode,
-    parseCommandProcessSnapshot,
+    type Observation,
+    observeProcessSnapshotAsync,
+    observeProcessStart,
+    observeRecordedProcess,
     type ProcessRecord
-} from "./command-process-ledger.ts";
+} from "../platform/os-observation.ts";
+import { isEntryPoint } from "../shared/entry-point.ts";
+import { CLEANUP_BUDGET_MS, CommandProcessLedger, type CommandProcessNode } from "./command-process-ledger.ts";
 
 interface TerminationState {
     permanentFailure: unknown;
@@ -40,13 +33,10 @@ function clearTransientSnapshotFailure(state: TerminationState): void {
     state.transientSnapshotFailure = undefined;
 }
 
-const PROCESS_LIST = "/bin/ps";
-const SNAPSHOT_TIMEOUT_MS = 4000;
 const FREEZE_ROUNDS = 8;
 const FREEZE_INTERVAL_MS = 25;
 export const PROCESS_OBSERVATION_INTERVAL_MS = 1000;
 const PROCESS_OBSERVATION_MAX_CONSECUTIVE_FAILURES = 5;
-const PROCESS_ID_TOO_LARGE = /process id too large/iu;
 const EXECUTOR_GATE_ARGUMENT = "--executor-launch-gate";
 const EXECUTOR_GATE_MAX_BYTES = 1024 * 1024;
 
@@ -179,81 +169,37 @@ export function didReleaseObservedExecutor(
     return true;
 }
 
+/**
+The observed value, or an error naming why the host could not be observed:
+a failed observation is never an absent process.
+*/
+function observedOrThrow<T>(observation: Observation<T>): T {
+    if (observation.status === "observed") return observation.value;
+    throw new Error(`Host process observation failed (${observation.failure}): ${observation.detail}`);
+}
+
 async function readProcesses(): Promise<Map<number, ProcessRecord>> {
-    const stdout = await runCheckedCommand(PROCESS_LIST, ["-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid=", "-o", "stat=", "-o", "lstart="], {
-        ...processListOptions,
-        maxOutput: 8 * 1024 * 1024
-    });
-    return parseCommandProcessSnapshot(stdout, process.pid);
+    return observedOrThrow(await observeProcessSnapshotAsync(process.pid));
 }
 
 /**
-How every `ps` read runs: in the C locale, so `lstart` has one spelling, and
-killed outright on a timeout, since a stalled snapshot is retried rather than
-waited on.
-*/
-const processListOptions = {
-    env: { ...process.env, LC_ALL: "C" },
-    timeoutMs: SNAPSHOT_TIMEOUT_MS,
-    killSignal: "SIGKILL",
-    stdio: ["ignore", "pipe", "pipe"]
-} as const satisfies CommandOptions;
-
-const START_IDENTITY_OUTPUT_LIMIT = 64 * 1024;
-
-function startIdentityArguments(pid: number): string[] {
-    return ["-o", "lstart=", "-p", String(pid)];
-}
-
-/**
-The start identity in a `ps -o lstart= -p <pid>` outcome. `ps` exits 1 with
-no output for a PID that does not exist (some kernels add "process id too
-large"); that is an absent process, not a failed observation.
-*/
-function startIdentity(pid: number, result: CommandOutcome): string | null {
-    if (result.status === 0) {
-        const stdout = result.stdout.trim();
-        return stdout.length > 0 ? stdout : null;
-    }
-    const stderr = result.stderr.trim();
-    if (result.status === 1 && !result.stdout.trim() && (!stderr || PROCESS_ID_TOO_LARGE.test(stderr))) return null;
-    throw new Error(commandFailureMessage(PROCESS_LIST, startIdentityArguments(pid), result), { cause: result.error });
-}
-
-/**
-Read one process's OS start timestamp (`lstart`) for PID-reuse-safe identity
-verification. Returns `null` when the PID does not exist; throws when host
-process observation itself fails so callers remain fail-closed.
+Read one process's OS start identity for PID-reuse-safe verification.
+Returns `null` when the PID does not exist; throws when host process
+observation itself fails so callers remain fail-closed.
 */
 export function readProcessStartIdentitySync(pid: number): string | null {
-    if (!Number.isSafeInteger(pid) || pid <= 0) return null;
-    return startIdentity(
-        pid,
-        runCommandSync(PROCESS_LIST, startIdentityArguments(pid), { ...processListOptions, maxOutput: START_IDENTITY_OUTPUT_LIMIT })
-    );
+    return observedOrThrow(observeProcessStart(pid));
 }
 
 /**
 Determine whether the recorded process still exists. When a start identity
-was captured, a reused PID cannot stand in for its original owner. Failed
-host observation while the PID exists remains fail-closed.
+was captured, a reused PID cannot stand in for its original owner. An
+observation that fails while the PID may exist stays fail-closed: the
+process is treated as alive.
 */
 export function isRecordedProcessAlive(pid: number, expectedStart: string | null = null): boolean {
-    if (!Number.isSafeInteger(pid) || pid <= 0) return false;
-    try {
-        process.kill(pid, 0);
-    } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
-    }
-    if (!expectedStart) return true;
-    try {
-        const observedStart = readProcessStartIdentitySync(pid);
-        // An empty snapshot is not evidence of a different owner when the
-        // existence probe just reported a live PID. Recheck on the next read.
-        return observedStart === null || observedStart === expectedStart;
-    } catch {
-        return true;
-    }
+    const state = observeRecordedProcess(pid, expectedStart);
+    return state === "same" || state === "unknown";
 }
 
 export interface ProcessTreeObserverOptions {

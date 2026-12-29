@@ -371,16 +371,16 @@ test("body-read timeout and cancellation keep their failure classification", asy
     const timeoutBody = Promise.withResolvers<void>();
     const timedOutRead = readRuntimeLiveProjectionFromEndpoint({
         timeoutMs: 1,
-        fetchImpl: (async (...requestArguments: Parameters<typeof fetch>) =>
-            ({
-                status: 200,
-                json: () => {
-                    timeoutBody.resolve();
-                    return new Promise<unknown>((_resolve, reject) => {
-                        requestArguments[1]?.signal?.addEventListener("abort", () => reject(new Error("body read aborted")));
-                    });
-                }
-            }) as Response) as typeof fetch
+        fetchImpl: (async () =>
+            new Response(
+                new ReadableStream<Uint8Array>({
+                    pull() {
+                        timeoutBody.resolve();
+                        return new Promise<void>(() => {});
+                    }
+                }),
+                { status: 200 }
+            )) as typeof fetch
     });
     await timeoutBody.promise;
     const timedOut = await timedOutRead;
@@ -392,16 +392,16 @@ test("body-read timeout and cancellation keep their failure classification", asy
     const cancelledBody = Promise.withResolvers<void>();
     const cancelledRead = readRuntimeLiveProjectionFromEndpoint({
         signal: controller.signal,
-        fetchImpl: (async (...requestArguments: Parameters<typeof fetch>) =>
-            ({
-                status: 200,
-                json: () => {
-                    cancelledBody.resolve();
-                    return new Promise<unknown>((_resolve, reject) => {
-                        requestArguments[1]?.signal?.addEventListener("abort", () => reject(new Error("body read aborted")));
-                    });
-                }
-            }) as Response) as typeof fetch
+        fetchImpl: (async () =>
+            new Response(
+                new ReadableStream<Uint8Array>({
+                    pull() {
+                        cancelledBody.resolve();
+                        return new Promise<void>(() => {});
+                    }
+                }),
+                { status: 200 }
+            )) as typeof fetch
     });
     await cancelledBody.promise;
     controller.abort();
@@ -779,4 +779,63 @@ test("a count with no live-agent source says it is unobserved", () => {
     assert.match(markup, /data-live-count-state="unobserved"/u);
     assert.equal(runtimeLiveCountState(null, null), "unobserved");
     assert.equal(runtimeLiveCountState(null, RUNTIME_STATUS.liveAgents), "observed", "the value the server rendered is an observation too");
+});
+
+test("startLivePoll supports reading-dependent backoff and terminal stop while preserving manual revalidation", async () => {
+    const visibility = fakeVisibility(true);
+    const target = new EventTarget();
+    const scheduledDelays: number[] = [];
+    const timers = new Map<number, () => void>();
+    let nextTimerId = 1;
+    let reads = 0;
+
+    const cleanup = startLivePoll<number, { readonly status: "observed"; readonly count: number }>({
+        read: async () => {
+            reads += 1;
+            return reads;
+        },
+        reading: (count) => ({ status: "observed", count }),
+        failure: () => ({ status: "observed", count: 0 }),
+        onReading: () => undefined,
+        visibility,
+        revalidationTarget: target,
+        nextDelayMs: (reading, previousDelayMs) => (reading.count >= 3 ? null : previousDelayMs === null ? 1500 : previousDelayMs * 2),
+        timeoutScheduler: {
+            setTimeout: ((callback: () => void, delay = 0) => {
+                const id = nextTimerId++;
+                scheduledDelays.push(delay);
+                timers.set(id, callback);
+                return id as unknown as ReturnType<typeof setTimeout>;
+            }) as typeof globalThis.setTimeout,
+            clearTimeout: ((id: ReturnType<typeof setTimeout>) => {
+                timers.delete(id as unknown as number);
+            }) as typeof globalThis.clearTimeout
+        }
+    });
+
+    const firePending = (): void => {
+        const callbacks = Array.from(timers.values());
+        timers.clear();
+        for (const callback of callbacks) callback();
+    };
+
+    await flush();
+    assert.equal(reads, 1);
+    assert.deepEqual(scheduledDelays, [1500]);
+
+    firePending();
+    await flush();
+    assert.equal(reads, 2);
+    assert.deepEqual(scheduledDelays, [1500, 3000]);
+
+    firePending();
+    await flush();
+    assert.equal(reads, 3);
+    assert.equal(timers.size, 0, "returning null from nextDelayMs stops further scheduled reads");
+
+    requestLiveRevalidation(target);
+    await flush();
+    assert.equal(reads, 4, "manual revalidation still triggers an immediate read after terminal stop");
+
+    cleanup();
 });

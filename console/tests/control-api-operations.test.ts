@@ -629,6 +629,13 @@ test("diagnostics reads use generated Incur paths and defer defaults to the Runt
     assert.equal(hookUrl.pathname, "/control/operations/list-hook-denials");
     assert.equal(hookUrl.searchParams.get("sinceDays"), "4");
 
+    const invalidHookFetch = stubbedFetch(incurSuccess({ schema: "incompatible", summary: {} }));
+    const invalidHooks = await fetchHookDenials(4, CONFIG, { fetchImpl: invalidHookFetch.fetchImpl });
+    assert.equal(invalidHooks.kind, "invalid-response");
+    assert.equal(invalidHooks.code, "autodev_control_api_invalid_hook_denials_response");
+    assert.match(invalidHooks.message, /v2 hook-denials contract/u);
+    assert.doesNotMatch(invalidHooks.message, /v1/u);
+
     const diagnosticsFetch = stubbedFetch(incurSuccess(sessionDiagnosticsReport()));
     const diagnostics = await fetchSessionDiagnostics(
         DIAGNOSTICS_SESSION_ID,

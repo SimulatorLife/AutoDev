@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -93,6 +93,55 @@ test("unreadable sources are reported, and the CLI rendering names them even whe
             assert.match(rendered, /\nUnavailable sources: /u);
         } finally {
             rmSync(emptyRepository, { recursive: true, force: true });
+        }
+    });
+});
+
+test("tool search formats valid server-bound tools canonically and skips invalid server-bound identities without promoting bare names", () => {
+    withEmptyCodexHome((environment) => {
+        const repository = mkdtempSync(path.join(tmpdir(), "autodev-search-tools-"));
+        try {
+            mkdirSync(path.join(repository, ".rulesync"), { recursive: true });
+            writeFileSync(
+                path.join(repository, ".rulesync", "mcp.jsonc"),
+                JSON.stringify({
+                    mcpServers: {
+                        "code-graph": {
+                            command: "node",
+                            args: ["server.js"]
+                        }
+                    },
+                    codexcli: {
+                        mcpServers: {
+                            "code-graph": {
+                                command: "node",
+                                args: ["server.js"],
+                                enabled_tools: ["query-docs", "bad__tool", "bad tool"]
+                            }
+                        }
+                    }
+                })
+            );
+
+            const valid = search("query-docs", environment, repository);
+            assert.ok(
+                valid.results.some((entry) => entry.kind === "tool" && entry.id === "mcp__code-graph__query-docs"),
+                `expected canonical mcp__code-graph__query-docs in ${JSON.stringify(valid.results)}`
+            );
+
+            const badTool = search("bad__tool", environment, repository);
+            assert.equal(
+                badTool.results.some((entry) => entry.kind === "tool"),
+                false
+            );
+
+            const badSpaceTool = search("bad tool", environment, repository);
+            assert.equal(
+                badSpaceTool.results.some((entry) => entry.kind === "tool"),
+                false
+            );
+        } finally {
+            rmSync(repository, { recursive: true, force: true });
         }
     });
 });

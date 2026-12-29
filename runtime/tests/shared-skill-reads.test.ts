@@ -124,11 +124,28 @@ test("identifySkillRead recognizes native file reads and leaves filesystem MCP c
     for (const tool of ["write_file", "edit_file"]) {
         assert.equal(identifySkillRead(tool, { path: CANONICAL_SKILL }, { roots }), null);
     }
-    for (const tool of ["mcp__filesystem__read_text_file", "filesystem__read_text_file", "filesystem-read_text_file", "filesystem/read_text_file"]) {
+    for (const tool of [
+        "mcp__filesystem__read_text_file",
+        "filesystem__read_text_file",
+        "filesystem-read_text_file",
+        "filesystem/read_text_file",
+        "filesystem.read_text_file"
+    ]) {
         assert.equal(filesystemMcpBareToolName(tool), "read_text_file", tool);
         assert.equal(identifySkillRead(tool, { path: CANONICAL_SKILL }, { roots }), null, tool);
     }
-    assert.equal(filesystemMcpBareToolName("read_text_file"), null);
+    assert.equal(filesystemMcpBareToolName("mcp__filesystem__read.v2"), "read.v2");
+    assert.equal(filesystemMcpBareToolName("mcp__filesystem__read-file"), "read-file");
+    for (const invalid of [
+        "read_text_file",
+        "mcp__filesystem",
+        "mcp__filesystem__bad__tool",
+        "MCP__filesystem__read_text_file",
+        "mcp__filesystem__read file",
+        "mcp__code-graph__read_text_file"
+    ]) {
+        assert.equal(filesystemMcpBareToolName(invalid), null, invalid);
+    }
 });
 
 test("identifyFilesystemSkillReads reports every distinct skill a gateway filesystem read names", () => {

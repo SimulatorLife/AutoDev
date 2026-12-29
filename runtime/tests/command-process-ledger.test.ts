@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { CLEANUP_BUDGET_MS, CommandProcessLedger, parseCommandProcessSnapshot, type ProcessRecord } from "../src/mcp/command-process-ledger.ts";
+import { CLEANUP_BUDGET_MS, CommandProcessLedger } from "../src/mcp/command-process-ledger.ts";
 import {
     CommandProcessTree,
     didReleaseObservedExecutor,
@@ -14,18 +14,19 @@ import {
     observedExecutorGate,
     observeExecutorGate
 } from "../src/mcp/command-process-tree.ts";
+import { parsePosixProcessSnapshot, type ProcessRecord } from "../src/platform/os-observation.ts";
 
 const BROKER = "10 1 10 S broker-start";
 const ROOT = "20 10 20 S root-start";
 
 function snapshot(...rows: string[]) {
-    return parseCommandProcessSnapshot([BROKER, ...rows].join("\n"), 10);
+    return parsePosixProcessSnapshot([BROKER, ...rows].join("\n"), 10);
 }
 
 test("a malformed or incomplete process snapshot cannot prove cleanup", () => {
     assert.throws(() => snapshot("invalid row"), /Invalid host process snapshot/u);
     assert.throws(() => snapshot(ROOT, ROOT), /Invalid host process snapshot/u);
-    assert.throws(() => parseCommandProcessSnapshot(ROOT, 10), /Host process snapshot is unavailable/u);
+    assert.throws(() => parsePosixProcessSnapshot(ROOT, 10), /Host process snapshot is unavailable/u);
 });
 
 test("zombie ancestry and reparented descendants remain discoverable without signaling zombies", () => {

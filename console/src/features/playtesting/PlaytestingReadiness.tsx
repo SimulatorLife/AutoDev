@@ -4,8 +4,11 @@ import { CONTROL_API_PLAYTESTING_READINESS_SCHEMA } from "@simulatorlife/autodev
 import React, { useEffect, useState } from "react";
 
 import { Button } from "../../components/forms/Button.ts";
+import { readBoundedJsonResponse } from "../../lib/bounded-response.ts";
 
 const READINESS_POLL_DELAYS_MS = [1000, 2000, 4000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000] as const;
+const READINESS_RESPONSE_MAX_BYTES = 64 * 1024;
+const READINESS_READ_TIMEOUT_MS = 10_000;
 
 type ReadinessStatus = "initializing" | "unavailable";
 
@@ -43,14 +46,23 @@ function pollReadiness(workspaceId: string, setUnavailable: (code: string, messa
     let isCancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let attempt = 0;
+    const controller = new AbortController();
 
     const poll = async () => {
         try {
             const response = await fetch(endpoint(workspaceId), {
                 cache: "no-store",
-                headers: { accept: "application/json" }
+                headers: { accept: "application/json" },
+                signal: controller.signal
             });
-            const payload = (await response.json()) as ReadinessEnvelope;
+            const bodyRead = await readBoundedJsonResponse(response, {
+                maxBytes: READINESS_RESPONSE_MAX_BYTES,
+                timeoutMs: READINESS_READ_TIMEOUT_MS,
+                signal: controller.signal,
+                label: "Playtesting readiness response"
+            });
+            const payload: ReadinessEnvelope =
+                bodyRead.kind === "ok" && bodyRead.data !== null && typeof bodyRead.data === "object" ? (bodyRead.data as ReadinessEnvelope) : {};
             if (!response.ok || payload.kind !== "ok" || !payload.data) {
                 if (!isCancelled) {
                     const failure = failureDetails(response, payload);
@@ -97,6 +109,7 @@ function pollReadiness(workspaceId: string, setUnavailable: (code: string, messa
     timer = setTimeout(() => void poll(), READINESS_POLL_DELAYS_MS[0]);
     return () => {
         isCancelled = true;
+        controller.abort();
         if (timer !== undefined) clearTimeout(timer);
     };
 }
@@ -133,7 +146,13 @@ export function PlaytestingReadiness({
                 cache: "no-store",
                 headers: { accept: "application/json" }
             });
-            const payload = (await response.json()) as ReadinessEnvelope;
+            const bodyRead = await readBoundedJsonResponse(response, {
+                maxBytes: READINESS_RESPONSE_MAX_BYTES,
+                timeoutMs: READINESS_READ_TIMEOUT_MS,
+                label: "Playtesting readiness retry response"
+            });
+            const payload: ReadinessEnvelope =
+                bodyRead.kind === "ok" && bodyRead.data !== null && typeof bodyRead.data === "object" ? (bodyRead.data as ReadinessEnvelope) : {};
             if (!response.ok || payload.kind !== "ok" || !payload.data) {
                 const failure = failureDetails(response, payload);
                 setCode(failure.code);

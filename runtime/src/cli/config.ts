@@ -33,6 +33,7 @@ import type { z } from "zod";
 
 import { parseCommandCatalogueText } from "../mcp/commands-catalogue.ts";
 import { createAutoDevelopmentCli } from "../operations/autodev.ts";
+import { readBoundedJsonResponse } from "../shared/bounded-response.ts";
 import { createOperationsCliContext } from "./operation-context.ts";
 
 const repositoryRoot = path.resolve(resolveRuntimeSourceRoot(import.meta.dirname));
@@ -274,8 +275,12 @@ async function callCanonicalOperation<T>(
                 })
         })
     );
-    const [payloadOutcome] = await Promise.allSettled([response.json()]);
-    const payload: unknown = payloadOutcome.status === "fulfilled" ? payloadOutcome.value : undefined;
+    const bodyRead = await readBoundedJsonResponse(response, {
+        maxBytes: 4 * 1024 * 1024,
+        timeoutMs: 10_000,
+        label: `Canonical operation ${operationName} response`
+    });
+    const payload: unknown = bodyRead.kind === "ok" ? bodyRead.data : undefined;
     const envelope = typeof payload === "object" && payload !== null && !Array.isArray(payload) ? (payload as Record<string, unknown>) : undefined;
     if (!response.ok) {
         const operationError = envelope?.error;

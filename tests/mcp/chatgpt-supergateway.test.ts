@@ -870,3 +870,30 @@ test("pooled Supergateway config renders loopback Streamable HTTP upstreams pair
         }
     });
 });
+
+test("parseRulesyncExternalMcpPermissions accepts valid server/tool keys and ignores malformed or ambiguous mcp__ keys", () => {
+    const summary = parseRulesyncExternalMcpPermissions(
+        JSON.stringify({
+            permission: {
+                "mcp__my-server": { "*": "allow" },
+                mcp__my_server: { "*": "deny" },
+                "mcp__my-server__query-docs": { "*": "allow" },
+                "mcp__my-server__search.v2": { "*": "allow" },
+                "mcp__my-server__GetItem": { "*": "allow" },
+                "mcp__my-server__search.v2__extra": { "*": "allow" },
+                mcp__bad__server__tool: { "*": "allow" },
+                "mcp__-bad": { "*": "allow" },
+                mcp__trailing_: { "*": "allow" },
+                "mcp__my-server__bad tool": { "*": "allow" },
+                "MCP__other-server": { "*": "allow" }
+            }
+        })
+    );
+
+    assert.deepEqual([...summary.allowedServers], ["my-server"]);
+    assert.deepEqual([...summary.deniedServers], ["my_server"]);
+    assert.deepEqual(summary.allowedTools, {
+        "my-server": ["query-docs", "search.v2", "GetItem"]
+    });
+    assert.deepEqual(summary.deniedTools, {});
+});

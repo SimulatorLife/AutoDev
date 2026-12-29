@@ -8,6 +8,7 @@ import { LoadingSpinner } from "../../components/status/LoadingSpinner.ts";
 import { NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
+import { readBoundedJsonResponse } from "../../lib/bounded-response.ts";
 import { agentDetailHref, mcpToolPath } from "../../lib/routes.ts";
 
 function coverageBadge(coverage: ControlApiMcpToolInventoryResponse["coverage"]): React.ReactElement {
@@ -146,9 +147,15 @@ export function McpToolInventoryPanel({ server }: { readonly server: string }): 
             try {
                 const response = await fetch(`/api/mcps/${encodeURIComponent(server)}/tools`, { cache: "no-store", signal: controller.signal });
                 if (!response.ok) throw new Error("MCP tool inventory unavailable");
-                const payload: unknown = await response.json();
+                const bodyRead = await readBoundedJsonResponse(response, {
+                    maxBytes: 4 * 1024 * 1024,
+                    timeoutMs: 15_000,
+                    signal: controller.signal,
+                    label: "MCP tool inventory response"
+                });
+                if (bodyRead.kind !== "ok") throw new Error("MCP tool inventory response invalid");
                 const { controlApiMcpToolInventoryResponseSchema } = await import("@simulatorlife/autodev-core");
-                const parsed = controlApiMcpToolInventoryResponseSchema.safeParse(payload);
+                const parsed = controlApiMcpToolInventoryResponseSchema.safeParse(bodyRead.data);
                 if (!parsed.success || parsed.data.server !== server) throw new Error("MCP tool inventory response invalid");
                 if (isActive) setState({ kind: "observed", inventory: parsed.data });
             } catch {

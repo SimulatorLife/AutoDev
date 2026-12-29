@@ -2,8 +2,16 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
+import {
+    type DurationMs,
+    type EndpointHost,
+    type ListenerPort,
+    resolveDurationMs,
+    resolveServiceHost,
+    resolveServicePort,
+    serviceEndpointUrl
+} from "@simulatorlife/autodev-core";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
-import { parseNonNegativeInteger } from "@simulatorlife/autodev-runtime/shared/environment";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { findOpencliCommand } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
@@ -17,16 +25,17 @@ import { sleep } from "./sleep.ts";
 export const OPENCLI_PROXY_LABEL = "com.codex.opencli-proxy";
 export const OPENCLI_PROXY_PORT = 4004;
 const DEFAULT_TIMEOUT_MS = 5000;
+const MAX_READY_TIMEOUT_MS = 2_147_483_647;
 
 export interface OpencliEnsureOptions {
-    readonly host: string;
-    readonly port: number;
+    readonly host: EndpointHost;
+    readonly port: ListenerPort;
     readonly label: string;
     readonly domain: string;
     readonly plist: string;
     readonly launcher: string;
     readonly available: boolean;
-    readonly readyTimeoutMs: number;
+    readonly readyTimeoutMs: DurationMs;
     readonly logPath: string;
 }
 
@@ -42,20 +51,31 @@ export function resolveOpencliEnsureOptions(environment: NodeJS.ProcessEnv = pro
     const codexHome = environment.CODEX_HOME?.trim() || path.join(home, ".codex");
     const uid = typeof process.getuid === "function" ? process.getuid() : 0;
     return {
-        host: environment.CODEX_OPENCLI_PROXY_HOST?.trim() || "127.0.0.1",
-        port: parseNonNegativeInteger(environment.CODEX_OPENCLI_PROXY_PORT, OPENCLI_PROXY_PORT),
+        host: resolveServiceHost(environment.CODEX_OPENCLI_PROXY_HOST, "127.0.0.1", "CODEX_OPENCLI_PROXY_HOST"),
+        port: resolveServicePort(environment.CODEX_OPENCLI_PROXY_PORT, {
+            kind: "listener",
+            name: "CODEX_OPENCLI_PROXY_PORT",
+            fallback: OPENCLI_PROXY_PORT,
+            minimum: 1,
+            maximum: 65_535
+        }),
         label: OPENCLI_PROXY_LABEL,
         domain: `gui/${uid}`,
         plist: path.join(home, "Library", "LaunchAgents", `${OPENCLI_PROXY_LABEL}.plist`),
         launcher: path.join(codexHome, "hooks", "run-autodev-opencli-proxy.sh"),
         available: findOpencliCommand(environment) !== null,
-        readyTimeoutMs: parseNonNegativeInteger(environment.CODEX_OPENCLI_READY_TIMEOUT_MS, DEFAULT_TIMEOUT_MS),
+        readyTimeoutMs: resolveDurationMs(environment.CODEX_OPENCLI_READY_TIMEOUT_MS, {
+            name: "CODEX_OPENCLI_READY_TIMEOUT_MS",
+            fallback: DEFAULT_TIMEOUT_MS,
+            minimum: 0,
+            maximum: MAX_READY_TIMEOUT_MS
+        }),
         logPath: path.join(codexHome, "run", "codex-opencli-proxy.fallback.log")
     };
 }
 
 export function defaultOpencliEnsureDependencies(options: Pick<OpencliEnsureOptions, "host" | "port">): OpencliEnsureDependencies {
-    const endpoint = `http://${options.host}:${options.port}/health/liveliness`;
+    const endpoint = serviceEndpointUrl(options.host, options.port, "/health/liveliness");
     return {
         launchd: new LaunchdClient(),
         probe: httpHealthProbe(endpoint),

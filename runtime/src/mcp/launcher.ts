@@ -5,7 +5,12 @@ import path from "node:path";
 
 import type { ConsumerLanguageServer } from "@simulatorlife/autodev-core";
 import { loadEffectiveConsumerConfig } from "@simulatorlife/autodev-data";
-import { arePathsOverlapping, isPathWithin, physicalPath } from "@simulatorlife/autodev-data/files";
+import {
+    arePathsOverlapping,
+    isPathWithin,
+    resolveExistingPhysicalDirectory,
+    resolvePathWithExistingAncestor
+} from "@simulatorlife/autodev-data/files";
 import { runCommandSync } from "@simulatorlife/autodev-data/subprocess";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import {
@@ -321,10 +326,10 @@ directories: a client that sends its own roots can narrow them, never widen
 them past the workspace.
 */
 export function filesystemDirectoryArguments(workspace: string, repositoryRoot: string, home = homedir(), codexHome?: string): string[] {
-    const root = physicalPath(workspace);
+    const root = resolveExistingPhysicalDirectory(workspace);
     const readOnly = [
         ...new Set([
-            ...resolveSkillRoots(repositoryRoot).map(physicalPath),
+            ...resolveSkillRoots(repositoryRoot).map(resolvePathWithExistingAncestor),
             ...localFilesystemReadOnlyDirectories(RUNTIME_SOURCE_DIRECTORY, home, codexHome)
         ])
     ].filter((directory) => !arePathsOverlapping(directory, root));
@@ -361,7 +366,12 @@ workspace under it, skipped initialization, and left `ccc mcp` exiting with
 physical ancestors and looks for the same marker as `ccc mcp`.
 */
 export function findCocoindexProjectRoot(startDirectory: string): string | null {
-    let directory = physicalPath(startDirectory);
+    let directory: string;
+    try {
+        directory = resolveExistingPhysicalDirectory(startDirectory);
+    } catch {
+        return null;
+    }
     for (;;) {
         if (existsSync(path.join(directory, ".cocoindex_code", "settings.yml"))) return directory;
         const parent = path.dirname(directory);
@@ -383,8 +393,8 @@ would index everything beneath it, so a server started there is refused
 rather than bound to the wrong tree.
 */
 export function resolveCocoindexInitRoot(workspace: string, home: string = homedir()): string {
-    const resolvedHome = physicalPath(home);
-    let root = physicalPath(workspace);
+    const resolvedHome = resolveExistingPhysicalDirectory(home);
+    let root = resolveExistingPhysicalDirectory(workspace);
     for (let directory = root; directory !== resolvedHome;) {
         const parent = path.dirname(directory);
         if (parent === directory) break;
@@ -442,7 +452,7 @@ async function runMcpCommand(
         name === MCP_SERVER_GITHUB
             ? githubMcpEnvironment(environment)
             : name === "lsp"
-              ? { ...environment, AUTODEV_MCP_WORKSPACE: physicalPath(workspace) }
+              ? { ...environment, AUTODEV_MCP_WORKSPACE: resolveExistingPhysicalDirectory(workspace) }
               : environment;
     const childEnvironment =
         command.pathPrepend.length > 0
@@ -467,7 +477,7 @@ async function runMcpCommand(
         ...serverArguments,
         ...(name === MCP_SERVER_FILESYSTEM
             ? environment[MCP_FILESYSTEM_WORKSPACE_ONLY_ENV] === "1"
-                ? ["--confine-roots", "--", physicalPath(workspace)]
+                ? ["--confine-roots", "--", resolveExistingPhysicalDirectory(workspace)]
                 : filesystemDirectoryArguments(workspace, repositoryRoot, environment.HOME || homedir(), environment.CODEX_HOME)
             : [])
     ];

@@ -1,19 +1,15 @@
 /**
-The one owner of canonical AutoDev tool names.
+The owner of AutoDev tool names and canonical MCP wire identities.
 
-Every identifier a model can reach on the Codex code-mode `tools` global
-follows `<namespace>__<tool>` with snake_case segments and a double-underscore
-separator. The family is:
+AutoDev-owned identifiers exposed on the Codex code-mode `tools` global use
+`<namespace>__<tool>` with snake_case segments. MCP identities also use the
+`mcp__` namespace, while preserving the server and bare tool spelling returned
+by each MCP server. The MCP grammar and identity helpers below are the source of
+truth for those names.
 
-  - `<namespace>__<tool>`              -- snake_case, double underscore
-  - `<namespace>` is a stable snake_case identifier (e.g. `multi_agent_v1`,
-    `mcp`)
-  - `<tool>` is the bare tool name the server returns (also snake_case)
-
-Bridges, hooks, MCP launchers, the Codex code-mode shim, and tests all read
-these constants rather than writing the literal strings. That keeps the
-surface uniform across every model provider and gives us one place to
-update when a tool is renamed.
+Bridges, hooks, MCP launchers, the Codex code-mode shim, and tests use these
+constants and helpers instead of rebuilding identities. `normalizeToolName`
+is for matching provider-native aliases; it does not format or parse MCP names.
 
 CLI-required exceptions are documented at the bottom of this file. They are
 PascalCase / lowercase names that the upstream CLI fixes and that the
@@ -107,12 +103,135 @@ export const MULTI_AGENT_SEND_INPUT_TOOL = multiAgentToolName("send_input");
 Namespace prefix Codex adds to every MCP tool name.
 */
 export const MCP_NAMESPACE = "mcp" as const;
+export const MCP_NAMESPACE_SEPARATOR = "__" as const;
+export const MCP_NAMESPACE_PREFIX = `${MCP_NAMESPACE}${MCP_NAMESPACE_SEPARATOR}` as const;
 
 /**
-Build the canonical MCP tool name from server and bare tool name.
+Strict MCP segment grammar:
+- Server names allow ASCII alphanumerics, hyphens, and non-consecutive internal
+  single underscores (preserving exact wire case, e.g. `cocoindex-code`,
+  `codex_app`, `openaiDeveloperDocs`). Double underscores, leading/trailing
+  underscores, whitespace, and path/control characters are rejected so the `__`
+  namespace delimiter is always unambiguous.
+- Bare tool names allow ASCII alphanumerics, hyphens, dots, and non-consecutive
+  single underscores (preserving exact wire case, e.g. `lsp_goto_definition`,
+  `playtest.run`, `create-issue`). Leading underscores and `__` are rejected.
+*/
+const MCP_SERVER_SEGMENT_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]|_(?=[A-Za-z0-9-]))*$/u;
+const MCP_TOOL_SEGMENT_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9.-]|_(?=[A-Za-z0-9.-]))*$/u;
+
+export interface ParsedMcpToolName {
+    readonly server: string;
+    readonly tool: string;
+    readonly qualifiedName: string;
+}
+
+export type ParsedMcpPermissionKey =
+    | {
+          readonly kind: "server";
+          readonly server: string;
+          readonly key: string;
+      }
+    | {
+          readonly kind: "tool";
+          readonly server: string;
+          readonly tool: string;
+          readonly key: string;
+      };
+
+export function isValidMcpServerName(server: string): boolean {
+    return MCP_SERVER_SEGMENT_PATTERN.test(server);
+}
+
+export function isValidMcpBareToolName(tool: string): boolean {
+    return MCP_TOOL_SEGMENT_PATTERN.test(tool);
+}
+
+/**
+Build the canonical MCP tool name from untrusted server and bare tool segments,
+preserving exact wire spelling. Returns null if either segment is invalid or
+ambiguous.
+*/
+export function tryMcpToolName(server: string, tool: string): string | null {
+    if (!isValidMcpServerName(server) || !isValidMcpBareToolName(tool)) return null;
+    return `${MCP_NAMESPACE_PREFIX}${server}${MCP_NAMESPACE_SEPARATOR}${tool}`;
+}
+
+/**
+Build the canonical MCP tool name from server and bare tool name, validating
+both segments against the shared strict grammar.
 */
 export function mcpToolName(server: string, tool: string): string {
-    return `${MCP_NAMESPACE}__${server}__${tool}`;
+    const qualified = tryMcpToolName(server, tool);
+    if (qualified === null) {
+        throw new RangeError(`Invalid MCP tool identity: server="${server}", tool="${tool}"`);
+    }
+    return qualified;
+}
+
+/**
+Build a server-level MCP permission key (`mcp__<server>`) from untrusted input.
+*/
+export function tryMcpServerPermissionKey(server: string): string | null {
+    return isValidMcpServerName(server) ? `${MCP_NAMESPACE_PREFIX}${server}` : null;
+}
+
+/**
+Build a validated server-level MCP permission key (`mcp__<server>`).
+*/
+export function mcpServerPermissionKey(server: string): string {
+    const key = tryMcpServerPermissionKey(server);
+    if (key === null) {
+        throw new RangeError(`Invalid MCP server name: "${server}"`);
+    }
+    return key;
+}
+
+/**
+Parse an exact canonical MCP tool name (`mcp__<server>__<tool>`), preserving
+exact wire spelling and rejecting leading/trailing whitespace, invalid segments,
+or ambiguous `__` delimiters.
+*/
+export function parseMcpToolName(name: string): ParsedMcpToolName | null {
+    if (!name.startsWith(MCP_NAMESPACE_PREFIX)) return null;
+    const remainder = name.slice(MCP_NAMESPACE_PREFIX.length);
+    const separatorIndex = remainder.indexOf(MCP_NAMESPACE_SEPARATOR);
+    if (separatorIndex === -1) return null;
+    const server = remainder.slice(0, separatorIndex);
+    const tool = remainder.slice(separatorIndex + MCP_NAMESPACE_SEPARATOR.length);
+    if (!isValidMcpServerName(server) || !isValidMcpBareToolName(tool)) return null;
+    return { server, tool, qualifiedName: name };
+}
+
+/**
+Parse a canonical MCP permission key from `.rulesync/permissions.jsonc` as
+either a server-level key (`mcp__<server>`) or a tool-level key
+(`mcp__<server>__<tool>`).
+*/
+export function parseMcpPermissionKey(key: string): ParsedMcpPermissionKey | null {
+    if (!key.startsWith(MCP_NAMESPACE_PREFIX)) return null;
+    const remainder = key.slice(MCP_NAMESPACE_PREFIX.length);
+    if (!remainder.includes(MCP_NAMESPACE_SEPARATOR)) {
+        return isValidMcpServerName(remainder) ? { kind: "server", server: remainder, key } : null;
+    }
+    const parsed = parseMcpToolName(key);
+    return parsed ? { kind: "tool", server: parsed.server, tool: parsed.tool, key } : null;
+}
+
+/**
+Whether `name` attempts to address the `mcp__` namespace (including leading
+whitespace or case variants such as `MCP__...`).
+*/
+export function hasMcpNamespacePrefix(name: string): boolean {
+    return name.trimStart().toLowerCase().startsWith(MCP_NAMESPACE_PREFIX);
+}
+
+/**
+Whether `name` targets the `mcp__` namespace without forming a valid canonical
+`mcp__<server>__<tool>` identity.
+*/
+export function isMalformedMcpToolName(name: string): boolean {
+    return hasMcpNamespacePrefix(name) && parseMcpToolName(name) === null;
 }
 
 // ---------------------------------------------------------------------------
@@ -227,14 +346,15 @@ export function isDisabledNativeDelegationTool(toolName: string): boolean {
 // ---------------------------------------------------------------------------
 
 /**
-The regex that matches every multi-segment canonical AutoDev tool name.
+The source naming pattern used by the AutoDev tool-name audit for
+multi-segment identifiers:
 
   `multi_agent_v1__<bare>`     -- multi-agent delegation surface
-  `mcp__<server>__<bare>`      -- MCP tools; the server segment is
-                                  snake_case OR the documented
-                                  openaiDeveloperDocs camelCase that already
-                                  ships in `.rulesync/mcp.jsonc`; the bare
-                                  tool suffix is always snake_case.
+  `mcp__<server>__<bare>`      -- the project's conventional MCP identifiers
+
+This is not the parser for native MCP tool names. Those names preserve the
+server's wire spelling and may use the broader MCP segment grammar defined
+above; use `parseMcpToolName` for them.
 
 Single-segment canonical names (`exec`, `web_search`, `web_fetch`,
 `request_user_input`) are NOT matched by the regex on purpose: a namespace

@@ -21,7 +21,12 @@ import type { AllocationCandidateVerdict } from "../routing/types.ts";
 import { type AcpPinRecord, acpPinRecordSchema } from "./acp-pins.ts";
 import { type SessionChangeAttributionReport, sessionChangeAttributionReportSchema } from "./change-attribution.ts";
 import { CLIENT_SURFACES, type ClientSurface } from "./client-surface.ts";
-import { type NativeTranscriptEvidence, nativeTranscriptEvidenceSchema } from "./native-transcript.ts";
+import {
+    type NativeTranscriptEvidence,
+    nativeTranscriptEvidenceSchema,
+    type NativeTranscriptTurnsEvidence,
+    standaloneNativeTranscriptTurnsEvidenceSchema
+} from "./native-transcript.ts";
 import { TASK_FAILURE_KINDS, type TaskFailureKind } from "./task-diagnostics.ts";
 
 /**
@@ -64,7 +69,21 @@ export const SESSION_FLEET_SCAN_SCHEMA = "autodev-session-fleet-scan-v2";
 /**
 The schema of the hook-denial summary.
 */
-export const SESSION_HOOK_DENIALS_SCHEMA = "autodev-session-hook-denials-v1";
+export const SESSION_HOOK_DENIALS_SCHEMA = "autodev-session-hook-denials-v2";
+
+/**
+Reasons a hook-denial summary could not observe the full log.
+*/
+export const HOOK_DENIAL_PARTIAL_REASONS = [
+    "byte_budget",
+    "line_budget",
+    "oversized_line",
+    "aggregate_cardinality_budget",
+    "file_changed_during_read",
+    "unreadable"
+] as const;
+
+export type HookDenialPartialReason = (typeof HOOK_DENIAL_PARTIAL_REASONS)[number];
 
 /**
 The categories a tool failure can fall into.
@@ -311,6 +330,7 @@ export interface SessionThreadTrace {
     readonly anomalies?: SessionThreadAnomalies;
     readonly efficiency?: SessionThreadEfficiency;
     readonly investigation: SessionInvestigation;
+    readonly turnEvidence?: NativeTranscriptTurnsEvidence;
     readonly items?: readonly SessionThreadItem[];
 }
 
@@ -964,6 +984,19 @@ export interface SessionFleetScanResponse {
 }
 
 /**
+Observed byte window and completeness for a hook-denial summary.
+*/
+export interface HookDenialCoverage {
+    readonly status: "complete" | "partial" | "missing";
+    readonly fileBytes: number;
+    readonly startOffset: number;
+    readonly endOffset: number;
+    readonly scannedBytes: number;
+    readonly oversizedLines: number;
+    readonly reasons: readonly HookDenialPartialReason[];
+}
+
+/**
 The `PreToolUse` denials recorded in the hook log.
 */
 export interface HookDenialSummary {
@@ -983,6 +1016,7 @@ export interface HookDenialSummary {
         readonly policy: string;
         readonly count: number;
     }[];
+    readonly coverage: HookDenialCoverage;
 }
 
 /**
@@ -1238,6 +1272,7 @@ const sessionThreadTraceSchema = z.object({
     anomalies: sessionThreadAnomaliesSchema.optional(),
     efficiency: sessionThreadEfficiencySchema.optional(),
     investigation: sessionInvestigationSchema,
+    turnEvidence: standaloneNativeTranscriptTurnsEvidenceSchema.optional(),
     items: z.array(sessionThreadItemSchema).optional()
 });
 
@@ -1781,6 +1816,62 @@ const topCommandSchema = z.object({
     count: finiteNumberSchema
 });
 
+const hookDenialPartialReasonSchema = z.enum(HOOK_DENIAL_PARTIAL_REASONS);
+
+const hookDenialCoverageSchema = z
+    .object({
+        status: z.enum(["complete", "partial", "missing"]),
+        fileBytes: finiteNumberSchema,
+        startOffset: finiteNumberSchema,
+        endOffset: finiteNumberSchema,
+        scannedBytes: finiteNumberSchema,
+        oversizedLines: finiteNumberSchema,
+        reasons: z.array(hookDenialPartialReasonSchema)
+    })
+    .superRefine((coverage, context) => {
+        if ((coverage.status === "complete" || coverage.status === "missing") && coverage.reasons.length > 0) {
+            context.addIssue({
+                code: "custom",
+                path: ["reasons"],
+                message: "complete or missing hook-denial coverage cannot list partial reasons"
+            });
+        }
+        if (
+            coverage.status === "missing" &&
+            (coverage.fileBytes !== 0 ||
+                coverage.startOffset !== 0 ||
+                coverage.endOffset !== 0 ||
+                coverage.scannedBytes !== 0 ||
+                coverage.oversizedLines !== 0)
+        ) {
+            context.addIssue({
+                code: "custom",
+                path: ["fileBytes"],
+                message: "missing hook-denial coverage must report zero bytes and zero oversized lines"
+            });
+        }
+        if (coverage.status === "partial" && coverage.reasons.length === 0) {
+            context.addIssue({
+                code: "custom",
+                path: ["reasons"],
+                message: "partial hook-denial coverage must list at least one reason"
+            });
+        }
+        if (
+            coverage.startOffset < 0 ||
+            coverage.endOffset < coverage.startOffset ||
+            coverage.fileBytes < coverage.endOffset ||
+            coverage.scannedBytes !== coverage.endOffset - coverage.startOffset ||
+            coverage.oversizedLines < 0
+        ) {
+            context.addIssue({
+                code: "custom",
+                path: ["scannedBytes"],
+                message: "hook-denial coverage offsets must form a valid byte window"
+            });
+        }
+    });
+
 const hookDenialsSummarySchema = z.object({
     logFile: z.string(),
     sinceDays: finiteNumberSchema,
@@ -1790,7 +1881,8 @@ const hookDenialsSummarySchema = z.object({
     byPolicy: countMapSchema,
     byRole: countMapSchema,
     byReason: z.array(reasonCountSchema),
-    topCommands: z.array(topCommandSchema)
+    topCommands: z.array(topCommandSchema),
+    coverage: hookDenialCoverageSchema
 });
 
 /**

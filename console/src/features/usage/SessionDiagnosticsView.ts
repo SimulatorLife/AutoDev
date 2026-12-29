@@ -24,6 +24,10 @@ import {
     type NativeObservedTurn,
     type NativeObservedTurnsStatus,
     type NativeTranscriptEvidence,
+    type NativeTranscriptTurnsEvidence,
+    type NativeTurnBoundary,
+    type NativeTurnOrigin,
+    type NativeTurnSegment,
     type SessionDelegatedTaskEvidence,
     type SessionDiagnosticsReport,
     type SessionLinkedGoalEvidence,
@@ -1156,9 +1160,211 @@ function renderNativeEventGrid(requests: NativeRequestEvidence, userEvents: NonN
     );
 }
 
+const NATIVE_TURN_ORIGIN_LABELS: Record<NativeTurnOrigin, string> = {
+    human: "human",
+    host_synthetic: "host synthetic",
+    task_notification: "task notification",
+    peer: "peer",
+    unknown: "unknown"
+};
+
+const NATIVE_TURN_BOUNDARY_LABELS: Record<NativeTurnBoundary, string> = {
+    open: "open",
+    ended_by_next_start: "ended by next start",
+    unknown: "unknown"
+};
+
+function renderNativeTurnTiming(segment: NativeTurnSegment): React.JSX.Element {
+    const startNode =
+        segment.startedAt === null
+            ? React.createElement("span", null, `Start: ${NOT_OBSERVED_LABEL}`)
+            : React.createElement("span", null, "Start: ", React.createElement(InstantDisplay, { value: segment.startedAt, label: "Started" }));
+    let requestWindowNode: React.JSX.Element;
+    if (segment.firstRequestAt === null || segment.lastRequestAt === null) {
+        requestWindowNode = React.createElement("span", { className: MUTED_META_CLASS }, `Requests: ${NOT_OBSERVED_LABEL}`);
+    } else if (segment.firstRequestAt === segment.lastRequestAt) {
+        requestWindowNode = React.createElement(
+            "span",
+            { className: MUTED_META_CLASS },
+            "Requests: ",
+            React.createElement(InstantDisplay, { value: segment.firstRequestAt, label: "Request time" })
+        );
+    } else {
+        requestWindowNode = React.createElement(
+            "span",
+            { className: MUTED_META_CLASS },
+            "Requests: ",
+            React.createElement(InstantDisplay, { value: segment.firstRequestAt, label: "First request" }),
+            " → ",
+            React.createElement(InstantDisplay, { value: segment.lastRequestAt, label: "Last request" })
+        );
+    }
+    return React.createElement("span", { className: FLEX_COLUMN_GAP_CLASS }, startNode, requestWindowNode);
+}
+
+function renderNativeTurnOperations(segment: NativeTurnSegment): React.JSX.Element {
+    const { operations } = segment;
+    const headline = operations.coverage === "unavailable" ? NOT_OBSERVED_LABEL : recordedCount(operations.totalOperations, operations.coverage);
+    const categories = Object.entries(operations.byCategory)
+        .filter(([, total]) => total > 0)
+        .map(([category, total]) => `${category.replaceAll("_", " ")}: ${count(total)}`);
+    if (operations.conflictingOperations > 0) categories.push(`conflicts: ${count(operations.conflictingOperations)}`);
+    if (operations.unidentifiedOperations > 0) categories.push(`unidentified: ${count(operations.unidentifiedOperations)}`);
+    const detail = categories.length > 0 ? categories.join(", ") : `${operations.coverage}`;
+    return React.createElement(
+        "span",
+        { className: FLEX_COLUMN_GAP_CLASS },
+        React.createElement("span", null, headline),
+        React.createElement("span", { className: MUTED_META_CLASS }, detail)
+    );
+}
+
+function formatNativeTurnTokenField(
+    label: string,
+    field: NativeTurnSegment["usage"]["input"],
+    requestCount: number,
+    isSnapshotComplete: boolean
+): string {
+    const isFieldPartial = !isSnapshotComplete || field.observedRequests !== requestCount;
+    const value = field.tokens === null ? NOT_OBSERVED_LABEL : recordedCount(field.tokens, isFieldPartial ? "partial" : "observed");
+    return `${label}: ${value} (${count(field.observedRequests)}/${count(requestCount)})`;
+}
+
+function renderNativeTurnUsage(segment: NativeTurnSegment, isSnapshotComplete: boolean): React.JSX.Element {
+    const { usage } = segment;
+    const headline =
+        usage.coverage === "observed" && usage.totalTokens !== null
+            ? count(usage.totalTokens)
+            : usage.coverage === "partial"
+              ? `Partial (${NOT_OBSERVED_LABEL})`
+              : NOT_OBSERVED_LABEL;
+    const components = [
+        formatNativeTurnTokenField("Input", usage.input, segment.requests, isSnapshotComplete),
+        formatNativeTurnTokenField("Cache-read", usage.cacheReadInput, segment.requests, isSnapshotComplete),
+        formatNativeTurnTokenField("Cache-creation", usage.cacheCreationInput, segment.requests, isSnapshotComplete),
+        formatNativeTurnTokenField("Output", usage.output, segment.requests, isSnapshotComplete)
+    ].join(" · ");
+    return React.createElement(
+        "span",
+        { className: FLEX_COLUMN_GAP_CLASS },
+        React.createElement("span", null, headline),
+        React.createElement(
+            "span",
+            { className: MUTED_META_CLASS },
+            `${usage.coverage}: ${count(usage.completeRequests)}/${count(segment.requests)} complete`
+        ),
+        React.createElement("span", { className: MUTED_META_CLASS }, components)
+    );
+}
+
+function nativeTurnColumns(isSnapshotComplete: boolean): readonly ColumnDef<DataTableFeatures, NativeTurnSegment, unknown>[] {
+    return [
+        {
+            id: "index",
+            header: "Turn",
+            cell: ({ row: { original: segment } }) => `#${count(segment.index + 1)}`,
+            meta: { weight: 64, align: "tokens" }
+        },
+        {
+            id: "origin",
+            header: "Origin",
+            cell: ({ row: { original: segment } }) => React.createElement(Tag, { children: NATIVE_TURN_ORIGIN_LABELS[segment.origin] }),
+            meta: { weight: 120, align: "tokens" }
+        },
+        {
+            id: "boundary",
+            header: "Boundary",
+            cell: ({ row: { original: segment } }) => React.createElement(Tag, { children: NATIVE_TURN_BOUNDARY_LABELS[segment.boundary] }),
+            meta: { weight: 140, align: "tokens" }
+        },
+        {
+            id: "timing",
+            header: "Timing",
+            cell: ({ row: { original: segment } }) => renderNativeTurnTiming(segment),
+            meta: { weight: 220, align: "tokens" }
+        },
+        {
+            id: "providerModel",
+            header: "Provider / Models",
+            cell: ({ row: { original: segment } }) =>
+                React.createElement(
+                    "span",
+                    { className: FLEX_COLUMN_GAP_CLASS },
+                    React.createElement("span", null, segment.provider ?? NOT_OBSERVED_LABEL),
+                    React.createElement(
+                        "span",
+                        { className: MUTED_META_CLASS },
+                        segment.models.length > 0 ? segment.models.join(", ") : NOT_OBSERVED_LABEL
+                    )
+                ),
+            meta: { weight: 180, align: "tokens" }
+        },
+        {
+            id: "requests",
+            header: "Requests",
+            cell: ({ row: { original: segment } }) =>
+                React.createElement(
+                    "span",
+                    { className: FLEX_COLUMN_GAP_CLASS },
+                    React.createElement("span", null, count(segment.requests)),
+                    React.createElement(
+                        "span",
+                        { className: MUTED_META_CLASS },
+                        `ok ${count(segment.successfulRequests)} · err ${count(segment.apiErrorRequests)} · unk ${count(segment.unknownOutcomeRequests)}`
+                    )
+                ),
+            meta: { weight: 140, align: "tokens" }
+        },
+        {
+            id: "tokens",
+            header: "Native tokens",
+            cell: ({ row: { original: segment } }) => renderNativeTurnUsage(segment, isSnapshotComplete),
+            meta: { weight: 240, align: "tokens" }
+        },
+        {
+            id: "operations",
+            header: "Operations",
+            cell: ({ row: { original: segment } }) => renderNativeTurnOperations(segment),
+            meta: { weight: 190, align: "tokens" }
+        }
+    ];
+}
+
+function renderNativeTranscriptTurnsSection(turns: NativeTranscriptTurnsEvidence | null, isSnapshotComplete: boolean): React.JSX.Element | null {
+    if (turns === null) return null;
+    const summaryText =
+        turns.coverage === "unavailable"
+            ? "Per-turn breakdown is unavailable for this incomplete transcript snapshot."
+            : turns.coverage === "partial"
+              ? `Partial per-turn breakdown (${count(turns.segments.length)} of ${count(turns.totalStarts)} explicit starts${turns.truncated ? ", truncated at bound" : ""}${turns.unattributedRequests > 0 ? `, ${count(turns.unattributedRequests)} unattributed requests` : ""}). Boundaries reflect explicit starts, never inferred human turn completion.`
+              : `Observed per-turn breakdown (${count(turns.totalStarts)} explicit starts). Boundaries reflect explicit starts, never inferred human turn completion.`;
+    return React.createElement(
+        "section",
+        { "aria-labelledby": "native-transcript-turns-heading", className: PANEL_CONTENT_STACK_CLASS },
+        React.createElement("h3", { id: "native-transcript-turns-heading", className: SECTION_HEADING_CLASS }, "Recorded per-turn segments"),
+        React.createElement(
+            "p",
+            {
+                className: turns.coverage === "partial" ? CALLOUT_WARNING_CLASS : MUTED_BODY_CLASS,
+                role: turns.coverage === "partial" ? "status" : undefined
+            },
+            summaryText
+        ),
+        turns.segments.length === 0
+            ? React.createElement("p", { className: MUTED_BODY_CLASS }, "No explicit user turn start was recorded in this transcript snapshot.")
+            : React.createElement<DataTableProperties<NativeTurnSegment>>(DataTable, {
+                  data: turns.segments,
+                  columns: nativeTurnColumns(isSnapshotComplete),
+                  keyExtractor: (segment) => String(segment.index),
+                  emptyMessage: "No explicit user turn start was recorded.",
+                  label: "Recorded per-turn segments"
+              })
+    );
+}
+
 function renderNativeTranscriptPanel(transcript: NativeTranscriptEvidence | undefined): React.JSX.Element | null {
     if (transcript === undefined) return null;
-    const { requests, userEvents } = transcript;
+    const { requests, userEvents, turns } = transcript;
     if (requests === null || userEvents === null || transcript.status === "unavailable") {
         return panel(
             "Claude Desktop transcript evidence",
@@ -1169,6 +1375,8 @@ function renderNativeTranscriptPanel(transcript: NativeTranscriptEvidence | unde
             )
         );
     }
+    const isSnapshotComplete = requests.coverage === "observed" && userEvents.coverage === "observed";
+    const hasPerTurnBreakdown = turns !== null;
     return panel(
         NATIVE_TRANSCRIPT_TITLE,
         React.createElement(
@@ -1186,10 +1394,13 @@ function renderNativeTranscriptPanel(transcript: NativeTranscriptEvidence | unde
             ),
             renderNativeEventGrid(requests, userEvents),
             renderNativeTokenGrid(requests),
+            renderNativeTranscriptTurnsSection(turns, isSnapshotComplete),
             React.createElement(
                 "p",
                 { className: MUTED_BODY_CLASS },
-                "Source: recorded native transcript, whole-session snapshot. Human turn completion, per-turn usage and provider billing are not measured here. Managed Router and MCP telemetry remain separate."
+                hasPerTurnBreakdown
+                    ? "Source: recorded native transcript (Claude Desktop main-chain snapshot). Per-turn segments reflect explicit user starts, redacted operation categories and recorded token coverage; human turn completion and provider billing are not measured here. Managed Router and MCP telemetry remain separate."
+                    : "Source: recorded native transcript, whole-session snapshot. Human turn completion, per-turn usage and provider billing are not measured here. Managed Router and MCP telemetry remain separate."
             )
         )
     );
@@ -2386,7 +2597,31 @@ function renderSelectedThreadPanels(
                       })
                   )
               );
-    return React.createElement("div", { className: PAGE_SECTION_STACK_CLASS }, threadDetailPanel, turnsPanel, gapsPanel, rolloutItemsPanel);
+    const turnEvidencePanel =
+        thread.turnEvidence === undefined
+            ? null
+            : panel(
+                  "Codex rollout per-turn evidence",
+                  React.createElement(
+                      "div",
+                      { className: PANEL_CONTENT_STACK_CLASS },
+                      renderNativeTranscriptTurnsSection(thread.turnEvidence, thread.turnEvidence.coverage === "observed"),
+                      React.createElement(
+                          "p",
+                          { className: MUTED_BODY_CLASS },
+                          "Source: recorded Codex rollout for this thread. Per-turn segments reflect explicit task starts, redacted operation categories and incremental token snapshots; managed Router and OTel span telemetry remain separate."
+                      )
+                  )
+              );
+    return React.createElement(
+        "div",
+        { className: PAGE_SECTION_STACK_CLASS },
+        threadDetailPanel,
+        turnsPanel,
+        turnEvidencePanel,
+        gapsPanel,
+        rolloutItemsPanel
+    );
 }
 
 function renderNativeObservedTurnsPanel(

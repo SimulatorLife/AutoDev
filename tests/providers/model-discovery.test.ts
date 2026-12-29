@@ -31,6 +31,39 @@ test("OpenCLI discovery sends credentials only to the explicit operator refresh"
     ]);
 });
 
+test("opencliModelSource validates host and client-address port bounds and brackets IPv6", async () => {
+    assert.deepEqual(opencliModelSource("opencli-gemini", {}), {
+        label: "opencli-gemini",
+        host: "127.0.0.1",
+        port: "4004",
+        query: "provider=opencli-gemini",
+        modelPrefix: "opencli-gemini-"
+    });
+
+    const minPort = opencliModelSource("opencli-gemini", { OPENCLI_PROXY_HOST: "::1", OPENCLI_PROXY_PORT: "1" });
+    assert.equal(minPort.host, "::1");
+    assert.equal(minPort.port, "1");
+
+    const maxPort = opencliModelSource("opencli-gemini", { OPENCLI_PROXY_HOST: "[::1]", OPENCLI_PROXY_PORT: "65535" });
+    assert.equal(maxPort.host, "::1");
+    assert.equal(maxPort.port, "65535");
+
+    const requestedUrls: string[] = [];
+    const fetchImpl = (async (url: string) => {
+        requestedUrls.push(url);
+        return Response.json({ data: [{ id: "opencli-gemini-3.1-pro" }] });
+    }) as unknown as typeof fetch;
+    await discoverBridgeModels(maxPort, { fetchImpl });
+    assert.deepEqual(requestedUrls, ["http://[::1]:65535/v1/models?provider=opencli-gemini"]);
+
+    for (const invalidPort of ["0", "65536", "-1", "4004abc", "not-a-port"]) {
+        assert.throws(() => opencliModelSource("opencli-gemini", { OPENCLI_PROXY_PORT: invalidPort }), RangeError, invalidPort);
+    }
+    for (const invalidHost of ["http://127.0.0.1", "bad host", "[::1", "127.0.0.1/path"]) {
+        assert.throws(() => opencliModelSource("opencli-gemini", { OPENCLI_PROXY_HOST: invalidHost }), RangeError, invalidHost);
+    }
+});
+
 /**
 The Anthropic listing reports the models the signed-in Claude account can
 run. A model the account cannot run is not a choice an operator may assign

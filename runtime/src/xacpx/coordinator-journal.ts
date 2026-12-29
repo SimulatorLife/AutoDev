@@ -3,7 +3,12 @@ import { closeSync, constants, lstatSync, openSync, readdirSync, rmSync } from "
 import path from "node:path";
 
 import type { DelegatedTaskEvidence, DelegatedTaskLookup, TaskLifecycleEvent } from "@simulatorlife/autodev-core";
-import { isPathWithin, physicalPath, tryAcquireDirectoryLease } from "@simulatorlife/autodev-data/files";
+import {
+    isPathWithin,
+    resolveExistingPhysicalDirectory,
+    resolvePathWithExistingAncestor,
+    tryAcquireDirectoryLease
+} from "@simulatorlife/autodev-data/files";
 import { runCommand } from "@simulatorlife/autodev-data/subprocess";
 import { z } from "zod";
 
@@ -407,7 +412,7 @@ function directory(root: string, session: string): string {
 
 function decode(raw: string, session: string, workspace: string): XacpxCoordinatorCheckpoint {
     const parsed = snapshotSchema.parse(JSON.parse(raw));
-    const root = physicalPath(workspace);
+    const root = resolveExistingPhysicalDirectory(workspace);
     if (parsed.coordinatorSession !== session || parsed.workspaceRoot !== root)
         throw new Error("XACPX coordinator checkpoint workspace or identity mismatch.");
     const ids = new Set<string>();
@@ -416,7 +421,7 @@ function decode(raw: string, session: string, workspace: string): XacpxCoordinat
             task.coordinatorSession !== session ||
             task.sourceHandle !== session ||
             !path.isAbsolute(task.cwd) ||
-            !isPathWithin(root, physicalPath(task.cwd)) ||
+            !isPathWithin(root, resolvePathWithExistingAncestor(task.cwd)) ||
             ids.has(task.taskId)
         )
             throw new Error("XACPX coordinator checkpoint contains invalid task ownership.");
@@ -424,7 +429,7 @@ function decode(raw: string, session: string, workspace: string): XacpxCoordinat
     }
     if (parsed.ticketMetadata) {
         for (const [key, meta] of Object.entries(parsed.ticketMetadata)) {
-            if (meta.ticketId !== key || !path.isAbsolute(meta.cwd) || !isPathWithin(root, physicalPath(meta.cwd))) {
+            if (meta.ticketId !== key || !path.isAbsolute(meta.cwd) || !isPathWithin(root, resolvePathWithExistingAncestor(meta.cwd))) {
                 throw new Error("XACPX coordinator checkpoint contains invalid ticket metadata.");
             }
         }
@@ -770,7 +775,7 @@ export function openXacpxCoordinatorJournal(
                     path.join(journalDirectory, `operator-reconciliation-${randomUUID()}.json`),
                     JSON.stringify({
                         coordinatorSession: session,
-                        workspaceRoot: physicalPath(workspace),
+                        workspaceRoot: resolveExistingPhysicalDirectory(workspace),
                         checkpointDigest: digest,
                         evidence,
                         executorReceipts: receipts,

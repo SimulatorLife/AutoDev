@@ -13,6 +13,7 @@ import {
     ConfigRepository,
     parseRuleSyncCommand,
     parseRuleSyncFrontmatter,
+    parseRuleSyncMcpTargetInventory,
     readPermissionPolicyFile,
     RuleSyncCommandValidationError,
     RuleSyncRepository,
@@ -1071,6 +1072,120 @@ test("RuleSync MCP state parses canonical JSONC and target overrides without exp
             /^line \d+$/u,
             `expected a line number, got ${JSON.stringify(truncated.issues[0]?.location)}`
         );
+    } finally {
+        await rm(repositoryRoot, { recursive: true, force: true });
+    }
+});
+
+test("RuleSync MCP target inventory resolves wholesale overrides, null exclusions, disabled flags, gateway backends, and validation errors", async () => {
+    const repositoryRoot = await mkdtemp(path.join(tmpdir(), "autodev-mcp-target-inventory-"));
+    const sourcePath = path.join(repositoryRoot, ".rulesync", "mcp.jsonc");
+    const repository = new RuleSyncRepository(repositoryRoot);
+    try {
+        assert.deepEqual(repository.loadMcpTargetInventory("codexcli"), {
+            source: ".rulesync/mcp.jsonc",
+            target: "codexcli",
+            valid: null,
+            issues: [],
+            servers: [],
+            excludedServers: [],
+            unregisteredGatewayBackends: []
+        });
+
+        await mkdir(path.dirname(sourcePath), { recursive: true });
+        await writeFile(
+            sourcePath,
+            `{
+              "mcpServers": {
+                "shared-only": { "command": "node", "args": ["shared.js"], "cwd": "/shared" },
+                "replaced": { "command": "node", "args": ["old.js"], "cwd": "/old", "env": { "OLD": "1" } },
+                "excluded": { "command": "node", "args": ["drop.js"] },
+                "disabled-backend": { "command": "bash", "args": ["-lc", "adapter remote"], "disabled": true }
+              },
+              "gatewayBackends": {
+                "disabled-backend": { "url": "https://remote.example/mcp", "bearer_token_env_var": "REMOTE_TOKEN" },
+                "orphan-backend": { "url": "https://orphan.example/mcp" }
+              },
+              "codexcli": {
+                "mcpServers": {
+                  "replaced": { "command": "python3", "args": ["new.py"] },
+                  "excluded": null,
+                  "target-only": { "command": "node", "args": ["codex.js"], "disabled": false }
+                }
+              }
+            }`,
+            "utf8"
+        );
+
+        const codexInventory = repository.loadMcpTargetInventory("codexcli");
+        assert.equal(codexInventory.valid, true);
+        assert.deepEqual(codexInventory.issues, []);
+        assert.deepEqual(codexInventory.excludedServers, ["excluded"]);
+        assert.deepEqual(codexInventory.unregisteredGatewayBackends, ["orphan-backend"]);
+        assert.deepEqual(codexInventory.servers, [
+            {
+                name: "disabled-backend",
+                origin: "shared",
+                registration: { command: "bash", args: ["-lc", "adapter remote"], disabled: true },
+                disabled: true,
+                gatewayBackend: { url: "https://remote.example/mcp", bearer_token_env_var: "REMOTE_TOKEN" }
+            },
+            {
+                name: "replaced",
+                origin: "target",
+                // Wholesale replacement: shared `cwd` and `env` are NOT carried over.
+                registration: { command: "python3", args: ["new.py"] },
+                disabled: false,
+                gatewayBackend: null
+            },
+            {
+                name: "shared-only",
+                origin: "shared",
+                registration: { command: "node", args: ["shared.js"], cwd: "/shared" },
+                disabled: false,
+                gatewayBackend: null
+            },
+            {
+                name: "target-only",
+                origin: "target",
+                registration: { command: "node", args: ["codex.js"], disabled: false },
+                disabled: false,
+                gatewayBackend: null
+            }
+        ]);
+
+        // Malformed target sections, non-object maps, invalid overrides, and reserved target names all fail closed.
+        for (const [label, jsonc, target, expectedLocation] of [
+            ["truncated jsonc", "{", "codexcli", /^line \d+$/u],
+            ["non-object mcpServers", '{"mcpServers": []}', "codexcli", /^mcpServers$/u],
+            ["non-object gatewayBackends", '{"mcpServers": {}, "gatewayBackends": "bad"}', "codexcli", /^gatewayBackends$/u],
+            ["invalid gatewayBackends entry", '{"mcpServers": {}, "gatewayBackends": {"ctx": "bad"}}', "codexcli", /^gatewayBackends\.ctx$/u],
+            ["non-object target section", '{"mcpServers": {}, "claudedesktop": "bad"}', "claudedesktop", /^claudedesktop$/u],
+            [
+                "non-object target mcpServers",
+                '{"mcpServers": {}, "claudedesktop": {"mcpServers": []}}',
+                "claudedesktop",
+                /^claudedesktop\.mcpServers$/u
+            ],
+            [
+                "non-object target override",
+                '{"mcpServers": {"fs": {"command": "node"}}, "codexcli": {"mcpServers": {"fs": 123}}}',
+                "codexcli",
+                /^codexcli\.mcpServers\.fs$/u
+            ],
+            [
+                "invalid disabled type in override",
+                '{"mcpServers": {"fs": {"command": "node"}}, "codexcli": {"mcpServers": {"fs": {"command": "node", "disabled": "yes"}}}}',
+                "codexcli",
+                /^codexcli\.mcpServers\.fs$/u
+            ],
+            ["reserved target name", '{"mcpServers": {}}', "mcpServers", /^mcpServers$/u]
+        ] as const) {
+            const parsed = parseRuleSyncMcpTargetInventory(jsonc, target);
+            assert.equal(parsed.valid, false, label);
+            assert.deepEqual(parsed.servers, [], label);
+            assert.match(parsed.issues[0]?.location ?? "", expectedLocation, label);
+        }
     } finally {
         await rm(repositoryRoot, { recursive: true, force: true });
     }

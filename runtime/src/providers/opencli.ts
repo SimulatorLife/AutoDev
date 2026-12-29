@@ -12,10 +12,16 @@ import type { Readable } from "node:stream";
 import { waitForBridgeReady } from "@jackwener/opencli/browser/bridge-readiness";
 import * as daemonClient from "@jackwener/opencli/browser/daemon-client";
 import { resolveDaemonLaunchSpec } from "@jackwener/opencli/browser/daemon-lifecycle";
-import { isRecord } from "@simulatorlife/autodev-core";
+import {
+    type EndpointHost,
+    isRecord,
+    type ListenerPort,
+    resolveServiceHost,
+    resolveServicePort,
+    serviceEndpointUrl
+} from "@simulatorlife/autodev-core";
 import { autodevRunDirectory } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
-import { parseNonNegativeInteger } from "@simulatorlife/autodev-runtime/shared/environment";
 import { type OpencliCommand, resolveOpencliCommand } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { sendJson, signInRequiredBody } from "@simulatorlife/autodev-runtime/shared/provider-http";
@@ -37,6 +43,7 @@ import { ROUTES, ROUTING_POLICY } from "../router/routing-state.ts";
 import { createChatgptConversationRoleStore } from "../shared/chatgpt-conversation-roles.ts";
 import { operatorCodexHome } from "../shared/codex-login.ts";
 import { hasRoleContract, providerContract } from "../shared/execution-contract.ts";
+import { readHttpRequestBody } from "../shared/http-request-body.ts";
 import {
     checkOpencliBrowserBridgeReadiness,
     createOpencliBridgeReadiness,
@@ -69,17 +76,10 @@ type OpencliRoleTurnTask = z.infer<typeof opencliRoleTurnSchema>;
 /**
 The body of a role turn, or null when it is not a readable JSON body.
 */
-async function readRoleTurnBody(request: IncomingMessage): Promise<unknown> {
+async function readRoleTurnBody(request: IncomingMessage, response: ServerResponse): Promise<unknown> {
     try {
-        const chunks: Buffer[] = [];
-        let bytes = 0;
-        for await (const chunk of request) {
-            const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-            bytes += buffer.length;
-            if (bytes > MAX_ROLE_TURN_BYTES) throw new Error("body exceeds limit");
-            chunks.push(buffer);
-        }
-        return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+        const body = await readHttpRequestBody(request, response, { maxBytes: MAX_ROLE_TURN_BYTES });
+        return JSON.parse(body.toString("utf8")) as unknown;
     } catch {
         return null;
     }
@@ -759,7 +759,7 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
             });
             return;
         }
-        const body = await readRoleTurnBody(request);
+        const body = await readRoleTurnBody(request, response);
         const parsed = opencliRoleTurnSchema.safeParse(body);
         if (!parsed.success) {
             sendRoleTurnFailure(response, {
@@ -1134,11 +1134,24 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
     return { handle, close };
 }
 
+export function resolveOpencliProxyListener(environment: NodeJS.ProcessEnv = process.env): {
+    host: EndpointHost;
+    port: ListenerPort;
+} {
+    return {
+        host: resolveServiceHost(environment.OPENCLI_PROXY_HOST, "127.0.0.1", "OPENCLI_PROXY_HOST"),
+        port: resolveServicePort(environment.OPENCLI_PROXY_PORT, {
+            kind: "listener",
+            name: "OPENCLI_PROXY_PORT",
+            fallback: OPENCLI_DEFAULT_PORT
+        })
+    };
+}
+
 const IS_MAIN = isEntryPoint(import.meta.url);
 
 if (IS_MAIN) {
-    const host = process.env.OPENCLI_PROXY_HOST?.trim() || "127.0.0.1";
-    const port = parseNonNegativeInteger(process.env.OPENCLI_PROXY_PORT, OPENCLI_DEFAULT_PORT);
+    const { host, port } = resolveOpencliProxyListener();
     const live = new Set<ChildProcess>();
     const siteTabs = routedSiteTabs();
     const runner = processRunner(() => resolveOpencliCommand(), siteTabs, live);
@@ -1173,6 +1186,6 @@ if (IS_MAIN) {
     // The operator owns Chrome and its extension. Starting the service never
     // starts, closes or navigates a browser.
     server.listen(port, host, () => {
-        writeErrorLine(`opencli service listening at http://${host}:${port}`);
+        writeErrorLine(`opencli service listening at ${serviceEndpointUrl(host, port, "/")}`);
     });
 }

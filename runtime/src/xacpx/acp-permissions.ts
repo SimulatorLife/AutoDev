@@ -11,14 +11,15 @@ import { hasRoleContract, type RoleContract, roleContract } from "@simulatorlife
 import {
     isDisabledNativeDelegationTool,
     isDisabledNativeWebTool,
+    isMalformedMcpToolName,
     mcpToolName,
-    normalizeToolName
+    normalizeToolName,
+    parseMcpToolName,
+    tryMcpToolName
 } from "@simulatorlife/autodev-runtime/shared/tool-names";
 
 import type { PlanSessionRequest } from "./acp-errors.ts";
 
-const MCP_SERVER_NAME = /^[a-zA-Z0-9_-]+$/u;
-const MCP_TOOL_NAME = /^[a-zA-Z0-9_.-]+$/u;
 const MAX_PENDING_ACP_MCP_CALLS = 128;
 
 function rejectPermissionResponse(request: RequestPermissionRequest): RequestPermissionResponse {
@@ -29,21 +30,6 @@ function rejectPermissionResponse(request: RequestPermissionRequest): RequestPer
         };
     }
     return { outcome: { outcome: "cancelled" } };
-}
-
-// ACP sessions see each AutoDev MCP server under its own canonical name.
-function parseQualifiedMcpTool(rawName: string): { server: string; tool: string } | null {
-    const qualifiedName = rawName.trim();
-    const prefix = "mcp__";
-    if (!qualifiedName.startsWith(prefix)) return null;
-
-    const separatorIndex = qualifiedName.indexOf("__", prefix.length);
-    if (separatorIndex === -1) return null;
-
-    const server = qualifiedName.slice(prefix.length, separatorIndex);
-    const tool = qualifiedName.slice(separatorIndex + 2);
-    if (!MCP_SERVER_NAME.test(server) || !MCP_TOOL_NAME.test(tool)) return null;
-    return { server, tool };
 }
 
 /**
@@ -108,9 +94,9 @@ function resolveAllowedPolicyToolName(contract: RoleContract, toolName: string):
     if (contract.shell === false && isShellToolName(normalizeToolName(toolName))) {
         return null;
     }
-    const mcpTool = parseQualifiedMcpTool(toolName);
+    const mcpTool = parseMcpToolName(toolName);
     if (!mcpTool) {
-        return toolName.trimStart().startsWith("mcp__") ? null : toolName;
+        return isMalformedMcpToolName(toolName) ? null : toolName;
     }
     const matchingServers = contract.mcp.filter((server) => server === mcpTool.server);
     if (matchingServers.length !== 1) return null;
@@ -190,9 +176,8 @@ export function createAcpRoleClient(role: string, name: string): ClientApp {
 
             const input = update.rawInput;
             if (!isRecord(input) || typeof input.server !== "string" || typeof input.tool !== "string") return;
-            const qualifiedName = mcpToolName(input.server, input.tool);
-            const parsed = parseQualifiedMcpTool(qualifiedName);
-            if (parsed?.server !== input.server || parsed.tool !== input.tool) return;
+            const qualifiedName = tryMcpToolName(input.server, input.tool);
+            if (qualifiedName === null) return;
             pendingMcpCalls.set(key, { name: qualifiedName, rawInput: input.arguments });
 
             if (pendingMcpCalls.size <= MAX_PENDING_ACP_MCP_CALLS) return;
@@ -205,11 +190,11 @@ export function createAcpRoleClient(role: string, name: string): ClientApp {
             const announced = pendingMcpCalls.get(key);
             pendingMcpCalls.delete(key);
             const reportedName = (params.toolCall.name ?? params.toolCall.title ?? "").trim();
-            if (announced && reportedName !== announced.name && parseQualifiedMcpTool(reportedName)) {
+            if (announced && reportedName !== announced.name && parseMcpToolName(reportedName)) {
                 return Promise.resolve(rejectPermissionResponse(params));
             }
             const toolCall = announced ? { ...params.toolCall, ...announced } : params.toolCall;
-            if (!parseQualifiedMcpTool(toolCall.name ?? toolCall.title ?? "")) return Promise.resolve(rejectPermissionResponse(params));
+            if (!parseMcpToolName((toolCall.name ?? toolCall.title ?? "").trim())) return Promise.resolve(rejectPermissionResponse(params));
             return Promise.resolve(resolveAcpPermissionResponse(role, { ...params, toolCall }));
         });
 }

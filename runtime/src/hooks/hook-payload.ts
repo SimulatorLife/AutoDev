@@ -5,12 +5,18 @@ Antigravity (`agy`), GitHub Copilot CLI, and MiniMax Code (`mcode`).
 
 import { isRecord } from "@simulatorlife/autodev-core";
 import { CODEX_HOST_ARGUMENT } from "@simulatorlife/autodev-runtime/shared/codex-host-argument";
-import { MCODE_NATIVE_TOOL_NAMES } from "@simulatorlife/autodev-runtime/shared/tool-names";
+import {
+    ANTIGRAVITY_NATIVE_TOOL_EXCEPTIONS,
+    MCODE_NATIVE_TOOL_NAMES,
+    normalizeToolName,
+    tryMcpToolName
+} from "@simulatorlife/autodev-runtime/shared/tool-names";
 
 export interface NormalizedHookToolCall {
     readonly rawToolName: string;
     readonly toolName: string;
     readonly toolInput: unknown;
+    readonly invalidMcpIdentity?: boolean;
 }
 
 /**
@@ -103,27 +109,34 @@ function pickToolArguments(source: Record<string, unknown>): unknown {
 /**
 Unwrap Antigravity's `call_mcp_tool` wrapper into canonical `mcp__<server>__<tool>`
 and its inner arguments so downstream hooks inspect the target MCP call uniformly.
+Invalid or ambiguous server/tool identities are flagged rather than promoted.
 */
 function unwrapCallMcpTool(rawToolName: string, toolInput: unknown): NormalizedHookToolCall {
-    if (rawToolName.toLowerCase() !== "call_mcp_tool" || !isRecord(toolInput)) {
+    if (normalizeToolName(rawToolName) !== ANTIGRAVITY_NATIVE_TOOL_EXCEPTIONS.callMcpTool) {
         return { rawToolName, toolName: rawToolName, toolInput };
     }
-    const server = stringOrNull(toolInput.ServerName) ?? stringOrNull(toolInput.serverName);
-    const innerTool = stringOrNull(toolInput.ToolName) ?? stringOrNull(toolInput.toolName);
-    if (server && innerTool) {
-        let innerArguments: unknown = {};
-        if (toolInput.Arguments !== undefined) {
-            innerArguments = parseJsonObjectIfString(toolInput.Arguments);
-        } else if (toolInput.arguments !== undefined) {
-            innerArguments = parseJsonObjectIfString(toolInput.arguments);
-        }
-        return {
-            rawToolName,
-            toolName: `mcp__${server}__${innerTool}`,
-            toolInput: innerArguments
-        };
+    if (!isRecord(toolInput)) {
+        return { rawToolName, toolName: rawToolName, toolInput, invalidMcpIdentity: true };
     }
-    return { rawToolName, toolName: rawToolName, toolInput };
+    const server =
+        typeof toolInput.ServerName === "string" ? toolInput.ServerName : typeof toolInput.serverName === "string" ? toolInput.serverName : null;
+    const innerTool =
+        typeof toolInput.ToolName === "string" ? toolInput.ToolName : typeof toolInput.toolName === "string" ? toolInput.toolName : null;
+    const qualified = server === null || innerTool === null ? null : tryMcpToolName(server, innerTool);
+    if (qualified === null) {
+        return { rawToolName, toolName: rawToolName, toolInput, invalidMcpIdentity: true };
+    }
+    let innerArguments: unknown = {};
+    if (toolInput.Arguments !== undefined) {
+        innerArguments = parseJsonObjectIfString(toolInput.Arguments);
+    } else if (toolInput.arguments !== undefined) {
+        innerArguments = parseJsonObjectIfString(toolInput.arguments);
+    }
+    return {
+        rawToolName,
+        toolName: qualified,
+        toolInput: innerArguments
+    };
 }
 
 export function parseHookPayload(rawInput: string): Record<string, unknown> | null {

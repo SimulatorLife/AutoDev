@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { MAX_NATIVE_TRANSCRIPT_ROWS, nativeTranscriptEvidenceSchema } from "@simulatorlife/autodev-core";
+import { MAX_NATIVE_TRANSCRIPT_ROWS, MAX_NATIVE_TRANSCRIPT_TURNS, nativeTranscriptEvidenceSchema } from "@simulatorlife/autodev-core";
 
 import { summarizeClaudeNativeTranscript } from "../../src/diagnostics/claude-native-transcript.ts";
 
@@ -296,17 +296,273 @@ test("non-ISO timestamps and malformed records do not invent time or full covera
 
 test("public evidence schema rejects impossible observed, token and event totals", () => {
     const result = summarizeClaudeNativeTranscript([assistant("valid", "valid-message"), user("human", "human")], SESSION);
-    assert.ok(result.requests && result.userEvents);
+    assert.ok(result.requests && result.userEvents && result.turns);
     const requests = result.requests;
+    const turns = result.turns;
+    const firstSegment = turns.segments[0];
+    assert.ok(firstSegment);
     assert.equal(nativeTranscriptEvidenceSchema.safeParse(result).success, true);
     for (const invalid of [
         { ...result, status: "unavailable" },
         { ...result, requests: null },
+        { ...result, turns: null },
         { ...result, requests: { ...requests, requests: 0 } },
         { ...result, requests: { ...requests, usage: { ...requests.usage, totalTokens: 0 } } },
         { ...result, requests: { ...requests, usage: { ...requests.usage, input: { observedRequests: 0, tokens: 3 } } } },
-        { ...result, userEvents: { ...result.userEvents, humanStarts: 0 } }
+        { ...result, userEvents: { ...result.userEvents, humanStarts: 0 } },
+        { ...result, turns: { ...turns, coverage: "observed" } },
+        { ...result, turns: { ...turns, segments: [{ ...firstSegment, boundary: "completed" }] } },
+        { ...result, turns: { ...turns, segments: [{ ...firstSegment, boundary: "ended_by_next_start" }] } },
+        {
+            ...result,
+            turns: {
+                ...turns,
+                segments: [
+                    {
+                        ...firstSegment,
+                        operations: {
+                            ...firstSegment.operations,
+                            byCategory: { ...firstSegment.operations.byCategory, Bash: 1 }
+                        }
+                    }
+                ]
+            }
+        }
     ]) {
         assert.equal(nativeTranscriptEvidenceSchema.safeParse(invalid).success, false);
     }
+});
+
+test("per-turn segments derive strictly from explicit user starts with redacted operations, timing, models, and source-confirmed provider", () => {
+    const t0 = "2026-12-27T03:00:00.000Z";
+    const t1 = "2026-12-27T03:00:05.000Z";
+    const t2 = "2026-12-27T03:00:12.000Z";
+    const t3 = "2026-12-27T03:01:00.000Z";
+    const t4 = "2026-12-27T03:01:10.000Z";
+    const t5 = "2026-12-27T03:02:00.000Z";
+    const t6 = "2026-12-27T03:03:00.000Z";
+    const t7 = "2026-12-27T03:04:00.000Z";
+    const rows = [
+        user("start-human-1", "human", { row: { timestamp: t0 } }),
+        // Repeated streaming rows for req-1/msg-1 share toolu_read_1 and add toolu_mcp_1.
+        assistant("req-1", "msg-1", {
+            row: { timestamp: t1 },
+            message: {
+                model: "claude-sonnet-4-6",
+                stop_reason: null,
+                usage: { input_tokens: 10 },
+                content: [{ type: "tool_use", id: "toolu_read_1", name: "Read", input: { file_path: SECRET_SENTINEL } }]
+            }
+        }),
+        assistant("req-1", "msg-1", {
+            row: { timestamp: t2 },
+            message: {
+                model: "claude-sonnet-4-6",
+                stop_reason: "tool_use",
+                usage: { input_tokens: 10, cache_read_input_tokens: 20, cache_creation_input_tokens: 5, output_tokens: 15 },
+                content: [
+                    { type: "tool_use", id: "toolu_read_1", name: "Read", input: { file_path: SECRET_SENTINEL } },
+                    { type: "tool_use", id: "toolu_mcp_1", name: "mcp__secret_server__secret_tool", input: { token: SECRET_SENTINEL } }
+                ]
+            }
+        }),
+        // Tool result continuation stays in turn 0 and does not start a new turn.
+        user("tool-result-1", "human", { isToolResult: true, row: { timestamp: t2 } }),
+        assistant("req-2", "msg-2", {
+            row: { timestamp: t2 },
+            message: {
+                model: "claude-opus-4-6",
+                stop_reason: "end_turn",
+                usage: { input_tokens: 2, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 8 },
+                content: [{ type: "tool_use", id: "toolu_bash_1", name: "Bash", input: { command: SECRET_SENTINEL } }]
+            }
+        }),
+        // Adjacent turns across all non-human origins.
+        user("start-host-2", "host_synthetic", { row: { timestamp: t3 } }),
+        assistant("req-3", "msg-3", {
+            row: { timestamp: t4, provider: "anthropic" },
+            message: {
+                model: "claude-sonnet-4-6",
+                stop_reason: "end_turn",
+                usage: { input_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 0 },
+                content: [{ type: "tool_use", id: "toolu_custom_1", name: "CustomPrivateTool", input: { arg: SECRET_SENTINEL } }]
+            }
+        }),
+        user("start-task-3", "task_notification", { row: { timestamp: t5 } }),
+        user("start-peer-4", "peer", { row: { timestamp: t6 } }),
+        user("start-unknown-5", undefined, { row: { timestamp: t7 } })
+    ];
+
+    const result = summarizeClaudeNativeTranscript(rows, SESSION);
+    assert.equal(nativeTranscriptEvidenceSchema.safeParse(result).success, true);
+    assert.equal(result.status, "observed");
+    assert.ok(result.turns);
+    assert.equal(result.turns.coverage, "observed");
+    assert.equal(result.turns.totalStarts, 5);
+    assert.equal(result.turns.truncated, false);
+    assert.equal(result.turns.unattributedRequests, 0);
+    assert.equal(result.turns.segments.length, 5);
+
+    const [turn0, turn1, turn2, turn3, turn4] = result.turns.segments;
+    assert.ok(turn0 && turn1 && turn2 && turn3 && turn4);
+
+    assert.equal(turn0.index, 0);
+    assert.equal(turn0.origin, "human");
+    assert.equal(turn0.boundary, "ended_by_next_start");
+    assert.equal(turn0.startedAt, t0);
+    assert.equal(turn0.firstRequestAt, t1);
+    assert.equal(turn0.lastRequestAt, t2);
+    assert.equal(turn0.provider, null);
+    assert.deepEqual(turn0.models, ["claude-sonnet-4-6", "claude-opus-4-6"]);
+    assert.equal(turn0.requests, 2);
+    assert.equal(turn0.successfulRequests, 2);
+    assert.equal(turn0.usage.coverage, "observed");
+    assert.equal(turn0.usage.totalTokens, 60);
+    assert.deepEqual(turn0.operations, {
+        coverage: "observed",
+        totalOperations: 3,
+        conflictingOperations: 0,
+        unidentifiedOperations: 0,
+        byCategory: {
+            file_read: 1,
+            file_write: 0,
+            shell: 1,
+            search: 0,
+            web: 0,
+            mcp: 1,
+            agent: 0,
+            planning: 0,
+            other: 0
+        }
+    });
+
+    // Explicit-zero tokens stay observed (0) and source-confirmed provider is retained.
+    assert.equal(turn1.origin, "host_synthetic");
+    assert.equal(turn1.boundary, "ended_by_next_start");
+    assert.equal(turn1.provider, "anthropic");
+    assert.equal(turn1.usage.coverage, "observed");
+    assert.equal(turn1.usage.totalTokens, 0);
+    assert.equal(turn1.operations.byCategory.other, 1);
+
+    assert.equal(turn2.origin, "task_notification");
+    assert.equal(turn2.boundary, "ended_by_next_start");
+    assert.equal(turn2.requests, 0);
+    assert.equal(turn2.usage.coverage, "unavailable");
+    assert.equal(turn2.usage.totalTokens, null);
+
+    assert.equal(turn3.origin, "peer");
+    assert.equal(turn3.boundary, "ended_by_next_start");
+
+    assert.equal(turn4.origin, "unknown");
+    assert.equal(turn4.boundary, "open");
+
+    const serialized = JSON.stringify(result);
+    assert.doesNotMatch(
+        serialized,
+        /private fixture|toolu_read_1|toolu_mcp_1|toolu_bash_1|toolu_custom_1|secret_server|secret_tool|CustomPrivateTool|start-human-1|req-1|msg-1/u
+    );
+});
+
+test("stop_reason end_turn never marks a human turn completed; incomplete scans mark final boundary unknown", () => {
+    const complete = summarizeClaudeNativeTranscript(
+        [
+            user("human-open", "human"),
+            assistant("req-end", "msg-end", {
+                message: {
+                    stop_reason: "end_turn",
+                    content: [{ type: "tool_use", id: "toolu_grep_1", name: "Grep", input: { pattern: SECRET_SENTINEL } }]
+                }
+            })
+        ],
+        SESSION,
+        true
+    );
+    assert.equal(nativeTranscriptEvidenceSchema.safeParse(complete).success, true);
+    assert.equal(complete.turns?.coverage, "observed");
+    assert.equal(complete.turns?.segments[0]?.boundary, "open");
+    assert.equal(complete.turns?.segments[0]?.successfulRequests, 1);
+
+    const incomplete = summarizeClaudeNativeTranscript(
+        [
+            user("human-incomplete", "human"),
+            assistant("req-end-2", "msg-end-2", {
+                message: {
+                    stop_reason: "end_turn",
+                    content: [{ type: "tool_use", id: "toolu_grep_2", name: "Grep", input: { pattern: SECRET_SENTINEL } }]
+                }
+            })
+        ],
+        SESSION,
+        false
+    );
+    assert.equal(nativeTranscriptEvidenceSchema.safeParse(incomplete).success, true);
+    assert.equal(incomplete.status, "partial");
+    assert.equal(incomplete.turns?.coverage, "partial");
+    assert.equal(incomplete.turns?.segments[0]?.boundary, "unknown");
+    assert.equal(incomplete.turns?.segments[0]?.usage.coverage, "partial");
+    assert.equal(incomplete.turns?.segments[0]?.usage.totalTokens, null);
+    assert.equal(incomplete.turns?.segments[0]?.operations.coverage, "partial");
+});
+
+test("conflicting and unidentified tool_use IDs, partial/missing tokens, and pre-start requests mark turn coverage partial", () => {
+    const rows = [
+        // Pre-start request must remain unattributed rather than inventing a turn start.
+        assistant("pre-req", "pre-msg", { message: { content: [] } }),
+        user("turn-conflict", "human"),
+        assistant("req-a", "msg-a", {
+            message: {
+                usage: { input_tokens: 5 },
+                content: [
+                    { type: "tool_use", id: "toolu_conflict", name: "Read", input: {} },
+                    { type: "tool_use", id: "toolu_ok", name: "Edit", input: {} },
+                    { type: "tool_use", name: "Bash", input: {} }
+                ]
+            }
+        }),
+        assistant("req-a", "msg-a", {
+            message: {
+                usage: { input_tokens: 5 },
+                content: [{ type: "tool_use", id: "toolu_conflict", name: "Bash", input: {} }]
+            }
+        }),
+        user("turn-missing-usage", "host_synthetic"),
+        assistant("req-b", "msg-b", {
+            message: {
+                usage: undefined,
+                content: [{ type: "tool_use", id: "toolu_web", name: "WebFetch", input: {} }]
+            }
+        })
+    ];
+    const result = summarizeClaudeNativeTranscript(rows, SESSION);
+    assert.equal(nativeTranscriptEvidenceSchema.safeParse(result).success, true);
+    assert.equal(result.turns?.coverage, "partial");
+    assert.equal(result.turns?.unattributedRequests, 1);
+    const [seg0, seg1] = result.turns?.segments ?? [];
+    assert.ok(seg0 && seg1);
+    assert.equal(seg0.usage.coverage, "partial");
+    assert.equal(seg0.usage.totalTokens, null);
+    assert.equal(seg0.operations.coverage, "partial");
+    assert.equal(seg0.operations.totalOperations, 1);
+    assert.equal(seg0.operations.byCategory.file_write, 1);
+    assert.equal(seg0.operations.conflictingOperations, 1);
+    assert.equal(seg0.operations.unidentifiedOperations, 1);
+    assert.equal(seg1.usage.coverage, "unavailable");
+    assert.equal(seg1.usage.totalTokens, null);
+    assert.equal(seg1.operations.coverage, "observed");
+    assert.equal(seg1.operations.byCategory.web, 1);
+    assert.doesNotMatch(JSON.stringify(result), /toolu_conflict|toolu_ok|toolu_web/u);
+});
+
+test("turn segments enforce MAX_NATIVE_TRANSCRIPT_TURNS truncation with explicit ended_by_next_start boundary", () => {
+    const rows: unknown[] = [];
+    for (let index = 0; index < MAX_NATIVE_TRANSCRIPT_TURNS + 3; index += 1) {
+        rows.push(user(`turn-${index}`, "human"));
+    }
+    const result = summarizeClaudeNativeTranscript(rows, SESSION);
+    assert.equal(nativeTranscriptEvidenceSchema.safeParse(result).success, true);
+    assert.equal(result.turns?.totalStarts, MAX_NATIVE_TRANSCRIPT_TURNS + 3);
+    assert.equal(result.turns?.truncated, true);
+    assert.equal(result.turns?.coverage, "partial");
+    assert.equal(result.turns?.segments.length, MAX_NATIVE_TRANSCRIPT_TURNS);
+    assert.equal(result.turns?.segments.at(-1)?.boundary, "ended_by_next_start");
 });

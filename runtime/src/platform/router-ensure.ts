@@ -12,16 +12,31 @@ import {
 import { homedir } from "node:os";
 import path from "node:path";
 
-import { atomicWrite } from "@simulatorlife/autodev-data/files";
-import { isProcessAlive, runCommandSync } from "@simulatorlife/autodev-data/subprocess";
+import {
+    type ClientAddressPort,
+    type DurationMs,
+    type EndpointHost,
+    resolveDurationMs,
+    resolveServiceHost,
+    resolveServicePort,
+    serviceEndpointUrl
+} from "@simulatorlife/autodev-core";
+import {
+    atomicWrite,
+    type BoundedLogTailCoverage,
+    type BoundedLogTailResult,
+    DEFAULT_LOG_TAIL_MAX_BYTES,
+    formatBoundedLogTailCoverageNote,
+    readBoundedLogTail
+} from "@simulatorlife/autodev-data/files";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
-import { parseNonNegativeInteger } from "@simulatorlife/autodev-runtime/shared/environment";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 
 import { httpHealthProbe } from "./health-probe.ts";
 import { LaunchdClient, launchdJobPid } from "./macos/launchd.ts";
 import { didEnsureOpencliProxy } from "./opencli-ensure.ts";
+import { type Observation, observeProcessCommandLine, observeProcessExists, observeProcessStart, observeTcpListeners } from "./os-observation.ts";
 import { sleep } from "./sleep.ts";
 
 export interface RouterEnsurePaths {
@@ -42,9 +57,9 @@ export interface RouterEnsureOptions {
     readonly paths: RouterEnsurePaths;
     readonly label: string;
     readonly domain: string;
-    readonly routerHost: string;
-    readonly routerPort: number;
-    readonly readyTimeoutMs: number;
+    readonly routerHost: EndpointHost;
+    readonly routerPort: ClientAddressPort;
+    readonly readyTimeoutMs: DurationMs;
     readonly fallbackLogMaxBytes: number;
     readonly initialBackoffMs: number;
     readonly maxBackoffMs: number;
@@ -60,9 +75,14 @@ export interface StartedLauncher {
 export interface RouterEnsureDependencies {
     readonly launchd: LaunchdClient;
     readonly probe: () => Promise<boolean>;
-    readonly pidExists: (pid: number) => boolean;
-    readonly pidCommandLine: (pid: number) => string | null;
-    readonly listenerPid: (port: number) => number | null;
+    /**
+    The bounded OS observations. An unavailable observation is never read
+    as an exited process, a free port or an unrelated process.
+    */
+    readonly observeProcessExists: (pid: number) => Observation<boolean>;
+    readonly observeProcessStart: (pid: number) => Observation<string | null>;
+    readonly observeCommandLine: (pid: number) => Observation<string | null>;
+    readonly observeListeners: (port: number) => Observation<readonly number[]>;
     readonly startLauncher: (command: string, arguments_: string[], logPath: string) => StartedLauncher;
     readonly signalPid: (pid: number, signal: PidSignal) => boolean;
     readonly sleep: (ms: number) => Promise<void>;
@@ -72,6 +92,7 @@ export interface RouterEnsureDependencies {
     readonly lstat: (filePath: string) => Promise<{ isSymbolicLink(): boolean } | null>;
     readonly writeFile: (filePath: string, data: string, mode?: number) => Promise<void>;
     readonly readFile: (filePath: string) => Promise<string>;
+    readonly logTail: (filePath: string, lines: number, afterByte?: number) => BoundedLogTailResult;
     readonly unlink: (filePath: string) => Promise<void>;
     readonly rename: (from: string, to: string) => Promise<void>;
     readonly stat: (filePath: string) => Promise<{ size: number } | null>;
@@ -93,11 +114,13 @@ export interface RouterEnsureResult {
     readonly exitCode: 0 | 1;
     readonly message?: string;
     readonly logTail?: readonly string[];
+    readonly logTailCoverage?: BoundedLogTailCoverage;
 }
 
 const DEFAULT_LAUNCHD_LABEL = "com.codex.model-router";
 const FALLBACK_LOG_MAX_BYTES = 10 * 1024 * 1024;
 const READY_TIMEOUT_MS_DEFAULT = 5000;
+const MAX_READY_TIMEOUT_MS = 2_147_483_647;
 const INITIAL_BACKOFF_MS_DEFAULT = 50;
 const MAX_BACKOFF_MS_DEFAULT = 1000;
 const PID_PATTERN = /^\d+$/u;
@@ -106,7 +129,6 @@ const PID_PATTERN = /^\d+$/u;
 The number of trailing log lines a failure reports.
 */
 const LOG_TAIL_LINES = 40;
-const LOG_LINE_SPLIT_PATTERN = /\r?\n/u;
 const PROCESS_EXIT_ATTEMPTS = 50;
 const PROCESS_EXIT_DELAY_MS = 100;
 
@@ -137,29 +159,25 @@ function resolveRouterEnsureOptionsFromEnvironment(environment: NodeJS.ProcessEn
         },
         label,
         domain,
-        routerHost: environment.CODEX_MODEL_ROUTER_HOST?.trim() || "127.0.0.1",
-        routerPort: parseNonNegativeInteger(environment.CODEX_MODEL_ROUTER_PORT, 4100),
-        readyTimeoutMs: parseNonNegativeInteger(environment.CODEX_MODEL_ROUTER_READY_TIMEOUT_MS, READY_TIMEOUT_MS_DEFAULT),
+        routerHost: resolveServiceHost(environment.CODEX_MODEL_ROUTER_HOST, "127.0.0.1", "CODEX_MODEL_ROUTER_HOST"),
+        routerPort: resolveServicePort(environment.CODEX_MODEL_ROUTER_PORT, {
+            kind: "client-address",
+            name: "CODEX_MODEL_ROUTER_PORT",
+            fallback: 4100,
+            minimum: 1,
+            maximum: 65_535
+        }),
+        readyTimeoutMs: resolveDurationMs(environment.CODEX_MODEL_ROUTER_READY_TIMEOUT_MS, {
+            name: "CODEX_MODEL_ROUTER_READY_TIMEOUT_MS",
+            fallback: READY_TIMEOUT_MS_DEFAULT,
+            minimum: 0,
+            maximum: MAX_READY_TIMEOUT_MS
+        }),
         fallbackLogMaxBytes: FALLBACK_LOG_MAX_BYTES,
         initialBackoffMs: INITIAL_BACKOFF_MS_DEFAULT,
         maxBackoffMs: MAX_BACKOFF_MS_DEFAULT,
         myPid
     };
-}
-
-function readPsCommandLine(pid: number): string | null {
-    const result = runCommandSync("ps", ["-p", String(pid), "-o", "command="], {
-        stdio: ["ignore", "pipe", "ignore"]
-    });
-    return result.status === 0 ? result.stdout.trim() : null;
-}
-
-function readListenerPid(port: number): number | null {
-    const result = runCommandSync("lsof", ["-nP", "-a", `-iTCP:${port}`, "-sTCP:LISTEN", "-t"], { stdio: ["ignore", "pipe", "ignore"] });
-    if (result.status !== 0) return null;
-    const newlineIndex = result.stdout.indexOf("\n");
-    const first = (newlineIndex === -1 ? result.stdout : result.stdout.slice(0, newlineIndex)).trim();
-    return PID_PATTERN.test(first) ? Number(first) : null;
 }
 
 function defaultStartLauncher(command: string, arguments_: readonly string[], logPath: string): StartedLauncher {
@@ -178,13 +196,14 @@ function defaultSetExitHandler(handler: () => void): () => void {
 }
 
 export function createDefaultRouterEnsureDependencies(options: RouterEnsureOptions): RouterEnsureDependencies {
-    const probeUrl = `http://${options.routerHost}:${options.routerPort}/health/liveliness`;
+    const probeUrl = serviceEndpointUrl(options.routerHost, options.routerPort, "/health/liveliness");
     return {
         launchd: new LaunchdClient(),
         probe: httpHealthProbe(probeUrl),
-        pidExists: isProcessAlive,
-        pidCommandLine: readPsCommandLine,
-        listenerPid: readListenerPid,
+        observeProcessExists,
+        observeProcessStart,
+        observeCommandLine: observeProcessCommandLine,
+        observeListeners: observeTcpListeners,
         startLauncher: defaultStartLauncher,
         signalPid: (pid, signal) => {
             try {
@@ -218,6 +237,12 @@ export function createDefaultRouterEnsureDependencies(options: RouterEnsureOptio
                 return "";
             }
         },
+        logTail: (filePath, lines, afterByte) =>
+            readBoundedLogTail(filePath, {
+                maxLines: lines,
+                maxBytes: DEFAULT_LOG_TAIL_MAX_BYTES,
+                afterByte
+            }),
         unlink: async (filePath) => {
             try {
                 await rmP(filePath, { recursive: true, force: true });
@@ -281,19 +306,29 @@ async function isProbeReady(dependencies: RouterEnsureDependencies, options: Rou
     }
 }
 
+type ProcessPresence = "present" | "absent" | "unknown";
+
+function processPresence(dependencies: RouterEnsureDependencies, pid: number): ProcessPresence {
+    const exists = dependencies.observeProcessExists(pid);
+    if (exists.status === "unavailable") return "unknown";
+    return exists.value ? "present" : "absent";
+}
+
 /**
 Bounded wait for a signalled process to exit. The wait must terminate so the
-caller can escalate to SIGKILL when the process ignores SIGTERM.
+caller can escalate to SIGKILL when the process ignores SIGTERM. The process
+has exited only when its absence was observed: the last observation is
+returned so an unknown answer is never taken for an exit.
 */
-function didProcessExit(dependencies: RouterEnsureDependencies, pid: number, attempts = PROCESS_EXIT_ATTEMPTS): Promise<boolean> {
+function waitForProcessExit(dependencies: RouterEnsureDependencies, pid: number, attempts = PROCESS_EXIT_ATTEMPTS): Promise<ProcessPresence> {
     // Each wait observes the same process, so the attempts are sequential.
-    const didExitWithinAttempts = async (remaining: number): Promise<boolean> => {
-        if (!dependencies.pidExists(pid)) return true;
-        if (remaining <= 0) return false;
+    const observeUntilAbsent = async (remaining: number): Promise<ProcessPresence> => {
+        const presence = processPresence(dependencies, pid);
+        if (presence === "absent" || remaining <= 0) return presence;
         await dependencies.sleep(PROCESS_EXIT_DELAY_MS);
-        return didExitWithinAttempts(remaining - 1);
+        return observeUntilAbsent(remaining - 1);
     };
-    return didExitWithinAttempts(attempts);
+    return observeUntilAbsent(attempts);
 }
 
 async function secureLogFile(dependencies: RouterEnsureDependencies, filePath: string): Promise<void> {
@@ -323,7 +358,7 @@ async function didAcquireLock(dependencies: RouterEnsureDependencies, options: R
 
     const ownerRaw = await dependencies.readFile(path.join(paths.lockDir, "pid"));
     const owner = PID_PATTERN.test(ownerRaw.trim()) ? Number(ownerRaw.trim()) : NaN;
-    if (Number.isFinite(owner) && !dependencies.pidExists(owner)) {
+    if (Number.isFinite(owner) && processPresence(dependencies, owner) === "absent") {
         const stale = `${paths.lockDir}.stale.${options.myPid}`;
         try {
             // Rename is the compare-and-swap that claims a stale lock directory; write-file-atomic cannot move one.
@@ -352,18 +387,45 @@ async function didMakeLockDirectory(dependencies: RouterEnsureDependencies, lock
     return true;
 }
 
+/**
+The launchd job owns the Router port only when it is the one process
+listening there: every listener is accounted for, and an unobserved port
+proves nothing.
+*/
 function isListenerOwnedByLaunchd(dependencies: RouterEnsureDependencies, options: RouterEnsureOptions, launchdPid: number | null): boolean {
     if (launchdPid === null) return false;
-    const listener = dependencies.listenerPid(options.routerPort);
-    return listener !== null && listener === launchdPid;
+    const listeners = dependencies.observeListeners(options.routerPort);
+    return listeners.status === "observed" && listeners.value.length === 1 && listeners.value[0] === launchdPid;
 }
 
-function isPidOwnedByFallback(dependencies: RouterEnsureDependencies, pid: number): boolean {
-    const command = dependencies.pidCommandLine(pid);
-    if (command === null) return false;
-    return (
-        command.includes("run-autodev-model-router.sh") || command.includes("run-codex-model-router.sh") || command.includes("codex-model-router.mjs")
-    );
+const FALLBACK_COMMAND_MARKERS = ["run-autodev-model-router.sh", "run-codex-model-router.sh", "codex-model-router.mjs"];
+
+type FallbackOwner = { readonly kind: "owned"; readonly start: string } | { readonly kind: "foreign" } | { readonly kind: "unknown" };
+
+/**
+Whether a live PID is the fallback Router this runtime started, with the
+start identity that distinguishes it from a later process that reuses the
+PID. A process that cannot be fully observed is `unknown`, and is never
+signalled.
+*/
+function proveFallbackOwner(dependencies: RouterEnsureDependencies, pid: number): FallbackOwner {
+    const startBefore = dependencies.observeProcessStart(pid);
+    if (startBefore.status === "unavailable") return { kind: "unknown" };
+    if (startBefore.value === null) return { kind: "foreign" };
+
+    const command = dependencies.observeCommandLine(pid);
+    if (command.status === "unavailable") return { kind: "unknown" };
+    const commandLine = command.value;
+    if (commandLine === null) return { kind: "foreign" };
+
+    const startAfter = dependencies.observeProcessStart(pid);
+    if (startAfter.status === "unavailable") return { kind: "unknown" };
+    if (startAfter.value === null) return { kind: "foreign" };
+    if (startAfter.value !== startBefore.value) return { kind: "unknown" };
+
+    return FALLBACK_COMMAND_MARKERS.some((marker) => commandLine.includes(marker))
+        ? { kind: "owned", start: startBefore.value }
+        : { kind: "foreign" };
 }
 
 /**
@@ -431,28 +493,59 @@ async function ensureViaLaunchd(dependencies: RouterEnsureDependencies, options:
     return 1;
 }
 
+function isSameFallbackOwner(expected: FallbackOwner, current: FallbackOwner): boolean {
+    return expected.kind === "owned" && current.kind === "owned" && current.start === expected.start;
+}
+
+async function retireTrackedFallback(dependencies: RouterEnsureDependencies, options: RouterEnsureOptions, pid: number): Promise<0 | 2 | null> {
+    const presence = processPresence(dependencies, pid);
+    if (presence === "unknown") return 2;
+    if (presence === "absent") {
+        await dependencies.unlink(options.paths.fallbackPidFile);
+        return null;
+    }
+
+    const owner = proveFallbackOwner(dependencies, pid);
+    if (owner.kind === "unknown") return 2;
+    if (owner.kind !== "owned") {
+        await dependencies.unlink(options.paths.fallbackPidFile);
+        return null;
+    }
+    if (await dependencies.probe()) return 0;
+
+    const beforeTerm = proveFallbackOwner(dependencies, pid);
+    if (!isSameFallbackOwner(owner, beforeTerm)) return 2;
+    dependencies.signalPid(pid, "SIGTERM");
+
+    const afterTerm = await waitForProcessExit(dependencies, pid);
+    if (afterTerm === "unknown") return 2;
+    if (afterTerm === "present") {
+        const stillOwner = proveFallbackOwner(dependencies, pid);
+        if (stillOwner.kind === "unknown") return 2;
+        if (isSameFallbackOwner(owner, stillOwner)) dependencies.signalPid(pid, "SIGKILL");
+    }
+    await dependencies.unlink(options.paths.fallbackPidFile);
+    return null;
+}
+
+function stopFailedFallbackStart(dependencies: RouterEnsureDependencies, pid: number): void {
+    const owner = proveFallbackOwner(dependencies, pid);
+    if (owner.kind !== "owned") return;
+    const stillOwner = proveFallbackOwner(dependencies, pid);
+    if (isSameFallbackOwner(owner, stillOwner)) dependencies.signalPid(pid, "SIGKILL");
+}
+
 async function ensureViaFallback(dependencies: RouterEnsureDependencies, options: RouterEnsureOptions): Promise<0 | 2 | 3> {
     await dependencies.mkdir(options.paths.runDir, { recursive: true });
     await dependencies.chmod(options.paths.runDir, 0o700);
 
-    const launcherStat = await dependencies.stat(options.paths.launcher);
-    if (launcherStat === null) {
-        return 2;
-    }
+    if ((await dependencies.stat(options.paths.launcher)) === null) return 2;
 
     const existingPidRaw = await dependencies.readFile(options.paths.fallbackPidFile);
     const existingPid = PID_PATTERN.test(existingPidRaw.trim()) ? Number(existingPidRaw.trim()) : NaN;
-
-    if (Number.isFinite(existingPid) && dependencies.pidExists(existingPid)) {
-        if (isPidOwnedByFallback(dependencies, existingPid)) {
-            if (await dependencies.probe()) return 0;
-            dependencies.signalPid(existingPid, "SIGTERM");
-            await didProcessExit(dependencies, existingPid);
-            if (dependencies.pidExists(existingPid)) dependencies.signalPid(existingPid, "SIGKILL");
-        }
-        await dependencies.unlink(options.paths.fallbackPidFile);
-    } else if (Number.isFinite(existingPid)) {
-        await dependencies.unlink(options.paths.fallbackPidFile);
+    if (Number.isFinite(existingPid)) {
+        const retirement = await retireTrackedFallback(dependencies, options, existingPid);
+        if (retirement !== null) return retirement;
     }
 
     if (await dependencies.probe()) return 3;
@@ -465,18 +558,9 @@ async function ensureViaFallback(dependencies: RouterEnsureDependencies, options
 
     if (await isProbeReady(dependencies, options)) return 0;
 
-    if (dependencies.pidExists(started.pid) && isPidOwnedByFallback(dependencies, started.pid)) {
-        dependencies.signalPid(started.pid, "SIGKILL");
-    }
+    stopFailedFallbackStart(dependencies, started.pid);
     await dependencies.unlink(options.paths.fallbackPidFile);
     return 2;
-}
-
-async function readLogTail(dependencies: RouterEnsureDependencies, logPath: string): Promise<string[]> {
-    const raw = await dependencies.readFile(logPath);
-    if (!raw) return [];
-    const lines = raw.split(LOG_LINE_SPLIT_PATTERN);
-    return lines.slice(Math.max(0, lines.length - 1 - LOG_TAIL_LINES), -1).filter((line) => line.length > 0);
 }
 
 function lockDirectoryCleanup(lockDirectory: string, isOwned: boolean): void {
@@ -530,11 +614,13 @@ export async function runRouterEnsure(dependencies: RouterEnsureDependencies, op
             return { status: "healthy-launchd", exitCode: 0 };
         }
         if (launchdResult === 1) {
+            const tail = dependencies.logTail(options.paths.launchdLogErr, LOG_TAIL_LINES);
             return {
                 status: "launchd-failed",
                 exitCode: 1,
                 message: `Codex model router failed to start under launchd. LaunchAgent: ${options.paths.plistLink}; log: ${options.paths.launchdLogErr}`,
-                logTail: await readLogTail(dependencies, options.paths.launchdLogErr)
+                logTail: tail.lines,
+                logTailCoverage: tail.coverage
             };
         }
 
@@ -547,12 +633,12 @@ export async function runRouterEnsure(dependencies: RouterEnsureDependencies, op
             return {
                 status: "duplicate-detected",
                 exitCode: 1,
-                message: `Codex model router: http://${options.routerHost}:${options.routerPort} is already serving traffic from an untracked process; refusing to start a duplicate.`
+                message: `Codex model router: ${serviceEndpointUrl(options.routerHost, options.routerPort, "/")} is already serving traffic from an untracked process; refusing to start a duplicate.`
             };
         }
-        const logTail = await readLogTail(dependencies, options.paths.fallbackLog);
+        const tail = dependencies.logTail(options.paths.fallbackLog, LOG_TAIL_LINES);
         const message = `Codex model router fallback failed to start. Log: ${options.paths.fallbackLog}`;
-        return { status: "fallback-failed", exitCode: 1, message, logTail };
+        return { status: "fallback-failed", exitCode: 1, message, logTail: tail.lines, logTailCoverage: tail.coverage };
     } finally {
         lockDirectoryCleanup(options.paths.lockDir, isLockOwned);
         isLockOwned = false;
@@ -567,15 +653,23 @@ export const __testing = {
     ensureViaFallback,
     safeLaunchctlAvailable: isLaunchctlAvailable,
     safeLaunchctlPrint,
-    fallbackPidOwned: isPidOwnedByFallback,
+    proveFallbackOwner,
+    waitForProcessExit,
     launchdOwnsListener: isListenerOwnedByLaunchd,
     lockDirCleanup: lockDirectoryCleanup,
     secureLogFile,
     resolveRouterEnsureOptionsFromEnv: resolveRouterEnsureOptionsFromEnvironment
 };
 
-function reportRouterEnsureOutcome(result: { readonly message?: string; readonly exitCode: number; readonly logTail?: readonly string[] }): void {
+function reportRouterEnsureOutcome(result: {
+    readonly message?: string;
+    readonly exitCode: number;
+    readonly logTail?: readonly string[];
+    readonly logTailCoverage?: BoundedLogTailCoverage;
+}): void {
     if (result.message && result.exitCode !== 0) process.stderr.write(`${result.message}\n`);
+    const coverageNote = result.logTailCoverage ? formatBoundedLogTailCoverageNote(result.logTailCoverage) : null;
+    if (coverageNote) process.stderr.write(`${coverageNote}\n`);
     const logTail = result.logTail ?? [];
     for (const line of logTail) process.stderr.write(`${line}\n`);
     process.exitCode = result.exitCode;

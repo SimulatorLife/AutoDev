@@ -1,17 +1,21 @@
 import assert from "node:assert/strict";
-import { mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { resolveDurationMs, resolveServicePort } from "@simulatorlife/autodev-core";
 import { LABEL_AUTODEV_CONSOLE } from "@simulatorlife/autodev-runtime/platform/console-ensure";
 import {
     assessRouterIngress,
+    createDefaultServiceRestartDependencies,
     doesIngressReleaseNeedReplacement,
     type KillSignal,
     LABEL_MODEL_ROUTER,
     LABEL_OPENCLI_PROXY,
     MANAGED_SERVICE_LABELS,
     type ManagedServiceLabel,
+    resolveServiceRestartOptions,
     restartServices,
     type ServiceRestartDependencies,
     type ServiceRestartOptions
@@ -23,7 +27,44 @@ import {
 } from "@simulatorlife/autodev-runtime/shared/router-ingress-client";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "@simulatorlife/autodev-runtime/shared/short-temporary-directory";
 
+import { observed } from "../../runtime/src/platform/os-observation.ts";
 import { runtimeSourceGenerationName, type RuntimeSourceTree } from "../../runtime/src/shared/runtime-source-release.ts";
+
+test("service restart options strictly validate Console address and bounded retry settings", () => {
+    const defaults = resolveServiceRestartOptions({ HOME: "/home/test" });
+    const empty = resolveServiceRestartOptions({
+        HOME: "/home/test",
+        AUTODEV_CONSOLE_PORT: "",
+        AUTODEV_SERVICE_READY_ATTEMPTS: "",
+        AUTODEV_SERVICE_READY_DELAY_MS: ""
+    });
+    for (const result of [defaults, empty]) {
+        assert.equal(result.consolePort, 3300);
+        assert.equal(result.readyAttempts, 400);
+        assert.equal(result.readyDelayMs, 250);
+    }
+
+    const configured = resolveServiceRestartOptions({
+        HOME: "/home/test",
+        AUTODEV_CONSOLE_PORT: "4400",
+        AUTODEV_SERVICE_READY_ATTEMPTS: "12",
+        AUTODEV_SERVICE_READY_DELAY_MS: "0"
+    });
+    assert.equal(configured.consolePort, 4400);
+    assert.equal(configured.readyAttempts, 12);
+    assert.equal(configured.readyDelayMs, 0);
+
+    assert.equal(resolveServiceRestartOptions({ AUTODEV_SERVICE_READY_DELAY_MS: "2147483647" }).readyDelayMs, 2_147_483_647);
+    for (const port of ["4400abc", "0x1138", "+4400", "4400.0", " 4400", "4400 ", "0", "65536"]) {
+        assert.throws(() => resolveServiceRestartOptions({ AUTODEV_CONSOLE_PORT: port }), RangeError, port);
+    }
+    for (const attempts of ["12tail", "1.2", "0", "10001"]) {
+        assert.throws(() => resolveServiceRestartOptions({ AUTODEV_SERVICE_READY_ATTEMPTS: attempts }), RangeError, attempts);
+    }
+    for (const delay of ["250ms", "1.5", "-1", "2147483648"]) {
+        assert.throws(() => resolveServiceRestartOptions({ AUTODEV_SERVICE_READY_DELAY_MS: delay }), RangeError, delay);
+    }
+});
 
 const PORTS: Record<ManagedServiceLabel, number> = {
     [LABEL_AUTODEV_CONSOLE]: 3300,
@@ -41,9 +82,13 @@ function options(overrides: Partial<ServiceRestartOptions> = {}): ServiceRestart
         repositoryRoot: "/repo",
         home: "/home",
         codexHome: "/home/.codex",
-        consolePort: 3300,
+        consolePort: resolveServicePort(3300, {
+            kind: "client-address",
+            name: "test Console port",
+            fallback: 3300
+        }),
         readyAttempts: 3,
-        readyDelayMs: 0,
+        readyDelayMs: resolveDurationMs(0, { name: "test readiness delay", fallback: 0, maximum: 1000 }),
         ...overrides
     };
 }
@@ -117,7 +162,18 @@ function dependencies(overrides: Partial<ServiceRestartDependencies>, initial: P
         },
         fileExists: () => true,
         readFile: () => "",
-        logTail: (filePath) => [`tail of ${filePath}`],
+        logTail: (filePath) => ({
+            lines: [`tail of ${filePath}`],
+            coverage: {
+                status: "complete",
+                fileBytes: 32,
+                startOffset: 0,
+                endOffset: 32,
+                scannedBytes: 32,
+                droppedLines: 0,
+                reasons: []
+            }
+        }),
         commandAvailable: () => true,
         buildConsole: () => {
             calls.push("build-console");
@@ -142,12 +198,13 @@ function dependencies(overrides: Partial<ServiceRestartDependencies>, initial: P
         },
         listeningPids: (port) => {
             const stray = state.strays.get(port);
-            if (stray !== undefined) return [stray];
+            if (stray !== undefined) return observed([stray]);
             const label = labelForPort(port);
-            return label && state.loaded.has(label) ? [JOB_PIDS[label]] : [];
+            return observed(label && state.loaded.has(label) ? [JOB_PIDS[label]] : []);
         },
-        commandLine: () => null,
-        workingDirectory: () => null,
+        commandLine: () => observed(null),
+        processStart: () => observed("start"),
+        workingDirectory: () => observed(null),
         kill: (pid, signal) => {
             kills.push({ pid, signal });
         },
@@ -316,17 +373,20 @@ test("a Usage stack that never serves leaves the Console unbootstrapped", async 
 test("a Console that stopped because a backend did not answer is not a crash loop", async () => {
     const base = dependencies({});
     const [status, stderr] = await captureStderr(() =>
-        restartServices(options({ readyAttempts: 3, readyDelayMs: 0 }), {
-            ...base,
-            probe: async (url) => (url.includes("/api/health") ? false : base.probe(url)),
-            launchd: {
-                ...base.launchd,
-                print: (label) =>
-                    label === LABEL_AUTODEV_CONSOLE
-                        ? ["gui/501/com.codex.autodev-console = {", "\tpid = 4242", "\tlast exit code = 75", "}"].join("\n")
-                        : base.launchd.print(label)
+        restartServices(
+            options({ readyAttempts: 3, readyDelayMs: resolveDurationMs(0, { name: "test readiness delay", fallback: 0, maximum: 1000 }) }),
+            {
+                ...base,
+                probe: async (url) => (url.includes("/api/health") ? false : base.probe(url)),
+                launchd: {
+                    ...base.launchd,
+                    print: (label) =>
+                        label === LABEL_AUTODEV_CONSOLE
+                            ? ["gui/501/com.codex.autodev-console = {", "\tpid = 4242", "\tlast exit code = 75", "}"].join("\n")
+                            : base.launchd.print(label)
+                }
             }
-        })
+        )
     );
     assert.notEqual(status, 0);
     assert.doesNotMatch(stderr, /exited with code 75/u, "a job waiting for a backend is not a crash loop");
@@ -373,23 +433,26 @@ test("a Model Router Control API that keeps returning 500 leaves the Console unb
     const bootstrapped: string[] = [];
     let controlApiChecks = 0;
     const [status, stderr] = await captureStderr(() =>
-        restartServices(options({ readyAttempts: 3, readyDelayMs: 5 }), {
-            ...base,
-            launchd: {
-                ...base.launchd,
-                bootstrap: (plist) => {
-                    bootstrapped.push(plist);
-                    base.launchd.bootstrap(plist);
+        restartServices(
+            options({ readyAttempts: 3, readyDelayMs: resolveDurationMs(5, { name: "test readiness delay", fallback: 5, maximum: 1000 }) }),
+            {
+                ...base,
+                launchd: {
+                    ...base.launchd,
+                    bootstrap: (plist) => {
+                        bootstrapped.push(plist);
+                        base.launchd.bootstrap(plist);
+                    }
+                },
+                verifyControlApi: async () => {
+                    controlApiChecks += 1;
+                    return {
+                        kind: "unavailable",
+                        reason: "Providers endpoint returned HTTP 500"
+                    };
                 }
-            },
-            verifyControlApi: async () => {
-                controlApiChecks += 1;
-                return {
-                    kind: "unavailable",
-                    reason: "Providers endpoint returned HTTP 500"
-                };
             }
-        })
+        )
     );
 
     assert.equal(status, 1);
@@ -501,7 +564,7 @@ test("a router port answered by a process other than the launchd job fails the i
     const [status, stderr] = await captureStderr(() =>
         restartServices(options(), {
             ...base,
-            listeningPids: (port) => (port === 4100 && base.state.loaded.has(LABEL_MODEL_ROUTER) ? [68_804] : base.listeningPids(port))
+            listeningPids: (port) => (port === 4100 && base.state.loaded.has(LABEL_MODEL_ROUTER) ? observed([68_804]) : base.listeningPids(port))
         })
     );
     assert.equal(status, 1);
@@ -530,7 +593,7 @@ test("the Console listener must belong to the freshly loaded LaunchAgent", async
     const [status, stderr] = await captureStderr(() =>
         restartServices(options(), {
             ...base,
-            listeningPids: (port) => (port === 3300 ? [68_804] : base.listeningPids(port))
+            listeningPids: (port) => (port === 3300 ? observed([68_804]) : base.listeningPids(port))
         })
     );
     assert.equal(status, 1);
@@ -543,7 +606,7 @@ test("an unowned Console listener prevents build publication and service restart
     const [status, stderr] = await captureStderr(() =>
         restartServices(options(), {
             ...base,
-            listeningPids: (port) => (port === 3300 ? [68_804] : base.listeningPids(port))
+            listeningPids: (port) => (port === 3300 ? observed([68_804]) : base.listeningPids(port))
         })
     );
     assert.equal(status, 1);
@@ -562,9 +625,11 @@ test("a Console dev session this runtime owns is stopped so the managed Console 
         restartServices(options(), {
             ...fake,
             commandLine: (pid) =>
-                pid === 52_465
-                    ? "node /repo/console/node_modules/.bin/../../../node_modules/.pnpm/next@15.5.27/node_modules/next/dist/bin/next dev -p 3300 -H 127.0.0.1"
-                    : null,
+                observed(
+                    pid === 52_465
+                        ? "node /repo/console/node_modules/.bin/../../../node_modules/.pnpm/next@15.5.27/node_modules/next/dist/bin/next dev -p 3300 -H 127.0.0.1"
+                        : null
+                ),
             kill: (pid, signal) => {
                 fake.kills.push({ pid, signal });
                 fake.calls.push(`kill:${pid}:${signal}`);
@@ -594,9 +659,11 @@ test("a Console dev session that displaced a loaded managed Console is reconcile
         restartServices(options(), {
             ...fake,
             commandLine: (pid) =>
-                pid === 52_465
-                    ? "node /repo/console/node_modules/.bin/../../../node_modules/.pnpm/next@15.5.27/node_modules/next/dist/bin/next dev -p 3300 -H 127.0.0.1"
-                    : null,
+                observed(
+                    pid === 52_465
+                        ? "node /repo/console/node_modules/.bin/../../../node_modules/.pnpm/next@15.5.27/node_modules/next/dist/bin/next dev -p 3300 -H 127.0.0.1"
+                        : null
+                ),
             kill: (pid, signal) => {
                 fake.kills.push({ pid, signal });
                 fake.state.strays.delete(3300);
@@ -622,9 +689,11 @@ test("a loaded but dead managed Console job with an owned dev session is reconci
         restartServices(options(), {
             ...fake,
             commandLine: (pid) =>
-                pid === 52_465
-                    ? "node /repo/console/node_modules/.bin/../../../node_modules/.pnpm/next@15.5.27/node_modules/next/dist/bin/next dev -p 3300 -H 127.0.0.1"
-                    : null,
+                observed(
+                    pid === 52_465
+                        ? "node /repo/console/node_modules/.bin/../../../node_modules/.pnpm/next@15.5.27/node_modules/next/dist/bin/next dev -p 3300 -H 127.0.0.1"
+                        : null
+                ),
             kill: (pid, signal) => {
                 fake.kills.push({ pid, signal });
                 fake.state.strays.delete(3300);
@@ -640,7 +709,7 @@ test("a Console holder outside this runtime is refused rather than stopped", asy
     const [status, stderr] = await captureStderr(() =>
         restartServices(options(), {
             ...fake,
-            commandLine: (pid) => (pid === 52_465 ? "/usr/local/bin/some-other-server" : null)
+            commandLine: (pid) => observed(pid === 52_465 ? "/usr/local/bin/some-other-server" : null)
         })
     );
     assert.equal(status, 1);
@@ -654,8 +723,8 @@ test("a Console holder is recognized by its working directory when the process l
     const [status, stderr] = await captureStderr(() =>
         restartServices(options(), {
             ...fake,
-            commandLine: () => null,
-            workingDirectory: (pid) => (pid === 52_465 ? "/repo/console" : null),
+            commandLine: () => observed(null),
+            workingDirectory: (pid) => observed(pid === 52_465 ? "/repo/console" : null),
             kill: (pid, signal) => {
                 fake.kills.push({ pid, signal });
                 fake.state.strays.delete(3300);
@@ -672,8 +741,8 @@ test("a holder from another runtime's console directory is refused rather than s
     const [status, stderr] = await captureStderr(() =>
         restartServices(options(), {
             ...fake,
-            commandLine: () => null,
-            workingDirectory: (pid) => (pid === 52_465 ? "/other/checkout/console" : null)
+            commandLine: () => observed(null),
+            workingDirectory: (pid) => observed(pid === 52_465 ? "/other/checkout/console" : null)
         })
     );
     assert.equal(status, 1);
@@ -721,7 +790,7 @@ test("an unmanaged listener from this CODEX_HOME is stopped and gone before its 
     const [status, stderr] = await captureStderr(() =>
         restartServices(options(), {
             ...fake,
-            commandLine: (pid) => (pid === 68_804 ? "node /home/.codex/src/router/server.ts" : null),
+            commandLine: (pid) => observed(pid === 68_804 ? "node /home/.codex/src/router/server.ts" : null),
             kill: (pid, signal) => {
                 fake.kills.push({ pid, signal });
                 fake.calls.push(`kill:${pid}:${signal}`);
@@ -754,7 +823,7 @@ test("each managed backend service recognizes its configured executable path", a
         const [status] = await captureStderr(() =>
             restartServices(options(), {
                 ...fake,
-                commandLine: (candidate) => (candidate === pid ? `node ${executable}` : null),
+                commandLine: (candidate) => observed(candidate === pid ? `node ${executable}` : null),
                 kill: (candidate, signal) => {
                     fake.kills.push({ pid: candidate, signal });
                     if (candidate === pid) fake.state.strays.delete(port);
@@ -772,7 +841,7 @@ test("an unmanaged listener that ignores SIGTERM is killed before its label is b
     const [status] = await captureStderr(() =>
         restartServices(options(), {
             ...fake,
-            commandLine: () => "node /home/.codex/src/router/server.ts",
+            commandLine: () => observed("node /home/.codex/src/router/server.ts"),
             kill: (pid, signal) => {
                 fake.kills.push({ pid, signal });
                 if (signal === "SIGKILL") fake.state.strays.delete(4100);
@@ -791,12 +860,12 @@ test("a port held by a process this installer does not own is left alone and fal
     const [status, stderr] = await captureStderr(() =>
         restartServices(options(), {
             ...fake,
-            commandLine: () => "/usr/bin/some-other-server"
+            commandLine: () => observed("/usr/bin/some-other-server")
         })
     );
     assert.equal(status, 0);
     assert.deepEqual(fake.kills, []);
-    assert.match(stderr, /port 4004 held by a process this installer does not own \(pid 42\)/u);
+    assert.match(stderr, /port 4004 held by a process this installer does not own or cannot verify \(pid 42\)/u);
     assert.match(stderr, /launchd could not load com\.codex\.opencli-proxy/u);
     assert.equal(fake.runs.length, 2, "the direct ensure hooks start what launchd could not");
 });
@@ -982,10 +1051,23 @@ test("failure log tailing is scoped to output written after reload instead of re
             logTail: (filePath, lines, afterByte) => {
                 observedOffsets.push(afterByte);
                 const raw = filePath === errorPath ? consoleErrorContent.slice(afterByte ?? 0) : "";
-                return raw
+                const tailLines = raw
                     .split(/\r?\n/u)
                     .filter((line) => line.trim().length > 0)
                     .slice(-lines);
+                const bytes = Buffer.byteLength(raw, "utf8");
+                return {
+                    lines: tailLines,
+                    coverage: {
+                        status: "complete",
+                        fileBytes: Buffer.byteLength(consoleErrorContent, "utf8"),
+                        startOffset: afterByte ?? 0,
+                        endOffset: (afterByte ?? 0) + bytes,
+                        scannedBytes: bytes,
+                        droppedLines: 0,
+                        reasons: []
+                    }
+                };
             },
             launchd: {
                 ...base.launchd,
@@ -1148,7 +1230,7 @@ test("service ownership recognizes content-addressed Router ingress releases dur
         restartServices(options_, {
             ...base,
             commandLine: (pid) =>
-                pid === staleIngressPid ? `/usr/local/bin/node ${options_.codexHome}/.src-e1b91713c062767b/router/ingress-main.ts` : null,
+                observed(pid === staleIngressPid ? `/usr/local/bin/node ${options_.codexHome}/.src-e1b91713c062767b/router/ingress-main.ts` : null),
             kill: (pid, signal) => {
                 base.kill(pid, signal);
                 if (pid !== staleIngressPid || signal !== "SIGTERM") {
@@ -1288,6 +1370,40 @@ test("installer compares serving ingress release rather than its active worker",
         );
         writeFileSync(path.join(old.release.directory, "router/shared-state-ipc.ts"), "tampered");
         await assert.rejects(doesIngressReleaseNeedReplacement(status, changed.release, changed.tree), /content does not match/u);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("createDefaultServiceRestartDependencies logTail enforces byte/line caps, UTF-8 boundaries, and afterByte across rotation", () => {
+    const replacementCharacter = "\u{FFFD}";
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-service-restart-tail-"));
+    try {
+        const stderrLog = path.join(root, "service.err.log");
+        const initial = `${"🔥".repeat(5000)}\nfirst-old\nsecond-old\n`;
+        writeFileSync(stderrLog, initial, "utf8");
+        const initialBytes = Buffer.byteLength(initial, "utf8");
+
+        const defaults = createDefaultServiceRestartDependencies(options(), async () => ({ kind: "ready" }));
+        const noNew = defaults.logTail(stderrLog, 8, initialBytes);
+        assert.deepEqual(noNew.lines, []);
+        assert.equal(noNew.coverage.status, "complete");
+
+        const appended = Array.from({ length: 12 }, (_, index) => `restart-error-${index + 1}`).join("\n");
+        writeFileSync(stderrLog, `${initial}${appended}\n`, "utf8");
+        const recent = defaults.logTail(stderrLog, 8, initialBytes);
+        assert.equal(recent.lines.length, 8);
+        assert.equal(recent.lines[0], "restart-error-5");
+        assert.equal(recent.lines.at(-1), "restart-error-12");
+        assert.equal(recent.coverage.status, "partial");
+        assert.deepEqual(recent.coverage.reasons, ["line_budget"]);
+        for (const line of recent.lines) assert.equal(line.includes(replacementCharacter), false);
+
+        writeFileSync(stderrLog, "fresh-after-rotation\n", "utf8");
+        const rotated = defaults.logTail(stderrLog, 8, initialBytes);
+        assert.deepEqual(rotated.lines, ["fresh-after-rotation"]);
+        assert.equal(rotated.coverage.status, "partial");
+        assert.deepEqual(rotated.coverage.reasons, ["after_byte_reset"]);
     } finally {
         rmSync(root, { recursive: true, force: true });
     }

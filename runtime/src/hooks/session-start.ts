@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
+import { formatBoundedLogTailCoverageNote } from "@simulatorlife/autodev-data/files";
 import { runCommandSync } from "@simulatorlife/autodev-data/subprocess";
 import {
     createDefaultRouterEnsureDependencies,
@@ -48,6 +49,8 @@ export function createSessionStart(runner: SessionStartRunner = defaultSessionSt
         const dependencies = createDefaultRouterEnsureDependencies(options);
         const result = await runner.runRouterEnsure(dependencies, options);
         if (result.message && result.exitCode !== 0) process.stderr.write(`${result.message}\n`);
+        const coverageNote = result.logTailCoverage ? formatBoundedLogTailCoverageNote(result.logTailCoverage) : null;
+        if (coverageNote) process.stderr.write(`${coverageNote}\n`);
         if (result.logTail && result.logTail.length > 0) {
             for (const line of result.logTail) process.stderr.write(`${line}\n`);
         }

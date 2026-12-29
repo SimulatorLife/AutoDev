@@ -13,10 +13,14 @@ claims with the gateway's private admission secret, so a holder can neither
 widen its role nor move it to another workspace or session.
 */
 import { createHash, randomBytes } from "node:crypto";
-import { realpathSync, statSync } from "node:fs";
 import path from "node:path";
 
-import { arePathsOverlapping, isPathWithin, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
+import {
+    arePathsOverlapping,
+    isPathWithin,
+    resolveExistingPhysicalDirectory,
+    resolvePathWithExistingAncestor
+} from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
 import { autodevHome } from "../shared/autodev-home.ts";
@@ -196,15 +200,17 @@ export function admitWorkspace(
     if (!path.isAbsolute(launchDirectory)) return { refused: "The launch directory is not absolute." };
     let workspace: string;
     try {
-        workspace = realpathSync(launchDirectory);
-        if (!statSync(workspace).isDirectory()) return { refused: "The launch directory is not a directory." };
-    } catch {
+        workspace = resolveExistingPhysicalDirectory(launchDirectory);
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOTDIR") {
+            return { refused: "The launch directory is not a directory." };
+        }
         return { refused: "The launch directory does not exist." };
     }
     let home: string;
     let config: string[];
     try {
-        home = realpathSync(protectedRoots.home);
+        home = resolveExistingPhysicalDirectory(protectedRoots.home);
         config = protectedRoots.configuration.map(resolvePathWithExistingAncestor);
     } catch {
         return { refused: "Protected workspace boundaries could not be resolved." };

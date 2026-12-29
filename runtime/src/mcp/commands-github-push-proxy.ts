@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { type ClientRequest, createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { Readable, Transform } from "node:stream";
@@ -6,6 +6,7 @@ import { pipeline } from "node:stream/promises";
 
 import { hasControlCharacters } from "@simulatorlife/autodev-core";
 
+import { isExactBearerRequest } from "../shared/bearer-credential.ts";
 import { type GitHubPushTransport, type GitHubRepositoryIdentity, isSafeGitBranchName } from "./commands-github-push-policy.ts";
 
 const MAX_ACTIVE_REQUESTS = 4;
@@ -73,19 +74,6 @@ function requestGitHub(options: UpstreamRequestOptions, callback: (response: Inc
 
 function isValidCredential(token: string): boolean {
     return token.length > 0 && token.length <= 8192 && token.trim() === token && !hasControlCharacters(token);
-}
-
-function isSafeAuthorization(request: IncomingMessage, expected: string): boolean {
-    const values: string[] = [];
-    for (let index = 0; index < request.rawHeaders.length; index += 2) {
-        if (request.rawHeaders[index]?.toLowerCase() === "authorization") {
-            values.push(request.rawHeaders[index + 1] ?? "");
-        }
-    }
-    if (values.length !== 1) return false;
-    const actual = Buffer.from(values[0]!, "utf8");
-    const authorized = Buffer.from(expected, "utf8");
-    return actual.length === authorized.length && timingSafeEqual(actual, authorized);
 }
 
 function responseError(response: ServerResponse, statusCode: number): void {
@@ -269,7 +257,7 @@ function allowedResponseHeaders(response: IncomingMessage): Record<string, strin
 
 interface GitHubPushRelayContext {
     readonly repository: GitHubRepositoryIdentity;
-    readonly clientAuthorization: string;
+    readonly clientToken: string;
     readonly originAuthorization: string;
     readonly controllers: Set<AbortController>;
     readonly upstreamRequests: Set<ClientRequest>;
@@ -373,7 +361,7 @@ async function handleProxyRequest(request: IncomingMessage, response: ServerResp
         request.resume();
         return;
     }
-    if (!isSafeAuthorization(request, context.clientAuthorization)) {
+    if (!isExactBearerRequest(request, context.clientToken, { headerPolicy: "raw-headers-only" })) {
         responseError(response, 401);
         request.resume();
         return;
@@ -424,7 +412,8 @@ export async function startGitHubPushProxy(
     }
     if (signal?.aborted) throw new Error("GitHub push was cancelled before transport startup.");
 
-    const clientAuthorization = "Bearer " + randomBytes(32).toString("base64url");
+    const clientToken = randomBytes(32).toString("base64url");
+    const clientAuthorization = "Bearer " + clientToken;
     const upstreamRequest = dependencies.requestUpstream ?? requestGitHub;
     const controllers = new Set<AbortController>();
     const upstreamRequests = new Set<ClientRequest>();
@@ -438,7 +427,7 @@ export async function startGitHubPushProxy(
         repository,
         branch,
         ...(signal && { signal }),
-        clientAuthorization,
+        clientToken,
         originAuthorization,
         controllers,
         upstreamRequests,

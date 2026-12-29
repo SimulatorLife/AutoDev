@@ -16,6 +16,7 @@ import {
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import { createPlaytestControlApiRunClient, playtestControlApiRunClientFromEnvironment } from "../src/playtesting/control-api-run-control-client.ts";
+import { controlApiBaseUrl } from "../src/playtesting/player-process.ts";
 import {
     PlaytestAnalysisSelectionError,
     PlaytestMcpAuthorizationError,
@@ -448,6 +449,58 @@ test("analyst MCP setup does not require a Control API run-control credential", 
                 AUTODEV_PLAYTEST_CONTROL_API_ROLE: "root"
             }),
         /does not match/u
+    );
+});
+
+test("controlApiBaseUrl and playtestControlApiRunClientFromEnvironment validate client ports and bracket IPv6 hosts", async () => {
+    assert.equal(controlApiBaseUrl({}), "http://127.0.0.1:4101");
+    assert.equal(controlApiBaseUrl({ AUTODEV_CONTROL_API_BASE_URL: "http://127.0.0.1:4999" }), "http://127.0.0.1:4999");
+    assert.equal(controlApiBaseUrl({ AUTODEV_CONTROL_API_LISTEN_PORT: "1" }), "http://127.0.0.1:1");
+    assert.equal(controlApiBaseUrl({ AUTODEV_CONTROL_API_LISTEN_PORT: "65535" }), "http://127.0.0.1:65535");
+    assert.equal(controlApiBaseUrl({ AUTODEV_CONTROL_API_LISTEN_HOST: "::1", AUTODEV_CONTROL_API_LISTEN_PORT: "4202" }), "http://[::1]:4202");
+    assert.equal(controlApiBaseUrl({ AUTODEV_CONTROL_API_LISTEN_HOST: "[::1]", AUTODEV_CONTROL_API_LISTEN_PORT: "4202" }), "http://[::1]:4202");
+    assert.throws(() => controlApiBaseUrl({ AUTODEV_CONTROL_API_LISTEN_PORT: "0" }), RangeError);
+    assert.throws(() => controlApiBaseUrl({ AUTODEV_CONTROL_API_LISTEN_PORT: "65536" }), RangeError);
+    assert.throws(() => controlApiBaseUrl({ AUTODEV_CONTROL_API_LISTEN_PORT: "abc" }), RangeError);
+
+    const requestedUrls: string[] = [];
+    const ipv6Client = playtestControlApiRunClientFromEnvironment(
+        {
+            AUTODEV_CONTROL_API_LISTEN_HOST: "::1",
+            AUTODEV_CONTROL_API_LISTEN_PORT: "4202",
+            AUTODEV_PLAYTEST_CONTROL_API_TOKEN: "token",
+            AUTODEV_PLAYTEST_CONTROL_API_ACTOR: "playtest-runtime",
+            AUTODEV_PLAYTEST_CONTROL_API_ROLE: "root",
+            AUTODEV_PLAYTEST_ROLE: "root"
+        },
+        async (input) => {
+            requestedUrls.push(String(input));
+            return jsonResponse({ ok: true, data: { runs: [] } });
+        }
+    );
+    assert.ok(ipv6Client);
+    await ipv6Client.listActiveRuns(
+        {
+            workspaceId: "owner/game",
+            actor: "playtest-runtime",
+            role: "root"
+        },
+        "owner/game"
+    );
+    assert.equal(requestedUrls.length, 1);
+    assert.ok(requestedUrls[0]?.startsWith("http://[::1]:4202/"));
+
+    assert.throws(
+        () =>
+            playtestControlApiRunClientFromEnvironment({
+                AUTODEV_CONTROL_API_LISTEN_HOST: "::1",
+                AUTODEV_CONTROL_API_LISTEN_PORT: "0",
+                AUTODEV_PLAYTEST_CONTROL_API_TOKEN: "token",
+                AUTODEV_PLAYTEST_CONTROL_API_ACTOR: "playtest-runtime",
+                AUTODEV_PLAYTEST_CONTROL_API_ROLE: "root",
+                AUTODEV_PLAYTEST_ROLE: "root"
+            }),
+        RangeError
     );
 });
 

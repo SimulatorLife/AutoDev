@@ -232,3 +232,110 @@ test("whole observed Claude-native root report alone receives transcript evidenc
     assert.equal((await buildSessionDiagnosticsReport(options)).nativeSession?.transcript, undefined);
     assert.equal((await buildSessionDiagnosticsReport({ ...options, id: "managed-session" })).nativeSession?.transcript, undefined);
 });
+
+test("session report and CLI text expose redacted per-turn segments without mixing into managed rollups", posixOnly, async () => {
+    using home = mkdtempDisposableSync(path.join(tmpdir(), "native-project-turns-report-"));
+    const { projects, file } = fixture(home.path);
+    const t0 = "2026-12-27T03:00:00.000Z";
+    const t1 = "2026-12-27T03:00:05.000Z";
+    const t2 = "2026-12-27T03:01:00.000Z";
+    const t3 = "2026-12-27T03:01:10.000Z";
+    const lines = [
+        JSON.stringify({
+            type: "user",
+            sessionId: SESSION,
+            entrypoint: "claude-desktop",
+            isSidechain: false,
+            timestamp: t0,
+            version: "2.1.358",
+            uuid: "private-user-turn-1",
+            turnOrigin: "human",
+            message: { content: SECRET }
+        }),
+        JSON.stringify({
+            type: "assistant",
+            sessionId: SESSION,
+            entrypoint: "claude-desktop",
+            isSidechain: false,
+            timestamp: t1,
+            version: "2.1.358",
+            requestId: "private-req-turn-1",
+            message: {
+                id: "private-msg-turn-1",
+                model: "claude-sonnet-4-6",
+                stop_reason: "end_turn",
+                usage: { input_tokens: 10, cache_read_input_tokens: 20, cache_creation_input_tokens: 5, output_tokens: 15 },
+                content: [
+                    { type: "tool_use", id: "toolu_secret_1", name: "Read", input: { file_path: SECRET } },
+                    { type: "tool_use", id: "toolu_secret_2", name: "mcp__private_srv__private_op", input: { body: SECRET } }
+                ]
+            }
+        }),
+        JSON.stringify({
+            type: "user",
+            sessionId: SESSION,
+            entrypoint: "claude-desktop",
+            isSidechain: false,
+            timestamp: t2,
+            version: "2.1.358",
+            uuid: "private-user-turn-2",
+            turnOrigin: "host_synthetic",
+            message: { content: SECRET }
+        }),
+        JSON.stringify({
+            type: "assistant",
+            sessionId: SESSION,
+            entrypoint: "claude-desktop",
+            isSidechain: false,
+            timestamp: t3,
+            version: "2.1.358",
+            requestId: "private-req-turn-2",
+            provider: "anthropic",
+            message: {
+                id: "private-msg-turn-2",
+                model: "claude-opus-4-6",
+                stop_reason: "end_turn",
+                usage: { input_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 0 },
+                content: []
+            }
+        })
+    ];
+    writeFileSync(file, `${lines.join("\n")}\n`, { mode: 0o644 });
+    const log = path.join(home.path, "router.log");
+    writeFileSync(log, observedEvent());
+    const report = await buildSessionDiagnosticsReport({
+        id: ID,
+        codexHome: home.path,
+        routerLog: log,
+        claudeProjectsRoot: projects,
+        offline: true,
+        includeEfficiency: false,
+        includeEvents: false,
+        includeItems: false,
+        eventsLimit: 50,
+        eventsOffset: 0,
+        itemsLimit: 50,
+        itemsOffset: 0
+    });
+    assert.equal(sessionDiagnosticsReportSchema.safeParse(report).success, true);
+    assert.equal(report.aggregates.totalTokens, 0);
+    assert.equal(report.aggregates.turnsTotal, 0);
+    assert.equal(report.aggregates.routerRequests, 0);
+    assert.equal(report.nativeSession?.transcript?.turns?.coverage, "observed");
+    assert.equal(report.nativeSession?.transcript?.turns?.segments.length, 2);
+
+    const text = renderSessionDiagnosticsReport(report);
+    assert.match(text, /per-turn segments coverage=observed starts=2 shown=2/u);
+    assert.match(
+        text,
+        /turn #1 origin=human boundary=ended_by_next_start started=2026-12-27T03:00:00\.000Z window=2026-12-27T03:00:05\.000Z→2026-12-27T03:00:05\.000Z provider=- models=claude-sonnet-4-6 requests=1 \(ok=1 err=0 unk=0\) tokens=50 \(observed\) ops=2 \(observed file_read=1 mcp=1\)/u
+    );
+    assert.match(
+        text,
+        /turn #2 origin=host_synthetic boundary=open started=2026-12-27T03:01:00\.000Z window=2026-12-27T03:01:10\.000Z→2026-12-27T03:01:10\.000Z provider=anthropic models=claude-opus-4-6 requests=1 \(ok=1 err=0 unk=0\) tokens=0 \(observed\) ops=0 \(observed\)/u
+    );
+    assert.doesNotMatch(
+        `${text}\n${JSON.stringify(report)}`,
+        /fixture raw|private-user-turn|private-req-turn|private-msg-turn|toolu_secret|private_srv|private_op/u
+    );
+});

@@ -191,9 +191,17 @@ export interface LivePollOptions<Answer, Reading extends { readonly status: stri
     */
     readonly failure: (error: unknown, previous: Answer | undefined) => Reading;
     readonly onReading: (reading: Reading) => void;
-    readonly scheduler?: Pick<typeof globalThis, "setInterval" | "clearInterval">;
-    readonly visibility?: VisibilitySource;
-    readonly intervalMs?: number;
+    readonly scheduler?: Pick<typeof globalThis, "setInterval" | "clearInterval"> | undefined;
+    readonly timeoutScheduler?: Pick<typeof globalThis, "setTimeout" | "clearTimeout"> | undefined;
+    readonly visibility?: VisibilitySource | undefined;
+    readonly intervalMs?: number | undefined;
+    /**
+    Optional reading-dependent cadence for polls that back off or stop
+    recurring on terminal readings. Returning `null` stops scheduled polling
+    while keeping visibility-return and manual revalidation active.
+    When omitted, the poll runs on the fixed `intervalMs` cadence.
+    */
+    readonly nextDelayMs?: ((reading: Reading, previousDelayMs: number | null) => number | null) | undefined;
     readonly initial?: Answer | undefined;
     readonly revalidationTarget?: EventTarget | undefined;
 }
@@ -217,11 +225,15 @@ Start polling a live source, and return the stop.
 */
 export function startLivePoll<Answer, Reading extends { readonly status: string }>(options: LivePollOptions<Answer, Reading>): () => void {
     const scheduler = options.scheduler ?? globalThis;
+    const timeoutScheduler = options.timeoutScheduler ?? globalThis;
     const visibility = options.visibility ?? browserVisibilitySource();
     const intervalMs = options.intervalMs ?? LIVE_POLL_INTERVAL_MS;
+    const nextDelayMs = options.nextDelayMs;
     let isInFlight = false;
     let isStopped = false;
     let hasQueuedRevalidation = false;
+    let currentDelayMs: number | null = null;
+    let nextTimer: ReturnType<typeof setTimeout> | null = null;
     // The last answer worth keeping. A failed read does not replace it: the
     // retained value is the last thing that was true.
     let previous: Answer | undefined = options.initial;
@@ -229,25 +241,53 @@ export function startLivePoll<Answer, Reading extends { readonly status: string 
     // the read that is in flight.
     const lifetime = new AbortController();
 
-    const publish = (answer: Answer): void => {
+    const clearScheduledRetry = (): void => {
+        if (nextTimer === null) return;
+        timeoutScheduler.clearTimeout(nextTimer);
+        nextTimer = null;
+    };
+
+    const scheduleNextRead = (reading: Reading): void => {
+        if (nextDelayMs === undefined || isStopped) return;
+        clearScheduledRetry();
+        const delay = nextDelayMs(reading, currentDelayMs);
+        if (delay === null) {
+            currentDelayMs = null;
+            return;
+        }
+        currentDelayMs = delay;
+        if (!visibility.isVisible()) return;
+        nextTimer = timeoutScheduler.setTimeout(() => {
+            nextTimer = null;
+            poll();
+        }, delay);
+    };
+
+    const publish = (answer: Answer): Reading => {
         const reading = options.reading(answer, previous);
         if (reading.status === "observed") previous = answer;
         options.onReading(reading);
+        return reading;
     };
 
     const readOnce = async (): Promise<void> => {
+        let settledReading: Reading | null = null;
         try {
             const answer = await options.read(lifetime.signal);
             if (isStopped) return;
-            publish(answer);
+            settledReading = publish(answer);
         } catch (error: unknown) {
             if (isStopped) return;
-            options.onReading(options.failure(error, previous));
+            settledReading = options.failure(error, previous);
+            options.onReading(settledReading);
         } finally {
             isInFlight = false;
             if (hasQueuedRevalidation && !isStopped) {
                 hasQueuedRevalidation = false;
+                currentDelayMs = null;
                 poll(true);
+            } else if (settledReading !== null) {
+                scheduleNextRead(settledReading);
             }
         }
     };
@@ -261,21 +301,27 @@ export function startLivePoll<Answer, Reading extends { readonly status: string 
             if (shouldRevalidate) hasQueuedRevalidation = true;
             return;
         }
+        if (shouldRevalidate) {
+            clearScheduledRetry();
+            currentDelayMs = null;
+        }
         isInFlight = true;
         void readOnce();
     };
 
-    const timer = scheduler.setInterval(() => poll(), intervalMs);
+    const intervalTimer = nextDelayMs === undefined ? scheduler.setInterval(() => poll(), intervalMs) : null;
     const stopWatchingVisibility = visibility.onVisible(() => poll(true));
     const stopWatchingRevalidation = subscribeToRevalidation(() => poll(true), options.revalidationTarget);
     poll();
     return () => {
         isStopped = true;
         hasQueuedRevalidation = false;
+        currentDelayMs = null;
         // The read in flight is cancelled before the listeners are removed,
         // so the surface that is going away does not leave a request behind.
         lifetime.abort();
-        scheduler.clearInterval(timer);
+        clearScheduledRetry();
+        if (intervalTimer !== null) scheduler.clearInterval(intervalTimer);
         stopWatchingVisibility();
         stopWatchingRevalidation();
     };

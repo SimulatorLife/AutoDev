@@ -637,6 +637,65 @@ export interface RuleSyncMcpLaunchUpdateResult {
     readonly launch: McpServerLaunchConfig;
 }
 
+/**
+One server's effective MCP projection for a specific client target.
+
+Internal to configuration renderers: carries the effective client registration
+(after RuleSync's wholesale target override rule), its disabled state, and any
+matching `gatewayBackends` entry so renderers do not re-parse `.rulesync/mcp.jsonc`.
+Never return raw `registration` or `gatewayBackend` records from public Control API
+responses.
+*/
+export interface RuleSyncMcpTargetServerEntry {
+    readonly name: string;
+    /**
+  Whether the effective client registration came from the shared `mcpServers`
+  map or from the target's own `mcpServers` override.
+  */
+    readonly origin: "shared" | "target";
+    /**
+  Effective client registration object for this target.
+  */
+    readonly registration: Readonly<Record<string, unknown>>;
+    /**
+  Whether the effective client registration declares `disabled: true`.
+  */
+    readonly disabled: boolean;
+    /**
+  Matching `gatewayBackends[name]` entry when declared, or `null`.
+  */
+    readonly gatewayBackend: Readonly<Record<string, unknown>> | null;
+}
+
+/**
+The resolved MCP server inventory for one client target.
+
+`valid: null` means the source file was missing or unreadable; `valid: false`
+means it was read and failed JSONC or structural validation. Neither produces
+server entries.
+*/
+export interface RuleSyncMcpTargetInventory {
+    readonly source: string;
+    readonly target: string;
+    readonly valid: boolean | null;
+    readonly issues: readonly RuleSyncValidationIssue[];
+    /**
+  Effective non-excluded servers for `target`, sorted deterministically by name.
+  Includes entries where `disabled` is `true` so callers can distinguish client
+  disablement from explicit `null` exclusions.
+  */
+    readonly servers: readonly RuleSyncMcpTargetServerEntry[];
+    /**
+  Server names explicitly excluded for `target` via a `null` override.
+  */
+    readonly excludedServers: readonly string[];
+    /**
+  Gateway backend names declared in `gatewayBackends` that do not correspond
+  to any effective server in `servers`.
+  */
+    readonly unregisteredGatewayBackends: readonly string[];
+}
+
 function mcpTransport(config: Record<string, unknown>): McpServerTransport {
     const hasCommand = typeof config.command === "string" && config.command.trim().length > 0;
     const hasUrl = typeof config.url === "string" && config.url.trim().length > 0;
@@ -726,7 +785,7 @@ function parseBaseMcpServers(
 }
 
 function isTargetMcpConfig(target: string, value: unknown): value is Record<string, unknown> {
-    return target !== "$schema" && target !== "mcpServers" && isRecord(value) && "mcpServers" in value;
+    return target !== "$schema" && target !== "mcpServers" && target !== "gatewayBackends" && isRecord(value) && "mcpServers" in value;
 }
 
 /**
@@ -805,45 +864,288 @@ function projectMcpDefinitions(servers: Map<string, MutableMcpServer>): McpServe
     })).sort((left, right) => COLLATOR.compare(left.name, right.name));
 }
 
-function parseMcpState(content: string): RuleSyncMcpState | null {
-    const source = MCP_SOURCE;
+type ParsedRuleSyncMcpDocument =
+    | {
+          readonly ok: true;
+          readonly document: Record<string, unknown>;
+          readonly base: Record<string, unknown>;
+          readonly backends: Record<string, unknown>;
+      }
+    | {
+          readonly ok: false;
+          readonly issues: readonly RuleSyncValidationIssue[];
+      };
+
+const RESERVED_MCP_TOP_LEVEL_KEYS = new Set(["$schema", "mcpServers", "gatewayBackends"]);
+
+/**
+Parse and validate the shared structure of a `.rulesync/mcp.jsonc` document
+(root object, `mcpServers` map and entries, and optional `gatewayBackends` map
+and entries) so every consumer fails consistently on malformed sources.
+*/
+function parseRuleSyncMcpDocument(content: string, source: string): ParsedRuleSyncMcpDocument {
     const errors: ParseError[] = [];
     const document: unknown = parse(content, errors, {
         allowTrailingComma: true
     });
     if (errors.length > 0) {
         return {
-            source,
-            valid: false,
-            issues: errors.map((error) => jsoncParseIssue(content, error)),
-            servers: []
+            ok: false,
+            issues: errors.map((error) => jsoncParseIssue(content, error))
         };
     }
     if (!isRecord(document)) {
         return {
-            source,
-            valid: false,
-            issues: [{ location: source, message: "The MCP source must be a JSON object." }],
-            servers: []
+            ok: false,
+            issues: [{ location: source, message: "The MCP source must be a JSON object." }]
         };
     }
-    const declarations = document.mcpServers;
-    if (!isRecord(declarations)) {
+    const base = document.mcpServers;
+    if (!isRecord(base)) {
         return {
-            source,
-            valid: false,
+            ok: false,
             issues: [
                 {
                     location: "mcpServers",
                     message: 'The MCP source must have an "mcpServers" object.'
                 }
-            ],
+            ]
+        };
+    }
+    for (const [name, config] of Object.entries(base)) {
+        if (!name.trim()) {
+            return {
+                ok: false,
+                issues: [
+                    {
+                        location: "mcpServers",
+                        message: "The MCP source has an empty server name, which no target can address."
+                    }
+                ]
+            };
+        }
+        if (!isMcpConfig(config)) {
+            return {
+                ok: false,
+                issues: [
+                    {
+                        location: `mcpServers.${name}`,
+                        message: `"${name}" is not a usable MCP server declaration.`
+                    }
+                ]
+            };
+        }
+    }
+    if (document.gatewayBackends !== undefined && !isRecord(document.gatewayBackends)) {
+        return {
+            ok: false,
+            issues: [
+                {
+                    location: "gatewayBackends",
+                    message: 'The MCP source "gatewayBackends" section must be an object.'
+                }
+            ]
+        };
+    }
+    const backends = isRecord(document.gatewayBackends) ? document.gatewayBackends : {};
+    for (const [name, backend] of Object.entries(backends)) {
+        if (!name.trim()) {
+            return {
+                ok: false,
+                issues: [
+                    {
+                        location: "gatewayBackends",
+                        message: "The MCP source has an empty gateway backend name."
+                    }
+                ]
+            };
+        }
+        if (!isRecord(backend)) {
+            return {
+                ok: false,
+                issues: [
+                    {
+                        location: `gatewayBackends.${name}`,
+                        message: `MCP source declares an invalid gateway backend: ${name}`
+                    }
+                ]
+            };
+        }
+    }
+    return { ok: true, document, base, backends };
+}
+
+function invalidTargetInventory(source: string, target: string, issues: readonly RuleSyncValidationIssue[]): RuleSyncMcpTargetInventory {
+    return {
+        source,
+        target,
+        valid: false,
+        issues,
+        servers: [],
+        excludedServers: [],
+        unregisteredGatewayBackends: []
+    };
+}
+
+function extractTargetMcpOverrides(
+    document: Record<string, unknown>,
+    target: string
+): { readonly ok: true; readonly overrides: Record<string, unknown> } | { readonly ok: false; readonly issue: RuleSyncValidationIssue } {
+    if (!Object.hasOwn(document, target)) {
+        return { ok: true, overrides: {} };
+    }
+    const targetSection = document[target];
+    if (!isRecord(targetSection)) {
+        return {
+            ok: false,
+            issue: { location: target, message: `The target override section "${target}" must be an object.` }
+        };
+    }
+    if (!Object.hasOwn(targetSection, "mcpServers")) {
+        return { ok: true, overrides: {} };
+    }
+    if (!isRecord(targetSection.mcpServers)) {
+        return {
+            ok: false,
+            issue: { location: `${target}.mcpServers`, message: `The overrides for "${target}" must be an object of servers.` }
+        };
+    }
+    for (const [name, override] of Object.entries(targetSection.mcpServers)) {
+        if (!name.trim()) {
+            return {
+                ok: false,
+                issue: { location: `${target}.mcpServers`, message: `The overrides for "${target}" contain an empty server name.` }
+            };
+        }
+        if (override !== null && !isMcpConfig(override)) {
+            return {
+                ok: false,
+                issue: {
+                    location: `${target}.mcpServers.${name}`,
+                    message: `The override for "${name}" under "${target}" is not a usable MCP server declaration.`
+                }
+            };
+        }
+    }
+    return { ok: true, overrides: targetSection.mcpServers };
+}
+
+/**
+Parse and resolve the effective MCP server inventory for one client target
+from canonical RuleSync JSONC text.
+
+Follows RuleSync's wholesale target-override semantics: a target object entry
+replaces the shared `mcpServers` entry wholesale, and a `null` target entry
+explicitly excludes that server for the target.
+*/
+export function parseRuleSyncMcpTargetInventory(content: string, target: string, source: string = MCP_SOURCE): RuleSyncMcpTargetInventory {
+    if (!target.trim() || RESERVED_MCP_TOP_LEVEL_KEYS.has(target)) {
+        return invalidTargetInventory(source, target, [
+            {
+                location: target || source,
+                message: `Invalid MCP target name "${target}".`
+            }
+        ]);
+    }
+
+    const parsed = parseRuleSyncMcpDocument(content, source);
+    if (!parsed.ok) {
+        return invalidTargetInventory(source, target, parsed.issues);
+    }
+
+    const extracted = extractTargetMcpOverrides(parsed.document, target);
+    if (!extracted.ok) {
+        return invalidTargetInventory(source, target, [extracted.issue]);
+    }
+    const targetOverrides = extracted.overrides;
+
+    const names = [...new Set([...Object.keys(parsed.base), ...Object.keys(targetOverrides)])].sort(COLLATOR.compare);
+    const servers: RuleSyncMcpTargetServerEntry[] = [];
+    const excludedServers: string[] = [];
+    const effectiveNames = new Set<string>();
+
+    for (const name of names) {
+        const hasTargetOverride = Object.hasOwn(targetOverrides, name);
+        const baseConfig = isRecord(parsed.base[name]) ? parsed.base[name] : undefined;
+        const effective = effectiveMcpEntry(baseConfig, hasTargetOverride ? targetOverrides[name] : undefined);
+        if (effective === null) {
+            if (hasTargetOverride) excludedServers.push(name);
+            continue;
+        }
+        effectiveNames.add(name);
+        servers.push({
+            name,
+            origin: hasTargetOverride ? "target" : "shared",
+            registration: effective,
+            disabled: effective.disabled === true,
+            gatewayBackend: isRecord(parsed.backends[name]) ? parsed.backends[name] : null
+        });
+    }
+
+    const unregisteredGatewayBackends = Object.keys(parsed.backends)
+        .filter((name) => !effectiveNames.has(name))
+        .sort(COLLATOR.compare);
+
+    return {
+        source,
+        target,
+        valid: true,
+        issues: [],
+        servers,
+        excludedServers,
+        unregisteredGatewayBackends
+    };
+}
+
+/**
+Read and resolve a canonical RuleSync MCP JSON/JSONC file for one client target.
+*/
+export function loadRuleSyncMcpTargetInventoryFromFile(
+    sourcePath: string,
+    target: string,
+    sourceLabel: string = sourcePath
+): RuleSyncMcpTargetInventory {
+    if (!existsSync(sourcePath)) {
+        return {
+            source: sourceLabel,
+            target,
+            valid: null,
+            issues: [],
+            servers: [],
+            excludedServers: [],
+            unregisteredGatewayBackends: []
+        };
+    }
+    let content: string;
+    try {
+        content = readFileSync(sourcePath, "utf8");
+    } catch {
+        return {
+            source: sourceLabel,
+            target,
+            valid: null,
+            issues: [],
+            servers: [],
+            excludedServers: [],
+            unregisteredGatewayBackends: []
+        };
+    }
+    return parseRuleSyncMcpTargetInventory(content, target, sourceLabel);
+}
+
+function parseMcpState(content: string): RuleSyncMcpState | null {
+    const source = MCP_SOURCE;
+    const parsed = parseRuleSyncMcpDocument(content, source);
+    if (!parsed.ok) {
+        return {
+            source,
+            valid: false,
+            issues: parsed.issues,
             servers: []
         };
     }
 
-    const backends = isRecord(document.gatewayBackends) ? document.gatewayBackends : {};
-    const { servers, invalid } = parseBaseMcpServers(declarations, backends);
+    const { servers, invalid } = parseBaseMcpServers(parsed.base, parsed.backends);
     if (servers === null) {
         return {
             source,
@@ -863,7 +1165,7 @@ function parseMcpState(content: string): RuleSyncMcpState | null {
         };
     }
 
-    const invalidOverride = applyMcpTargetOverrides(document, servers);
+    const invalidOverride = applyMcpTargetOverrides(parsed.document, servers);
     if (invalidOverride !== null) {
         return {
             source,
@@ -1983,6 +2285,18 @@ export class RuleSyncRepository {
     }
 
     /**
+  The resolved MCP server inventory for one client target.
+
+  Carries effective client registrations after wholesale target overrides,
+  explicit `null` exclusions, disabled flags, and matching `gatewayBackends`
+  entries. Intended for internal config renderers rather than public Control
+  API responses.
+  */
+    loadMcpTargetInventory(target: string): RuleSyncMcpTargetInventory {
+        return loadRuleSyncMcpTargetInventoryFromFile(path.join(this.repositoryRoot, MCP_SOURCE), target, MCP_SOURCE);
+    }
+
+    /**
   The canonical launch configuration one target would receive.
   
   This is the declaration side of the MCP reconciliation: the applied
@@ -1996,72 +2310,31 @@ export class RuleSyncRepository {
   be applied. Neither ever produces a server list.
   */
     loadMcpLaunchState(target: string): RuleSyncMcpLaunchState {
-        const source = MCP_SOURCE;
-        const mcpPath = path.join(this.repositoryRoot, source);
-        if (!existsSync(mcpPath)) return { source, valid: null, issues: [], target, servers: [] };
-
-        let content: string;
-        try {
-            content = readFileSync(mcpPath, "utf8");
-        } catch {
-            // Unreadable is not invalid. The file is present and nothing about its
-            // contents has been read, so no fault may be attributed to it and no
-            // server may be projected from a guess.
-            return { source, valid: null, issues: [], target, servers: [] };
-        }
-
-        const errors: ParseError[] = [];
-        const document: unknown = parse(content, errors, {
-            allowTrailingComma: true
-        });
-        if (errors.length > 0) {
+        const inventory = this.loadMcpTargetInventory(target);
+        if (inventory.valid !== true) {
             return {
-                source,
-                valid: false,
-                issues: errors.map((error) => jsoncParseIssue(content, error)),
-                target,
-                servers: []
-            };
-        }
-        if (!isRecord(document)) {
-            return {
-                source,
-                valid: false,
-                issues: [{ location: source, message: "The MCP source must be a JSON object." }],
+                source: MCP_SOURCE,
+                valid: inventory.valid,
+                issues: inventory.issues,
                 target,
                 servers: []
             };
         }
 
-        const base = isRecord(document.mcpServers) ? document.mcpServers : {};
-        const backends = isRecord(document.gatewayBackends) ? document.gatewayBackends : {};
-        const overrides: Record<string, unknown> = {};
-        for (const [name, value] of Object.entries(document)) {
-            if (["$schema", "mcpServers", "gatewayBackends"].includes(name) || !isRecord(value) || !isRecord(value.mcpServers)) continue;
-            overrides[name] = value.mcpServers;
-        }
-        const targetOverrides = isRecord(overrides[target]) ? overrides[target] : {};
-
-        const names = new Set([...Object.keys(base), ...Object.keys(targetOverrides)]);
-        const servers: McpServerLaunchConfig[] = [...names]
-            .sort(COLLATOR.compare)
-            .map((name) => {
-                const baseConfig = isRecord(base[name]) ? base[name] : undefined;
-                const entry = effectiveMcpEntry(baseConfig, Object.hasOwn(targetOverrides, name) ? targetOverrides[name] : undefined);
-                if (entry === null) return null;
+        const servers: McpServerLaunchConfig[] = inventory.servers
+            .map((entry) => {
                 // What the gateway applies is the backend it owns; the
                 // registration a client reads is the gateway-facing adapter.
-                const backend = isRecord(backends[name]) ? backends[name] : undefined;
-                const launch = mcpLaunchKeys(backend ?? entry);
+                const launch = mcpLaunchKeys(entry.gatewayBackend ?? entry.registration);
                 // A server the projection would drop is not part of the declared
                 // configuration: RuleSync writes a server that has no launch
                 // configuration and is not disabled as nothing at all, so declaring it
                 // here would report a difference the projection never had.
-                if (Object.keys(launch).length === 0 && entry.disabled !== true) return null;
-                return publishMcpLaunchConfig(name, launch);
+                if (Object.keys(launch).length === 0 && !entry.disabled) return null;
+                return publishMcpLaunchConfig(entry.name, launch);
             })
             .filter((server): server is McpServerLaunchConfig => server !== null);
-        return { source, valid: true, issues: [], target, servers };
+        return { source: MCP_SOURCE, valid: true, issues: [], target, servers };
     }
 
     /**

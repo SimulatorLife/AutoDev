@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { appendFileSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, fstatSync, openSync, readSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
 import { scanRecentSessions } from "../../src/diagnostics/fleet-scan.ts";
 import { hookDenialsResponse, summarizeHookDenials } from "../../src/diagnostics/hook-denials.ts";
 import { listRecentSessionsResponse, rolloutFiles, rolloutRoots } from "../../src/diagnostics/rollout-discovery.ts";
+import type { BoundedLogFilesystem } from "../../src/files/bounded-log.ts";
 import { fixture, hookLine, OTHER } from "./fixture.ts";
 
 const NOW = Date.parse("2026-09-19T12:00:00.000Z");
@@ -55,7 +56,7 @@ test("the PreToolUse denials in the window are aggregated by policy, role and re
                 })
             ].join("\n")
         );
-        const summary = summarizeHookDenials(home, 7, NOW);
+        const summary = summarizeHookDenials(home, { sinceDays: 7, nowMs: NOW });
         assert.equal(summary.preToolUseDenials, 2);
         assert.equal(summary.byPolicy["no-secrets"], 2);
         assert.equal(summary.byRole.worker, 2);
@@ -66,12 +67,21 @@ test("the PreToolUse denials in the window are aggregated by policy, role and re
     }
 });
 
-test("a window with no hook log is empty, not an error", () => {
+test("a window with no hook log distinguishes missing from an existing empty log", () => {
     const { home, cleanup } = fixture();
     try {
-        const summary = summarizeHookDenials(home, 7, NOW);
-        assert.equal(summary.preToolUseDenials, 0);
-        assert.equal(summary.totalLines, 0);
+        const missing = summarizeHookDenials(home, { sinceDays: 7, nowMs: NOW });
+        assert.equal(missing.preToolUseDenials, 0);
+        assert.equal(missing.totalLines, 0);
+        assert.equal(missing.coverage.status, "missing");
+        assert.deepEqual(missing.coverage.reasons, []);
+
+        writeFileSync(path.join(home, "hooks", "hooks.log"), "", "utf8");
+        const existingEmpty = summarizeHookDenials(home, { sinceDays: 7, nowMs: NOW });
+        assert.equal(existingEmpty.preToolUseDenials, 0);
+        assert.equal(existingEmpty.totalLines, 0);
+        assert.equal(existingEmpty.coverage.status, "complete");
+        assert.deepEqual(existingEmpty.coverage.reasons, []);
     } finally {
         cleanup();
     }
@@ -80,9 +90,174 @@ test("a window with no hook log is empty, not an error", () => {
 test("the hook denial response carries the contract's schema", () => {
     const { home, cleanup } = fixture();
     try {
-        const response = hookDenialsResponse(home, 30, NOW);
-        assert.equal(response.schema, "autodev-session-hook-denials-v1");
+        const response = hookDenialsResponse(home, { sinceDays: 30, nowMs: NOW });
+        assert.equal(response.schema, "autodev-session-hook-denials-v2");
         assert.equal(response.summary.sinceDays, 30);
+        assert.equal(response.summary.coverage.status, "missing");
+        assert.deepEqual(response.summary.coverage.reasons, []);
+    } finally {
+        cleanup();
+    }
+});
+
+test("summarizeHookDenials preserves exact counts with out-of-order timestamps, CRLF, malformed rows, Unicode, and unterminated last line", () => {
+    const { home, cleanup } = fixture();
+    try {
+        const logFile = path.join(home, "hooks", "hooks.log");
+        const content = [
+            hookLine({
+                time: "2026-09-18T23:00:00.000Z",
+                event: "PreToolUse",
+                decision: "deny",
+                policy: "no-secrets",
+                role: "worker",
+                reason: "blocks 日本語 secret 🚀",
+                commandHead: "cat .env.日本語"
+            }),
+            "{malformed-json",
+            hookLine({
+                time: "2026-08-01T00:00:00.000Z",
+                event: "PreToolUse",
+                decision: "deny",
+                policy: "old-policy",
+                role: "worker"
+            }),
+            hookLine({
+                time: "2026-09-17T01:00:00.000Z",
+                event: "PreToolUse",
+                decision: "deny",
+                policy: "no-secrets",
+                role: "reviewer",
+                reason: "blocks 日本語 secret 🚀",
+                commandHead: "cat .env.日本語"
+            })
+        ].join("\r\n");
+        writeFileSync(logFile, content, "utf8");
+
+        const summary = summarizeHookDenials(home, { sinceDays: 7, nowMs: NOW });
+        assert.equal(summary.coverage.status, "complete");
+        assert.deepEqual(summary.coverage.reasons, []);
+        assert.equal(summary.totalLines, 4);
+        assert.equal(summary.preToolUseDenials, 2);
+        assert.deepEqual(summary.byPolicy, { "no-secrets": 2 });
+        assert.deepEqual(summary.byRole, { worker: 1, reviewer: 1 });
+        assert.deepEqual(summary.byReason, [{ reason: "blocks 日本語 secret 🚀", count: 2 }]);
+        assert.deepEqual(summary.topCommands, [{ commandHead: "cat .env.日本語", policy: "no-secrets", count: 2 }]);
+    } finally {
+        cleanup();
+    }
+});
+
+test("summarizeHookDenials reports explicit partial coverage on oversized lines, byte/line/aggregate budgets, sparse logs, and rotation", () => {
+    const { home, cleanup } = fixture();
+    try {
+        const logFile = path.join(home, "hooks", "hooks.log");
+        const validRow = hookLine({
+            time: "2026-09-18T21:00:00.000Z",
+            event: "PreToolUse",
+            decision: "deny",
+            policy: "p1",
+            role: "r1",
+            reason: "reason-1",
+            commandHead: "cmd-1"
+        });
+        const oversizedRow = JSON.stringify({
+            time: "2026-09-18T21:01:00.000Z",
+            event: "PreToolUse",
+            decision: "deny",
+            policy: "p2",
+            role: "r2",
+            reason: "x".repeat(500)
+        });
+        writeFileSync(logFile, `${validRow}\n${oversizedRow}\n${validRow}\n`, "utf8");
+
+        const oversizedSummary = summarizeHookDenials(home, { sinceDays: 7, nowMs: NOW, maxLineBytes: 256 });
+        assert.equal(oversizedSummary.coverage.status, "partial");
+        assert.equal(oversizedSummary.coverage.oversizedLines, 1);
+        assert.deepEqual(oversizedSummary.coverage.reasons, ["oversized_line"]);
+        assert.equal(oversizedSummary.preToolUseDenials, 2);
+
+        const byteBudgetSummary = summarizeHookDenials(home, {
+            sinceDays: 7,
+            nowMs: NOW,
+            maxBytes: Buffer.byteLength(validRow, "utf8") + 10
+        });
+        assert.equal(byteBudgetSummary.coverage.status, "partial");
+        assert.ok(byteBudgetSummary.coverage.reasons.includes("byte_budget"));
+        assert.equal(byteBudgetSummary.preToolUseDenials, 1);
+
+        const lineBudgetSummary = summarizeHookDenials(home, { sinceDays: 7, nowMs: NOW, maxLines: 1 });
+        assert.equal(lineBudgetSummary.coverage.status, "partial");
+        assert.deepEqual(lineBudgetSummary.coverage.reasons, ["line_budget"]);
+        assert.equal(lineBudgetSummary.preToolUseDenials, 1);
+
+        const uniqueRows = [
+            hookLine({
+                time: "2026-09-18T21:00:00.000Z",
+                event: "PreToolUse",
+                decision: "deny",
+                policy: "p1",
+                role: "r1",
+                reason: "a",
+                commandHead: "c1"
+            }),
+            hookLine({
+                time: "2026-09-18T21:01:00.000Z",
+                event: "PreToolUse",
+                decision: "deny",
+                policy: "p2",
+                role: "r2",
+                reason: "b",
+                commandHead: "c2"
+            }),
+            hookLine({
+                time: "2026-09-18T21:02:00.000Z",
+                event: "PreToolUse",
+                decision: "deny",
+                policy: "p3",
+                role: "r3",
+                reason: "c",
+                commandHead: "c3"
+            })
+        ].join("\n");
+        writeFileSync(logFile, `${uniqueRows}\n`, "utf8");
+        const cardinalitySummary = summarizeHookDenials(home, { sinceDays: 7, nowMs: NOW, maxAggregateEntries: 2 });
+        assert.equal(cardinalitySummary.coverage.status, "partial");
+        assert.deepEqual(cardinalitySummary.coverage.reasons, ["aggregate_cardinality_budget"]);
+        assert.equal(cardinalitySummary.preToolUseDenials, 3);
+        assert.equal(Object.keys(cardinalitySummary.byPolicy).length, 2);
+        assert.equal(Object.keys(cardinalitySummary.byRole).length, 2);
+
+        // Sparse large log exceeds default 64 MiB byte budget cleanly without exhausting memory.
+        writeFileSync(logFile, `${validRow}\n`, "utf8");
+        truncateSync(logFile, 70 * 1024 * 1024);
+        const sparseSummary = summarizeHookDenials(home, { sinceDays: 7, nowMs: NOW });
+        assert.equal(sparseSummary.coverage.status, "partial");
+        assert.ok(sparseSummary.coverage.reasons.includes("byte_budget"));
+        assert.equal(sparseSummary.coverage.fileBytes, 70 * 1024 * 1024);
+
+        // Log rotation/truncation to a fresh smaller file produces a complete summary of the new file.
+        writeFileSync(logFile, `${validRow}\n`, "utf8");
+        const rotatedSummary = summarizeHookDenials(home, { sinceDays: 7, nowMs: NOW });
+        assert.equal(rotatedSummary.coverage.status, "complete");
+        assert.equal(rotatedSummary.preToolUseDenials, 1);
+
+        // Concurrent growth during read is detected deterministically and reported as partial coverage.
+        let statsCount = 0;
+        const mutatingFilesystem: BoundedLogFilesystem = {
+            openSync,
+            closeSync,
+            readSync,
+            fstatSync: ((descriptor: number, options?: unknown) => {
+                const stat = fstatSync(descriptor, options as Parameters<typeof fstatSync>[1]);
+                statsCount += 1;
+                if (statsCount === 1) appendFileSync(logFile, `${validRow}\n`, "utf8");
+                return stat;
+            }) as typeof fstatSync
+        };
+        const changedSummary = summarizeHookDenials(home, { sinceDays: 7, nowMs: NOW, filesystem: mutatingFilesystem });
+        assert.equal(changedSummary.coverage.status, "partial");
+        assert.deepEqual(changedSummary.coverage.reasons, ["file_changed_during_read"]);
     } finally {
         cleanup();
     }

@@ -1,10 +1,7 @@
-import { realpathSync } from "node:fs";
-import path from "node:path";
-
 import { isGithubWorkspace } from "@simulatorlife/autodev-core";
 
 import { ConfigRepository, type WorkspaceCatalogRead } from "../config/config-repository.ts";
-import { isPathWithin } from "../files/path-containment.ts";
+import { isPathWithin, resolveExistingPhysicalDirectory, resolveObservationalPath } from "../files/path-containment.ts";
 import { isUserControlledProjectDirectory, physicalProjectDirectoryIdentity, projectIdForIdentity } from "./project-identity.ts";
 import {
     nearestRepositoryBoundary,
@@ -25,20 +22,12 @@ export interface WorkspaceIdentity {
     readonly repositoryRoot: string;
 }
 
-function physicalPath(directory: string): string {
-    try {
-        return realpathSync(directory);
-    } catch {
-        return path.resolve(directory);
-    }
-}
-
 function registeredWorkspaceId(directory: string, catalog: WorkspaceCatalogRead, containingRoot?: string): string | null {
     if (catalog.status !== "valid") return null;
     let containing: { readonly id: string; readonly pathLength: number } | null = null;
     for (const workspace of catalog.workspaces) {
         if (!workspace.localPath) continue;
-        const configuredPath = physicalPath(workspace.localPath);
+        const configuredPath = resolveObservationalPath(workspace.localPath);
         if (configuredPath === directory) return workspace.id;
         if (
             (containingRoot === undefined || isPathWithin(containingRoot, configuredPath)) &&
@@ -58,7 +47,7 @@ The repository root is returned so telemetry can derive a bounded fallback
 label without repeating repository discovery.
 */
 export function resolveWorkspaceIdentity(workspacePath: string, options: WorkspaceIdentityOptions = {}): WorkspaceIdentity {
-    const directory = physicalPath(workspacePath);
+    const directory = resolveObservationalPath(workspacePath);
     const { root: repositoryRoot, status: boundaryStatus } = nearestRepositoryBoundary(directory);
     const hasGitBoundary = boundaryStatus !== "absent";
     const catalogOptions = {
@@ -82,7 +71,7 @@ export function resolveWorkspaceIdentity(workspacePath: string, options: Workspa
     const commonDirectory = readRepositoryCommonDirectory(repositoryRoot);
     if (commonDirectory !== null && catalog.status === "valid") {
         const registered = catalog.workspaces.filter(
-            (entry) => entry.localPath !== undefined && readRepositoryCommonDirectory(physicalPath(entry.localPath)) === commonDirectory
+            (entry) => entry.localPath !== undefined && readRepositoryCommonDirectory(resolveObservationalPath(entry.localPath)) === commonDirectory
         );
         if (registered.length > 1) return { workspaceId: null, repositoryRoot };
         const project = registered[0];
@@ -106,7 +95,7 @@ export function configuredObservedRepositoryIds(catalog: WorkspaceCatalogRead, o
         for (const entry of catalog.workspaces) {
             if (!entry.localPath || !isGithubWorkspace(entry)) continue;
             try {
-                const checkout = realpathSync(entry.localPath);
+                const checkout = resolveExistingPhysicalDirectory(entry.localPath);
                 const common = readRepositoryCommonDirectory(checkout);
                 if (!common || !isUserControlledProjectDirectory(checkout) || !isUserControlledProjectDirectory(common)) continue;
                 const projectId = projectIdForIdentity("git", physicalProjectDirectoryIdentity(common));

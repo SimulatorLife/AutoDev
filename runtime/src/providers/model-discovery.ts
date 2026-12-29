@@ -15,7 +15,10 @@ import {
     type ControlApiDiscoveredProviderModel,
     type ControlApiProviderModelDiscovery,
     type ControlApiProviderModelsResponse,
-    isRecord
+    isRecord,
+    resolveServiceHost,
+    resolveServicePort,
+    serviceEndpointOrigin
 } from "@simulatorlife/autodev-core";
 import { runCommand } from "@simulatorlife/autodev-data/subprocess";
 import { reconcileMcodeModelApiModels } from "@simulatorlife/autodev-runtime/platform";
@@ -40,6 +43,7 @@ import { z } from "zod";
 
 import type { ProviderRoute } from "../router/routing.ts";
 import { ROUTES, ROUTING_POLICY } from "../router/routing-state.ts";
+import { readBoundedResponseText } from "../shared/bounded-response.ts";
 import { readClaudeOAuthToken } from "./claude-credential.ts";
 import { loadCodexAuth } from "./codex-auth.ts";
 import { resolveOpencliServiceEndpoint } from "./opencli-role.ts";
@@ -367,30 +371,18 @@ async function listAgyModels(environment: NodeJS.ProcessEnv, timeoutMs: number, 
 }
 
 async function boundedResponseText(response: Response, limitBytes: number): Promise<string> {
-    const declaredLength = Number(response.headers.get("content-length"));
-    if (Number.isFinite(declaredLength) && declaredLength > limitBytes) {
+    const result = await readBoundedResponseText(response, {
+        maxBytes: limitBytes,
+        timeoutMs: PROVIDER_API_DISCOVERY_TIMEOUT_MS,
+        label: "Provider model-list response"
+    });
+    if (result.kind === "oversized") {
         throw new Error("Provider model-list response exceeded the size bound.");
     }
-    if (!response.body) return "";
-    const reader = response.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let totalBytes = 0;
-    const readNext = async (): Promise<void> => {
-        const { done, value } = await reader.read();
-        if (done) return;
-        totalBytes += value.byteLength;
-        if (totalBytes > limitBytes) {
-            void reader.cancel();
-            throw new Error("Provider model-list response exceeded the size bound.");
-        }
-        chunks.push(value);
-        await readNext();
-    };
-    await readNext();
-    return Buffer.concat(
-        chunks.map((chunk) => Buffer.from(chunk)),
-        totalBytes
-    ).toString("utf8");
+    if (result.kind !== "ok") {
+        throw new Error(result.message);
+    }
+    return result.text;
 }
 
 /**
@@ -784,7 +776,12 @@ export async function discoverBridgeModels(
     const operatorEndpoint = options.operatorEndpoint;
     const timeout = AbortSignal.timeout(operatorEndpoint ? 28_000 : PROVIDER_API_DISCOVERY_TIMEOUT_MS);
     const signal = options.parentSignal === undefined ? timeout : AbortSignal.any([options.parentSignal, timeout]);
-    const baseUrl = operatorEndpoint?.baseUrl ?? `http://${source.host}:${source.port}`;
+    const baseUrl =
+        operatorEndpoint?.baseUrl ??
+        serviceEndpointOrigin(
+            resolveServiceHost(source.host, "127.0.0.1", "OPENCLI_PROXY_HOST"),
+            resolveServicePort(source.port, { kind: "client-address", name: "OPENCLI_PROXY_PORT", fallback: 4004 })
+        );
     const response = await fetchImpl(`${baseUrl}/v1/models${source.query ? `?${source.query}` : ""}`, {
         method: operatorEndpoint ? "POST" : "GET",
         headers: { Accept: "application/json", ...(operatorEndpoint && { authorization: `Bearer ${operatorEndpoint.token}` }) },
@@ -820,10 +817,16 @@ One opencli provider's models: the opencli bridge lists every site's models
 (Gemini's read from the site itself), and each provider keeps its own.
 */
 export function opencliModelSource(provider: OpencliProvider, environment: NodeJS.ProcessEnv = process.env): BridgeModelListSource {
+    const host = resolveServiceHost(environment.OPENCLI_PROXY_HOST?.trim(), "127.0.0.1", "OPENCLI_PROXY_HOST");
+    const port = resolveServicePort(environment.OPENCLI_PROXY_PORT?.trim(), {
+        kind: "client-address",
+        name: "OPENCLI_PROXY_PORT",
+        fallback: 4004
+    });
     return {
         label: provider,
-        host: environment.OPENCLI_PROXY_HOST?.trim() || "127.0.0.1",
-        port: environment.OPENCLI_PROXY_PORT?.trim() || "4004",
+        host,
+        port: String(port),
         query: `provider=${provider}`,
         modelPrefix: `${provider}-`
     };

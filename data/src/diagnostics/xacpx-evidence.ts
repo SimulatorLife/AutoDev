@@ -14,7 +14,7 @@ Never leaks task prompts, outputs, worker handles beyond safe session IDs,
 secrets, or continuation tokens. Fails closed to empty on missing, symlinked,
 world-readable, oversized, or malformed files.
 */
-import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import path from "node:path";
 
 import {
@@ -37,6 +37,7 @@ import {
     type TaskFailureKind
 } from "@simulatorlife/autodev-core";
 
+import { isPrivateOwnedDirectory, readPrivateJsonFile } from "../files/private-read.ts";
 import { chatgptDigestFromNativeSessionId } from "./chatgpt-bindings.ts";
 
 const MAX_COORDINATOR_DIRS = 512;
@@ -47,33 +48,13 @@ const MAX_TURN_HISTORY_BYTES = 512 * 1024;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const GOAL_FILE_PATTERN = /^[0-9a-f]{64}\.json$/u;
 
-function readPrivateJsonFile(file: string, maxBytes: number): unknown {
-    let descriptor: number;
-    try {
-        descriptor = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    } catch {
-        return null;
-    }
-    try {
-        const stat = fstatSync(descriptor);
-        if (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o077) !== 0 || stat.size > maxBytes) {
-            return null;
-        }
-        return JSON.parse(readFileSync(descriptor, "utf8")) as unknown;
-    } catch {
-        return null;
-    } finally {
-        closeSync(descriptor);
-    }
-}
-
-function isPrivateDirectory(directory: string): boolean {
-    try {
-        const stat = lstatSync(directory);
-        return stat.isDirectory() && (stat.mode & 0o077) === 0;
-    } catch {
-        return false;
-    }
+function readPrivateEvidenceJson(file: string, maxBytes: number): unknown {
+    const result = readPrivateJsonFile(file, {
+        maxBytes,
+        directoryPolicy: "private-owned",
+        ownerPolicy: "current-user"
+    });
+    return result.ok ? result.value : null;
 }
 
 function safeWorkspaceLabel(workspace: unknown): string | null {
@@ -188,7 +169,7 @@ function parseCheckpoint(raw: unknown): ParsedCheckpoint | null {
 
 function readAllCoordinatorCheckpoints(codexHome: string): ParsedCheckpoint[] {
     const root = path.join(codexHome, "run", "xacpx-coordinators");
-    if (!isPrivateDirectory(root)) return [];
+    if (!isPrivateOwnedDirectory(root)) return [];
     let entries: string[];
     try {
         entries = readdirSync(root).slice(0, MAX_COORDINATOR_DIRS);
@@ -198,8 +179,8 @@ function readAllCoordinatorCheckpoints(codexHome: string): ParsedCheckpoint[] {
     const checkpoints: ParsedCheckpoint[] = [];
     for (const entry of entries) {
         const directory = path.join(root, entry);
-        if (!isPrivateDirectory(directory)) continue;
-        const parsed = parseCheckpoint(readPrivateJsonFile(path.join(directory, "checkpoint.json"), MAX_CHECKPOINT_BYTES));
+        if (!isPrivateOwnedDirectory(directory)) continue;
+        const parsed = parseCheckpoint(readPrivateEvidenceJson(path.join(directory, "checkpoint.json"), MAX_CHECKPOINT_BYTES));
         if (parsed) checkpoints.push(parsed);
     }
     return checkpoints;
@@ -554,7 +535,7 @@ export function readLinkedChatgptGoals(
     if (!digest) return { status: "unavailable", goals: [] };
     const expectedConversation = chatgptGoalConversationDigest(digest);
     const goalsDirectory = path.join(codexHome, "mcp-gateway", "goals");
-    if (!isPrivateDirectory(goalsDirectory)) return { status: "unavailable", goals: [] };
+    if (!isPrivateOwnedDirectory(goalsDirectory)) return { status: "unavailable", goals: [] };
     let names: string[];
     try {
         names = readdirSync(goalsDirectory).filter((name) => GOAL_FILE_PATTERN.test(name));
@@ -564,7 +545,7 @@ export function readLinkedChatgptGoals(
     let isPartial = names.length > MAX_GOAL_FILES;
     const linked: SessionLinkedGoalEvidence[] = [];
     for (const name of names.slice(0, MAX_GOAL_FILES)) {
-        const raw = readPrivateJsonFile(path.join(goalsDirectory, name), MAX_GOAL_FILE_BYTES);
+        const raw = readPrivateEvidenceJson(path.join(goalsDirectory, name), MAX_GOAL_FILE_BYTES);
         if (!isRecord(raw) || typeof raw.conversationDigest !== "string") {
             isPartial = true;
             continue;
@@ -612,8 +593,8 @@ export function readObservedChatgptTurns(
     const digest = nativeChatgptSessionId ? chatgptDigestFromNativeSessionId(nativeChatgptSessionId) : null;
     if (!digest) return { status: "unavailable", turns: [] };
     const goalsDirectory = path.join(codexHome, "mcp-gateway", "goals");
-    if (!isPrivateDirectory(goalsDirectory)) return { status: "unavailable", turns: [] };
-    const raw = readPrivateJsonFile(path.join(goalsDirectory, "browser-turn-history.json"), MAX_TURN_HISTORY_BYTES);
+    if (!isPrivateOwnedDirectory(goalsDirectory)) return { status: "unavailable", turns: [] };
+    const raw = readPrivateEvidenceJson(path.join(goalsDirectory, "browser-turn-history.json"), MAX_TURN_HISTORY_BYTES);
     if (!isRecord(raw) || raw.version !== 1 || !Array.isArray(raw.turns)) return { status: "unavailable", turns: [] };
     const turns: NativeObservedTurn[] = [];
     let isPartial = false;

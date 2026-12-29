@@ -3,8 +3,24 @@ import test from "node:test";
 
 import { CONTROL_API_LIVE_SESSION_IDENTITY_LIMIT } from "@simulatorlife/autodev-core";
 
-import { createAgentActivityTracker } from "../src/agents/agent-activity.ts";
+import {
+    AGENT_ACTIVITY_TTL_ENV,
+    createAgentActivityTracker,
+    DEFAULT_AGENT_ACTIVITY_TTL_MS,
+    resolveAgentActivityTtlMs
+} from "../src/agents/agent-activity.ts";
 import { UsageTracker } from "../src/router/usage.ts";
+
+test("agent activity TTL uses strict bounded duration configuration", () => {
+    assert.equal(resolveAgentActivityTtlMs({}), DEFAULT_AGENT_ACTIVITY_TTL_MS);
+    assert.equal(resolveAgentActivityTtlMs({ [AGENT_ACTIVITY_TTL_ENV]: "" }), DEFAULT_AGENT_ACTIVITY_TTL_MS);
+    assert.equal(resolveAgentActivityTtlMs({ [AGENT_ACTIVITY_TTL_ENV]: "12345" }), 12_345);
+
+    for (const value of ["300000ms", "0x10", "+100", "100.9", "-1", "2147483648"]) {
+        assert.throws(() => resolveAgentActivityTtlMs({ [AGENT_ACTIVITY_TTL_ENV]: value }), RangeError, value);
+    }
+    assert.throws(() => createAgentActivityTracker({ ttlMs: 0 }), RangeError);
+});
 
 test("live session projection distinguishes an observed empty tracker", () => {
     const tracker = createAgentActivityTracker({ now: () => 10 });

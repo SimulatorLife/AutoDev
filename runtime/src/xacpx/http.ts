@@ -37,6 +37,7 @@ import {
     startLogicalRequestSpan
 } from "../router/telemetry.ts";
 import { authorizeControlApiRequest } from "../shared/control-api-authorization.ts";
+import { readHttpRequestBody } from "../shared/http-request-body.ts";
 import { workspaceTelemetryKey } from "../telemetry/otel-resource-context.ts";
 import { AcpPinLedgerPublisher, acpPinsFile } from "./pin-ledger.ts";
 
@@ -101,18 +102,9 @@ function writeJson(response: ServerResponse, status: number, body: unknown, extr
     response.end(encoded);
 }
 
-async function readJsonObject(request: IncomingMessage): Promise<Record<string, unknown>> {
-    const chunks: Buffer[] = [];
-    let total = 0;
-    for await (const chunk of request) {
-        const chunkBuffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-        total += chunkBuffer.length;
-        if (total > MAX_BODY_BYTES) {
-            throw new Error("Request body exceeds 1 MiB limit.");
-        }
-        chunks.push(chunkBuffer);
-    }
-    const raw = Buffer.concat(chunks).toString("utf8").trim();
+async function readJsonObject(request: IncomingMessage, response: ServerResponse): Promise<Record<string, unknown>> {
+    const body = await readHttpRequestBody(request, response, { maxBytes: MAX_BODY_BYTES });
+    const raw = body.toString("utf8").trim();
     if (!raw) return {};
     const parsed: unknown = JSON.parse(raw);
     if (!isRecord(parsed)) {
@@ -136,7 +128,7 @@ async function handleSessionsCollection(request: IncomingMessage, response: Serv
         return;
     }
     try {
-        const body = await readJsonObject(request);
+        const body = await readJsonObject(request, response);
         if (Object.hasOwn(body, "sessionId")) {
             writeJson(response, 400, {
                 error: "Use the x-autodev-session-id header for a caller-assigned ACP session ID."
@@ -194,7 +186,7 @@ async function handleSessionPromptRoute(
         return;
     }
     try {
-        const body = await readJsonObject(request);
+        const body = await readJsonObject(request, response);
         const prompt = typeof body.prompt === "string" ? body.prompt : "";
         if (!prompt) {
             writeJson(response, 400, { error: "Field `prompt` is required." });

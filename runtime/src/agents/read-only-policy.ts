@@ -27,7 +27,14 @@ it, and the MCP servers a role may reach are the role's own contract.
 */
 
 import { tokenize } from "../shared/shell-tokenize.ts";
-import { normalizeToolName } from "../shared/tool-names.ts";
+import {
+    isMalformedMcpToolName,
+    MCP_SERVER_FILESYSTEM,
+    mcpToolName,
+    normalizeToolName,
+    parseMcpToolName,
+    tryMcpToolName
+} from "../shared/tool-names.ts";
 
 /**
 What the policy decided about one tool call.
@@ -51,10 +58,10 @@ when a provider launches a shared global `filesystem` MCP server without
 per-role `AUTODEV_MCP_READ_ONLY=1` isolation.
 */
 const READ_ONLY_FILESYSTEM_MCP_WRITE_TOOLS: ReadonlySet<string> = new Set([
-    "mcp__filesystem__write_file",
-    "mcp__filesystem__edit_file",
-    "mcp__filesystem__create_directory",
-    "mcp__filesystem__move_file"
+    mcpToolName(MCP_SERVER_FILESYSTEM, "write_file"),
+    mcpToolName(MCP_SERVER_FILESYSTEM, "edit_file"),
+    mcpToolName(MCP_SERVER_FILESYSTEM, "create_directory"),
+    mcpToolName(MCP_SERVER_FILESYSTEM, "move_file")
 ]);
 
 /**
@@ -1492,16 +1499,26 @@ decided. Every other tool -- reading a resource, searching the web, looking
 at an image -- is left alone.
 */
 export function evaluateReadOnlyToolCall(input: { readonly toolName: string; readonly toolInput: unknown }): ReadOnlyDecision {
-    const toolName = normalizeToolName(input.toolName);
-    if (READ_ONLY_FILESYSTEM_MCP_WRITE_TOOLS.has(toolName)) {
+    const parsedMcp = parseMcpToolName(input.toolName);
+    if (parsedMcp !== null) {
+        const normalizedMcpTool = tryMcpToolName(parsedMcp.server.toLowerCase(), normalizeToolName(parsedMcp.tool));
+        if (normalizedMcpTool !== null && READ_ONLY_FILESYSTEM_MCP_WRITE_TOOLS.has(normalizedMcpTool)) {
+            return {
+                allowed: false,
+                reason: "This role runs in a read-only sandbox and may not change files through the filesystem MCP server. Report what you found instead of editing."
+            };
+        }
+        // Other valid MCP server tools are governed by the role's execution
+        // contract and the server's own capabilities.
+        return ALLOWED;
+    }
+    if (isMalformedMcpToolName(input.toolName)) {
         return {
             allowed: false,
-            reason: "This role runs in a read-only sandbox and may not change files through the filesystem MCP server. Report what you found instead of editing."
+            reason: "This role runs in a read-only sandbox and refuses malformed MCP tool names."
         };
     }
-    // Other MCP server tools are governed by the role's execution contract and
-    // the server's own capabilities.
-    if (toolName.startsWith("mcp__")) return ALLOWED;
+    const toolName = normalizeToolName(input.toolName);
     if (WRITE_TOOL_NAMES.has(toolName)) {
         return {
             allowed: false,

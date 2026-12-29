@@ -41,7 +41,7 @@ import {
     safeAutoDevelopmentSessionId,
     safeRepositoryRelativePath
 } from "@simulatorlife/autodev-core";
-import { isPathWithin, physicalPath } from "@simulatorlife/autodev-data/files";
+import { isPathWithin, resolveObservationalPath } from "@simulatorlife/autodev-data/files";
 import { runCommand } from "@simulatorlife/autodev-data/subprocess";
 import { safeAutoDevelopmentWorkspaceKey } from "@simulatorlife/autodev-runtime/telemetry/resource-context";
 
@@ -296,7 +296,7 @@ export function resetChangeAttributionCacheForTest(): void {
 }
 
 async function resolveRepositoryRoot(workspacePath: string): Promise<string> {
-    const physical = physicalPath(workspacePath);
+    const physical = resolveObservationalPath(workspacePath);
     const cached = repositoryRootCache.get(physical);
     if (cached && existsSync(cached)) return cached;
     try {
@@ -304,7 +304,7 @@ async function resolveRepositoryRoot(workspacePath: string): Promise<string> {
             timeoutMs: GIT_TIMEOUT_MS
         });
         const topLevel = result.status === 0 ? result.stdout.trim() : "";
-        const resolved = topLevel ? physicalPath(topLevel) : physical;
+        const resolved = topLevel ? resolveObservationalPath(topLevel) : physical;
         if (repositoryRootCache.size >= 256) repositoryRootCache.clear();
         repositoryRootCache.set(physical, resolved);
         return resolved;
@@ -342,7 +342,7 @@ function splitLines(text: string): readonly string[] {
 
 function snapshotSinglePath(workspace: string, repositoryRoot: string, rawTarget: string): FileSnapshot {
     const resolved = path.isAbsolute(rawTarget) ? path.resolve(rawTarget) : path.resolve(workspace, rawTarget);
-    const candidatePhysical = existsSync(resolved) ? physicalPath(resolved) : resolved;
+    const candidatePhysical = existsSync(resolved) ? resolveObservationalPath(resolved) : resolved;
     const relative = isPathWithin(repositoryRoot, candidatePhysical)
         ? safeRepositoryRelativePath(path.relative(repositoryRoot, candidatePhysical))
         : null;
@@ -660,7 +660,7 @@ export async function snapshotFilesystemMutation(
     const targets = rawTargets.filter((value): value is string => typeof value === "string" && value.trim().length > 0);
     if (targets.length !== rawTargets.length) return null;
 
-    const physicalWorkspace = physicalPath(workspace);
+    const physicalWorkspace = resolveObservationalPath(workspace);
     const repositoryRoot = await resolveRepositoryRoot(physicalWorkspace);
     const repositoryRootDigest = shortDigest(repositoryRoot);
     const before = targets.map((target) => snapshotSinglePath(physicalWorkspace, repositoryRoot, target));
@@ -1150,7 +1150,7 @@ async function resolveGitCommitObject(repositoryRoot: string, reference: string)
 
 export async function snapshotGitCommitCommand(workspace: string, tool: string): Promise<GitCommitCommandSnapshot | null> {
     if (!GIT_COMMIT_COMMANDS.has(tool)) return null;
-    const physicalWorkspace = physicalPath(workspace);
+    const physicalWorkspace = resolveObservationalPath(workspace);
     const repositoryRoot = await resolveRepositoryRoot(physicalWorkspace);
     const headBefore = await resolveGitCommitObject(repositoryRoot, "HEAD");
     const headBeforeParent = headBefore ? await resolveGitCommitObject(repositoryRoot, `${headBefore}^`) : null;

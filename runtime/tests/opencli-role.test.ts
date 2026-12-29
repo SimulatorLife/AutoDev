@@ -19,6 +19,7 @@ import {
     type OpencliRoleTaskSpec,
     opencliRoleTurnBudgetSeconds,
     OpencliRoleTurnRejected,
+    resolveOpencliServiceEndpoint,
     runOpencliRoleTurn
 } from "../src/providers/opencli-role.ts";
 import { isOpencliModelSelectionRefusal, OpencliCommandError, parseOpencliOutput } from "../src/providers/opencli-turn.ts";
@@ -168,6 +169,13 @@ test("delegation uses the authenticated browser owner with native role argv and 
     });
     assert.equal(invalid.status, 400);
     assert.equal(calls.length, 0);
+    const oversized = await fetch(endpoint, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}` },
+        body: JSON.stringify({ ...request, padding: "x".repeat(512 * 1024) })
+    });
+    assert.equal(oversized.status, 400);
+    assert.equal(calls.length, 0, "oversized role turns cannot reach the runner");
     process.env[OPENCLI_ROUTER_AUTH_VARIABLE] = "incorrect-token";
     await assert.rejects(runOpencliRoleTurn(task), OpencliRoleTurnRejected);
     process.env[OPENCLI_ROUTER_AUTH_VARIABLE] = token;
@@ -783,4 +791,113 @@ test("processRunner refuses passive probes and a changed profile without spawnin
         (error: unknown) => error instanceof OpencliCommandError && error.code === "BROWSER_UNAVAILABLE"
     );
     assert.equal(calls, 1);
+});
+
+test("resolveOpencliServiceEndpoint validates credentials and port/host strictly", () => {
+    // Missing credential throws AUTH_REQUIRED
+    assert.throws(
+        () => resolveOpencliServiceEndpoint({}),
+        (error: unknown) => error instanceof OpencliRoleTurnRejected && (error as OpencliRoleTurnRejected).code === "AUTH_REQUIRED"
+    );
+
+    // Non-loopback host rejected
+    assert.throws(
+        () => {
+            resolveOpencliServiceEndpoint({
+                [OPENCLI_ROUTER_AUTH_VARIABLE]: "token",
+                CODEX_OPENCLI_PROXY_HOST: "192.168.1.1"
+            });
+        },
+        (error: unknown) =>
+            error instanceof OpencliRoleTurnRejected &&
+            (error as OpencliRoleTurnRejected).code === "COMMAND_EXEC" &&
+            (error as OpencliRoleTurnRejected).message.includes("loopback")
+    );
+
+    for (const invalidPort of ["not-a-port", "4100abc", "0x1004", "+4009", "4009.0", "70000", "0"]) {
+        assert.throws(
+            () =>
+                resolveOpencliServiceEndpoint({
+                    [OPENCLI_ROUTER_AUTH_VARIABLE]: "token",
+                    CODEX_OPENCLI_PROXY_PORT: invalidPort
+                }),
+            (error: unknown) => error instanceof OpencliRoleTurnRejected && error.code === "COMMAND_EXEC",
+            invalidPort
+        );
+    }
+});
+
+test("resolveOpencliServiceEndpoint formats IPv6 and returns correct endpoint URL", () => {
+    // IPv6 loopback with brackets
+    const result1 = resolveOpencliServiceEndpoint({
+        [OPENCLI_ROUTER_AUTH_VARIABLE]: "token",
+        CODEX_OPENCLI_PROXY_HOST: "[::1]",
+        CODEX_OPENCLI_PROXY_PORT: "4005"
+    });
+    assert.equal(result1.baseUrl, "http://[::1]:4005");
+    assert.equal(result1.token, "token");
+
+    // IPv6 loopback without brackets
+    const result2 = resolveOpencliServiceEndpoint({
+        [OPENCLI_ROUTER_AUTH_VARIABLE]: "token",
+        CODEX_OPENCLI_PROXY_HOST: "::1",
+        CODEX_OPENCLI_PROXY_PORT: "4006"
+    });
+    assert.equal(result2.baseUrl, "http://[::1]:4006");
+
+    // IPv4 loopback
+    const result3 = resolveOpencliServiceEndpoint({
+        [OPENCLI_ROUTER_AUTH_VARIABLE]: "token",
+        CODEX_OPENCLI_PROXY_HOST: "127.0.0.1",
+        CODEX_OPENCLI_PROXY_PORT: "4007"
+    });
+    assert.equal(result3.baseUrl, "http://127.0.0.1:4007");
+
+    // localhost hostname
+    const result4 = resolveOpencliServiceEndpoint({
+        [OPENCLI_ROUTER_AUTH_VARIABLE]: "token",
+        CODEX_OPENCLI_PROXY_HOST: "localhost",
+        CODEX_OPENCLI_PROXY_PORT: "4008"
+    });
+    assert.equal(result4.baseUrl, "http://localhost:4008");
+});
+
+test("resolveOpencliServiceEndpoint uses defaults for empty/unset values", () => {
+    // Unset host defaults to 127.0.0.1
+    const result1 = resolveOpencliServiceEndpoint({
+        [OPENCLI_ROUTER_AUTH_VARIABLE]: "token"
+    });
+    assert.equal(result1.baseUrl, "http://127.0.0.1:4004");
+
+    // Empty host string defaults to 127.0.0.1
+    const result2 = resolveOpencliServiceEndpoint({
+        [OPENCLI_ROUTER_AUTH_VARIABLE]: "token",
+        CODEX_OPENCLI_PROXY_HOST: ""
+    });
+    assert.equal(result2.baseUrl, "http://127.0.0.1:4004");
+
+    // Empty port string uses default port
+    const result3 = resolveOpencliServiceEndpoint({
+        [OPENCLI_ROUTER_AUTH_VARIABLE]: "token",
+        CODEX_OPENCLI_PROXY_PORT: ""
+    });
+    assert.equal(result3.baseUrl, "http://127.0.0.1:4004");
+});
+
+test("resolveOpencliServiceEndpoint rejects whitespace in configured endpoint values", () => {
+    for (const environment of [
+        {
+            [OPENCLI_ROUTER_AUTH_VARIABLE]: "token",
+            CODEX_OPENCLI_PROXY_HOST: " 127.0.0.1"
+        },
+        {
+            [OPENCLI_ROUTER_AUTH_VARIABLE]: "token",
+            CODEX_OPENCLI_PROXY_PORT: " 4009 "
+        }
+    ]) {
+        assert.throws(
+            () => resolveOpencliServiceEndpoint(environment),
+            (error: unknown) => error instanceof OpencliRoleTurnRejected && error.code === "COMMAND_EXEC"
+        );
+    }
 });

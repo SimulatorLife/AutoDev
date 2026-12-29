@@ -62,6 +62,45 @@ test("session-start surfaces the typed exit code from the ensure runner", async 
     assert.equal(await run(Buffer.from("{}")), 1);
 });
 
+test("session-start reports partial bounded Router tail coverage before printing its lines", async () => {
+    const runner = {
+        async runRouterEnsure(): Promise<RouterEnsureResult> {
+            return {
+                status: "fallback-failed",
+                exitCode: 1,
+                message: "Codex model router fallback failed to start.",
+                logTail: ["row-25-kkkk"],
+                logTailCoverage: {
+                    status: "partial",
+                    fileBytes: 40_351,
+                    startOffset: 23_967,
+                    endOffset: 40_351,
+                    scannedBytes: 16_384,
+                    droppedLines: 0,
+                    reasons: ["byte_budget", "partial_first_line_omitted"]
+                }
+            };
+        }
+    };
+    let stderr = "";
+    const originalWrite = process.stderr.write;
+    process.stderr.write = ((chunk: string | Uint8Array) => {
+        stderr += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
+        return true;
+    }) as typeof process.stderr.write;
+
+    try {
+        const run = createSessionStart(runner);
+        assert.equal(await run(Buffer.from("{}")), 1);
+    } finally {
+        process.stderr.write = originalWrite;
+    }
+
+    assert.match(stderr, /Codex model router fallback failed to start\./u);
+    assert.match(stderr, /\(log tail partial: byte_budget, partial_first_line_omitted; scanned 16384\/40351 bytes\)/u);
+    assert.ok(stderr.indexOf("log tail partial") < stderr.indexOf("row-25-kkkk"));
+});
+
 test("runRepositoryBootstrapSync resolves repository bootstrap directly through resolveRuntimeSourceRoot", () => {
     const previousHome = process.env.HOME;
     const previousRepositoryRoot = process.env.AUTODEV_REPO_ROOT;

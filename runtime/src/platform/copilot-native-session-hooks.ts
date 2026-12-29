@@ -3,11 +3,10 @@ Reconcile Copilot CLI's user-level lifecycle hooks for native session
 observations. The hook payload is reduced to the bounded native-session
 contract by the existing Runtime hook entrypoint.
 */
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
-import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
+import { commitJsonObjectSnapshotSync, type JsonConfigSnapshot, readJsonObjectSnapshotSync } from "@simulatorlife/autodev-data/files";
 
 import { isRecord } from "../shared/core-contract.ts";
 
@@ -85,19 +84,33 @@ function planCopilotNativeSessionHooks(
     };
 }
 
-function readHooks(settingsPath: string): unknown {
-    return existsSync(settingsPath) ? (JSON.parse(readFileSync(settingsPath, "utf8")) as unknown) : undefined;
+function readHooksSnapshot(settingsPath: string): JsonConfigSnapshot {
+    return readJsonObjectSnapshotSync(settingsPath, "Copilot CLI hooks");
 }
 
 /**
 Apply the managed lifecycle hooks and preserve the operator's other hooks.
+
+Skips no-op writes when the file already matches the projection and fails with
+`JsonConfigConflictError` if an operator edits the file after planning.
 */
-export function reconcileCopilotNativeSessionHooks(settingsPath: string, nodeExecutable: string, scriptPath: string, codexHome: string): void {
-    const plan = planCopilotNativeSessionHooks(readHooks(settingsPath), nodeExecutable, scriptPath, codexHome);
-    if (!plan.changed) return;
-    mkdirSync(path.dirname(settingsPath), { recursive: true, mode: 0o700 });
-    atomicWriteSync(settingsPath, `${JSON.stringify(plan.settings, null, 2)}\n`, {
-        mode: 0o600
+export function reconcileCopilotNativeSessionHooks(
+    settingsPath: string,
+    nodeExecutable: string,
+    scriptPath: string,
+    codexHome: string,
+    options: { readonly beforeWrite?: () => void } = {}
+): void {
+    const snapshot = readHooksSnapshot(settingsPath);
+    const plan = planCopilotNativeSessionHooks(snapshot.value, nodeExecutable, scriptPath, codexHome);
+    commitJsonObjectSnapshotSync({
+        filePath: settingsPath,
+        snapshot,
+        nextObject: plan.settings,
+        changed: plan.changed,
+        mode: 0o600,
+        parentMode: 0o700,
+        ...(options.beforeWrite !== undefined && { beforeWrite: options.beforeWrite })
     });
 }
 
@@ -110,5 +123,5 @@ export function copilotNativeSessionHooksDrift(
     scriptPath: string,
     codexHome: string
 ): readonly string[] {
-    return planCopilotNativeSessionHooks(readHooks(settingsPath), nodeExecutable, scriptPath, codexHome).missingEvents;
+    return planCopilotNativeSessionHooks(readHooksSnapshot(settingsPath).value, nodeExecutable, scriptPath, codexHome).missingEvents;
 }

@@ -9,10 +9,14 @@ import {
     controlApiPlaytestingCapabilitiesResponseSchema,
     PLAYTESTS_ANALYST_ROLE,
     type PlaytestSessionReference,
-    playtestVisualEpisodeRecordId
+    playtestVisualEpisodeRecordId,
+    resolveServiceHost,
+    resolveServicePort,
+    serviceEndpointOrigin
 } from "@simulatorlife/autodev-core";
 
 import { PLAYTEST_PROCESS_SESSION_HEADER } from "../control-api/playtesting-session-context.ts";
+import { readBoundedJsonResponse } from "../shared/bounded-response.ts";
 import { readRuntimeSecret } from "../shared/runtime-secrets.ts";
 import {
     playtestActiveRunsOutputSchema,
@@ -85,24 +89,17 @@ function loopbackBaseUrl(value: string): string {
     return url.origin;
 }
 
-async function boundedJson(response: Response): Promise<unknown> {
+async function boundedJson(response: Response, signal: AbortSignal): Promise<unknown> {
     if (!response.body) throw new TypeError("Control API returned an empty response.");
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    for await (const chunk of response.body) {
-        size += chunk.byteLength;
-        if (size > MAX_RESPONSE_BYTES) {
-            throw new TypeError("Control API run response exceeded its size bound.");
-        }
-        chunks.push(chunk);
+    const result = await readBoundedJsonResponse(response, {
+        maxBytes: MAX_RESPONSE_BYTES,
+        signal,
+        label: "Playtesting Control API response"
+    });
+    if (result.kind !== "ok") {
+        throw new TypeError(result.message);
     }
-    const bytes = new Uint8Array(size);
-    let offset = 0;
-    for (const chunk of chunks) {
-        bytes.set(chunk, offset);
-        offset += chunk.byteLength;
-    }
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    return result.data;
 }
 
 function errorForResponse(status: number, value: unknown): Error {
@@ -156,6 +153,7 @@ export function createPlaytestControlApiRunClient(
         if (session.role !== sessionRole) {
             throw new PlaytestMcpAuthorizationError("The MCP role does not match the scoped Playtesting Control API credential.");
         }
+        const requestSignal = AbortSignal.timeout(Math.max(DEFAULT_REQUEST_TIMEOUT_MS, waitMs + 5000));
         let response: Response;
         try {
             response = await fetcher(new URL(path, baseUrl), {
@@ -167,7 +165,7 @@ export function createPlaytestControlApiRunClient(
                     ...(body !== undefined && { "content-type": "application/json" })
                 },
                 ...(body !== undefined && { body: JSON.stringify(body) }),
-                signal: AbortSignal.timeout(Math.max(DEFAULT_REQUEST_TIMEOUT_MS, waitMs + 5000)),
+                signal: requestSignal,
                 cache: "no-store"
             });
         } catch {
@@ -175,7 +173,7 @@ export function createPlaytestControlApiRunClient(
         }
         let payload: unknown;
         try {
-            payload = await boundedJson(response);
+            payload = await boundedJson(response, requestSignal);
         } catch {
             throw new PlaytestMcpUnavailableError("The Runtime Control API response is malformed or oversized.");
         }
@@ -292,9 +290,17 @@ export function playtestControlApiRunClientFromEnvironment(
         return null;
     }
     const configuredUrl = environment.AUTODEV_CONTROL_API_BASE_URL?.trim();
-    const host = environment.AUTODEV_CONTROL_API_LISTEN_HOST?.trim();
-    const port = environment.AUTODEV_CONTROL_API_LISTEN_PORT?.trim() || "4101";
-    const baseUrl = configuredUrl || (host ? `http://${host}:${port}` : "");
+    const rawHost = environment.AUTODEV_CONTROL_API_LISTEN_HOST?.trim();
+    let baseUrl = configuredUrl ?? "";
+    if (!baseUrl && rawHost) {
+        const host = resolveServiceHost(rawHost, "127.0.0.1", "AUTODEV_CONTROL_API_LISTEN_HOST");
+        const port = resolveServicePort(environment.AUTODEV_CONTROL_API_LISTEN_PORT?.trim(), {
+            kind: "client-address",
+            name: "AUTODEV_CONTROL_API_LISTEN_PORT",
+            fallback: 4101
+        });
+        baseUrl = serviceEndpointOrigin(host, port);
+    }
     if (!baseUrl) {
         throw new PlaytestMcpUnavailableError("Configure the private Runtime Control API URL before enabling Playtesting MCP.");
     }

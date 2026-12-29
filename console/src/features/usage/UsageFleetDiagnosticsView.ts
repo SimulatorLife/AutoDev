@@ -299,6 +299,14 @@ function renderHookDenials(
     const denialsSubtitle = React.createElement(React.Fragment, null, "Since ", sinceDisplay);
     const policyCount = Object.keys(summary.byPolicy).length;
     const roleCount = Object.keys(summary.byRole).length;
+    const { coverage } = summary;
+    const coverageValue = coverage.status === "partial" ? "Partial" : coverage.status === "missing" ? "Log missing" : "Complete";
+    const coverageSubtitle =
+        coverage.status === "partial"
+            ? `${count(coverage.scannedBytes)} / ${count(coverage.fileBytes)} bytes (${coverage.reasons.join(", ")})`
+            : coverage.status === "missing"
+              ? "No hooks.log file found"
+              : `${count(coverage.scannedBytes)} bytes scanned`;
     const denialsGrid = React.createElement(
         StatGrid,
         { columns: 3 },
@@ -311,14 +319,28 @@ function renderHookDenials(
             title: "Policies",
             value: count(policyCount),
             subtitle: `${count(roleCount)} role(s)`
+        }),
+        React.createElement(StatCard, {
+            title: "Coverage",
+            value: coverageValue,
+            subtitle: coverageSubtitle
         })
     );
+    const partialCoverageBanner =
+        coverage.status === "partial"
+            ? React.createElement(
+                  "p",
+                  { className: CALLOUT_ERROR_CLASS, role: "status" },
+                  `Partial hook-denial coverage: scanned ${count(coverage.scannedBytes)} of ${count(coverage.fileBytes)} bytes (${coverage.reasons.join(", ")}).`
+              )
+            : null;
     const policyChartData = chartData(summary.byPolicy);
     const roleChartData = chartData(summary.byRole);
     return React.createElement(
         "div",
         { className: "flex flex-col gap-6" },
         React.createElement("nav", { "aria-label": "Hook denial window", className: "flex flex-wrap gap-3" }, ...windowLinks),
+        partialCoverageBanner,
         panel("Hook denials", denialsGrid),
         panel(
             "Denials by policy",

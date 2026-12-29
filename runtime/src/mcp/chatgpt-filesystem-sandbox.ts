@@ -5,7 +5,12 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
-import { arePathsOverlapping, isPathWithin, physicalPath } from "@simulatorlife/autodev-data/files";
+import {
+    arePathsOverlapping,
+    isPathWithin,
+    resolveExistingPhysicalDirectory,
+    resolvePathWithExistingAncestor
+} from "@simulatorlife/autodev-data/files";
 import { runCommand, runCommandSync } from "@simulatorlife/autodev-data/subprocess";
 import { z } from "zod";
 
@@ -143,7 +148,7 @@ function filesystemReadOnlyRoots(
     const skills = options.skillRoots ?? resolveSkillRoots(repositoryRoot);
     const providerRoots = options.surface === "local" ? localFilesystemReadOnlyDirectories(runtimeSource, home, codexHome) : [];
     const roots = [...skills.filter((directory) => existsSync(directory)), ...providerRoots];
-    return [...new Set(roots.map(physicalPath))].filter((directory) => !arePathsOverlapping(directory, workspace));
+    return [...new Set(roots.map(resolvePathWithExistingAncestor))].filter((directory) => !arePathsOverlapping(directory, workspace));
 }
 
 /**
@@ -167,9 +172,9 @@ export function externalMcpBackend(
     if (process.platform !== "darwin" || !existsSync(sandboxExecutable)) throw new Error("External MCP confinement requires macOS sandbox-exec");
     const readOnly = options.readOnly === undefined ? (options.role === undefined ? false : isReadOnlyRole(options.role)) : options.readOnly;
     const binary = resolveDirectNodeExecutable(node, workspace);
-    const physicalHome = physicalPath(home);
-    const physicalCodexHome = physicalPath(codexHome);
-    const physicalWorkspace = physicalPath(workspace);
+    const physicalHome = resolveExistingPhysicalDirectory(home);
+    const physicalCodexHome = resolvePathWithExistingAncestor(codexHome);
+    const physicalWorkspace = resolveExistingPhysicalDirectory(workspace);
     const runtimeSource = options.runtimeSource ?? OWN_RUNTIME_SOURCE;
 
     if (server === MCP_SERVER_FILESYSTEM) {

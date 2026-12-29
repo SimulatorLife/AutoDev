@@ -887,19 +887,53 @@ test("an invalid Control API listener is refused before the ingress listens on a
     try {
         await chmod(directory, 0o700);
         const controlSocket = path.join(directory, "control.sock");
-        await assert.rejects(
-            startRouterIngressProcess({
-                AUTODEV_ROUTER_INGRESS_CONTROL_SOCKET: controlSocket,
-                AUTODEV_ROUTER_RELEASES_DIRECTORY: directory,
-                AUTODEV_XACPX_ORCHESTRATION_SOCKET: "none",
-                CODEX_MODEL_ROUTER_PORT: "0",
-                AUTODEV_CONTROL_API_LISTEN_HOST: "127.0.0.1",
-                AUTODEV_CONTROL_API_LISTEN_PORT: "65536"
-            }),
-            /AUTODEV_CONTROL_API_LISTEN_PORT must be between 0 and 65535/u
-        );
+        for (const invalidPort of ["4101abc", "0x100d", "+4101", "4101.0", "65536"]) {
+            await assert.rejects(
+                startRouterIngressProcess({
+                    AUTODEV_ROUTER_INGRESS_CONTROL_SOCKET: controlSocket,
+                    AUTODEV_ROUTER_RELEASES_DIRECTORY: directory,
+                    AUTODEV_XACPX_ORCHESTRATION_SOCKET: "none",
+                    CODEX_MODEL_ROUTER_PORT: "0",
+                    AUTODEV_CONTROL_API_LISTEN_HOST: "127.0.0.1",
+                    AUTODEV_CONTROL_API_LISTEN_PORT: invalidPort
+                }),
+                RangeError,
+                invalidPort
+            );
+            // Validation happens before the supervisor can create its socket.
+            await assert.rejects(stat(controlSocket), { code: "ENOENT" });
+        }
         // Nothing was left listening behind the refusal.
         await assert.rejects(stat(controlSocket), { code: "ENOENT" });
+    } finally {
+        await removeTestDirectory(directory);
+    }
+});
+
+test("ingress public listener configuration rejects malformed ports, hosts, and durations before binding", async () => {
+    const directory = createShortTemporaryDirectory("adic-", DAEMON_SOCKET_RESERVED_BYTES);
+    try {
+        await chmod(directory, 0o700);
+        const controlSocket = path.join(directory, "control.sock");
+        const invalidSettings = [
+            { CODEX_MODEL_ROUTER_PORT: "4100abc" },
+            { CODEX_MODEL_ROUTER_HOST: "127.0.0.1:4100" },
+            { AUTODEV_ROUTER_INGRESS_DRAIN_MS: "30ms" }
+        ];
+
+        for (const setting of invalidSettings) {
+            await assert.rejects(
+                startRouterIngressProcess({
+                    AUTODEV_ROUTER_INGRESS_CONTROL_SOCKET: controlSocket,
+                    AUTODEV_ROUTER_RELEASES_DIRECTORY: directory,
+                    AUTODEV_XACPX_ORCHESTRATION_SOCKET: "none",
+                    AUTODEV_CONTROL_API_DISABLED: "1",
+                    ...setting
+                }),
+                RangeError
+            );
+            await assert.rejects(stat(controlSocket), { code: "ENOENT" });
+        }
     } finally {
         await removeTestDirectory(directory);
     }
@@ -913,6 +947,14 @@ test("the Control API listener accepts port 0 for a port the system chooses", ()
         }),
         { host: "127.0.0.1", port: 0 }
     );
+    assert.deepEqual(
+        configuredControlApiListener(0, {
+            AUTODEV_CONTROL_API_LISTEN_HOST: "[::1]",
+            AUTODEV_CONTROL_API_LISTEN_PORT: "4101"
+        }),
+        { host: "::1", port: 4101 }
+    );
+    assert.throws(() => configuredControlApiListener(0, { AUTODEV_CONTROL_API_LISTEN_HOST: "localhost:4101" }), RangeError);
     assert.equal(configuredControlApiListener(0, {}), null);
 });
 

@@ -13,6 +13,7 @@ the session-diagnostics skill uses that MCP surface.
 */
 
 export * from "./change-attribution.ts";
+export * from "./codex-native-rollout.ts";
 export * from "./fleet-scan.ts";
 export * from "./hook-denials.ts";
 export * from "./live-context.ts";

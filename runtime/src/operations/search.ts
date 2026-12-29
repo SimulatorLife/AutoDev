@@ -30,6 +30,7 @@ import { createChatgptGoalStore } from "../mcp/chatgpt-goals.ts";
 import { readExternalWorkspaceState } from "../mcp/external-workspace-state.ts";
 import { coordinatorJournalDirectory, searchRetainedTaskEvidence } from "../router/xacpx-journal.ts";
 import { mcpGatewayDirectory } from "../shared/local-admission.ts";
+import { tryMcpToolName } from "../shared/tool-names.ts";
 import { diagnosticsRouterLog, lookupAutoDevelopmentTaskEvidence, resolveAutoDevelopmentCodexHome } from "./autodev-diagnostics.ts";
 import { readToolsCatalog } from "./tools-catalog.ts";
 import { readWorkspaceCatalog } from "./workspace-catalog.ts";
@@ -327,10 +328,12 @@ const CATALOG_SOURCES: readonly CatalogSource[] = [
     },
     {
         source: "tools",
-        read: (repositoryRoot) =>
-            readToolsCatalog(repositoryRoot).tools.map((tool) => {
-                const qualified = tool.server ? `mcp__${tool.server}__${tool.name}` : tool.name;
-                return {
+        read: (repositoryRoot) => {
+            const entries: CatalogCandidate[] = [];
+            for (const tool of readToolsCatalog(repositoryRoot).tools) {
+                const qualified = tool.server ? tryMcpToolName(tool.server, tool.name) : tool.name;
+                if (qualified === null) continue;
+                entries.push({
                     result: {
                         kind: "tool",
                         id: qualified,
@@ -340,8 +343,10 @@ const CATALOG_SOURCES: readonly CatalogSource[] = [
                     },
                     text: `tool ${qualified} ${tool.description}`,
                     exactNames: [tool.name, qualified]
-                };
-            })
+                });
+            }
+            return entries;
+        }
     },
     {
         source: "prompts",

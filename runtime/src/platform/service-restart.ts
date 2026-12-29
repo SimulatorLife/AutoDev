@@ -1,9 +1,18 @@
-import { closeSync, existsSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
+import {
+    type ClientAddressPort,
+    type DurationMs,
+    resolveBoundedInteger,
+    resolveDurationMs,
+    resolveServiceHost,
+    resolveServicePort,
+    serviceEndpointUrl
+} from "@simulatorlife/autodev-core";
+import { type BoundedLogTailResult, formatBoundedLogTailCoverageNote, readBoundedLogTail } from "@simulatorlife/autodev-data/files";
 import { runCommandSync } from "@simulatorlife/autodev-data/subprocess";
-import { parseNonNegativeInteger } from "@simulatorlife/autodev-runtime/shared/environment";
 import { resolveCommandOnPath } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import {
@@ -29,25 +38,19 @@ import {
 import { isIpcEndpointListening } from "../shared/unix-socket-ownership.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 import { buildConsole } from "./console-build.ts";
-import { LABEL_AUTODEV_CONSOLE as CONSOLE_SERVICE_LABEL, resolveConsolePort } from "./console-ensure.ts";
+import { LABEL_AUTODEV_CONSOLE as CONSOLE_SERVICE_LABEL } from "./console-ensure.ts";
 import { ingressControlSocketPath, readIngressControlSecret } from "./install-state.ts";
 import { LaunchdClient } from "./macos/launchd.ts";
+import { type Observation, observeProcessCommandLine, observeProcessStart, observeTcpListeners, observeWorkingDirectory } from "./os-observation.ts";
 import { ingressRuntimeFingerprint } from "./runtime-module-closure.ts";
 import { RUNTIME_SOURCE_LINK } from "./runtime-source-generation.ts";
 import { sleep } from "./sleep.ts";
 import { ensureUsageStack } from "./usage-stack.ts";
 
-const WHITESPACE_SPLIT_PATTERN = /\s+/u;
-const PID_NUMERIC_PATTERN = /^\d+$/u;
 const AUTH_TOKEN_PATTERN = /<key>CODEX_HOME<\/key>\s*<string>([^<]+)<\/string>/u;
 const JOB_PID_PATTERN = /^\tpid = (\d+)$/mu;
 const JOB_LAST_EXIT_PATTERN = /^\tlast exit code = (\d+)/mu;
 const JOB_STDERR_PATTERN = /^\tstderr path = (.+)$/mu;
-const LINE_SPLIT_PATTERN = /\r?\n/u;
-/**
-`lsof -Fn` prefixes each field's value with its field name.
-*/
-const LSOF_NAME_PREFIX = "n";
 
 export const LABEL_MODEL_ROUTER = "com.codex.model-router";
 export const LABEL_OPENCLI_PROXY = "com.codex.opencli-proxy";
@@ -85,9 +88,9 @@ export interface ServiceRestartOptions {
     readonly repositoryRoot: string;
     readonly home: string;
     readonly codexHome: string;
-    readonly consolePort: number;
+    readonly consolePort: ClientAddressPort;
     readonly readyAttempts: number;
-    readonly readyDelayMs: number;
+    readonly readyDelayMs: DurationMs;
 }
 
 export type RouterControlApiReadiness =
@@ -100,7 +103,7 @@ export interface ServiceRestartDependencies {
     readonly fileExists: (filePath: string) => boolean;
     readonly readFile: (filePath: string) => string;
     readonly fileSize?: ((filePath: string) => number | null) | undefined;
-    readonly logTail: (filePath: string, lines: number, afterByte?: number) => readonly string[];
+    readonly logTail: (filePath: string, lines: number, afterByte?: number) => BoundedLogTailResult;
     readonly commandAvailable: (command: string) => boolean;
     readonly buildConsole: () => void;
     /**
@@ -109,12 +112,17 @@ export interface ServiceRestartDependencies {
     readonly probe: (url: string, jsonBody?: string) => Promise<boolean>;
     readonly sleep: (ms: number) => Promise<void>;
     readonly run: (command: string, arguments_: readonly string[], input?: string, environment?: NodeJS.ProcessEnv) => number;
-    readonly listeningPids: (port: number) => readonly number[] | null;
-    readonly commandLine: (pid: number) => string | null;
     /**
-  The process's current working directory, when it can be read.
+  Every process listening on the port. An empty list is observed absence;
+  an unavailable observation is never read as a free port.
   */
-    readonly workingDirectory: (pid: number) => string | null;
+    readonly listeningPids: (port: number) => Observation<readonly number[]>;
+    readonly commandLine: (pid: number) => Observation<string | null>;
+    readonly processStart: (pid: number) => Observation<string | null>;
+    /**
+  The process's current working directory, when it can be observed.
+  */
+    readonly workingDirectory: (pid: number) => Observation<string | null>;
     readonly kill: (pid: number, signal: KillSignal) => void;
     /**
   Bring the Usage stack up and prove it is serving.
@@ -182,7 +190,7 @@ function serviceSpecs(options: ServiceRestartOptions): readonly ServiceSpec[] {
     return [
         {
             label: CONSOLE_SERVICE_LABEL,
-            probe: `http://127.0.0.1:${options.consolePort}/api/health`,
+            probe: serviceEndpointUrl(resolveServiceHost(undefined, "127.0.0.1", "Console host"), options.consolePort, "/api/health"),
             ownedPort: options.consolePort,
             required: true
         },
@@ -222,9 +230,22 @@ export function resolveServiceRestartOptions(environment: NodeJS.ProcessEnv = pr
         repositoryRoot: environment.AUTODEV_REPO_ROOT?.trim() || process.cwd(),
         home,
         codexHome: environment.CODEX_HOME?.trim() || path.join(home, ".codex"),
-        consolePort: resolveConsolePort(environment.AUTODEV_CONSOLE_PORT),
-        readyAttempts: parseNonNegativeInteger(environment.AUTODEV_SERVICE_READY_ATTEMPTS, DEFAULT_ATTEMPTS),
-        readyDelayMs: parseNonNegativeInteger(environment.AUTODEV_SERVICE_READY_DELAY_MS, DEFAULT_DELAY_MS)
+        consolePort: resolveServicePort(environment.AUTODEV_CONSOLE_PORT, {
+            kind: "client-address",
+            name: "AUTODEV_CONSOLE_PORT",
+            fallback: 3300
+        }),
+        readyAttempts: resolveBoundedInteger(environment.AUTODEV_SERVICE_READY_ATTEMPTS, {
+            name: "AUTODEV_SERVICE_READY_ATTEMPTS",
+            fallback: DEFAULT_ATTEMPTS,
+            minimum: 1,
+            maximum: 10_000
+        }),
+        readyDelayMs: resolveDurationMs(environment.AUTODEV_SERVICE_READY_DELAY_MS, {
+            name: "AUTODEV_SERVICE_READY_DELAY_MS",
+            fallback: DEFAULT_DELAY_MS,
+            maximum: 2_147_483_647
+        })
     };
 }
 
@@ -236,27 +257,12 @@ function readPlistStderrPath(dependencies: ServiceRestartDependencies, plistFile
     return match?.[1]?.trim() || null;
 }
 
-function readLogTail(filePath: string, lines: number, afterByte?: number): string[] {
-    let fd: number | null = null;
-    try {
-        const size = statSync(filePath).size;
-        const minOffset = afterByte !== undefined && afterByte >= 0 && afterByte <= size ? afterByte : 0;
-        const startOffset = Math.max(minOffset, size - LOG_TAIL_BYTES);
-        const length = size - startOffset;
-        if (length <= 0) return [];
-        const buffer = Buffer.alloc(length);
-        fd = openSync(filePath, "r");
-        readSync(fd, buffer, 0, length, startOffset);
-        return buffer
-            .toString("utf8")
-            .split(LINE_SPLIT_PATTERN)
-            .filter((line) => line.trim().length > 0)
-            .slice(-lines);
-    } catch {
-        return [];
-    } finally {
-        if (fd !== null) closeSync(fd);
-    }
+function readLogTail(filePath: string, lines: number, afterByte?: number): BoundedLogTailResult {
+    return readBoundedLogTail(filePath, {
+        maxLines: lines,
+        maxBytes: LOG_TAIL_BYTES,
+        afterByte
+    });
 }
 
 /**
@@ -312,26 +318,10 @@ export function createDefaultServiceRestartDependencies(
                 }).status ?? 1
             );
         },
-        listeningPids: (port) => {
-            const result = runCommandSync("lsof", ["-nP", "-tiTCP:" + port, "-sTCP:LISTEN"], { stdio: ["ignore", "pipe", "ignore"] });
-            if (result.status === 0)
-                return result.stdout
-                    .split(WHITESPACE_SPLIT_PATTERN)
-                    .filter((pid) => PID_NUMERIC_PATTERN.test(pid))
-                    .map(Number);
-            // lsof exits 1 with no output when nothing listens on the port.
-            return result.status === 1 && !result.stdout.trim() ? [] : null;
-        },
-        commandLine: (pid) => {
-            const result = runCommandSync("ps", ["-o", "command=", "-p", String(pid)], { stdio: ["ignore", "pipe", "ignore"] });
-            return result.status === 0 ? result.stdout.trim() : null;
-        },
-        workingDirectory: (pid) => {
-            const result = runCommandSync("lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"], { stdio: ["ignore", "pipe", "ignore"] });
-            if (result.status !== 0) return null;
-            const name = result.stdout.split(LINE_SPLIT_PATTERN).find((line) => line.startsWith(LSOF_NAME_PREFIX));
-            return name ? name.slice(LSOF_NAME_PREFIX.length) : null;
-        },
+        listeningPids: observeTcpListeners,
+        commandLine: observeProcessCommandLine,
+        processStart: observeProcessStart,
+        workingDirectory: observeWorkingDirectory,
         kill: (pid, signal) => {
             try {
                 process.kill(pid, signal);
@@ -615,22 +605,39 @@ readable in every environment (sandboxes deny `ps`), so a service that
 pins a working directory is recognized by that too. A holder that matches
 neither signal belongs to someone else and is never stopped.
 */
+function proveOwnedServiceProcess(
+    options: ServiceRestartOptions,
+    label: ManagedServiceLabel,
+    pid: number,
+    dependencies: ServiceRestartDependencies
+): { readonly start: string } | null {
+    const startBefore = dependencies.processStart(pid);
+    if (startBefore.status !== "observed" || startBefore.value === null) return null;
+
+    const ownership = serviceOwnership(options, label);
+    const commandLine = dependencies.commandLine(pid);
+    const observedCommandLine = commandLine.status === "observed" ? commandLine.value : null;
+    const matchesCommandLine =
+        observedCommandLine !== null &&
+        (ownership.commandLinePaths.some((ownedPath) => observedCommandLine.includes(ownedPath)) ||
+            ownership.commandLinePatterns.some((pattern) => pattern.test(observedCommandLine)));
+    const workingDirectory = ownership.workingDirectory === null ? null : dependencies.workingDirectory(pid);
+    const isMatchesWorkingDirectory = workingDirectory?.status === "observed" && workingDirectory.value === ownership.workingDirectory;
+    if (!matchesCommandLine && !isMatchesWorkingDirectory) return null;
+
+    // The command line/cwd observation and the start identity must describe
+    // the same PID incarnation. A mismatch is a reuse race, not ownership.
+    const startAfter = dependencies.processStart(pid);
+    return startAfter.status === "observed" && startAfter.value === startBefore.value ? { start: startBefore.value } : null;
+}
+
 function isOwnedServiceProcess(
     options: ServiceRestartOptions,
     label: ManagedServiceLabel,
     pid: number,
     dependencies: ServiceRestartDependencies
 ): boolean {
-    const ownership = serviceOwnership(options, label);
-    const commandLine = dependencies.commandLine(pid);
-    if (
-        commandLine &&
-        (ownership.commandLinePaths.some((ownedPath) => commandLine.includes(ownedPath)) ||
-            ownership.commandLinePatterns.some((pattern) => pattern.test(commandLine)))
-    )
-        return true;
-    if (ownership.workingDirectory === null) return false;
-    return dependencies.workingDirectory(pid) === ownership.workingDirectory;
+    return proveOwnedServiceProcess(options, label, pid, dependencies) !== null;
 }
 
 function plistOwner(options: ServiceRestartOptions, dependencies: ServiceRestartDependencies): string | null {
@@ -644,10 +651,21 @@ function errorText(error: unknown): string {
     return error instanceof Error ? error.message.trim() : String(error);
 }
 
+/**
+The listeners of a port, or null when they could not be observed.
+*/
+function observedListeners(dependencies: ServiceRestartDependencies, port: number): readonly number[] | null {
+    const observation = dependencies.listeningPids(port);
+    return observation.status === "observed" ? observation.value : null;
+}
+
 function didWaitForPortRelease(dependencies: ServiceRestartDependencies, port: number, pid: number, attempts: number): Promise<boolean> {
     // Each wait observes the same port, so the attempts are sequential.
     const didRelease = async (remaining: number): Promise<boolean> => {
-        if (!(dependencies.listeningPids(port) ?? []).includes(pid)) return true;
+        // Released only when the port was observed without this pid; an
+        // unobserved port is not known to be free.
+        const listeners = dependencies.listeningPids(port);
+        if (listeners.status === "observed" && !listeners.value.includes(pid)) return true;
         if (remaining <= 0) return false;
         await dependencies.sleep(REAP_DELAY_MS);
         return didRelease(remaining - 1);
@@ -664,21 +682,42 @@ function didReapUnmanaged(
     options: ServiceRestartOptions,
     label: ManagedServiceLabel,
     dependencies: ServiceRestartDependencies,
-    pids: readonly number[] = dependencies.listeningPids(servicePort(options, label)) ?? []
+    holders: readonly number[] | null = observedListeners(dependencies, servicePort(options, label))
 ): Promise<boolean> {
+    if (holders === null) {
+        writeErrorLine(`could not observe the listeners on port ${servicePort(options, label)}; ${label} not started`);
+        return Promise.resolve(false);
+    }
+    const pids = holders;
     // Each port holder is reaped in turn, and the next one is only reaped
     // after the previous one has let the port go.
     const didReapNext = async (remaining: readonly number[]): Promise<boolean> => {
         const [pid, ...rest] = remaining;
-        if (pid === undefined) return true;
         const port = servicePort(options, label);
-        if (!isOwnedServiceProcess(options, label, pid, dependencies)) {
-            writeErrorLine(`port ${port} held by a process this installer does not own (pid ${pid}); ${label} not started`);
+        if (pid === undefined) {
+            const remainingListeners = observedListeners(dependencies, port);
+            if (remainingListeners?.length === 0) return true;
+            writeErrorLine(`could not verify that port ${port} is clear; ${label} not started`);
+            return false;
+        }
+        const owned = proveOwnedServiceProcess(options, label, pid, dependencies);
+        if (owned === null) {
+            writeErrorLine(`port ${port} held by a process this installer does not own or cannot verify (pid ${pid}); ${label} not started`);
+            return false;
+        }
+        const beforeTerm = proveOwnedServiceProcess(options, label, pid, dependencies);
+        if (beforeTerm === null || beforeTerm.start !== owned.start) {
+            writeErrorLine(`pid ${pid} changed identity before it could be stopped; ${label} not started`);
             return false;
         }
         writeErrorLine(`reaping unmanaged ${label} on port ${port} (pid ${pid})`);
         dependencies.kill(pid, "SIGTERM");
         if (!(await didWaitForPortRelease(dependencies, port, pid, REAP_TERM_ATTEMPTS))) {
+            const beforeKill = proveOwnedServiceProcess(options, label, pid, dependencies);
+            if (beforeKill === null || beforeKill.start !== owned.start) {
+                writeErrorLine(`pid ${pid} changed identity before escalation; ${label} not started`);
+                return false;
+            }
             dependencies.kill(pid, "SIGKILL");
             if (!(await didWaitForPortRelease(dependencies, port, pid, REAP_KILL_ATTEMPTS))) {
                 writeErrorLine(`pid ${pid} still holds port ${port}; ${label} not started`);
@@ -768,11 +807,15 @@ function crashLoop(job: JobState): ServiceCheck | null {
 function confirmOwner(dependencies: ServiceRestartDependencies, spec: ServiceSpec): ServiceCheck {
     if (spec.ownedPort === null) return { ready: true };
     const job = parseJobState(readLaunchdJobDump(dependencies, spec.label));
-    const listeners = dependencies.listeningPids(spec.ownedPort) ?? [];
-    if (job.pid !== null && listeners.includes(job.pid)) return { ready: true };
+    const observation = dependencies.listeningPids(spec.ownedPort);
+    const listeners = observation.status === "observed" ? observation.value : [];
+    if (job.pid !== null && listeners.length === 1 && listeners[0] === job.pid) return { ready: true };
     return {
         ready: false,
-        reason: `port ${spec.ownedPort} is served by pid ${listeners.join(", ") || "unknown"}, not the launchd job (pid ${job.pid ?? "none"})`,
+        reason:
+            observation.status === "observed"
+                ? `port ${spec.ownedPort} is served by pid ${listeners.join(", ") || "unknown"}, not the launchd job (pid ${job.pid ?? "none"})`
+                : `the listeners on port ${spec.ownedPort} could not be observed (${observation.failure})`,
         stderrPath: job.stderrPath
     };
 }
@@ -827,6 +870,18 @@ function checkService(dependencies: ServiceRestartDependencies, options: Service
     return checkAttempt(0);
 }
 
+function writeFailureLogTail(dependencies: ServiceRestartDependencies, stderrPath: string, afterByte: number | undefined): void {
+    writeErrorLine(`  log: ${stderrPath}`);
+    const tail = dependencies.logTail(stderrPath, FAILURE_LOG_LINES, afterByte);
+    const coverageNote = formatBoundedLogTailCoverageNote(tail.coverage);
+    if (afterByte !== undefined && tail.lines.length === 0 && tail.coverage.status === "complete") {
+        writeErrorLine("  | (no new log output since reload)");
+        return;
+    }
+    if (coverageNote) writeErrorLine(`  | ${coverageNote}`);
+    for (const line of tail.lines) writeErrorLine(`  | ${line}`);
+}
+
 /**
 Confirm every supervised service is up and owned by its launchd job.
 */
@@ -843,14 +898,7 @@ async function verifySupervisedServices(
         if (!spec || check.ready) continue;
         writeErrorLine(`${spec.label} is not running: ${check.reason}${spec.required ? "" : " (router will route around it)"}`);
         if (check.stderrPath) {
-            writeErrorLine(`  log: ${check.stderrPath}`);
-            const afterByte = logOffsets.get(spec.label);
-            const lines = dependencies.logTail(check.stderrPath, FAILURE_LOG_LINES, afterByte);
-            if (afterByte !== undefined && lines.length === 0) {
-                writeErrorLine("  | (no new log output since reload)");
-            } else {
-                for (const line of lines) writeErrorLine(`  | ${line}`);
-            }
+            writeFailureLogTail(dependencies, check.stderrPath, logOffsets.get(spec.label));
         }
         if (spec.required) status = 1;
     }
@@ -893,7 +941,7 @@ managed job. A holder this runtime does not own is a hard stop, because
 neither the build nor the restart may take its port.
 */
 function isConsolePortSafeToPublish(options: ServiceRestartOptions, dependencies: ServiceRestartDependencies): boolean {
-    const listeners = dependencies.listeningPids(options.consolePort);
+    const listeners = observedListeners(dependencies, options.consolePort);
     if (listeners === null) {
         writeErrorLine(`could not verify Console port ${options.consolePort}; refusing to replace its production build.`);
         return false;
@@ -1132,3 +1180,11 @@ export async function restartServices(options: ServiceRestartOptions, dependenci
     writeErrorLine("Runtime services supervised by launchd (KeepAlive; survive restart/crash/sleep).");
     return verifySupervisedServices(dependencies, options, logOffsets);
 }
+
+export const __serviceRestartTesting = {
+    isOwnedServiceProcess,
+    proveOwnedServiceProcess,
+    didWaitForPortRelease,
+    didReapUnmanaged,
+    isConsolePortSafeToPublish
+};

@@ -1,10 +1,10 @@
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, opendirSync, openSync, readSync, realpathSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, opendirSync, openSync, readSync, realpathSync } from "node:fs";
 import path from "node:path";
 
 import { resolveAutodevConfigDirectory } from "../config/consumer-paths.ts";
 import { atomicWriteSync } from "../files/atomic-write.ts";
 import { tryAcquireDirectoryLease } from "../files/directory-lease.ts";
-import { isPathWithin } from "../files/path-containment.ts";
+import { isPathWithin, resolveExistingPhysicalDirectory } from "../files/path-containment.ts";
 import {
     checkoutIdForIdentity,
     identifyProject,
@@ -434,14 +434,16 @@ export function readObservedProjectCatalog(options: ObservedProjectCatalogOption
 
 function physicalSelectionRoot(checkoutPath: string): string {
     try {
-        const root = realpathSync(path.resolve(checkoutPath));
-        if (!statSync(root).isDirectory()) throw new ObservedProjectCatalogError("Project selection must be a directory.");
+        const root = resolveExistingPhysicalDirectory(checkoutPath);
         if (!isUserControlledProjectDirectory(root)) {
             throw new ObservedProjectCatalogError("Project selection must be a user-controlled directory.");
         }
         return root;
     } catch (error) {
         if (error instanceof ObservedProjectCatalogError) throw error;
+        if ((error as NodeJS.ErrnoException).code === "ENOTDIR") {
+            throw new ObservedProjectCatalogError("Project selection must be a directory.");
+        }
         throw new ObservedProjectCatalogError("Project selection is unavailable.");
     }
 }

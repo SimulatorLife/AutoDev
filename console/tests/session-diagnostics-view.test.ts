@@ -4,13 +4,18 @@ import test from "node:test";
 import {
     isSessionDiagnosticsReport,
     isSessionFleetScanResponse,
+    isSessionHookDenialsResponse,
     type NativeTranscriptEvidence,
+    type NativeTurnBoundary,
+    type NativeTurnOrigin,
+    type NativeTurnSegment,
+    renderSessionDiagnosticsReport,
     type UsageSessionEvidence
 } from "@simulatorlife/autodev-core";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { DIAGNOSTICS_SESSION_ID, fleetScanResponse, sessionDiagnosticsReport } from "../e2e/session-diagnostics-fixture.ts";
+import { DIAGNOSTICS_SESSION_ID, fleetScanResponse, hookDenialsResponse, sessionDiagnosticsReport } from "../e2e/session-diagnostics-fixture.ts";
 import { InlineDisplayToggle } from "../src/components/ui/InlineDisplayToggle.ts";
 import { measureRepresentations } from "../src/components/ui/measure.ts";
 import {
@@ -594,6 +599,88 @@ test("UsageFleetDiagnosticsView recent sessions table renders a Client column", 
     assert.match(markup, />Not observed</);
     assert.match(markup, /1\/2 with rollouts/u);
     assert.match(markup, />Recorded tasks</u);
+});
+
+test("UsageFleetDiagnosticsView hooks view renders complete, partial, and missing coverage", () => {
+    const complete = hookDenialsResponse();
+    assert.ok(isSessionHookDenialsResponse(complete));
+    const completeMarkup = renderToStaticMarkup(
+        UsageFleetDiagnosticsView({
+            view: "hooks",
+            range: "24H",
+            scan: null,
+            scanFailure: null,
+            hooks: complete,
+            hooksFailure: null,
+            hooksSinceDays: 7
+        })
+    );
+    assert.match(completeMarkup, />Coverage</u);
+    assert.match(completeMarkup, />Complete</u);
+    assert.doesNotMatch(completeMarkup, /Partial hook-denial coverage/u);
+
+    const partial = {
+        ...complete,
+        summary: {
+            ...complete.summary,
+            coverage: {
+                status: "partial" as const,
+                fileBytes: 100_000,
+                startOffset: 35_000,
+                endOffset: 100_000,
+                scannedBytes: 65_000,
+                oversizedLines: 2,
+                reasons: ["byte_budget" as const, "oversized_line" as const]
+            }
+        }
+    };
+    assert.ok(isSessionHookDenialsResponse(partial));
+    const partialMarkup = renderToStaticMarkup(
+        UsageFleetDiagnosticsView({
+            view: "hooks",
+            range: "24H",
+            scan: null,
+            scanFailure: null,
+            hooks: partial,
+            hooksFailure: null,
+            hooksSinceDays: 7
+        })
+    );
+    assert.match(partialMarkup, />Partial</u);
+    assert.match(partialMarkup, /Partial hook-denial coverage/u);
+    assert.match(partialMarkup, /byte_budget, oversized_line/u);
+
+    const missing = {
+        ...complete,
+        summary: {
+            ...complete.summary,
+            totalLines: 0,
+            preToolUseDenials: 0,
+            coverage: {
+                status: "missing" as const,
+                fileBytes: 0,
+                startOffset: 0,
+                endOffset: 0,
+                scannedBytes: 0,
+                oversizedLines: 0,
+                reasons: []
+            }
+        }
+    };
+    assert.ok(isSessionHookDenialsResponse(missing));
+    const missingMarkup = renderToStaticMarkup(
+        UsageFleetDiagnosticsView({
+            view: "hooks",
+            range: "24H",
+            scan: null,
+            scanFailure: null,
+            hooks: missing,
+            hooksFailure: null,
+            hooksSinceDays: 7
+        })
+    );
+    assert.match(missingMarkup, />Log missing</u);
+    assert.match(missingMarkup, /No hooks\.log file found/u);
 });
 
 test("SessionDiagnosticsView renders ACP pin provider/model attribution directly and lists ACP session pins", () => {
@@ -1231,7 +1318,60 @@ test("native session summary renders observed provider and never infers an unkno
 
 const CLAUDE_NATIVE_ID = "native:claude_code:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
 
+function emptyNativeTurnSegment(index: number, origin: NativeTurnOrigin, boundary: NativeTurnBoundary): NativeTurnSegment {
+    return {
+        index,
+        origin,
+        boundary,
+        startedAt: null,
+        firstRequestAt: null,
+        lastRequestAt: null,
+        provider: null,
+        models: [],
+        requests: 0,
+        successfulRequests: 0,
+        apiErrorRequests: 0,
+        unknownOutcomeRequests: 0,
+        usage: {
+            coverage: "unavailable",
+            completeRequests: 0,
+            input: { observedRequests: 0, tokens: null },
+            cacheReadInput: { observedRequests: 0, tokens: null },
+            cacheCreationInput: { observedRequests: 0, tokens: null },
+            output: { observedRequests: 0, tokens: null },
+            totalTokens: null
+        },
+        operations: {
+            coverage: "unavailable",
+            totalOperations: 0,
+            conflictingOperations: 0,
+            unidentifiedOperations: 0,
+            byCategory: {
+                file_read: 0,
+                file_write: 0,
+                shell: 0,
+                search: 0,
+                web: 0,
+                mcp: 0,
+                agent: 0,
+                planning: 0,
+                other: 0
+            }
+        }
+    };
+}
+
 function nativeTranscriptFixture(): NativeTranscriptEvidence {
+    const origins: NativeTurnOrigin[] = [
+        ...Array.from({ length: 37 }, () => "human" as const),
+        ...Array.from({ length: 24 }, () => "host_synthetic" as const),
+        ...Array.from({ length: 9 }, () => "task_notification" as const),
+        "peer",
+        ...Array.from({ length: 3 }, () => "unknown" as const)
+    ];
+    const segments = origins.map((origin, index) =>
+        emptyNativeTurnSegment(index, origin, index === origins.length - 1 ? "open" : "ended_by_next_start")
+    );
     return {
         source: "claude_project_transcript",
         status: "observed",
@@ -1276,6 +1416,13 @@ function nativeTranscriptFixture(): NativeTranscriptEvidence {
             clientPlatform: "desktop_app",
             transcriptVersions: ["2.1.353", "2.1.358"],
             desktopAppVersion: null
+        },
+        turns: {
+            coverage: "partial",
+            totalStarts: origins.length,
+            truncated: false,
+            unattributedRequests: 851,
+            segments
         }
     };
 }
@@ -1394,7 +1541,8 @@ test("native usage distinguishes partial, actual zero and unavailable token fiel
         lastRecordedAt: null,
         requests: null,
         userEvents: null,
-        host: null
+        host: null,
+        turns: null
     };
     const noEvidence = nativeViewText(render("overview", undefined, nativeTranscriptReport(unavailable)));
     assert.match(noEvidence, /Native transcript evidence is unavailable/u);
@@ -1419,6 +1567,350 @@ test("native root transcript is never presented as a selected thread or delegate
         const text = nativeViewText(markup);
         assert.doesNotMatch(text, /Native Claude Desktop usage|Provider requests 851|Transcript runtime versions|Desktop app version/u);
     }
+});
+
+test("native Claude usage renders accessible per-turn segments with distinct observed, observed-zero, partial and unavailable states", () => {
+    const withTurns: NativeTranscriptEvidence = {
+        source: "claude_project_transcript",
+        status: "observed",
+        firstRecordedAt: "2026-12-27T03:00:00.000Z",
+        lastRecordedAt: "2026-12-27T03:03:00.000Z",
+        requests: {
+            coverage: "observed",
+            assistantRows: 7,
+            requests: 7,
+            successfulRequests: 6,
+            apiErrorRequests: 0,
+            unknownOutcomeRequests: 1,
+            repeatedRequestRows: 0,
+            conflictingPairs: 0,
+            unidentifiedRows: 0,
+            usage: {
+                coverage: "partial",
+                completeRequests: 4,
+                input: { observedRequests: 5, tokens: 16 },
+                cacheReadInput: { observedRequests: 4, tokens: 20 },
+                cacheCreationInput: { observedRequests: 4, tokens: 5 },
+                output: { observedRequests: 5, tokens: 23 },
+                totalTokens: null
+            }
+        },
+        userEvents: {
+            coverage: "observed",
+            userRows: 4,
+            events: 4,
+            repeatedUserRows: 0,
+            conflictingRows: 0,
+            unidentifiedRows: 0,
+            toolResultContinuations: 0,
+            humanStarts: 1,
+            hostSyntheticStarts: 1,
+            taskNotificationStarts: 1,
+            peerStarts: 1,
+            unknownStarts: 0
+        },
+        host: {
+            entrypoint: "claude-desktop",
+            clientPlatform: "desktop_app",
+            transcriptVersions: ["2.1.358"],
+            desktopAppVersion: null
+        },
+        turns: {
+            coverage: "partial",
+            totalStarts: 4,
+            truncated: false,
+            unattributedRequests: 1,
+            segments: [
+                {
+                    index: 0,
+                    origin: "human",
+                    boundary: "ended_by_next_start",
+                    startedAt: "2026-12-27T03:00:00.000Z",
+                    firstRequestAt: "2026-12-27T03:00:05.000Z",
+                    lastRequestAt: "2026-12-27T03:00:12.000Z",
+                    provider: null,
+                    models: ["claude-sonnet-4-6"],
+                    requests: 2,
+                    successfulRequests: 2,
+                    apiErrorRequests: 0,
+                    unknownOutcomeRequests: 0,
+                    usage: {
+                        coverage: "observed",
+                        completeRequests: 2,
+                        input: { observedRequests: 2, tokens: 12 },
+                        cacheReadInput: { observedRequests: 2, tokens: 20 },
+                        cacheCreationInput: { observedRequests: 2, tokens: 5 },
+                        output: { observedRequests: 2, tokens: 23 },
+                        totalTokens: 60
+                    },
+                    operations: {
+                        coverage: "observed",
+                        totalOperations: 2,
+                        conflictingOperations: 0,
+                        unidentifiedOperations: 0,
+                        byCategory: {
+                            file_read: 1,
+                            file_write: 0,
+                            shell: 0,
+                            search: 0,
+                            web: 0,
+                            mcp: 1,
+                            agent: 0,
+                            planning: 0,
+                            other: 0
+                        }
+                    }
+                },
+                {
+                    index: 1,
+                    origin: "host_synthetic",
+                    boundary: "ended_by_next_start",
+                    startedAt: "2026-12-27T03:01:00.000Z",
+                    firstRequestAt: "2026-12-27T03:01:05.000Z",
+                    lastRequestAt: "2026-12-27T03:01:05.000Z",
+                    provider: "anthropic",
+                    models: ["claude-opus-4-6"],
+                    requests: 1,
+                    successfulRequests: 1,
+                    apiErrorRequests: 0,
+                    unknownOutcomeRequests: 0,
+                    usage: {
+                        coverage: "observed",
+                        completeRequests: 1,
+                        input: { observedRequests: 1, tokens: 0 },
+                        cacheReadInput: { observedRequests: 1, tokens: 0 },
+                        cacheCreationInput: { observedRequests: 1, tokens: 0 },
+                        output: { observedRequests: 1, tokens: 0 },
+                        totalTokens: 0
+                    },
+                    operations: {
+                        coverage: "partial",
+                        totalOperations: 1,
+                        conflictingOperations: 1,
+                        unidentifiedOperations: 1,
+                        byCategory: {
+                            file_read: 0,
+                            file_write: 1,
+                            shell: 0,
+                            search: 0,
+                            web: 0,
+                            mcp: 0,
+                            agent: 0,
+                            planning: 0,
+                            other: 0
+                        }
+                    }
+                },
+                {
+                    index: 2,
+                    origin: "peer",
+                    boundary: "ended_by_next_start",
+                    startedAt: "2026-12-27T03:01:30.000Z",
+                    firstRequestAt: "2026-12-27T03:01:35.000Z",
+                    lastRequestAt: "2026-12-27T03:01:40.000Z",
+                    provider: null,
+                    models: ["claude-sonnet-4-6"],
+                    requests: 2,
+                    successfulRequests: 2,
+                    apiErrorRequests: 0,
+                    unknownOutcomeRequests: 0,
+                    usage: {
+                        coverage: "partial",
+                        completeRequests: 0,
+                        input: { observedRequests: 1, tokens: 4 },
+                        cacheReadInput: { observedRequests: 0, tokens: null },
+                        cacheCreationInput: { observedRequests: 0, tokens: null },
+                        output: { observedRequests: 1, tokens: 0 },
+                        totalTokens: null
+                    },
+                    operations: {
+                        coverage: "observed",
+                        totalOperations: 0,
+                        conflictingOperations: 0,
+                        unidentifiedOperations: 0,
+                        byCategory: {
+                            file_read: 0,
+                            file_write: 0,
+                            shell: 0,
+                            search: 0,
+                            web: 0,
+                            mcp: 0,
+                            agent: 0,
+                            planning: 0,
+                            other: 0
+                        }
+                    }
+                },
+                {
+                    index: 3,
+                    origin: "task_notification",
+                    boundary: "open",
+                    startedAt: null,
+                    firstRequestAt: "2026-12-27T03:02:00.000Z",
+                    lastRequestAt: "2026-12-27T03:02:00.000Z",
+                    provider: null,
+                    models: [],
+                    requests: 1,
+                    successfulRequests: 0,
+                    apiErrorRequests: 0,
+                    unknownOutcomeRequests: 1,
+                    usage: {
+                        coverage: "unavailable",
+                        completeRequests: 0,
+                        input: { observedRequests: 0, tokens: null },
+                        cacheReadInput: { observedRequests: 0, tokens: null },
+                        cacheCreationInput: { observedRequests: 0, tokens: null },
+                        output: { observedRequests: 0, tokens: null },
+                        totalTokens: null
+                    },
+                    operations: {
+                        coverage: "observed",
+                        totalOperations: 0,
+                        conflictingOperations: 0,
+                        unidentifiedOperations: 0,
+                        byCategory: {
+                            file_read: 0,
+                            file_write: 0,
+                            shell: 0,
+                            search: 0,
+                            web: 0,
+                            mcp: 0,
+                            agent: 0,
+                            planning: 0,
+                            other: 0
+                        }
+                    }
+                }
+            ]
+        }
+    };
+    const report = nativeTranscriptReport(withTurns);
+    const parsedReport: unknown = report;
+    assert.ok(isSessionDiagnosticsReport(parsedReport));
+    const cliText = renderSessionDiagnosticsReport(parsedReport);
+    assert.match(
+        cliText,
+        /tokens input=12 \(2\/2 requests\) cache-read=20 \(2\/2 requests\) cache-creation=5 \(2\/2 requests\) output=23 \(2\/2 requests\)/u
+    );
+    assert.match(
+        cliText,
+        /tokens input=0 \(1\/1 requests\) cache-read=0 \(1\/1 requests\) cache-creation=0 \(1\/1 requests\) output=0 \(1\/1 requests\)/u
+    );
+    assert.match(
+        cliText,
+        /tokens input=≥ 4 \(1\/2 requests\) cache-read=- \(0\/2 requests\) cache-creation=- \(0\/2 requests\) output=≥ 0 \(1\/2 requests\)/u
+    );
+    assert.match(
+        cliText,
+        /tokens input=- \(0\/1 requests\) cache-read=- \(0\/1 requests\) cache-creation=- \(0\/1 requests\) output=- \(0\/1 requests\)/u
+    );
+
+    for (const tab of ["overview", "threads"]) {
+        const markup = render(tab, undefined, report);
+        assert.match(markup, /aria-labelledby="native-transcript-turns-heading"/u);
+        assert.match(markup, /aria-label="Recorded per-turn segments"/u);
+        const text = nativeViewText(markup);
+        assert.match(text, /Recorded per-turn segments/u);
+        assert.match(text, /Partial per-turn breakdown \(4 of 4 explicit starts, 1 unattributed requests\)/u);
+        assert.match(text, /#1 human ended by next start/u);
+        assert.match(text, /claude-sonnet-4-6/u);
+        assert.match(
+            text,
+            /60 observed: 2\/2 complete Input: 12 \(2\/2\) · Cache-read: 20 \(2\/2\) · Cache-creation: 5 \(2\/2\) · Output: 23 \(2\/2\)/u
+        );
+        assert.match(text, /file read: 1, mcp: 1/u);
+        assert.match(text, /#2 host synthetic ended by next start/u);
+        assert.match(text, /anthropic claude-opus-4-6/u);
+        assert.match(text, /0 observed: 1\/1 complete Input: 0 \(1\/1\) · Cache-read: 0 \(1\/1\) · Cache-creation: 0 \(1\/1\) · Output: 0 \(1\/1\)/u);
+        assert.match(text, /≥ 1 file write: 1, conflicts: 1, unidentified: 1/u);
+        assert.match(text, /#3 peer ended by next start/u);
+        assert.match(
+            text,
+            /Partial \(Not observed\) partial: 0\/2 complete Input: ≥ 4 \(1\/2\) · Cache-read: Not observed \(0\/2\) · Cache-creation: Not observed \(0\/2\) · Output: ≥ 0 \(1\/2\)/u
+        );
+        assert.match(text, /#4 task notification open/u);
+        assert.match(
+            text,
+            /Not observed unavailable: 0\/1 complete Input: Not observed \(0\/1\) · Cache-read: Not observed \(0\/1\) · Cache-creation: Not observed \(0\/1\) · Output: Not observed \(0\/1\) 0 observed/u
+        );
+        assert.match(text, /Per-turn segments reflect explicit user starts, redacted operation categories and recorded token coverage/u);
+        assert.doesNotMatch(text, /Human turn completion, per-turn usage and provider billing are not measured here/u);
+    }
+    const scopedMarkup = render("overview", CLAUDE_NATIVE_ID, report);
+    assert.doesNotMatch(nativeViewText(scopedMarkup), /Recorded per-turn segments/u);
+});
+
+test("Codex rollout thread detail renders host-neutral per-turn evidence separately from Router telemetry", () => {
+    const base = sessionDiagnosticsReport();
+    const threads = base.threads as Record<string, unknown>[];
+    const firstThread = threads[0];
+    assert.ok(firstThread);
+    const report = {
+        ...base,
+        threads: [
+            {
+                ...firstThread,
+                turnEvidence: {
+                    coverage: "observed",
+                    totalStarts: 1,
+                    truncated: false,
+                    unattributedRequests: 0,
+                    segments: [
+                        {
+                            index: 0,
+                            origin: "human",
+                            boundary: "open",
+                            startedAt: "2026-09-18T21:18:00.000Z",
+                            firstRequestAt: "2026-09-18T21:18:05.000Z",
+                            lastRequestAt: "2026-09-18T21:18:05.000Z",
+                            provider: "openai",
+                            models: ["gpt-5.4"],
+                            requests: 1,
+                            successfulRequests: 1,
+                            apiErrorRequests: 0,
+                            unknownOutcomeRequests: 0,
+                            usage: {
+                                coverage: "observed",
+                                completeRequests: 1,
+                                input: { observedRequests: 1, tokens: 200 },
+                                cacheReadInput: { observedRequests: 1, tokens: 300 },
+                                cacheCreationInput: { observedRequests: 1, tokens: 0 },
+                                output: { observedRequests: 1, tokens: 100 },
+                                totalTokens: 600
+                            },
+                            operations: {
+                                coverage: "observed",
+                                totalOperations: 1,
+                                conflictingOperations: 0,
+                                unidentifiedOperations: 0,
+                                byCategory: {
+                                    file_read: 1,
+                                    file_write: 0,
+                                    shell: 0,
+                                    search: 0,
+                                    web: 0,
+                                    mcp: 0,
+                                    agent: 0,
+                                    planning: 0,
+                                    other: 0
+                                }
+                            }
+                        }
+                    ]
+                }
+            },
+            ...threads.slice(1)
+        ]
+    };
+    const markup = render("threads", undefined, report);
+    const text = nativeViewText(markup);
+    assert.match(text, /Codex rollout per-turn evidence/u);
+    assert.match(text, /Recorded per-turn segments/u);
+    assert.match(
+        text,
+        /600 observed: 1\/1 complete Input: 200 \(1\/1\) · Cache-read: 300 \(1\/1\) · Cache-creation: 0 \(1\/1\) · Output: 100 \(1\/1\)/u
+    );
+    assert.match(text, /Source: recorded Codex rollout for this thread/u);
 });
 
 function sessionReportWithToolCount(count: number): Record<string, unknown> {

@@ -6,10 +6,12 @@ authority for its health; never contact a site or start a browser here.
 import { isRecord } from "@simulatorlife/autodev-core";
 import { OPENCLI_PROVIDERS, type OpencliProvider } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 
+import { readBoundedJsonResponse } from "../shared/bounded-response.ts";
 import type { ProviderRoute } from "./routing.ts";
 
 const MAX_OBSERVATION_AGE_MS = 3000;
 const HEALTH_DEADLINE_MS = 2000;
+const HEALTH_RESPONSE_MAX_BYTES = 64 * 1024;
 const OPENCLI_ROUTE_NAMES: ReadonlySet<string> = new Set<OpencliProvider>(OPENCLI_PROVIDERS);
 const LOCAL_HOSTS = new Set(["127.0.0.1", "[::1]", "localhost"]);
 
@@ -42,8 +44,14 @@ function localOpencliHealthUrl(route: ProviderRoute): string | null {
 
 async function observeHealth(url: string, fetchHealth: typeof fetch): Promise<string | null> {
     try {
-        const response = await fetchHealth(url, { redirect: "error", signal: AbortSignal.timeout(HEALTH_DEADLINE_MS) });
-        const body: unknown = await response.json();
+        const healthSignal = AbortSignal.timeout(HEALTH_DEADLINE_MS);
+        const response = await fetchHealth(url, { redirect: "error", signal: healthSignal });
+        const bodyRead = await readBoundedJsonResponse(response, {
+            maxBytes: HEALTH_RESPONSE_MAX_BYTES,
+            signal: healthSignal,
+            label: "OpenCLI health response"
+        });
+        const body: unknown = bodyRead.kind === "ok" ? bodyRead.data : null;
         if (isRecord(body) && body.provider === "opencli") {
             if (response.ok && body.status === "ok") return null;
             if (response.status === 503 && body.status === "unhealthy" && typeof body.error === "string") {

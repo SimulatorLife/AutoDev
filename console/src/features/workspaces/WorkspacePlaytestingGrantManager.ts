@@ -25,6 +25,7 @@ import { ControlFailureNotice, type ControlFailureNoticeProperties, isControlRef
 import { StatusBadge } from "../../components/status/StatusBadge.ts";
 import { SELECT_CONTROL_CLASS, TEXT_CONTROL_CLASS } from "../../components/ui/field-classes.ts";
 import { MONO_META_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
+import { readBoundedJsonResponse } from "../../lib/bounded-response.ts";
 import { workspacePath, workspacePlaytestingGrantPath, workspacePlaytestingGrantRevocationPath } from "../../lib/routes.ts";
 import { playtestingLimitEntries, PlaytestingLimitFields, readPlaytestingLimits } from "./PlaytestingLimitFields.ts";
 
@@ -77,6 +78,9 @@ function grantReadFromResponse(value: unknown, workspaceId: string): { readonly 
     return grant.workspaceId === workspaceId ? { grant } : null;
 }
 
+const GRANT_MUTATION_MAX_BYTES = 64 * 1024;
+const GRANT_MUTATION_TIMEOUT_MS = 10_000;
+
 async function submitGrantMutation(
     url: string,
     body: URLSearchParams,
@@ -91,7 +95,12 @@ async function submitGrantMutation(
             body
         });
         isOk = response.ok;
-        payload = await response.json();
+        const bodyRead = await readBoundedJsonResponse(response, {
+            maxBytes: GRANT_MUTATION_MAX_BYTES,
+            timeoutMs: GRANT_MUTATION_TIMEOUT_MS,
+            label: "Workspace playtesting grant response"
+        });
+        payload = bodyRead.kind === "ok" ? bodyRead.data : null;
     } catch {
         return { read: null, failure: { message: "The request did not get an answer. Reload this page to see the grant in force." } };
     }

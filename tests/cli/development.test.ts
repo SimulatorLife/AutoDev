@@ -31,7 +31,8 @@ import {
     ensureConsoleSecrets,
     launchDevelopmentConsole,
     readDevelopmentOpenLITUsageConfig,
-    repositoryRoot
+    repositoryRoot,
+    resolveDevelopmentConsolePort
 } from "@simulatorlife/autodev-runtime/cli/development";
 import { readControlApiConfig, verifyControlApiCompatibility } from "@simulatorlife/autodev-runtime/control-api/preflight";
 import { isPortListening } from "@simulatorlife/autodev-runtime/platform/usage-stack";
@@ -39,6 +40,16 @@ import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "@si
 
 import { readyPlaytestingCapabilities } from "../../runtime/tests/support/playtesting-grant.ts";
 import { createScriptedAcpManager } from "../../runtime/tests/support/xacpx-ipc.ts";
+
+test("development Console listener port is strict and bounded", () => {
+    assert.equal(resolveDevelopmentConsolePort(undefined), 3300);
+    assert.equal(resolveDevelopmentConsolePort("1"), 1);
+    assert.equal(resolveDevelopmentConsolePort("65535"), 65_535);
+
+    for (const value of ["4100abc", "0x1004", "+4100", "4100.5", "0", "65536", " 4100 "]) {
+        assert.throws(() => resolveDevelopmentConsolePort(value), RangeError, value);
+    }
+});
 
 interface RecordedCommand {
     command: string;

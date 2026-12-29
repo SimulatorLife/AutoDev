@@ -8,6 +8,7 @@ import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { LoadingSpinner } from "../../components/status/LoadingSpinner.ts";
 import { CopyTextButton } from "../../components/ui/CopyTextButton.ts";
 import { MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
+import { readBoundedJsonResponse } from "../../lib/bounded-response.ts";
 import type { operations as AutoDevelopmentOperations } from "../../lib/server/operations-openapi.ts";
 
 export interface ChatgptVerificationActionProperties {
@@ -48,12 +49,15 @@ export function ChatgptVerificationAction({ conversationUuid }: ChatgptVerificat
                 headers: { "Content-Type": "application/json", Accept: "application/json" },
                 body: JSON.stringify({ conversationId: conversationUuid })
             });
-            let payload: VerificationChallengeResult | { readonly error?: { readonly message?: string } } | null = null;
-            try {
-                payload = (await response.json()) as VerificationChallengeResult | { readonly error?: { readonly message?: string } };
-            } catch {
-                payload = null;
-            }
+            const bodyRead = await readBoundedJsonResponse(response, {
+                maxBytes: 64 * 1024,
+                timeoutMs: 10_000,
+                label: "ChatGPT verification challenge response"
+            });
+            const payload =
+                bodyRead.kind === "ok" && bodyRead.data !== null && typeof bodyRead.data === "object"
+                    ? (bodyRead.data as VerificationChallengeResult | { readonly error?: { readonly message?: string } })
+                    : null;
             if (!payload || !response.ok || !("prompt" in payload)) {
                 const message =
                     payload && "error" in payload && typeof payload.error?.message === "string"

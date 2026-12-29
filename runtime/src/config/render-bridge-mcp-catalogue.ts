@@ -1,13 +1,14 @@
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 
 import { isRecord } from "@simulatorlife/autodev-core";
-import { atomicWriteSync, parseJsoncObject } from "@simulatorlife/autodev-data/files";
-import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
+import { loadRuleSyncMcpTargetInventoryFromFile } from "@simulatorlife/autodev-data";
+import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 import { codexEnvironmentHeaders } from "@simulatorlife/autodev-runtime/shared/mcp-headers";
 
 import { compareStrings } from "../shared/sorting.ts";
 import { ConfigError, parseTomlFile, type TomlTable } from "./config-files.ts";
 
+const BRIDGE_MCP_TARGET = "codexcli";
 const LAUNCH_KEYS = ["command", "args", "cwd", "url", "bearer_token_env_var", "http_headers"] as const;
 
 function renderServerEntry(name: string, serverTable: Record<string, unknown>): Record<string, unknown> {
@@ -62,32 +63,6 @@ interface BridgeMcpSource {
 }
 
 /**
-Apply the applied target's own server overrides to the declared servers.
-*/
-function mergeCodexOverrides(servers: Record<string, unknown>, overrides: Record<string, unknown>): void {
-    for (const [name, override] of Object.entries(overrides)) {
-        if (override === null) {
-            delete servers[name];
-            continue;
-        }
-        if (!isRecord(override)) continue;
-        const base = isRecord(servers[name]) ? { ...(servers[name] as Record<string, unknown>) } : {};
-        if (override.url !== undefined && override.command === undefined) {
-            delete base.command;
-            delete base.args;
-            delete base.cwd;
-        } else if (override.command !== undefined && override.url === undefined) {
-            delete base.url;
-            delete base.bearer_token_env_var;
-            delete base.headers;
-            delete base.http_headers;
-            delete base.env_http_headers;
-        }
-        servers[name] = { ...base, ...override };
-    }
-}
-
-/**
 A registration names the gateway-facing adapter a client launches. A
 registration that names a backend instead would reach that backend directly,
 outside the gateway's policy, credentials and lifecycle.
@@ -104,25 +79,28 @@ function assertRegisteredAdapters(servers: Record<string, unknown>, backends: Re
 }
 
 function readJsoncMcpSource(source: string): BridgeMcpSource {
-    let parsed: Record<string, unknown>;
-    try {
-        parsed = parseJsoncObject(readFileSync(source, "utf8"), source);
-    } catch (error) {
-        throw new ConfigError(`unable to read MCP source ${source}: ${errorMessage(error)}`);
+    const inventory = loadRuleSyncMcpTargetInventoryFromFile(source, BRIDGE_MCP_TARGET);
+    if (inventory.valid === null) {
+        throw new ConfigError(`unable to read MCP source ${source}`);
     }
-    if (!isRecord(parsed.mcpServers) || Object.keys(parsed.mcpServers).length === 0) {
+    if (inventory.valid === false) {
+        const details = inventory.issues.map((issue) => `${issue.location}: ${issue.message}`).join("; ");
+        throw new ConfigError(`invalid MCP source ${source}: ${details || "unknown error"}`);
+    }
+    if (inventory.servers.length === 0) {
         throw new ConfigError(`MCP source declares no mcpServers: ${source}`);
     }
-    if (parsed.gatewayBackends !== undefined && !isRecord(parsed.gatewayBackends)) {
-        throw new ConfigError(`MCP source declares an invalid gatewayBackends section: ${source}`);
+    if (inventory.unregisteredGatewayBackends.length > 0) {
+        throw new ConfigError(`MCP source declares a gateway backend for an unregistered server: ${inventory.unregisteredGatewayBackends[0]}`);
     }
-    const backends = isRecord(parsed.gatewayBackends) ? parsed.gatewayBackends : {};
-    // The catalogue names every server the applied target declares, so the
-    // applied configuration and the declaration it comes from describe the
-    // same set. A target's own governance keys never reach here.
-    const servers: Record<string, unknown> = { ...parsed.mcpServers };
-    if (isRecord(parsed.codexcli) && isRecord(parsed.codexcli.mcpServers)) {
-        mergeCodexOverrides(servers, parsed.codexcli.mcpServers);
+    const servers: Record<string, unknown> = {};
+    const backends: Record<string, unknown> = {};
+    // Retain client `disabled: true` registrations in the gateway catalogue so
+    // other role surfaces can still reach their backends; only explicit `null`
+    // exclusions are omitted by the resolved target inventory.
+    for (const entry of inventory.servers) {
+        servers[entry.name] = entry.registration;
+        if (entry.gatewayBackend !== null) backends[entry.name] = entry.gatewayBackend;
     }
     assertRegisteredAdapters(servers, backends);
     return { servers, backends };

@@ -4,11 +4,16 @@ This is not a project registry: projects are discovered from bounded local
 development locations, and the same canonical admission checks apply to
 registered and previously unknown projects.
 */
-import { lstatSync, opendirSync, realpathSync } from "node:fs";
+import { lstatSync, opendirSync } from "node:fs";
 import path from "node:path";
 
 import { ConfigRepository, readConsumerConfig, readRepositoryWorkspaceId } from "@simulatorlife/autodev-data";
-import { isPathWithin, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
+import {
+    isPathWithin,
+    resolveExistingPhysicalDirectory,
+    resolveObservationalPath,
+    resolvePathWithExistingAncestor
+} from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
 import { privateRead } from "../shared/private-service-files.ts";
@@ -47,8 +52,7 @@ const rootsSchema = z
 
 function physicalDirectory(directory: string): string | null {
     try {
-        if (!lstatSync(directory).isDirectory()) return null;
-        return realpathSync(directory);
+        return resolveExistingPhysicalDirectory(directory, { rejectLeafSymlink: true });
     } catch {
         return null;
     }
@@ -97,7 +101,7 @@ function directories(parent: string, budget: { remaining: number }): string[] {
 }
 
 export function createExternalProjectPolicy(context: ExternalProjectPolicyContext) {
-    const home = realpathSync(context.home);
+    const home = resolveExistingPhysicalDirectory(context.home);
     const protectedRoots = workspaceAdmissionBoundaries(home, context.codexHome, process.env);
     const trustedRepository = physicalDirectory(context.repositoryRoot);
     const policyFile = path.join(context.codexHome, "mcp-gateway", STANDING_ROOTS_FILE);
@@ -184,8 +188,7 @@ export function createExternalProjectPolicy(context: ExternalProjectPolicyContex
         if (registeredCatalog.status === "valid") {
             for (const entry of registeredCatalog.workspaces) {
                 if (!entry.localPath) continue;
-                const physicalEntryPath = physicalDirectory(entry.localPath) ?? path.resolve(entry.localPath);
-                registeredByPath.set(physicalEntryPath, entry.id);
+                registeredByPath.set(resolveObservationalPath(entry.localPath), entry.id);
             }
         }
         return {

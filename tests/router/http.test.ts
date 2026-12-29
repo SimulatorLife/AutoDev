@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import path from "node:path";
-import { Writable } from "node:stream";
+import { Readable, Writable } from "node:stream";
 import test from "node:test";
 
 import { CONTROL_API_OPERATIONS_PATH, CONTROL_API_PROVIDERS_OPERATION_NAME, type ControlApiProvidersResponse } from "@simulatorlife/autodev-core";
@@ -25,8 +25,9 @@ import { startXacpxOrchestrationIpcServer } from "../../runtime/src/xacpx/orches
 // isolated CODEX_HOME the gateway's admission files.
 ensureLocalAdmission(process.env.CODEX_HOME!);
 
-class FakeRequest extends EventTarget {
+class FakeRequest extends Readable {
     private readonly body: Buffer;
+    private bodySent = false;
     method: string;
     url: string;
     headers: Record<string, string>;
@@ -42,17 +43,11 @@ class FakeRequest extends EventTarget {
         this.body = Buffer.from(typeof body === "string" ? body : JSON.stringify(body));
     }
 
-    async *[Symbol.asyncIterator](): AsyncGenerator<Buffer> {
-        if (this.body.length > 0) yield this.body;
-    }
-
-    // The request lifecycle listeners the router registers on a real request.
-    once(_event: string, _listener: (...arguments_: unknown[]) => void): this {
-        return this;
-    }
-
-    removeListener(_event: string, _listener: (...arguments_: unknown[]) => void): this {
-        return this;
+    override _read(): void {
+        if (this.bodySent) return;
+        this.bodySent = true;
+        if (this.body.length > 0) this.push(this.body);
+        this.push(null);
     }
 }
 

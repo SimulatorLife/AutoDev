@@ -2,8 +2,16 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
+import {
+    type DurationMs,
+    type EndpointHost,
+    type ListenerPort,
+    resolveDurationMs,
+    resolveServiceHost,
+    resolveServicePort,
+    serviceEndpointUrl
+} from "@simulatorlife/autodev-core";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
-import { parseIntegerPrefix } from "@simulatorlife/autodev-runtime/shared/environment";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 
@@ -16,15 +24,16 @@ import { sleep } from "./sleep.ts";
 export const LABEL_AUTODEV_CONSOLE = "com.codex.autodev-console";
 export const DEFAULT_CONSOLE_PORT = 3300;
 const DEFAULT_READY_TIMEOUT_MS = 5000;
+const MAX_READY_TIMEOUT_MS = 2_147_483_647;
 
 export interface ConsoleEnsureOptions {
-    readonly host: "127.0.0.1";
-    readonly port: number;
+    readonly host: EndpointHost;
+    readonly port: ListenerPort;
     readonly label: string;
     readonly plist: string;
     readonly launcher: string;
     readonly nodeBin: string;
-    readonly readyTimeoutMs: number;
+    readonly readyTimeoutMs: DurationMs;
     readonly logPath: string;
 }
 
@@ -38,35 +47,41 @@ export interface ConsoleEnsureDependencies {
     readonly startFallback: (launcher: string, logPath: string) => void;
 }
 
-const PORT_REGEX = /^\d{1,5}$/u;
-
-export function resolveConsolePort(value = process.env.AUTODEV_CONSOLE_PORT): number {
-    const raw = value?.trim() ?? "";
-    if (!raw) return DEFAULT_CONSOLE_PORT;
-    if (!PORT_REGEX.test(raw)) throw new Error("AUTODEV_CONSOLE_PORT must be an integer from 1 to 65535.");
-    const port = Number(raw);
-    if (port < 1 || port > 65_535) throw new Error("AUTODEV_CONSOLE_PORT must be an integer from 1 to 65535.");
-    return port;
+export function resolveConsolePort(value = process.env.AUTODEV_CONSOLE_PORT): ListenerPort {
+    return resolveServicePort(value ?? "", {
+        kind: "listener",
+        name: "AUTODEV_CONSOLE_PORT",
+        fallback: DEFAULT_CONSOLE_PORT,
+        minimum: 1,
+        maximum: 65_535
+    });
 }
 
 export function resolveConsoleEnsureOptions(environment: NodeJS.ProcessEnv = process.env): ConsoleEnsureOptions {
     const home = environment.HOME?.trim() || homedir();
     const codexHome = environment.CODEX_HOME?.trim() || path.join(home, ".codex");
-    const port = resolveConsolePort(environment.AUTODEV_CONSOLE_PORT);
+    const host = resolveServiceHost("127.0.0.1", "127.0.0.1", "Console host");
+    const port = resolveConsolePort(environment.AUTODEV_CONSOLE_PORT ?? "");
+    const readyTimeoutMs = resolveDurationMs(environment.AUTODEV_CONSOLE_READY_TIMEOUT_MS, {
+        name: "AUTODEV_CONSOLE_READY_TIMEOUT_MS",
+        fallback: DEFAULT_READY_TIMEOUT_MS,
+        minimum: 0,
+        maximum: MAX_READY_TIMEOUT_MS
+    });
     return {
-        host: "127.0.0.1",
+        host,
         port,
         label: LABEL_AUTODEV_CONSOLE,
         plist: path.join(home, "Library", "LaunchAgents", `${LABEL_AUTODEV_CONSOLE}.plist`),
         launcher: path.join(codexHome, "hooks", "run-autodev-console.sh"),
         nodeBin: process.execPath,
-        readyTimeoutMs: parseIntegerPrefix(environment.AUTODEV_CONSOLE_READY_TIMEOUT_MS ?? "5000") || DEFAULT_READY_TIMEOUT_MS,
+        readyTimeoutMs,
         logPath: path.join(codexHome, "run", "autodev-console.fallback.log")
     };
 }
 
 function defaultDependencies(options: ConsoleEnsureOptions): ConsoleEnsureDependencies {
-    const endpoint = `http://${options.host}:${options.port}/api/health`;
+    const endpoint = serviceEndpointUrl(options.host, options.port, "/api/health");
     return {
         launchd: new LaunchdClient(),
         launchdAvailable: () => existsSync("/bin/launchctl") || existsSync("/usr/bin/launchctl"),
@@ -91,7 +106,7 @@ async function startFallback(options: ConsoleEnsureOptions, dependencies: Consol
     }
     dependencies.startFallback(options.launcher, options.logPath);
     if (await didWaitForProbe(dependencies, options.readyTimeoutMs)) return 0;
-    writeErrorLine(`Console did not become ready at http://${options.host}:${options.port}/api/health.`);
+    writeErrorLine(`Console did not become ready at ${serviceEndpointUrl(options.host, options.port, "/api/health")}.`);
     return 1;
 }
 

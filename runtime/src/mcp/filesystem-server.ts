@@ -20,13 +20,13 @@ started per turn and the catalogue entry is not:
   the server and the skill roots under a CLI that isolates its own HOME.
 */
 
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { isRecord } from "@simulatorlife/autodev-core";
-import { parseJsoncObject } from "@simulatorlife/autodev-data/files";
+import { parseJsoncObject, resolveExistingPhysicalDirectory, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
 import { resolveRuntimeSourceRoot } from "../shared/runtime-source-root.ts";
@@ -56,24 +56,25 @@ Load the canonical policy bundled with this Runtime generation. Source
 checkouts read their own declaration. Never load it from the active workspace.
 */
 export function localFilesystemReadOnlyDirectories(runtimeSource: string, home: string, codexHome?: string): string[] {
-    const source = realpathSync(runtimeSource);
+    const source = resolveExistingPhysicalDirectory(runtimeSource);
     const sourceRoot = resolveRuntimeSourceRoot(path.join(source, "mcp"));
     const checkoutSource = path.join(sourceRoot, "runtime", "src");
     const file = path.join(source === checkoutSource ? sourceRoot : source, PERMISSIONS_SOURCE);
     const contents = parseJsoncObject(readFileSync(file, "utf8"), file);
     const policy = localDirectoryPolicy.parse(contents);
-    const userHome = realpathSync(home);
-    const configuredCodexHome = path.resolve(codexHome ?? path.join(userHome, ".codex"));
-    const codexHomeStat = statSync(configuredCodexHome, { throwIfNoEntry: false });
-    const userCodexHome = codexHomeStat?.isDirectory() ? realpathSync(configuredCodexHome) : configuredCodexHome;
+    const userHome = resolveExistingPhysicalDirectory(home);
+    const userCodexHome = resolvePathWithExistingAncestor(codexHome ?? path.join(userHome, ".codex"));
     const codexHomePrefix = "~/.codex/";
     return policy["autodev-filesystem"].localReadOnlyDirectories.flatMap((directory) => {
         const candidate = directory.startsWith(codexHomePrefix)
             ? path.join(userCodexHome, directory.slice(codexHomePrefix.length))
             : path.join(userHome, directory.slice(2));
         // A provider directory redirected elsewhere is not in the declared subtree.
-        if (!statSync(candidate, { throwIfNoEntry: false })?.isDirectory()) return [];
-        return realpathSync(candidate) === candidate ? [candidate] : [];
+        try {
+            return resolveExistingPhysicalDirectory(candidate) === candidate ? [candidate] : [];
+        } catch {
+            return [];
+        }
     });
 }
 

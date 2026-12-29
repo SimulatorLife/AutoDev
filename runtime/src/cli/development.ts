@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
+import { type ListenerPort, resolveServicePort } from "@simulatorlife/autodev-core";
 import { type CommandOutcome, runCommandSync, type RunningCommand, startCommand } from "@simulatorlife/autodev-data/subprocess";
 import { ensureUsageStack, isPortListening, openlitHttpReady, sleep } from "@simulatorlife/autodev-runtime/platform";
 import { didWaitForProbe } from "@simulatorlife/autodev-runtime/shared/bounded-wait";
@@ -461,8 +462,16 @@ export async function launchDevelopmentConsole(options: LaunchDevelopmentConsole
     dependencies.setExitCode(result.status);
 }
 
+export function resolveDevelopmentConsolePort(value: string | undefined = process.env.AUTODEV_CONSOLE_PORT): ListenerPort {
+    return resolveServicePort(value, {
+        kind: "listener",
+        name: "AUTODEV_CONSOLE_PORT",
+        fallback: 3300
+    });
+}
+
 export async function startDevelopment(): Promise<void> {
-    const consolePort = Number(process.env.AUTODEV_CONSOLE_PORT || "3300");
+    const consolePort = resolveDevelopmentConsolePort();
     try {
         ensureConsoleSecrets();
         await ensureBackends();

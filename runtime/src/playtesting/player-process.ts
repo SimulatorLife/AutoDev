@@ -15,7 +15,14 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, 
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { canonicalPlaytestJson, type PlaytestPersona, type PlaytestPlayerIdentity } from "@simulatorlife/autodev-core";
+import {
+    canonicalPlaytestJson,
+    type PlaytestPersona,
+    type PlaytestPlayerIdentity,
+    resolveServiceHost,
+    resolveServicePort,
+    serviceEndpointOrigin
+} from "@simulatorlife/autodev-core";
 import { runCheckedCommandSync } from "@simulatorlife/autodev-data/subprocess";
 import { z } from "zod";
 
@@ -25,7 +32,9 @@ import { EPISODE_TOOL_INPUTS } from "./episode-tools/tool-inputs.ts";
 export const PLAYER_ROLE = "playtester" as const;
 const TERMINATION_GRACE_MS = 2000;
 const DIAGNOSTIC_MAX_CHARS = 2000;
-const DEFAULT_CONTROL_API_PORT = "4101";
+const DEFAULT_CONTROL_API_PORT = 4101;
+const LOOPBACK_IPV4_HOST = resolveServiceHost("127.0.0.1", "127.0.0.1", "AUTODEV_CONTROL_API_LISTEN_HOST");
+const LOOPBACK_IPV6_HOST = resolveServiceHost("::1", "::1", "AUTODEV_CONTROL_API_LISTEN_HOST");
 
 /**
 The variables the player process inherits from Runtime. Everything else --
@@ -162,12 +171,19 @@ export function playtestPlayerIdentity(configRoot: string): PlaytestPlayerIdenti
     };
 }
 
-function controlApiBaseUrl(environment: NodeJS.ProcessEnv): string {
+export function controlApiBaseUrl(environment: NodeJS.ProcessEnv): string {
     const configured = environment.AUTODEV_CONTROL_API_BASE_URL?.trim();
     if (configured) return configured;
     // The Control API may listen on every interface; the player reaches it on loopback.
-    const port = environment.AUTODEV_CONTROL_API_LISTEN_PORT?.trim() || DEFAULT_CONTROL_API_PORT;
-    return `http://127.0.0.1:${port}`;
+    const rawHost = environment.AUTODEV_CONTROL_API_LISTEN_HOST?.trim();
+    const resolvedHost = rawHost ? resolveServiceHost(rawHost, "127.0.0.1", "AUTODEV_CONTROL_API_LISTEN_HOST") : LOOPBACK_IPV4_HOST;
+    const loopbackHost = resolvedHost === "::" || resolvedHost === "::1" ? LOOPBACK_IPV6_HOST : LOOPBACK_IPV4_HOST;
+    const port = resolveServicePort(environment.AUTODEV_CONTROL_API_LISTEN_PORT?.trim(), {
+        kind: "client-address",
+        name: "AUTODEV_CONTROL_API_LISTEN_PORT",
+        fallback: DEFAULT_CONTROL_API_PORT
+    });
+    return serviceEndpointOrigin(loopbackHost, port);
 }
 
 /**

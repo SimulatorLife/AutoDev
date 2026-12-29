@@ -1,9 +1,11 @@
 import { randomBytes } from "node:crypto";
-import { chmodSync, closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, type Stats, writeSync } from "node:fs";
+import { chmodSync, closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, type Stats, writeSync } from "node:fs";
 import path from "node:path";
 
 import { hasModeBits } from "@simulatorlife/autodev-core";
-import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
+import { atomicWriteSync, isPrivateOwnedDirectoryStat, readPrivateTextFile } from "@simulatorlife/autodev-data/files";
+
+const DEFAULT_PRIVATE_SERVICE_FILE_MAX_BYTES = 16 * 1024 * 1024;
 
 function privateFileStat(file: string) {
     try {
@@ -27,34 +29,22 @@ export function privateWrite(file: string, content: string): void {
 }
 
 /**
-Validate and read the same opened inode, without following a leaf symlink.
+Validate and read the same opened inode, without following a leaf symlink,
+enforcing `maxBytes` during the actual read.
 */
-export function privateRead(file: string, maxBytes = Infinity): string {
-    let descriptor: number;
-    try {
-        descriptor = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code === "ENOENT") return "";
-        // O_NOFOLLOW refuses a symlinked leaf: it is not a private regular file.
-        if (code === "ELOOP") throw new Error("Service file must be a private regular file: " + file, { cause: error });
-        throw error;
+export function privateRead(file: string, maxBytes = DEFAULT_PRIVATE_SERVICE_FILE_MAX_BYTES): string {
+    const result = readPrivateTextFile(file, {
+        maxBytes,
+        directoryPolicy: "none",
+        ownerPolicy: "current-user"
+    });
+    if (result.ok) return result.content.trim();
+    if (result.status === "missing") return "";
+    if (result.status === "too_large") throw new Error("Service file exceeds read capacity.");
+    if (result.status === "malformed") {
+        throw new Error("Service file is not valid UTF-8: " + file, result.cause === undefined ? undefined : { cause: result.cause });
     }
-    try {
-        const stat = fstatSync(descriptor);
-        if (
-            !stat.isFile() ||
-            stat.nlink !== 1 ||
-            hasModeBits(stat.mode, 0o077, process.platform) ||
-            (process.getuid && stat.uid !== process.getuid())
-        ) {
-            throw new Error("Service file must be a private regular file: " + file);
-        }
-        if (stat.size > maxBytes) throw new Error("Service file exceeds read capacity.");
-        return readFileSync(descriptor, "utf8").trim();
-    } finally {
-        closeSync(descriptor);
-    }
+    throw new Error("Service file must be a private regular file: " + file, result.cause === undefined ? undefined : { cause: result.cause });
 }
 
 /**
@@ -91,7 +81,7 @@ export function writeAndSyncPrivateRecord(descriptor: number, entry: string): vo
 }
 
 export function isPrivateOwnedDirectory(stat: Stats): boolean {
-    return stat.isDirectory() && !hasModeBits(stat.mode, 0o077, process.platform) && (!process.getuid || stat.uid === process.getuid());
+    return isPrivateOwnedDirectoryStat(stat, "current-user", process.platform);
 }
 
 export function assertPrivateDirectory(directory: string): void {

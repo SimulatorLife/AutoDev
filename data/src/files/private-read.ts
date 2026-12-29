@@ -1,0 +1,495 @@
+import { type BigIntStats, closeSync, constants, fstatSync, lstatSync, openSync, readSync, type Stats } from "node:fs";
+import path from "node:path";
+
+import { hasModeBits } from "@simulatorlife/autodev-core";
+
+const READ_CHUNK_BYTES = 64 * 1024;
+const PRIVATE_DISALLOWED_MODE_BITS = 0o077;
+const CURRENT_USER_OWNER_POLICY = "current-user";
+
+export type PrivateDirectoryPolicy = "private-owned" | "none";
+
+export type PrivateOwnerPolicy =
+    | typeof CURRENT_USER_OWNER_POLICY
+    | {
+          readonly kind: "uid";
+          readonly uid: number;
+      };
+
+export interface PrivateFileIdentity {
+    readonly dev: number | bigint;
+    readonly ino: number | bigint;
+}
+
+export type PrivateFileUnsafeReason =
+    | "unsafe_parent_directory"
+    | "symlink"
+    | "not_regular_file"
+    | "multiple_links"
+    | "insecure_permissions"
+    | "wrong_owner"
+    | "identity_mismatch"
+    | "changed_during_read"
+    | "open_failed";
+
+export type PrivateFileMalformedReason = "invalid_utf8" | "invalid_json";
+
+export type PrivateFileReadFailure =
+    | {
+          readonly ok: false;
+          readonly status: "missing";
+          readonly file: string;
+          readonly detail: string;
+          readonly cause?: unknown;
+      }
+    | {
+          readonly ok: false;
+          readonly status: "unsafe";
+          readonly reason: PrivateFileUnsafeReason;
+          readonly file: string;
+          readonly detail: string;
+          readonly cause?: unknown;
+      }
+    | {
+          readonly ok: false;
+          readonly status: "too_large";
+          readonly file: string;
+          readonly maxBytes: number;
+          readonly observedBytes: number | bigint;
+          readonly detail: string;
+      }
+    | {
+          readonly ok: false;
+          readonly status: "malformed";
+          readonly reason: PrivateFileMalformedReason;
+          readonly file: string;
+          readonly detail: string;
+          readonly cause?: unknown;
+      };
+
+export type PrivateTextReadResult =
+    | PrivateFileReadFailure
+    | {
+          readonly ok: true;
+          readonly status: "ok";
+          readonly file: string;
+          readonly content: string;
+          readonly bytes: number;
+      };
+
+export type PrivateJsonReadResult =
+    | PrivateFileReadFailure
+    | {
+          readonly ok: true;
+          readonly status: "ok";
+          readonly file: string;
+          readonly value: unknown;
+          readonly bytes: number;
+      };
+
+export interface PrivateFileReadFilesystem {
+    readonly lstatSync: typeof lstatSync;
+    readonly openSync: typeof openSync;
+    readonly fstatSync: typeof fstatSync;
+    readonly readSync: typeof readSync;
+    readonly closeSync: typeof closeSync;
+}
+
+export interface PrivateFileReadOptions {
+    readonly maxBytes: number;
+    readonly directoryPolicy: PrivateDirectoryPolicy;
+    readonly ownerPolicy?: PrivateOwnerPolicy;
+    readonly expectedIdentity?: PrivateFileIdentity;
+    readonly platform?: NodeJS.Platform;
+    readonly filesystem?: PrivateFileReadFilesystem;
+}
+
+const DEFAULT_FILESYSTEM: PrivateFileReadFilesystem = {
+    lstatSync,
+    openSync,
+    fstatSync,
+    readSync,
+    closeSync
+};
+
+function isMatchingOwner(uid: number | bigint, ownerPolicy: PrivateOwnerPolicy, platform: NodeJS.Platform): boolean {
+    if (platform === "win32") return true;
+    if (ownerPolicy === CURRENT_USER_OWNER_POLICY) {
+        return !process.getuid || Number(uid) === process.getuid();
+    }
+    return Number(uid) === ownerPolicy.uid;
+}
+
+export interface PrivateDirectoryCheckOptions {
+    readonly ownerPolicy?: PrivateOwnerPolicy;
+    readonly platform?: NodeJS.Platform;
+    readonly filesystem?: Pick<PrivateFileReadFilesystem, "lstatSync">;
+}
+
+/**
+Verify that an already-observed `lstat` result represents a private, owned directory.
+*/
+export function isPrivateOwnedDirectoryStat(
+    stat: Stats | BigIntStats,
+    ownerPolicy: PrivateOwnerPolicy = CURRENT_USER_OWNER_POLICY,
+    platform: NodeJS.Platform = process.platform
+): boolean {
+    return (
+        stat.isDirectory() &&
+        !hasModeBits(Number(stat.mode), PRIVATE_DISALLOWED_MODE_BITS, platform) &&
+        isMatchingOwner(stat.uid, ownerPolicy, platform)
+    );
+}
+
+/**
+Verify that `directory` is an existing, non-symlink, private, owned directory.
+*/
+export function isPrivateOwnedDirectory(directory: string, options: PrivateDirectoryCheckOptions = {}): boolean {
+    const { ownerPolicy = CURRENT_USER_OWNER_POLICY, platform = process.platform, filesystem = DEFAULT_FILESYSTEM } = options;
+    try {
+        return isPrivateOwnedDirectoryStat(filesystem.lstatSync(directory), ownerPolicy, platform);
+    } catch {
+        return false;
+    }
+}
+
+function errorCode(error: unknown): string | undefined {
+    return error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined;
+}
+
+function checkParentDirectory(
+    file: string,
+    ownerPolicy: PrivateOwnerPolicy,
+    platform: NodeJS.Platform,
+    filesystem: PrivateFileReadFilesystem
+): PrivateFileReadFailure | null {
+    const parentDirectory = path.dirname(file);
+    let directoryStat: Stats;
+    try {
+        directoryStat = filesystem.lstatSync(parentDirectory);
+    } catch (error) {
+        if (errorCode(error) === "ENOENT") {
+            return {
+                ok: false,
+                status: "missing",
+                file,
+                detail: `Parent directory does not exist: ${parentDirectory}`,
+                cause: error
+            };
+        }
+        return {
+            ok: false,
+            status: "unsafe",
+            reason: "unsafe_parent_directory",
+            file,
+            detail: `Parent directory cannot be verified as private and owned: ${parentDirectory}`,
+            cause: error
+        };
+    }
+
+    if (!isPrivateOwnedDirectoryStat(directoryStat, ownerPolicy, platform)) {
+        return {
+            ok: false,
+            status: "unsafe",
+            reason: "unsafe_parent_directory",
+            file,
+            detail: `Parent directory must be private and owned: ${parentDirectory}`
+        };
+    }
+    return null;
+}
+
+function openPrivateDescriptor(
+    file: string,
+    filesystem: PrivateFileReadFilesystem
+): PrivateFileReadFailure | { readonly ok: true; readonly descriptor: number } {
+    const noFollowFlag = typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0;
+    const nonBlockFlag = typeof constants.O_NONBLOCK === "number" ? constants.O_NONBLOCK : 0;
+
+    if (noFollowFlag === 0) {
+        try {
+            const leafStat = filesystem.lstatSync(file);
+            if (leafStat.isSymbolicLink()) {
+                return {
+                    ok: false,
+                    status: "unsafe",
+                    reason: "symlink",
+                    file,
+                    detail: `Private file must not be a symlink: ${file}`
+                };
+            }
+        } catch (error) {
+            if (errorCode(error) === "ENOENT") {
+                return {
+                    ok: false,
+                    status: "missing",
+                    file,
+                    detail: `Private file does not exist: ${file}`,
+                    cause: error
+                };
+            }
+            return {
+                ok: false,
+                status: "unsafe",
+                reason: "open_failed",
+                file,
+                detail: `Private file cannot be inspected safely: ${file}`,
+                cause: error
+            };
+        }
+    }
+
+    try {
+        const descriptor = filesystem.openSync(file, constants.O_RDONLY | noFollowFlag | nonBlockFlag);
+        return { ok: true, descriptor };
+    } catch (error) {
+        const code = errorCode(error);
+        if (code === "ENOENT") {
+            return {
+                ok: false,
+                status: "missing",
+                file,
+                detail: `Private file does not exist: ${file}`,
+                cause: error
+            };
+        }
+        if (code === "ELOOP") {
+            return {
+                ok: false,
+                status: "unsafe",
+                reason: "symlink",
+                file,
+                detail: `Private file must not be a symlink: ${file}`,
+                cause: error
+            };
+        }
+        if (code === "EISDIR" || code === "ENXIO") {
+            return {
+                ok: false,
+                status: "unsafe",
+                reason: "not_regular_file",
+                file,
+                detail: `Private file must be a regular file: ${file}`,
+                cause: error
+            };
+        }
+        return {
+            ok: false,
+            status: "unsafe",
+            reason: "open_failed",
+            file,
+            detail: `Private file could not be opened safely: ${file}`,
+            cause: error
+        };
+    }
+}
+
+function validateOpenedFileStat(
+    file: string,
+    stat: BigIntStats,
+    maxBytes: number,
+    ownerPolicy: PrivateOwnerPolicy,
+    platform: NodeJS.Platform,
+    expectedIdentity: PrivateFileIdentity | undefined
+): PrivateFileReadFailure | null {
+    if (!stat.isFile()) {
+        return {
+            ok: false,
+            status: "unsafe",
+            reason: "not_regular_file",
+            file,
+            detail: `Private file must be a regular file: ${file}`
+        };
+    }
+    if (stat.nlink !== 1n) {
+        return {
+            ok: false,
+            status: "unsafe",
+            reason: "multiple_links",
+            file,
+            detail: `Private file must have a single link: ${file}`
+        };
+    }
+    if (hasModeBits(Number(stat.mode), PRIVATE_DISALLOWED_MODE_BITS, platform)) {
+        return {
+            ok: false,
+            status: "unsafe",
+            reason: "insecure_permissions",
+            file,
+            detail: `Private file must not grant group or world permissions: ${file}`
+        };
+    }
+    if (!isMatchingOwner(stat.uid, ownerPolicy, platform)) {
+        return {
+            ok: false,
+            status: "unsafe",
+            reason: "wrong_owner",
+            file,
+            detail: `Private file is not owned by the expected user: ${file}`
+        };
+    }
+    if (expectedIdentity && (stat.dev !== BigInt(expectedIdentity.dev) || stat.ino !== BigInt(expectedIdentity.ino))) {
+        return {
+            ok: false,
+            status: "unsafe",
+            reason: "identity_mismatch",
+            file,
+            detail: `Private file inode identity does not match expected receipt: ${file}`
+        };
+    }
+    if (stat.size > BigInt(maxBytes)) {
+        return {
+            ok: false,
+            status: "too_large",
+            file,
+            maxBytes,
+            observedBytes: stat.size,
+            detail: `Private file exceeds ${maxBytes} bytes: ${file}`
+        };
+    }
+    return null;
+}
+
+function readBoundedDescriptor(
+    descriptor: number,
+    expectedSize: number,
+    filesystem: PrivateFileReadFilesystem
+): { readonly buffer: Buffer; readonly totalBytes: number } {
+    // Read at most expectedSize + 1 bytes (which is <= maxBytes + 1) in bounded
+    // chunks so a concurrently growing file cannot force unbounded allocation
+    // or reads beyond the caller's byte budget.
+    const readBudget = expectedSize + 1;
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+
+    while (totalBytes < readBudget) {
+        const remaining = readBudget - totalBytes;
+        const chunkSize = Math.min(READ_CHUNK_BYTES, remaining);
+        const chunk = Buffer.allocUnsafe(chunkSize);
+        const count = filesystem.readSync(descriptor, chunk, 0, chunkSize, null);
+        if (count === 0) break;
+        chunks.push(count === chunkSize ? chunk : chunk.subarray(0, count));
+        totalBytes += count;
+    }
+
+    const [firstChunk] = chunks;
+    const buffer = chunks.length === 0 ? Buffer.alloc(0) : firstChunk && chunks.length === 1 ? firstChunk : Buffer.concat(chunks, totalBytes);
+    return { buffer, totalBytes };
+}
+
+/**
+Read UTF-8 text from a private, single-link, owned regular file without
+following a leaf symlink or blocking on a FIFO, enforcing `maxBytes` during
+the actual descriptor read and verifying the inode did not change mid-read.
+*/
+export function readPrivateTextFile(file: string, options: PrivateFileReadOptions): PrivateTextReadResult {
+    const {
+        maxBytes,
+        directoryPolicy,
+        ownerPolicy = CURRENT_USER_OWNER_POLICY,
+        expectedIdentity,
+        platform = process.platform,
+        filesystem = DEFAULT_FILESYSTEM
+    } = options;
+    if (!Number.isSafeInteger(maxBytes) || maxBytes < 0 || maxBytes >= Number.MAX_SAFE_INTEGER) {
+        throw new RangeError(`maxBytes must be a non-negative safe integer below MAX_SAFE_INTEGER: ${String(maxBytes)}`);
+    }
+
+    if (directoryPolicy === "private-owned") {
+        const directoryFailure = checkParentDirectory(file, ownerPolicy, platform, filesystem);
+        if (directoryFailure) return directoryFailure;
+    }
+
+    const opened = openPrivateDescriptor(file, filesystem);
+    if (!opened.ok) return opened;
+
+    try {
+        const before = filesystem.fstatSync(opened.descriptor, { bigint: true });
+        const beforeFailure = validateOpenedFileStat(file, before, maxBytes, ownerPolicy, platform, expectedIdentity);
+        if (beforeFailure) return beforeFailure;
+
+        const expectedSize = Number(before.size);
+        const { buffer, totalBytes } = readBoundedDescriptor(opened.descriptor, expectedSize, filesystem);
+        const after = filesystem.fstatSync(opened.descriptor, { bigint: true });
+
+        if (totalBytes > maxBytes || after.size > BigInt(maxBytes)) {
+            return {
+                ok: false,
+                status: "too_large",
+                file,
+                maxBytes,
+                observedBytes: after.size > BigInt(totalBytes) ? after.size : totalBytes,
+                detail: `Private file grew beyond ${maxBytes} bytes during read: ${file}`
+            };
+        }
+
+        if (
+            BigInt(totalBytes) !== before.size ||
+            after.size !== before.size ||
+            after.mtimeNs !== before.mtimeNs ||
+            after.ctimeNs !== before.ctimeNs ||
+            !after.isFile() ||
+            after.nlink !== 1n ||
+            hasModeBits(Number(after.mode), PRIVATE_DISALLOWED_MODE_BITS, platform) ||
+            !isMatchingOwner(after.uid, ownerPolicy, platform)
+        ) {
+            return {
+                ok: false,
+                status: "unsafe",
+                reason: "changed_during_read",
+                file,
+                detail: `Private file changed during read: ${file}`
+            };
+        }
+
+        let content: string;
+        try {
+            content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(buffer);
+        } catch (error) {
+            return {
+                ok: false,
+                status: "malformed",
+                reason: "invalid_utf8",
+                file,
+                detail: `Private file is not valid UTF-8: ${file}`,
+                cause: error
+            };
+        }
+
+        return { ok: true, status: "ok", file, content, bytes: totalBytes };
+    } catch (error) {
+        return {
+            ok: false,
+            status: "unsafe",
+            reason: "open_failed",
+            file,
+            detail: `Private file read failed: ${file}`,
+            cause: error
+        };
+    } finally {
+        filesystem.closeSync(opened.descriptor);
+    }
+}
+
+/**
+Read and parse bounded JSON from a private, single-link, owned regular file.
+Domain callers own schema validation and record authorization.
+*/
+export function readPrivateJsonFile(file: string, options: PrivateFileReadOptions): PrivateJsonReadResult {
+    const textResult = readPrivateTextFile(file, options);
+    if (!textResult.ok) return textResult;
+
+    try {
+        const value = JSON.parse(textResult.content) as unknown;
+        return { ok: true, status: "ok", file, value, bytes: textResult.bytes };
+    } catch (error) {
+        return {
+            ok: false,
+            status: "malformed",
+            reason: "invalid_json",
+            file,
+            detail: `Private JSON file is malformed: ${file}`,
+            cause: error
+        };
+    }
+}

@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { mock } from "node:test";
 
-import { compareStrings } from "@simulatorlife/autodev-core";
+import { compareStrings, resolveDurationMs, resolveServiceHost, resolveServicePort } from "@simulatorlife/autodev-core";
+import { type BoundedLogTailPartialReason, DEFAULT_LOG_TAIL_MAX_BYTES, extractBoundedLogTail } from "@simulatorlife/autodev-data/files";
 import { LaunchdClient, launchdJobPid } from "@simulatorlife/autodev-runtime/platform/launchd";
 import {
     __testing,
@@ -16,6 +17,7 @@ import {
     runRouterEnsure
 } from "@simulatorlife/autodev-runtime/platform/router-ensure";
 
+import { observed } from "../../runtime/src/platform/os-observation.ts";
 import { temporaryDirectory } from "../../runtime/tests/support/temporary-directory.ts";
 
 function withTemporaryHome<T>(callback: (home: string) => T): T {
@@ -49,19 +51,37 @@ function defaultPaths(home: string): RouterEnsureOptions["paths"] {
     };
 }
 
-function defaultOptions(home: string, overrides: Partial<RouterEnsureOptions> = {}): RouterEnsureOptions {
+type RouterEnsureOptionOverrides = Omit<Partial<RouterEnsureOptions>, "routerHost" | "routerPort" | "readyTimeoutMs"> & {
+    routerHost?: string;
+    routerPort?: string | number;
+    readyTimeoutMs?: string | number;
+};
+
+function defaultOptions(home: string, overrides: RouterEnsureOptionOverrides = {}): RouterEnsureOptions {
+    const { routerHost = "127.0.0.1", routerPort = 4100, readyTimeoutMs = 200, ...otherOverrides } = overrides;
     return {
         paths: defaultPaths(home),
         label: "com.codex.model-router",
         domain: "gui/501",
-        routerHost: "127.0.0.1",
-        routerPort: 4100,
-        readyTimeoutMs: 200,
         fallbackLogMaxBytes: 10 * 1024 * 1024,
         initialBackoffMs: 5,
         maxBackoffMs: 20,
         myPid: process.pid,
-        ...overrides
+        ...otherOverrides,
+        routerHost: resolveServiceHost(routerHost, "127.0.0.1", "test router host"),
+        routerPort: resolveServicePort(routerPort, {
+            kind: "client-address",
+            name: "test router port",
+            fallback: 4100,
+            minimum: 1,
+            maximum: 65_535
+        }),
+        readyTimeoutMs: resolveDurationMs(readyTimeoutMs, {
+            name: "test router readiness timeout",
+            fallback: 200,
+            minimum: 0,
+            maximum: 2_147_483_647
+        })
     };
 }
 
@@ -187,9 +207,10 @@ interface MakeDependenciesOptions {
     probeResult?: boolean | (() => boolean);
     sleep?: (ms: number) => Promise<void>;
     now?: () => number;
-    pidExists?: (pid: number) => boolean;
-    pidCommandLine?: (pid: number) => string | null;
-    listenerPid?: (port: number) => number | null;
+    observeProcessExists?: RouterEnsureDependencies["observeProcessExists"];
+    observeProcessStart?: RouterEnsureDependencies["observeProcessStart"];
+    observeCommandLine?: RouterEnsureDependencies["observeCommandLine"];
+    observeListeners?: RouterEnsureDependencies["observeListeners"];
     startLauncher?: RouterEnsureDependencies["startLauncher"];
     nextLauncherPid?: () => number;
     nextLauncherPids?: number[];
@@ -219,9 +240,10 @@ function makeDependencies(options: MakeDependenciesOptions): RouterEnsureDepende
         fake: options.fake,
         fs: options.fs,
         probe: probeFunction,
-        pidExists: options.pidExists ?? ((pid) => pid > 0),
-        pidCommandLine: options.pidCommandLine ?? (() => ""),
-        listenerPid: options.listenerPid ?? (() => null),
+        observeProcessExists: options.observeProcessExists ?? ((pid) => observed(pid > 0)),
+        observeProcessStart: options.observeProcessStart ?? ((pid) => observed(pid > 0 ? "start" : null)),
+        observeCommandLine: options.observeCommandLine ?? (() => observed("")),
+        observeListeners: options.observeListeners ?? (() => observed([])),
         startLauncher,
         signalPid: (pid, signal) => {
             options.fs.calls.push({ name: `signal-${signal}`, args: [pid] });
@@ -240,6 +262,47 @@ function makeDependencies(options: MakeDependenciesOptions): RouterEnsureDepende
         lstat: (path) => options.fs.lstat(path),
         writeFile: (path, data, mode) => options.fs.writeFile(path, data, mode),
         readFile: (path) => options.fs.readFile(path),
+        logTail: (filePath, lines, afterByte) => {
+            const entry = options.fs.get(filePath);
+            if (!entry || entry.kind !== "file") {
+                return {
+                    lines: [],
+                    coverage: {
+                        status: "missing",
+                        fileBytes: 0,
+                        startOffset: 0,
+                        endOffset: 0,
+                        scannedBytes: 0,
+                        droppedLines: 0,
+                        reasons: []
+                    }
+                };
+            }
+            const raw = Buffer.from(entry.data, "utf8");
+            const isAfterByteReset = afterByte !== undefined && (afterByte < 0 || afterByte > raw.length);
+            const minOffset = afterByte !== undefined && afterByte >= 0 && afterByte <= raw.length ? afterByte : 0;
+            const isByteLimited = raw.length - minOffset > DEFAULT_LOG_TAIL_MAX_BYTES;
+            const startOffset = isByteLimited ? raw.length - DEFAULT_LOG_TAIL_MAX_BYTES : minOffset;
+            const isStartedMidLine = startOffset > 0 && raw[startOffset - 1] !== 0x0a;
+            const extracted = extractBoundedLogTail(raw.subarray(startOffset), { maxLines: lines, startedMidLine: isStartedMidLine });
+            const reasons: BoundedLogTailPartialReason[] = [];
+            if (isAfterByteReset) reasons.push("after_byte_reset");
+            if (isByteLimited) reasons.push("byte_budget");
+            if (extracted.omittedPartialFirstLine) reasons.push("partial_first_line_omitted");
+            if (extracted.droppedLines > 0) reasons.push("line_budget");
+            return {
+                lines: extracted.lines,
+                coverage: {
+                    status: reasons.length === 0 ? "complete" : "partial",
+                    fileBytes: raw.length,
+                    startOffset,
+                    endOffset: raw.length,
+                    scannedBytes: raw.length - startOffset,
+                    droppedLines: extracted.droppedLines,
+                    reasons
+                }
+            };
+        },
         unlink: (path) => options.fs.unlink(path),
         rename: (from, to) => options.fs.rename(from, to),
         stat: (path) => options.fs.stat(path),
@@ -288,7 +351,7 @@ test("acquireLock refuses when a live lock is held by another process", async ()
             home,
             fake: { calls: [], loaded: false, printOutput: "" },
             fs,
-            pidExists: (pid) => pid === 9999
+            observeProcessExists: (pid) => observed(pid === 9999)
         });
         const ok = await __testing.acquireLock(dependencies, defaultOptions(home));
         assert.equal(ok, false);
@@ -307,7 +370,7 @@ test("acquireLock recovers from a stale lock whose owner is no longer alive", as
             home,
             fake: { calls: [], loaded: false, printOutput: "" },
             fs,
-            pidExists: (pid) => pid !== 9999
+            observeProcessExists: (pid) => observed(pid !== 9999)
         });
         const ok = await __testing.acquireLock(dependencies, defaultOptions(home));
         assert.equal(ok, true);
@@ -352,28 +415,28 @@ test("secureLogFile refuses to use a symlinked log path", async () => {
     });
 });
 
-test("fallbackPidOwned matches the launchd launcher or the node entrypoint", () => {
+test("fallback ownership requires a recognized command line and a stable start identity", () => {
     const dependenciesA = makeDependencies({
         home: "/tmp/x",
         fake: { calls: [], loaded: false, printOutput: "" },
         fs: new FakeFs(),
-        pidCommandLine: () => "bash /Users/test/.codex/hooks/run-autodev-model-router.sh"
+        observeCommandLine: () => observed("bash /Users/test/.codex/hooks/run-autodev-model-router.sh")
     });
     const dependenciesB = makeDependencies({
         home: "/tmp/x",
         fake: { calls: [], loaded: false, printOutput: "" },
         fs: new FakeFs(),
-        pidCommandLine: () => "/usr/local/bin/node /Users/test/.codex/scripts/codex-model-router.mjs"
+        observeCommandLine: () => observed("/usr/local/bin/node /Users/test/.codex/scripts/codex-model-router.mjs")
     });
     const dependenciesC = makeDependencies({
         home: "/tmp/x",
         fake: { calls: [], loaded: false, printOutput: "" },
         fs: new FakeFs(),
-        pidCommandLine: () => "vim"
+        observeCommandLine: () => observed("vim")
     });
-    assert.equal(__testing.fallbackPidOwned(dependenciesA, 1), true);
-    assert.equal(__testing.fallbackPidOwned(dependenciesB, 2), true);
-    assert.equal(__testing.fallbackPidOwned(dependenciesC, 3), false);
+    assert.deepEqual(__testing.proveFallbackOwner(dependenciesA, 1), { kind: "owned", start: "start" });
+    assert.deepEqual(__testing.proveFallbackOwner(dependenciesB, 2), { kind: "owned", start: "start" });
+    assert.deepEqual(__testing.proveFallbackOwner(dependenciesC, 3), { kind: "foreign" });
 });
 
 test("launchdOwnsListener requires both the launchd child pid and the listening pid to match", () => {
@@ -381,13 +444,13 @@ test("launchdOwnsListener requires both the launchd child pid and the listening 
         home: "/tmp/x",
         fake: { calls: [], loaded: false, printOutput: "" },
         fs: new FakeFs(),
-        listenerPid: () => 4242
+        observeListeners: () => observed([4242])
     });
     const dependencies2 = makeDependencies({
         home: "/tmp/x",
         fake: { calls: [], loaded: false, printOutput: "" },
         fs: new FakeFs(),
-        listenerPid: () => 9999
+        observeListeners: () => observed([9999])
     });
     const options = defaultOptions("/tmp/x");
     assert.equal(__testing.launchdOwnsListener(dependencies1, options, 4242), true);
@@ -407,7 +470,7 @@ test("ensureViaLaunchd returns 0 when the loaded job owns a healthy listener", a
             },
             fs,
             probeResult: true,
-            listenerPid: () => 4242
+            observeListeners: () => observed([4242])
         });
         const result = await __testing.ensureViaLaunchd(dependencies, defaultOptions(home));
         assert.equal(result, 0);
@@ -426,7 +489,7 @@ test("ensureViaLaunchd returns 1 when the loaded job is healthy but does not own
             },
             fs,
             probeResult: true,
-            listenerPid: () => 9999
+            observeListeners: () => observed([9999])
         });
         const result = await __testing.ensureViaLaunchd(dependencies, defaultOptions(home));
         assert.equal(result, 1);
@@ -446,7 +509,7 @@ test("ensureViaLaunchd returns 1 when kickstart fails to produce a healthy owner
             },
             fs,
             probeResult: false,
-            listenerPid: () => 4242
+            observeListeners: () => observed([4242])
         });
         const result = await __testing.ensureViaLaunchd(dependencies, defaultOptions(home));
         assert.equal(result, 1);
@@ -505,7 +568,7 @@ test("ensureViaLaunchd bootstraps and returns 0 when the plist exists and the li
                 probeCalls += 1;
                 return probeCalls >= 2;
             },
-            listenerPid: () => 7777
+            observeListeners: () => observed([7777])
         });
         const result = await __testing.ensureViaLaunchd(dependencies, defaultOptions(home));
         assert.equal(result, 0);
@@ -527,7 +590,7 @@ test("ensureViaFallback returns 0 immediately when a tracked, owned pid is still
             fake: { calls: [], loaded: false, printOutput: "" },
             fs,
             probeResult: true,
-            pidCommandLine: () => "/bin/bash /Users/test/.codex/hooks/run-autodev-model-router.sh"
+            observeCommandLine: () => observed("/bin/bash /Users/test/.codex/hooks/run-autodev-model-router.sh")
         });
         const result = await __testing.ensureViaFallback(dependencies, defaultOptions(home));
         assert.equal(result, 0);
@@ -578,7 +641,7 @@ test("ensureViaFallback recycles a tracked but unhealthy pid, starts a launcher,
             fake: { calls: [], loaded: false, printOutput: "" },
             fs,
             probeResult: () => probeStates[probeIndex++] ?? false,
-            pidCommandLine: () => "/bin/bash /Users/test/.codex/hooks/run-autodev-model-router.sh",
+            observeCommandLine: () => observed("/bin/bash /Users/test/.codex/hooks/run-autodev-model-router.sh"),
             nextLauncherPids: [8888]
         });
         const result = await __testing.ensureViaFallback(dependencies, defaultOptions(home));
@@ -601,7 +664,7 @@ test("ensureViaFallback kills the spawned launcher and clears its pid when the p
             fs,
             probeResult: false,
             nextLauncherPids: [8888],
-            pidCommandLine: () => "/bin/bash /Users/test/.codex/hooks/run-autodev-model-router.sh"
+            observeCommandLine: () => observed("/bin/bash /Users/test/.codex/hooks/run-autodev-model-router.sh")
         });
         const result = await __testing.ensureViaFallback(dependencies, defaultOptions(home));
         assert.equal(result, 2);
@@ -624,7 +687,7 @@ test("ensureViaFallback rotates the fallback log when it exceeds the size budget
             fs,
             probeResult: false,
             nextLauncherPids: [8888],
-            pidCommandLine: () => "/bin/bash /Users/test/.codex/hooks/run-autodev-model-router.sh"
+            observeCommandLine: () => observed("/bin/bash /Users/test/.codex/hooks/run-autodev-model-router.sh")
         });
         const options = defaultOptions(home, { fallbackLogMaxBytes: 32 });
         const result = await __testing.ensureViaFallback(dependencies, options);
@@ -646,7 +709,7 @@ test("runRouterEnsure returns lock-contended without touching launchd or the fal
             home,
             fake: { calls: [], loaded: false, printOutput: "" },
             fs,
-            pidExists: (pid) => pid === 9999
+            observeProcessExists: (pid) => observed(pid === 9999)
         });
         const result = await runRouterEnsure(dependencies, defaultOptions(home));
         assert.equal(result.status, "lock-contended");
@@ -668,7 +731,7 @@ test("runRouterEnsure returns healthy-launchd when the loaded job owns the liste
             },
             fs,
             probeResult: true,
-            listenerPid: () => 4242
+            observeListeners: () => observed([4242])
         });
         const bridgeEnsures: string[] = [];
         const ensureDependencies: RouterEnsureDependencies = {
@@ -703,7 +766,7 @@ test("runRouterEnsure returns launchd-failed when the loaded job is healthy but 
             },
             fs,
             probeResult: true,
-            listenerPid: () => 9999
+            observeListeners: () => observed([9999])
         });
         const result = await runRouterEnsure(dependencies, defaultOptions(home));
         assert.equal(result.status, "launchd-failed");
@@ -729,7 +792,7 @@ test("launchd-failed reports the launchd error log and its tail", async () => {
             },
             fs,
             probeResult: true,
-            listenerPid: () => 9999
+            observeListeners: () => observed([9999])
         });
         const result = await runRouterEnsure(dependencies, defaultOptions(home));
         assert.equal(result.status, "launchd-failed");
@@ -788,7 +851,7 @@ test("runRouterEnsure returns healthy-fallback when launchd is unavailable and t
             fs,
             probeResult: () => probeStates[probeIndex++] ?? false,
             nextLauncherPids: [8888],
-            pidCommandLine: () => "/bin/bash /Users/test/.codex/hooks/run-autodev-model-router.sh"
+            observeCommandLine: () => observed("/bin/bash /Users/test/.codex/hooks/run-autodev-model-router.sh")
         });
         const result = await runRouterEnsure(dependencies, defaultOptions(home));
         assert.equal(result.status, "healthy-fallback");
@@ -814,7 +877,7 @@ test("runRouterEnsure returns fallback-failed with a log tail when the launcher 
             fs,
             probeResult: false,
             nextLauncherPids: [8888],
-            pidCommandLine: () => "/bin/bash /Users/test/.codex/hooks/run-autodev-model-router.sh",
+            observeCommandLine: () => observed("/bin/bash /Users/test/.codex/hooks/run-autodev-model-router.sh"),
             launcherAppends: logLines
         });
         const result = await runRouterEnsure(dependencies, defaultOptions(home));
@@ -849,12 +912,65 @@ test("resolveRouterEnsureOptions reads override env vars and falls back to defau
     assert.equal(options.myPid, 9000);
 });
 
-test("createDefaultRouterEnsureDependencies builds a default probe URL against the configured host and port", () => {
-    const options: RouterEnsureOptions = defaultOptions("/tmp/x", {
-        routerHost: "10.0.0.5",
-        routerPort: 4321
+test("Router client port and readiness timeout use explicit defaults and strict bounds", () => {
+    const defaults = resolveRouterEnsureOptions({}, 9000);
+    const empty = resolveRouterEnsureOptions(
+        {
+            CODEX_MODEL_ROUTER_HOST: "",
+            CODEX_MODEL_ROUTER_PORT: "",
+            CODEX_MODEL_ROUTER_READY_TIMEOUT_MS: ""
+        },
+        9000
+    );
+    assert.equal(defaults.routerHost, "127.0.0.1");
+    assert.equal(defaults.routerPort, 4100);
+    assert.equal(defaults.readyTimeoutMs, 5000);
+    assert.equal(empty.routerHost, "127.0.0.1");
+    assert.equal(empty.routerPort, 4100);
+    assert.equal(empty.readyTimeoutMs, 5000);
+
+    assert.equal(resolveRouterEnsureOptions({ CODEX_MODEL_ROUTER_PORT: "1" }, 9000).routerPort, 1);
+    assert.equal(resolveRouterEnsureOptions({ CODEX_MODEL_ROUTER_PORT: "65535" }, 9000).routerPort, 65_535);
+    for (const value of ["0", "65536", "4100abc", "0x1004", "+4100", "4100.5", "4.1e3", " 4100", "4100 "]) {
+        assert.throws(() => resolveRouterEnsureOptions({ CODEX_MODEL_ROUTER_PORT: value }, 9000), RangeError, value);
+    }
+
+    for (const host of ["https://localhost", "localhost:4100", "localhost/health", " badhost"]) {
+        assert.throws(() => resolveRouterEnsureOptions({ CODEX_MODEL_ROUTER_HOST: host }, 9000), RangeError, host);
+    }
+
+    assert.equal(resolveRouterEnsureOptions({ CODEX_MODEL_ROUTER_READY_TIMEOUT_MS: "0" }, 9000).readyTimeoutMs, 0);
+    assert.equal(resolveRouterEnsureOptions({ CODEX_MODEL_ROUTER_READY_TIMEOUT_MS: "2147483647" }, 9000).readyTimeoutMs, 2_147_483_647);
+    for (const value of ["5000ms", "1.5", "1e3", "+10", "-1", "2147483648"]) {
+        assert.throws(() => resolveRouterEnsureOptions({ CODEX_MODEL_ROUTER_READY_TIMEOUT_MS: value }, 9000), RangeError, value);
+    }
+});
+
+test("createDefaultRouterEnsureDependencies builds and probes the bracketed IPv6 URL", async () => {
+    const options = resolveRouterEnsureOptions(
+        {
+            CODEX_MODEL_ROUTER_HOST: "[::1]",
+            CODEX_MODEL_ROUTER_PORT: "4321"
+        },
+        9000
+    );
+    assert.equal(options.routerHost, "::1");
+
+    let requestedUrl = "";
+    const fetchMock = mock.method(globalThis, "fetch", async (input: unknown) => {
+        requestedUrl = String(input);
+        return new Response(null, { status: 204 });
     });
-    const dependencies = createDefaultRouterEnsureDependencies(options);
+    try {
+        const dependencies = createDefaultRouterEnsureDependencies(options);
+        assert.equal(await dependencies.probe(), true);
+    } finally {
+        fetchMock.mock.restore();
+    }
+    assert.equal(requestedUrl, "http://[::1]:4321/health/liveliness");
+
+    const defaults = defaultOptions("/tmp/x", { routerHost: "10.0.0.5", routerPort: 4321 });
+    const dependencies = createDefaultRouterEnsureDependencies(defaults);
     assert.ok(dependencies.launchd instanceof LaunchdClient);
     assert.equal(typeof dependencies.probe, "function");
     assert.equal(typeof dependencies.startLauncher, "function");
@@ -955,4 +1071,47 @@ test("probe wait stops after the first healthy response", async () => {
     assert.equal(ready, true);
     assert.equal(harness.probeCount(), 3);
     assert.deepEqual(harness.sleeps, [10, 20]);
+});
+
+test("createDefaultRouterEnsureDependencies logTail enforces byte and line bounds, UTF-8 boundaries, 40x1KiB partial coverage, and afterByte rotation", () => {
+    const replacementCharacter = "\u{FFFD}";
+    const directory = mkdtempSync(join(tmpdir(), "autodev-router-ensure-tail-"));
+    try {
+        const logFile = join(directory, "fallback.log");
+        const prefix = `${"🚀".repeat(6000)}\n`;
+        const trailingLines = Array.from({ length: 50 }, (_, index) => `line-${index + 1}`);
+        writeFileSync(logFile, `${prefix}${trailingLines.join("\n")}\n`, "utf8");
+
+        const dependencies = createDefaultRouterEnsureDependencies(defaultOptions(directory));
+        const tail = dependencies.logTail(logFile, 40);
+        assert.equal(tail.lines.length, 40);
+        assert.equal(tail.lines[0], "line-11");
+        assert.equal(tail.lines.at(-1), "line-50");
+        assert.equal(tail.coverage.status, "partial");
+        assert.ok(tail.coverage.reasons.includes("byte_budget"));
+        for (const line of tail.lines) assert.equal(line.includes(replacementCharacter), false);
+
+        // 40 x ~1 KiB lines exceed the 16 KiB cap and surface partial coverage instead of silent loss.
+        const fortyKibLog = join(directory, "forty-1kib.log");
+        const fortyRows = Array.from({ length: 40 }, (_, index) => `ensure-${String(index + 1).padStart(2, "0")}-${"x".repeat(1024)}`);
+        writeFileSync(fortyKibLog, `${fortyRows.join("\n")}\n`, "utf8");
+        const partialForty = dependencies.logTail(fortyKibLog, 40);
+        assert.equal(partialForty.coverage.status, "partial");
+        assert.ok(partialForty.coverage.reasons.includes("byte_budget"));
+        assert.ok(partialForty.lines.length > 0 && partialForty.lines.length < 40);
+        assert.equal(partialForty.lines.at(-1), fortyRows.at(-1));
+
+        const sizeBefore = Buffer.byteLength(`${prefix}${trailingLines.join("\n")}\n`, "utf8");
+        const noNew = dependencies.logTail(logFile, 40, sizeBefore);
+        assert.deepEqual(noNew.lines, []);
+        assert.equal(noNew.coverage.status, "complete");
+
+        writeFileSync(logFile, "rotated-startup-error\n", "utf8");
+        const rotated = dependencies.logTail(logFile, 40, sizeBefore);
+        assert.deepEqual(rotated.lines, ["rotated-startup-error"]);
+        assert.equal(rotated.coverage.status, "partial");
+        assert.deepEqual(rotated.coverage.reasons, ["after_byte_reset"]);
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+    }
 });

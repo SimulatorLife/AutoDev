@@ -21,6 +21,7 @@ import React, { useId, useState } from "react";
 
 import { Button } from "../../components/forms/Button.ts";
 import { ACTION_LINK_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
+import { readBoundedJsonResponse } from "../../lib/bounded-response.ts";
 import { playtestReproductionSymptomLabel } from "./playtesting-labels.ts";
 import { responseMessage } from "./playtesting-run-messages.ts";
 import { playtestingEpisodeHref, playtestingFindingHref, type PlaytestingScope } from "./playtesting-url.ts";
@@ -148,6 +149,9 @@ export interface PlaytestingCreateFindingActionProperties {
 type FindingResult =
     { readonly kind: "created"; readonly findingId: string; readonly version: number } | { readonly kind: "failed"; readonly message: string };
 
+const CREATE_FINDING_MAX_BYTES = 64 * 1024;
+const CREATE_FINDING_TIMEOUT_MS = 10_000;
+
 async function postCreateFinding(workspaceId: string, episodeId: string): Promise<FindingResult> {
     try {
         const response = await fetch("/api/playtesting/findings", {
@@ -155,7 +159,12 @@ async function postCreateFinding(workspaceId: string, episodeId: string): Promis
             headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
             body: new URLSearchParams({ workspaceId, episodeId })
         });
-        const payload: unknown = await response.json();
+        const bodyRead = await readBoundedJsonResponse(response, {
+            maxBytes: CREATE_FINDING_MAX_BYTES,
+            timeoutMs: CREATE_FINDING_TIMEOUT_MS,
+            label: "Playtesting create-finding response"
+        });
+        const payload: unknown = bodyRead.kind === "ok" ? bodyRead.data : null;
         if (!response.ok || !isRecord(payload) || payload.kind !== "ok" || !isRecord(payload.data)) {
             return { kind: "failed", message: responseMessage(payload) };
         }

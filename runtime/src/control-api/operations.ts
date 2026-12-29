@@ -376,7 +376,7 @@ async function parseMcpRequestBody(
     const shouldParseMcpBody = isMcpRoute && method === "POST" && hasRequestBody(request);
     if (!shouldParseMcpBody) return { kind: "continue", body: undefined };
 
-    const parsed = await readControlApiJsonObject(request);
+    const parsed = await readControlApiJsonObject(request, response);
     if (parsed.ok) return { kind: "continue", body: parsed.body };
 
     if (actor.role === "viewer" && actor.hostAdmin !== true) {
@@ -521,7 +521,7 @@ async function parseOperationRequestBody(
         (!admission.policy.knownPath || admission.policy.isMethodSupported);
     if (!shouldParseBody) return { kind: "continue", body: admission.body };
 
-    const parsed = await readControlApiJsonObject(request, bodyLimit);
+    const parsed = await readControlApiJsonObject(request, response, bodyLimit);
     if (parsed.ok) return { kind: "continue", body: parsed.body };
     return rejectOperationBodyError(response, admission, actor, options, parsed.status, parsed.code, parsed.message);
 }

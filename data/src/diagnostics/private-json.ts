@@ -1,37 +1,26 @@
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
-import path from "node:path";
+import { type PrivateJsonReadResult, readPrivateJsonFile } from "../files/private-read.ts";
 
 const MAX_PRIVATE_DIAGNOSTIC_JSON_BYTES = 1024 * 1024;
 
 /**
-Read bounded diagnostic JSON only from a private directory and a private,
-single-link regular file. Callers own schema validation; unsafe, missing, or
-malformed files return null.
+Read bounded diagnostic JSON only from a private, owned directory and a
+private, owned, single-link regular file, returning typed missing, unsafe,
+too-large, malformed, or ok evidence. Callers own schema validation.
 */
-export function readPrivateDiagnosticJson(file: string): unknown | null {
-    try {
-        const directoryStat = lstatSync(path.dirname(file));
-        if (!directoryStat.isDirectory() || (directoryStat.mode & 0o077) !== 0) return null;
-    } catch {
-        return null;
-    }
+export function readPrivateDiagnosticJsonResult(file: string, maxBytes = MAX_PRIVATE_DIAGNOSTIC_JSON_BYTES): PrivateJsonReadResult {
+    return readPrivateJsonFile(file, {
+        maxBytes,
+        directoryPolicy: "private-owned",
+        ownerPolicy: "current-user"
+    });
+}
 
-    let descriptor: number;
-    try {
-        descriptor = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    } catch {
-        return null;
-    }
-
-    try {
-        const stat = fstatSync(descriptor);
-        if (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o077) !== 0 || stat.size > MAX_PRIVATE_DIAGNOSTIC_JSON_BYTES) {
-            return null;
-        }
-        return JSON.parse(readFileSync(descriptor, "utf8")) as unknown;
-    } catch {
-        return null;
-    } finally {
-        closeSync(descriptor);
-    }
+/**
+Read bounded diagnostic JSON only from a private, owned directory and a
+private, owned, single-link regular file. Callers own schema validation;
+unsafe, missing, too-large, or malformed files return null.
+*/
+export function readPrivateDiagnosticJson(file: string, maxBytes = MAX_PRIVATE_DIAGNOSTIC_JSON_BYTES): unknown | null {
+    const result = readPrivateDiagnosticJsonResult(file, maxBytes);
+    return result.ok ? result.value : null;
 }

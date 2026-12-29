@@ -5,8 +5,22 @@ starts are not managed Router requests, ChatGPT browser turns, or billing.
 import { z } from "zod";
 
 export const CLAUDE_TRANSCRIPT_VERSION_PATTERN = /^\d{1,4}\.\d{1,4}\.\d{1,5}$/u;
+export const NATIVE_TRANSCRIPT_MODEL_ID_PATTERN = /^[A-Za-z0-9_.:/-]{1,128}$/u;
+export const NATIVE_TRANSCRIPT_PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/u;
 export const MAX_NATIVE_TRANSCRIPT_VERSIONS = 64;
 export const MAX_NATIVE_TRANSCRIPT_ROWS = 65_536;
+export const MAX_NATIVE_TRANSCRIPT_TURNS = 1024;
+export const MAX_NATIVE_TRANSCRIPT_MODELS_PER_TURN = 16;
+
+export const NATIVE_OPERATION_CATEGORIES = ["file_read", "file_write", "shell", "search", "web", "mcp", "agent", "planning", "other"] as const;
+
+export const nativeTurnOriginSchema = z.enum(["human", "host_synthetic", "task_notification", "peer", "unknown"]);
+export const nativeTurnBoundarySchema = z.enum(["open", "ended_by_next_start", "unknown"]);
+export const nativeOperationCategorySchema = z.enum(NATIVE_OPERATION_CATEGORIES);
+
+export type NativeTurnOrigin = z.infer<typeof nativeTurnOriginSchema>;
+export type NativeTurnBoundary = z.infer<typeof nativeTurnBoundarySchema>;
+export type NativeOperationCategory = z.infer<typeof nativeOperationCategorySchema>;
 
 const count = z.number().int().nonnegative().refine(Number.isSafeInteger);
 const rowCount = z.number().int().nonnegative().max(MAX_NATIVE_TRANSCRIPT_ROWS);
@@ -27,6 +41,18 @@ const observedTokenField = z.strictObject({
     tokens: count.nullable()
 });
 
+const nativeUsageEvidence = z.strictObject({
+    coverage: coverageSchema,
+    completeRequests: rowCount,
+    input: observedTokenField,
+    cacheReadInput: observedTokenField,
+    cacheCreationInput: observedTokenField,
+    output: observedTokenField,
+    // Only when all four native components are known for every request
+    // and request evidence is complete. Not a charge estimate.
+    totalTokens: count.nullable()
+});
+
 const nativeRequestEvidence = z.strictObject({
     coverage: snapshotCoverage,
     assistantRows: rowCount,
@@ -38,17 +64,7 @@ const nativeRequestEvidence = z.strictObject({
     repeatedRequestRows: rowCount,
     conflictingPairs: rowCount,
     unidentifiedRows: rowCount,
-    usage: z.strictObject({
-        coverage: coverageSchema,
-        completeRequests: rowCount,
-        input: observedTokenField,
-        cacheReadInput: observedTokenField,
-        cacheCreationInput: observedTokenField,
-        output: observedTokenField,
-        // Only when all four native components are known for every request
-        // and request evidence is complete. Not a charge estimate.
-        totalTokens: count.nullable()
-    })
+    usage: nativeUsageEvidence
 });
 
 const nativeUserEventEvidence = z.strictObject({
@@ -74,6 +90,57 @@ const nativeTranscriptHostEvidence = z.strictObject({
     desktopAppVersion: z.null()
 });
 
+const nativeOperationCategoryCountsSchema = z.strictObject({
+    file_read: rowCount,
+    file_write: rowCount,
+    shell: rowCount,
+    search: rowCount,
+    web: rowCount,
+    mcp: rowCount,
+    agent: rowCount,
+    planning: rowCount,
+    other: rowCount
+});
+
+const nativeTurnOperationsEvidenceSchema = z.strictObject({
+    coverage: coverageSchema,
+    totalOperations: rowCount,
+    conflictingOperations: rowCount,
+    unidentifiedOperations: rowCount,
+    byCategory: nativeOperationCategoryCountsSchema
+});
+
+const nativeTurnSegmentSchema = z.strictObject({
+    index: z
+        .number()
+        .int()
+        .nonnegative()
+        .max(MAX_NATIVE_TRANSCRIPT_TURNS - 1),
+    origin: nativeTurnOriginSchema,
+    // Explicit start boundary only; never inferred as completed from provider stop_reason.
+    boundary: nativeTurnBoundarySchema,
+    startedAt: z.iso.datetime().nullable(),
+    firstRequestAt: z.iso.datetime().nullable(),
+    lastRequestAt: z.iso.datetime().nullable(),
+    // Source-confirmed provider identifier only; null when not explicitly confirmed.
+    provider: z.string().regex(NATIVE_TRANSCRIPT_PROVIDER_ID_PATTERN).nullable(),
+    models: z.array(z.string().regex(NATIVE_TRANSCRIPT_MODEL_ID_PATTERN)).max(MAX_NATIVE_TRANSCRIPT_MODELS_PER_TURN),
+    requests: rowCount,
+    successfulRequests: rowCount,
+    apiErrorRequests: rowCount,
+    unknownOutcomeRequests: rowCount,
+    usage: nativeUsageEvidence,
+    operations: nativeTurnOperationsEvidenceSchema
+});
+
+const nativeTranscriptTurnsEvidenceSchema = z.strictObject({
+    coverage: coverageSchema,
+    totalStarts: rowCount,
+    truncated: z.boolean(),
+    unattributedRequests: rowCount,
+    segments: z.array(nativeTurnSegmentSchema).max(MAX_NATIVE_TRANSCRIPT_TURNS)
+});
+
 const nativeTranscriptEvidenceShape = z.strictObject({
     source: z.literal("claude_project_transcript"),
     // Observed means complete for this bounded transcript snapshot, not
@@ -83,11 +150,16 @@ const nativeTranscriptEvidenceShape = z.strictObject({
     lastRecordedAt: z.iso.datetime().nullable(),
     requests: nativeRequestEvidence.nullable(),
     userEvents: nativeUserEventEvidence.nullable(),
-    host: nativeTranscriptHostEvidence.nullable()
+    host: nativeTranscriptHostEvidence.nullable(),
+    turns: nativeTranscriptTurnsEvidenceSchema.nullable()
 });
 
+export type NativeTurnOperationsEvidence = z.infer<typeof nativeTurnOperationsEvidenceSchema>;
+export type NativeTurnSegment = z.infer<typeof nativeTurnSegmentSchema>;
+export type NativeTranscriptTurnsEvidence = z.infer<typeof nativeTranscriptTurnsEvidenceSchema>;
 export type NativeTranscriptEvidence = z.infer<typeof nativeTranscriptEvidenceShape>;
 
+type UsageEvidence = z.infer<typeof nativeUsageEvidence>;
 type RequestEvidence = NonNullable<NativeTranscriptEvidence["requests"]>;
 type UserEventEvidence = NonNullable<NativeTranscriptEvidence["userEvents"]>;
 
@@ -118,13 +190,12 @@ export function resolveNativeTranscriptUsageTotals({
     return { totalTokens, coverage };
 }
 
-function hasConsistentUsage(requests: RequestEvidence): boolean {
-    const { usage } = requests;
+function hasConsistentUsageCounts(usage: UsageEvidence, requestCount: number, isComplete: boolean): boolean {
     const fields = [usage.input, usage.cacheReadInput, usage.cacheCreationInput, usage.output];
     if (
         fields.some(
             (field) =>
-                field.observedRequests > requests.requests ||
+                field.observedRequests > requestCount ||
                 usage.completeRequests > field.observedRequests ||
                 (field.observedRequests === 0 && field.tokens !== null)
         )
@@ -132,9 +203,9 @@ function hasConsistentUsage(requests: RequestEvidence): boolean {
         return false;
     const expected = resolveNativeTranscriptUsageTotals({
         fields,
-        requestCount: requests.requests,
+        requestCount,
         completeRequests: usage.completeRequests,
-        isComplete: requests.coverage === "observed"
+        isComplete
     });
     return usage.totalTokens === expected.totalTokens && usage.coverage === expected.coverage;
 }
@@ -144,7 +215,7 @@ function hasConsistentRequests(requests: RequestEvidence): boolean {
         requests.assistantRows === requests.requests + requests.repeatedRequestRows + requests.conflictingPairs + requests.unidentifiedRows &&
         requests.requests === requests.successfulRequests + requests.apiErrorRequests + requests.unknownOutcomeRequests &&
         (requests.coverage !== "observed" || (requests.conflictingPairs === 0 && requests.unidentifiedRows === 0)) &&
-        hasConsistentUsage(requests)
+        hasConsistentUsageCounts(requests.usage, requests.requests, requests.coverage === "observed")
     );
 }
 
@@ -162,24 +233,197 @@ function hasConsistentUserEvents(events: UserEventEvidence): boolean {
     );
 }
 
-function hasConsistentTranscript(evidence: NativeTranscriptEvidence): boolean {
-    const { requests, userEvents, host, firstRecordedAt, lastRecordedAt } = evidence;
-    if (evidence.status === "unavailable") {
-        return requests === null && userEvents === null && host === null && firstRecordedAt === null && lastRecordedAt === null;
+function hasOrderedWindow(firstAt: string | null, lastAt: string | null): boolean {
+    return firstAt === null ? lastAt === null : lastAt !== null && Date.parse(firstAt) <= Date.parse(lastAt);
+}
+
+function hasConsistentOperations(operations: NativeTurnOperationsEvidence, isSnapshotComplete: boolean): boolean {
+    const categoryTotal = Object.values(operations.byCategory).reduce((sum, value) => sum + value, 0);
+    if (categoryTotal !== operations.totalOperations) return false;
+    if (operations.coverage === "observed") {
+        return isSnapshotComplete && operations.conflictingOperations === 0 && operations.unidentifiedOperations === 0;
     }
-    if (requests === null || userEvents === null || host === null) return false;
+    if (operations.coverage === "unavailable") {
+        return operations.totalOperations === 0 && operations.conflictingOperations === 0 && operations.unidentifiedOperations === 0;
+    }
+    return true;
+}
+
+function hasConsistentTurnSegment(
+    segment: NativeTurnSegment,
+    index: number,
+    {
+        isLastSegment,
+        isTruncated,
+        isSnapshotComplete,
+        turnsCoverage
+    }: {
+        readonly isLastSegment: boolean;
+        readonly isTruncated: boolean;
+        readonly isSnapshotComplete: boolean;
+        readonly turnsCoverage: NativeTranscriptTurnsEvidence["coverage"];
+    }
+): boolean {
+    const isEndedBoundary = !isLastSegment || isTruncated;
+    if (
+        segment.index !== index ||
+        (isEndedBoundary && segment.boundary !== "ended_by_next_start") ||
+        (!isEndedBoundary && (segment.boundary === "ended_by_next_start" || (turnsCoverage === "observed" && segment.boundary !== "open"))) ||
+        !hasOrderedWindow(segment.firstRequestAt, segment.lastRequestAt) ||
+        new Set(segment.models).size !== segment.models.length ||
+        segment.requests !== segment.successfulRequests + segment.apiErrorRequests + segment.unknownOutcomeRequests
+    ) {
+        return false;
+    }
+    if (
+        segment.requests === 0 &&
+        (segment.firstRequestAt !== null ||
+            segment.lastRequestAt !== null ||
+            segment.models.length > 0 ||
+            segment.provider !== null ||
+            segment.operations.totalOperations > 0 ||
+            segment.operations.conflictingOperations > 0 ||
+            segment.operations.unidentifiedOperations > 0)
+    ) {
+        return false;
+    }
+    return (
+        hasConsistentUsageCounts(segment.usage, segment.requests, isSnapshotComplete) &&
+        hasConsistentOperations(segment.operations, isSnapshotComplete)
+    );
+}
+
+function hasConsistentTurns(turns: NativeTranscriptTurnsEvidence, requests: RequestEvidence, userEvents: UserEventEvidence): boolean {
+    const expectedStarts =
+        userEvents.humanStarts +
+        userEvents.hostSyntheticStarts +
+        userEvents.taskNotificationStarts +
+        userEvents.peerStarts +
+        userEvents.unknownStarts;
+    const isExpectedTruncated = turns.totalStarts > MAX_NATIVE_TRANSCRIPT_TURNS;
+    if (
+        turns.totalStarts !== expectedStarts ||
+        turns.truncated !== isExpectedTruncated ||
+        turns.segments.length !== Math.min(turns.totalStarts, MAX_NATIVE_TRANSCRIPT_TURNS)
+    ) {
+        return false;
+    }
+    const isSnapshotComplete = requests.coverage === "observed" && userEvents.coverage === "observed";
+    let segmentRequests = 0;
+    for (let index = 0; index < turns.segments.length; index += 1) {
+        const segment = turns.segments[index];
+        if (
+            !segment ||
+            !hasConsistentTurnSegment(segment, index, {
+                isLastSegment: index === turns.segments.length - 1,
+                isTruncated: turns.truncated,
+                isSnapshotComplete,
+                turnsCoverage: turns.coverage
+            })
+        ) {
+            return false;
+        }
+        segmentRequests += segment.requests;
+    }
+    const totalAttributed = turns.unattributedRequests + segmentRequests;
+    if (turns.truncated ? totalAttributed > requests.requests : totalAttributed !== requests.requests) return false;
+    if (turns.coverage === "observed") {
+        return (
+            isSnapshotComplete &&
+            !turns.truncated &&
+            turns.unattributedRequests === 0 &&
+            turns.segments.every((segment) => segment.operations.coverage === "observed")
+        );
+    }
+    if (turns.coverage === "unavailable") {
+        return turns.totalStarts === 0 && turns.unattributedRequests === 0 && !isSnapshotComplete;
+    }
+    return true;
+}
+
+function hasConsistentTranscript(evidence: NativeTranscriptEvidence): boolean {
+    const { requests, userEvents, host, firstRecordedAt, lastRecordedAt, turns } = evidence;
+    if (evidence.status === "unavailable") {
+        return requests === null && userEvents === null && host === null && firstRecordedAt === null && lastRecordedAt === null && turns === null;
+    }
+    if (requests === null || userEvents === null || host === null || turns === null) return false;
     const expectedStatus = requests.coverage === "observed" && userEvents.coverage === "observed" ? "observed" : "partial";
-    const hasValidTimes =
-        firstRecordedAt === null ? lastRecordedAt === null : lastRecordedAt !== null && Date.parse(firstRecordedAt) <= Date.parse(lastRecordedAt);
     return (
         evidence.status === expectedStatus &&
-        hasValidTimes &&
+        hasOrderedWindow(firstRecordedAt, lastRecordedAt) &&
         requests.assistantRows + userEvents.userRows <= MAX_NATIVE_TRANSCRIPT_ROWS &&
         new Set(host.transcriptVersions).size === host.transcriptVersions.length &&
         hasConsistentRequests(requests) &&
-        hasConsistentUserEvents(userEvents)
+        hasConsistentUserEvents(userEvents) &&
+        hasConsistentTurns(turns, requests, userEvents)
     );
 }
+
+function hasConsistentStandaloneTurnSegment(
+    segment: NativeTurnSegment,
+    index: number,
+    {
+        isLastSegment,
+        isTruncated,
+        turnsCoverage
+    }: {
+        readonly isLastSegment: boolean;
+        readonly isTruncated: boolean;
+        readonly turnsCoverage: NativeTranscriptTurnsEvidence["coverage"];
+    }
+): boolean {
+    const isEndedBoundary = !isLastSegment || isTruncated;
+    if (
+        segment.index !== index ||
+        (isEndedBoundary && segment.boundary !== "ended_by_next_start") ||
+        (!isEndedBoundary && (segment.boundary === "ended_by_next_start" || (turnsCoverage === "observed" && segment.boundary !== "open"))) ||
+        !hasOrderedWindow(segment.firstRequestAt, segment.lastRequestAt) ||
+        new Set(segment.models).size !== segment.models.length ||
+        segment.requests !== segment.successfulRequests + segment.apiErrorRequests + segment.unknownOutcomeRequests ||
+        (segment.requests === 0 && (segment.firstRequestAt !== null || segment.lastRequestAt !== null))
+    ) {
+        return false;
+    }
+    const isUsageValid =
+        turnsCoverage === "observed"
+            ? hasConsistentUsageCounts(segment.usage, segment.requests, true)
+            : hasConsistentUsageCounts(segment.usage, segment.requests, true) || hasConsistentUsageCounts(segment.usage, segment.requests, false);
+    const isOperationsValid =
+        turnsCoverage === "observed"
+            ? hasConsistentOperations(segment.operations, true) && segment.operations.coverage === "observed"
+            : hasConsistentOperations(segment.operations, true) || hasConsistentOperations(segment.operations, false);
+    return isUsageValid && isOperationsValid;
+}
+
+function hasConsistentStandaloneTurns(turns: NativeTranscriptTurnsEvidence): boolean {
+    const isExpectedTruncated = turns.totalStarts > MAX_NATIVE_TRANSCRIPT_TURNS;
+    if (turns.truncated !== isExpectedTruncated || turns.segments.length !== Math.min(turns.totalStarts, MAX_NATIVE_TRANSCRIPT_TURNS)) {
+        return false;
+    }
+    for (let index = 0; index < turns.segments.length; index += 1) {
+        const segment = turns.segments[index];
+        if (
+            !segment ||
+            !hasConsistentStandaloneTurnSegment(segment, index, {
+                isLastSegment: index === turns.segments.length - 1,
+                isTruncated: turns.truncated,
+                turnsCoverage: turns.coverage
+            })
+        ) {
+            return false;
+        }
+    }
+    if (turns.coverage === "observed") return !turns.truncated && turns.unattributedRequests === 0;
+    if (turns.coverage === "unavailable") return turns.totalStarts === 0 && turns.unattributedRequests === 0;
+    return true;
+}
+
+/**
+Host-neutral per-turn evidence validator for standalone rollout/transcript adapters.
+*/
+export const standaloneNativeTranscriptTurnsEvidenceSchema = nativeTranscriptTurnsEvidenceSchema.superRefine((turns, context) => {
+    if (!hasConsistentStandaloneTurns(turns)) context.addIssue({ code: "custom", message: "Inconsistent native transcript turns evidence" });
+});
 
 /**
 Reject impossible evidence combinations, not only invalid field types.

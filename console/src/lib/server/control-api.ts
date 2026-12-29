@@ -200,6 +200,7 @@ import { REQUEST_TIMEOUT_MS } from "@simulatorlife/autodev-data/usage";
 import { DelegateBackoff, handleWhen, retry, TaskCancelledError, timeout, TimeoutStrategy, wrap } from "cockatiel";
 import createClient from "openapi-fetch";
 
+import { readBoundedJsonResponse, readBoundedResponseBytes, readBoundedResponseText } from "../bounded-response.ts";
 import type { operations as AutoDevelopmentOperations, paths as AutoDevelopmentOperationPaths } from "./operations-openapi.ts";
 import { readSecretFromFile } from "./secret-file.ts";
 
@@ -286,6 +287,7 @@ export interface FetchControlApiOptions {
     readonly timeoutMs?: number;
     readonly maxRetries?: number;
     readonly retryDelayMs?: number;
+    readonly maxResponseBytes?: number;
 }
 
 /**
@@ -416,6 +418,14 @@ export interface ControlApiBinaryData {
 }
 
 const BINARY_RESPONSE_MAX_BYTES = 8 * 1024 * 1024;
+/**
+Default JSON response cap for Control API operations. 4 MiB comfortably covers
+large paginated usage, session, tool-catalog, and playtesting list responses
+while preventing runaway allocations.
+*/
+export const CONTROL_API_JSON_MAX_BYTES = 4 * 1024 * 1024;
+const CONTROL_API_ERROR_MAX_BYTES = 64 * 1024;
+const CONTROL_API_ERROR_BODY_TIMEOUT_MS = 2000;
 const CONTENT_LENGTH_PATTERN = /^\d+$/u;
 const PLAYTEST_FRAME_ROUTE_PATTERN = /^\/control\/playtesting\/episodes\/([^/]+)\/media\/([^/]+)$/u;
 const FRAME_ID_PATTERN = /^[A-Za-z0-9._:%-]{1,512}$/u;
@@ -440,37 +450,22 @@ function isValidPlaytestFramePath(path: string): boolean {
     );
 }
 
-async function readBoundedBinary(response: Response, maximumBytes: number, isEmptyAllowed: boolean): Promise<Uint8Array> {
-    const body = response.body;
-    if (body === null) {
-        if (isEmptyAllowed) return new Uint8Array(0);
+async function readBoundedBinary(response: Response, maximumBytes: number, isEmptyAllowed: boolean, signal: AbortSignal): Promise<Uint8Array> {
+    const result = await readBoundedResponseBytes(response, {
+        maxBytes: maximumBytes,
+        signal,
+        label: "Control API Playtesting frame"
+    });
+    if (result.kind === "oversized") {
+        throw new RangeError("The Control API image exceeded the display bound.");
+    }
+    if (result.kind !== "ok") {
+        throw new TypeError("The Control API returned an unreadable image body.");
+    }
+    if (!isEmptyAllowed && result.bytes.byteLength === 0) {
         throw new TypeError("The Control API returned an empty image body.");
     }
-    const reader = body.getReader();
-    const chunks: Uint8Array[] = [];
-    let totalBytes = 0;
-    const readNextChunk = async (): Promise<void> => {
-        const { done, value } = await reader.read();
-        if (done) return;
-        totalBytes += value.byteLength;
-        if (totalBytes > maximumBytes) {
-            await reader.cancel();
-            throw new RangeError("The Control API image exceeded the display bound.");
-        }
-        chunks.push(value);
-        await readNextChunk();
-    };
-    await readNextChunk();
-    if (totalBytes === 0 && !isEmptyAllowed) {
-        throw new TypeError("The Control API returned an empty image body.");
-    }
-    const bytes = new Uint8Array(totalBytes);
-    let offset = 0;
-    for (const chunk of chunks) {
-        bytes.set(chunk, offset);
-        offset += chunk.byteLength;
-    }
-    return bytes;
+    return result.bytes;
 }
 
 /**
@@ -554,7 +549,7 @@ async function readControlApiBinaryFrame(
         },
         signal
     });
-    if (!response.ok) return readControlApiFailure(response);
+    if (!response.ok) return readControlApiFailure(response, signal);
 
     const mediaType = displayableFrameMediaType(response.headers.get("content-type") ?? "");
     if (mediaType === null) {
@@ -574,7 +569,7 @@ async function readControlApiBinaryFrame(
     }
     try {
         // A launch step that printed nothing has an empty log; a frame never does.
-        const bytes = await readBoundedBinary(response, BINARY_RESPONSE_MAX_BYTES, mediaType === "text/plain");
+        const bytes = await readBoundedBinary(response, BINARY_RESPONSE_MAX_BYTES, mediaType === "text/plain", signal);
         return {
             kind: "ok",
             data: {
@@ -601,14 +596,25 @@ function controlApiFailureFromBody<T>(status: number, raw: unknown): ControlApiR
     };
 }
 
-async function readControlApiFailure<T>(response: Response): Promise<ControlApiResult<T>> {
-    let body: unknown;
-    try {
-        body = await response.json();
-    } catch {
-        // HTTP status is authoritative even when the error body is unreadable.
+async function readControlApiFailure<T>(response: Response, signal?: AbortSignal): Promise<ControlApiResult<T>> {
+    const parsed = await readBoundedJsonResponse(response, {
+        maxBytes: CONTROL_API_ERROR_MAX_BYTES,
+        timeoutMs: CONTROL_API_ERROR_BODY_TIMEOUT_MS,
+        signal,
+        label: "AutoDev Control API error response"
+    });
+    // HTTP status is authoritative even when the bounded error body cannot be parsed.
+    return controlApiFailureFromBody(response.status, parsed.kind === "ok" ? parsed.data : undefined);
+}
+
+class ControlApiBoundedReadError extends Error {
+    readonly reason: "oversized" | "malformed" | "timed-out" | "aborted" | "unavailable";
+
+    constructor(reason: "oversized" | "malformed" | "timed-out" | "aborted" | "unavailable", message: string) {
+        super(message);
+        this.name = "ControlApiBoundedReadError";
+        this.reason = reason;
     }
-    return controlApiFailureFromBody(response.status, body);
 }
 
 export const CONTROL_API_PATHS = {
@@ -618,6 +624,7 @@ export const CONTROL_API_PATHS = {
 
 function createAutoDevelopmentOperationsClient(config: ControlApiConfig, options: FetchControlApiOptions) {
     const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+    const maxResponseBytes = options.maxResponseBytes ?? CONTROL_API_JSON_MAX_BYTES;
     return createClient<AutoDevelopmentOperationPaths>({
         baseUrl: `${config.baseUrl}${CONTROL_API_PATHS.operations}`,
         headers: {
@@ -625,7 +632,43 @@ function createAutoDevelopmentOperationsClient(config: ControlApiConfig, options
             "X-AutoDev-Actor": LOCAL_CONTROL_API_ACTOR,
             Accept: "application/json"
         },
-        fetch: (request) => fetchImpl(request, { cache: "no-store", signal: request.signal })
+        fetch: async (request) => {
+            const rawResponse = await fetchImpl(request, { cache: "no-store", signal: request.signal });
+            if (!rawResponse.ok) {
+                // Bound error bodies independently; if unreadable or oversized, preserve HTTP status authoritatively.
+                const errorRead = await readBoundedJsonResponse(rawResponse, {
+                    maxBytes: CONTROL_API_ERROR_MAX_BYTES,
+                    timeoutMs: CONTROL_API_ERROR_BODY_TIMEOUT_MS,
+                    signal: request.signal,
+                    label: "AutoDev Control API error response"
+                });
+                const safeBody = errorRead.kind === "ok" ? JSON.stringify(errorRead.data) : "{}";
+                return new Response(safeBody, {
+                    status: rawResponse.status,
+                    statusText: rawResponse.statusText,
+                    headers: { "content-type": "application/json" }
+                });
+            }
+            const bounded = await readBoundedResponseText(rawResponse, {
+                maxBytes: maxResponseBytes,
+                signal: request.signal,
+                label: "AutoDev Control API response"
+            });
+            if (bounded.kind === "invalid-utf8") {
+                throw new ControlApiBoundedReadError("malformed", bounded.message);
+            }
+            if (bounded.kind !== "ok") {
+                throw new ControlApiBoundedReadError(bounded.kind, bounded.message);
+            }
+            const headers = new Headers(rawResponse.headers);
+            headers.delete("content-length");
+            headers.delete("content-encoding");
+            return new Response(bounded.text, {
+                status: rawResponse.status,
+                statusText: rawResponse.statusText,
+                headers
+            });
+        }
     });
 }
 
@@ -761,6 +804,26 @@ function fetchIncurOperation<T = unknown>(
                 }
                 return { kind: "ok", data: envelope.data };
             } catch (error) {
+                if (error instanceof ControlApiBoundedReadError) {
+                    if (error.reason === "oversized") {
+                        return {
+                            kind: INVALID_RESPONSE_KIND,
+                            code: "autodev_control_api_response_too_large",
+                            message: error.message
+                        };
+                    }
+                    if (error.reason === "malformed") {
+                        return { kind: "unreachable", message: "AutoDev Control API returned a non-JSON body." };
+                    }
+                    if (error.reason === "aborted") {
+                        const isDeadlineAbort = !options.signal?.aborted;
+                        return transportFailure(error, isDeadlineAbort, options.timeoutMs ?? CONTROL_API_TIMEOUT_MS);
+                    }
+                    if (error.reason === "timed-out") {
+                        return transportFailure(error, true, options.timeoutMs ?? CONTROL_API_TIMEOUT_MS);
+                    }
+                    return { kind: "unreachable", message: error.message };
+                }
                 if (error instanceof SyntaxError) {
                     return { kind: "unreachable", message: "AutoDev Control API returned a non-JSON body." };
                 }
@@ -2416,7 +2479,7 @@ export async function fetchHookDenials(
     return {
         kind: INVALID_RESPONSE_KIND,
         code: "autodev_control_api_invalid_hook_denials_response",
-        message: "AutoDev Control API returned an incompatible hook-denial response; the Console requires the v1 hook-denials contract."
+        message: "AutoDev Control API returned an incompatible hook-denial response; the Console requires the v2 hook-denials contract."
     };
 }
 

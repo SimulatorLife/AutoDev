@@ -21,12 +21,12 @@ import {
     acpExecutorCommand,
     type AcpProviderId,
     findAcpExecutor,
+    findVendorCliBinary,
     MCODE_MANAGED_REGION,
     mcodeManagedProfileDirectory,
     mcodeModelApiProfileDirectory
 } from "@simulatorlife/autodev-runtime/shared/acp-executors";
 import { autodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
-import { findClaudeBinary, findCodexBinary } from "@simulatorlife/autodev-runtime/shared/executables";
 import { configuredRoleExposure, roleContract } from "@simulatorlife/autodev-runtime/shared/execution-contract";
 import { gitCommitIdentityEnvironment } from "@simulatorlife/autodev-runtime/shared/git-commit-identity";
 import { managedToolchainPath } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
@@ -287,7 +287,7 @@ export function buildAcpProviderLaunchSpec(options: AcpProfileOptions): AcpProvi
 
     switch (options.provider) {
         case "claude": {
-            const binary = findClaudeBinary(options.env ?? process.env);
+            const binary = findVendorCliBinary("claude", options.env ?? process.env);
             const claudeAuthEnvironment = claudeAcpAuthEnvironment(options.env);
             return {
                 ...sharedFields,
@@ -433,7 +433,7 @@ export function buildAcpProviderLaunchSpec(options: AcpProfileOptions): AcpProvi
             };
         }
         case "codex": {
-            const binary = findCodexBinary(options.env ?? process.env);
+            const binary = findVendorCliBinary("codex", options.env ?? process.env);
             return {
                 ...sharedFields,
                 provider: "codex",

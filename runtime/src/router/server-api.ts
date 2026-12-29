@@ -7,8 +7,9 @@ worker itself owns the lifecycle so a caller can start it in-process.
 */
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 
-import { isRecord } from "@simulatorlife/autodev-core";
+import { isRecord, resolveServiceHost, resolveServicePort, serviceEndpointOrigin } from "@simulatorlife/autodev-core";
 import { getDefaultRouterLifecycle } from "@simulatorlife/autodev-runtime/router/lifecycle";
 import { didLoadRouterState, persistRouterStateNow, scheduleRouterStatePersist } from "@simulatorlife/autodev-runtime/router/persistence";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
@@ -39,6 +40,15 @@ import { QUOTA_POLL, runQuotaAxiPollRead } from "./quota-poll.ts";
 import { ROUTING_POLICY } from "./routing-state.ts";
 import type { SharedRouterStateClient } from "./shared-state-ipc.ts";
 import { reportWorkerStartupStage } from "./worker-startup.ts";
+
+function boundHttpOrigin(address: AddressInfo | string | null | undefined, fallbackHost: string, fallbackPort: number): string {
+    const rawHost = address && typeof address !== "string" && address.address ? address.address : fallbackHost;
+    const rawPort = address && typeof address !== "string" ? address.port : fallbackPort;
+    return serviceEndpointOrigin(
+        resolveServiceHost(rawHost, fallbackHost, "host"),
+        resolveServicePort(rawPort, { kind: "listener", name: "port", fallback: fallbackPort, allowEphemeral: true })
+    );
+}
 
 const IS_WORKER_ENTRY = isEntryPoint(new URL("server.ts", import.meta.url));
 const updateProviderRouting = createProviderRoutingRpcHandler((role) => SHARED_XACPX_SESSION_MANAGER.providerInventory(role));
@@ -463,7 +473,7 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
                         })();
                     }
 
-                    const controlListener = configuredControlApiListener(port);
+                    const controlListener = configuredControlApiListener(bound.port);
                     if (controlListener) {
                         controlServer = createControlApiServer();
                         controlServer.once("error", (error) => {
@@ -472,7 +482,8 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
                             handleFatalProcessError("control_api_listener_error", error);
                         });
                         controlServer.listen(controlListener.port, controlListener.host, () => {
-                            writeErrorLine(`AutoDev Control API listening at http://${controlListener.host}:${controlListener.port}`);
+                            const origin = boundHttpOrigin(controlServer?.address(), controlListener.host, controlListener.port);
+                            writeErrorLine(`AutoDev Control API listening at ${origin}`);
                         });
                     }
 
@@ -515,7 +526,7 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
                         quotaPollInterval.unref();
                     }, 50);
                     backgroundWarmupTimer.unref();
-                    writeErrorLine(`Codex model router listening at http://${host}:${port}`);
+                    writeErrorLine(`Codex model router listening at ${boundHttpOrigin(bound, host, port)}`);
                 } catch (error) {
                     cleanup();
                     server.close();

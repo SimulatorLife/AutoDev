@@ -8,8 +8,9 @@ the host lives in `command-process-tree.ts`; this module owns the ledger it
 keeps.
 */
 
+import type { ProcessRecord } from "../platform/os-observation.ts";
+
 export const CLEANUP_BUDGET_MS = 15_000;
-const PROCESS_LINE = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\S.*)$/u;
 
 /**
 The children of every observed process, keyed by their parent PID.
@@ -36,45 +37,10 @@ export interface ProcessObservation {
     readonly frontier: CommandProcessNode[];
 }
 
-/**
-The failures one termination pass collected.
-*/
-
-export interface ProcessRecord {
-    readonly parent: number;
-    readonly group: number;
-    readonly state: string;
-    readonly started: string;
-}
-
 export interface CommandProcessNode {
     readonly pid: number;
     readonly started: string;
     readonly depth: number;
-}
-
-/**
-Reject malformed snapshots rather than treating an unreadable process as
-absent. Keep zombie records for ancestry; never signal a zombie.
-*/
-export function parseCommandProcessSnapshot(output: string, brokerPid: number): Map<number, ProcessRecord> {
-    const processes = new Map<number, ProcessRecord>();
-    for (const line of output.split("\n")) {
-        if (!line.trim()) continue;
-        const match = PROCESS_LINE.exec(line);
-        if (!match) throw new Error("Invalid host process snapshot.");
-        const pid = Number(match[1]);
-        const parent = Number(match[2]);
-        const group = Number(match[3]);
-        const state = match[4];
-        const started = match[5]?.trim() ?? "";
-        if (!state || !started || !Number.isSafeInteger(pid) || !Number.isSafeInteger(parent) || !Number.isSafeInteger(group) || processes.has(pid))
-            throw new Error("Invalid host process snapshot.");
-        if (pid === 0) continue;
-        processes.set(pid, { parent, group, state, started });
-    }
-    if (!processes.has(brokerPid)) throw new Error("Host process snapshot is unavailable.");
-    return processes;
 }
 
 function isZombie(record: ProcessRecord): boolean {

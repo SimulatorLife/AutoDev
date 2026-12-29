@@ -7,13 +7,13 @@ import { createSerialQueue } from "../shared/serial-queue.ts";
 import { isControlApiPath } from "./control-plane-config.ts";
 import { SessionAffinityHistory } from "./session-affinity-history.ts";
 
-const DEFAULT_RETIREMENT_DRAIN_TIMEOUT_MS = 30_000;
+export const DEFAULT_RETIREMENT_DRAIN_TIMEOUT_MS = 30_000;
 /**
 Upper bound on how long a retiring generation's running delegated executions
 may hold it past the ordinary drain deadline. Matches the Router's longest
 upstream turn, so a turn admitted just before cutover can finish.
 */
-const DEFAULT_EXECUTION_DRAIN_CEILING_MS = 7_200_000;
+export const DEFAULT_EXECUTION_DRAIN_CEILING_MS = 7_200_000;
 /**
 Private parent-IPC message a managed worker sends whenever its count of
 running delegated executions changes; it holds the worker's retirement.

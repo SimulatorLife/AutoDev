@@ -6,9 +6,19 @@ opens files nor returns request identifiers, prompts, tool names or payloads.
 import {
     CLAUDE_TRANSCRIPT_VERSION_PATTERN,
     isRecord,
+    MAX_NATIVE_TRANSCRIPT_MODELS_PER_TURN,
     MAX_NATIVE_TRANSCRIPT_ROWS,
+    MAX_NATIVE_TRANSCRIPT_TURNS,
     MAX_NATIVE_TRANSCRIPT_VERSIONS,
+    NATIVE_TRANSCRIPT_MODEL_ID_PATTERN,
+    NATIVE_TRANSCRIPT_PROVIDER_ID_PATTERN,
+    type NativeOperationCategory,
     type NativeTranscriptEvidence,
+    type NativeTranscriptTurnsEvidence,
+    type NativeTurnBoundary,
+    type NativeTurnOperationsEvidence,
+    type NativeTurnOrigin,
+    type NativeTurnSegment,
     normalizeNativeTranscriptTimestamp,
     resolveNativeTranscriptUsageTotals
 } from "@simulatorlife/autodev-core";
@@ -18,7 +28,6 @@ export function isClaudeTranscriptSessionId(value: string): boolean {
     return SESSION_UUID.test(value);
 }
 const BOUNDED_ID = /^[A-Za-z0-9_-]{1,256}$/u;
-const MODEL_ID = /^[A-Za-z0-9_.:/-]{1,128}$/u;
 const TERMINAL_STOP_REASONS = new Set(["end_turn", "tool_use", "max_tokens", "stop_sequence", "pause_turn", "refusal"]);
 const TOKEN_FIELDS = {
     input: "input_tokens",
@@ -26,22 +35,72 @@ const TOKEN_FIELDS = {
     cacheCreationInput: "cache_creation_input_tokens",
     output: "output_tokens"
 } as const;
+const TOOL_CATEGORY_BY_NAME = new Map<string, NativeOperationCategory>([
+    ["read", "file_read"],
+    ["notebookread", "file_read"],
+    ["ls", "file_read"],
+    ["view", "file_read"],
+    ["edit", "file_write"],
+    ["multiedit", "file_write"],
+    ["write", "file_write"],
+    ["notebookedit", "file_write"],
+    ["bash", "shell"],
+    ["bashoutput", "shell"],
+    ["killbash", "shell"],
+    ["killshell", "shell"],
+    ["shell", "shell"],
+    ["glob", "search"],
+    ["grep", "search"],
+    ["toolsearch", "search"],
+    ["webfetch", "web"],
+    ["websearch", "web"],
+    ["task", "agent"],
+    ["agent", "agent"],
+    ["taskoutput", "agent"],
+    ["taskstop", "agent"],
+    ["sendmessage", "agent"],
+    ["todowrite", "planning"],
+    ["todoread", "planning"],
+    ["taskcreate", "planning"],
+    ["taskupdate", "planning"],
+    ["tasklist", "planning"],
+    ["taskget", "planning"],
+    ["enterplanmode", "planning"],
+    ["exitplanmode", "planning"],
+    ["askuserquestion", "planning"],
+    ["skill", "planning"]
+]);
 type TokenField = keyof typeof TOKEN_FIELDS;
 type RequestUsage = Record<TokenField, number | null>;
 type UserEventKind = "toolResultContinuations" | "humanStarts" | "hostSyntheticStarts" | "taskNotificationStarts" | "peerStarts" | "unknownStarts";
+type ToolUseEntry = NativeOperationCategory | "conflict";
 
 interface RequestObservation {
     readonly usage: RequestUsage;
     readonly stopReason: string | null;
     readonly apiError: boolean | null;
     readonly model: string | null;
+    readonly provider: string | null;
+    readonly firstRecordedAt: string | null;
+    readonly lastRecordedAt: string | null;
 }
 
 interface RequestPair {
     readonly requestId: string;
     readonly messageId: string;
+    readonly startId: string | null;
+    readonly toolUses: Map<string, ToolUseEntry>;
+    unidentifiedToolUses: number;
     observation: RequestObservation;
     conflict: boolean;
+    hasStartConflict: boolean;
+}
+
+interface TurnStartEntry {
+    readonly id: string;
+    readonly origin: NativeTurnOrigin;
+    startedAt: string | null;
+    hasTimestampConflict: boolean;
 }
 
 function safeId(value: unknown): string | null {
@@ -52,18 +111,87 @@ function tokenCount(value: unknown): number | null {
     return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
-function readRequestObservation(row: Record<string, unknown>, message: Record<string, unknown>): RequestObservation {
+function normalizeProviderId(value: unknown): string | null {
+    if (typeof value !== "string") return null;
+    const normalized = value.trim().toLowerCase();
+    return NATIVE_TRANSCRIPT_PROVIDER_ID_PATTERN.test(normalized) ? normalized : null;
+}
+
+function readConfirmedProvider(row: Record<string, unknown>, message: Record<string, unknown>): { value: string | null; hasConflict: boolean } {
+    const rowProvider = normalizeProviderId(row.provider);
+    const messageProvider = normalizeProviderId(message.provider);
+    if (rowProvider !== null && messageProvider !== null && rowProvider !== messageProvider) {
+        return { value: null, hasConflict: true };
+    }
+    return { value: rowProvider ?? messageProvider, hasConflict: false };
+}
+
+function classifyNativeToolUse(name: unknown): NativeOperationCategory | null {
+    if (typeof name !== "string") return null;
+    const normalized = name.trim().toLowerCase();
+    if (normalized.length === 0) return null;
+    if (normalized === "call_mcp_tool" || normalized.startsWith("mcp__")) return "mcp";
+    return TOOL_CATEGORY_BY_NAME.get(normalized) ?? "other";
+}
+
+function collectToolUses(message: Record<string, unknown>, target: Map<string, ToolUseEntry>): number {
+    if (!Array.isArray(message.content)) return 0;
+    let unidentified = 0;
+    for (const block of message.content) {
+        const record = isRecord(block) ? block : null;
+        if (record === null || record.type !== "tool_use") continue;
+        const toolUseId = safeId(record.id);
+        const category = classifyNativeToolUse(record.name);
+        if (toolUseId === null || category === null) {
+            unidentified = Math.min(MAX_NATIVE_TRANSCRIPT_ROWS, unidentified + 1);
+            continue;
+        }
+        const existing = target.get(toolUseId);
+        if (existing === undefined) {
+            if (target.size < MAX_NATIVE_TRANSCRIPT_ROWS) target.set(toolUseId, category);
+            else unidentified = Math.min(MAX_NATIVE_TRANSCRIPT_ROWS, unidentified + 1);
+        } else if (existing !== category) {
+            target.set(toolUseId, "conflict");
+        }
+    }
+    return unidentified;
+}
+
+function readRequestObservation(
+    row: Record<string, unknown>,
+    message: Record<string, unknown>
+): { observation: RequestObservation; hasProviderConflict: boolean } {
     const rawUsage = isRecord(message.usage) ? message.usage : {};
     const usage = Object.fromEntries(
         Object.entries(TOKEN_FIELDS).map(([field, nativeField]) => [field, tokenCount(rawUsage[nativeField])])
     ) as RequestUsage;
     const stopReason = typeof message.stop_reason === "string" && TERMINAL_STOP_REASONS.has(message.stop_reason) ? message.stop_reason : null;
+    const provider = readConfirmedProvider(row, message);
+    const recordedAt = normalizeNativeTranscriptTimestamp(row.timestamp);
     return {
-        usage,
-        stopReason,
-        apiError: typeof row.isApiErrorMessage === "boolean" ? row.isApiErrorMessage : stopReason === null ? null : false,
-        model: typeof message.model === "string" && MODEL_ID.test(message.model) ? message.model : null
+        hasProviderConflict: provider.hasConflict,
+        observation: {
+            usage,
+            stopReason,
+            apiError: typeof row.isApiErrorMessage === "boolean" ? row.isApiErrorMessage : stopReason === null ? null : false,
+            model: typeof message.model === "string" && NATIVE_TRANSCRIPT_MODEL_ID_PATTERN.test(message.model) ? message.model : null,
+            provider: provider.value,
+            firstRecordedAt: recordedAt,
+            lastRecordedAt: recordedAt
+        }
     };
+}
+
+function mergeTimestampMin(left: string | null, right: string | null): string | null {
+    if (left === null) return right;
+    if (right === null) return left;
+    return right < left ? right : left;
+}
+
+function mergeTimestampMax(left: string | null, right: string | null): string | null {
+    if (left === null) return right;
+    if (right === null) return left;
+    return right > left ? right : left;
 }
 
 function mergeRequestObservation(pair: RequestPair, next: RequestObservation): void {
@@ -81,7 +209,10 @@ function mergeRequestObservation(pair: RequestPair, next: RequestObservation): v
         usage,
         stopReason: merge(previous.stopReason, next.stopReason),
         apiError: merge(previous.apiError, next.apiError),
-        model: merge(previous.model, next.model)
+        model: merge(previous.model, next.model),
+        provider: merge(previous.provider, next.provider),
+        firstRecordedAt: mergeTimestampMin(previous.firstRecordedAt, next.firstRecordedAt),
+        lastRecordedAt: mergeTimestampMax(previous.lastRecordedAt, next.lastRecordedAt)
     };
 }
 
@@ -110,6 +241,24 @@ function readUserEvent(row: Record<string, unknown>, message: Record<string, unk
     }
 }
 
+const USER_KIND_TO_ORIGIN: Record<UserEventKind, NativeTurnOrigin | null> = {
+    humanStarts: "human",
+    hostSyntheticStarts: "host_synthetic",
+    taskNotificationStarts: "task_notification",
+    peerStarts: "peer",
+    unknownStarts: "unknown",
+    toolResultContinuations: null
+};
+
+function mergeStartTimestamp(start: TurnStartEntry | undefined, recordedAt: string | null): void {
+    if (!start || recordedAt === null) return;
+    if (start.startedAt === null && !start.hasTimestampConflict) start.startedAt = recordedAt;
+    else if (start.startedAt !== recordedAt) {
+        start.startedAt = null;
+        start.hasTimestampConflict = true;
+    }
+}
+
 function unavailableTranscript(): NativeTranscriptEvidence {
     return {
         source: "claude_project_transcript",
@@ -118,7 +267,8 @@ function unavailableTranscript(): NativeTranscriptEvidence {
         lastRecordedAt: null,
         requests: null,
         userEvents: null,
-        host: null
+        host: null,
+        turns: null
     };
 }
 
@@ -164,7 +314,7 @@ class RequestEvidenceCollector {
     private unidentifiedRows = 0;
     private repeatedRequestRows = 0;
 
-    accept(row: Record<string, unknown>): void {
+    accept(row: Record<string, unknown>, activeStartId: string | null): void {
         this.assistantRows += 1;
         const message = isRecord(row.message) ? row.message : null;
         const requestId = safeId(row.requestId);
@@ -174,26 +324,44 @@ class RequestEvidenceCollector {
             return;
         }
         const key = JSON.stringify([requestId, messageId]);
-        const observation = readRequestObservation(row, message);
+        const { observation, hasProviderConflict } = readRequestObservation(row, message);
         const previous = this.pairs.get(key);
         if (previous) {
             this.repeatedRequestRows += 1;
+            if (hasProviderConflict) previous.conflict = true;
+            if (previous.startId !== activeStartId) previous.hasStartConflict = true;
             mergeRequestObservation(previous, observation);
+            const unidentified = collectToolUses(message, previous.toolUses);
+            previous.unidentifiedToolUses = Math.min(MAX_NATIVE_TRANSCRIPT_ROWS, previous.unidentifiedToolUses + unidentified);
         } else {
             recordIdentity(this.requestIds, requestId, messageId);
             recordIdentity(this.messageIds, messageId, requestId);
-            this.pairs.set(key, { requestId, messageId, observation, conflict: false });
+            const toolUses = new Map<string, ToolUseEntry>();
+            const unidentifiedToolUses = collectToolUses(message, toolUses);
+            this.pairs.set(key, {
+                requestId,
+                messageId,
+                startId: activeStartId,
+                toolUses,
+                unidentifiedToolUses,
+                observation,
+                conflict: hasProviderConflict,
+                hasStartConflict: false
+            });
         }
     }
 
-    summarize(isComplete: boolean) {
-        const accepted = this.pairs
+    acceptedPairs(): readonly RequestPair[] {
+        return this.pairs
             .values()
             .filter(
                 ({ conflict, requestId, messageId }) =>
                     !conflict && this.requestIds.get(requestId)?.size === 1 && this.messageIds.get(messageId)?.size === 1
             )
             .toArray();
+    }
+
+    summarize(isComplete: boolean, accepted = this.acceptedPairs()) {
         const conflictingPairs = this.pairs.size - accepted.length;
         const hasCompleteCoverage = isComplete && this.unidentifiedRows === 0 && conflictingPairs === 0;
         const apiErrorRequests = accepted.filter(({ observation }) => observation.apiError === true).length;
@@ -216,26 +384,46 @@ class RequestEvidenceCollector {
 class UserEvidenceCollector {
     private readonly events = new Map<string, UserEventKind>();
     private readonly conflictingUsers = new Set<string>();
+    private readonly starts = new Map<string, TurnStartEntry>();
     private userRows = 0;
     private unidentifiedRows = 0;
     private repeatedUserRows = 0;
 
-    accept(row: Record<string, unknown>): void {
+    accept(row: Record<string, unknown>, activeStartId: string | null): string | null {
         this.userRows += 1;
         const id = safeId(row.uuid);
         const message = isRecord(row.message) ? row.message : null;
         if (id === null || message === null || (!Array.isArray(message.content) && typeof message.content !== "string")) {
             this.unidentifiedRows += 1;
-            return;
+            return null;
         }
         const kind = readUserEvent(row, message);
+        const origin = USER_KIND_TO_ORIGIN[kind];
+        const recordedAt = normalizeNativeTranscriptTimestamp(row.timestamp);
         const previous = this.events.get(id);
         if (previous === undefined) {
             this.events.set(id, kind);
-        } else {
-            this.repeatedUserRows += 1;
-            if (previous !== kind) this.conflictingUsers.add(id);
+            if (origin === null) return activeStartId;
+            this.starts.set(id, { id, origin, startedAt: recordedAt, hasTimestampConflict: false });
+            return id;
         }
+        this.repeatedUserRows += 1;
+        if (previous !== kind) {
+            this.conflictingUsers.add(id);
+            return activeStartId === id ? null : activeStartId;
+        }
+        if (origin !== null) {
+            mergeStartTimestamp(this.starts.get(id), recordedAt);
+            return activeStartId === id && this.conflictingUsers.has(id) ? null : activeStartId;
+        }
+        return activeStartId;
+    }
+
+    validStarts(): readonly TurnStartEntry[] {
+        return this.starts
+            .values()
+            .filter(({ id }) => !this.conflictingUsers.has(id))
+            .toArray();
     }
 
     summarize(isComplete: boolean) {
@@ -259,6 +447,203 @@ class UserEvidenceCollector {
             ...counts
         };
     }
+}
+
+function summarizeTurnOperations(requests: readonly RequestPair[], isSnapshotComplete: boolean): NativeTurnOperationsEvidence {
+    const merged = new Map<string, ToolUseEntry>();
+    let unidentifiedOperations = 0;
+    for (const pair of requests) {
+        unidentifiedOperations = Math.min(MAX_NATIVE_TRANSCRIPT_ROWS, unidentifiedOperations + pair.unidentifiedToolUses);
+        for (const [toolUseId, entry] of pair.toolUses) {
+            const existing = merged.get(toolUseId);
+            if (existing === undefined) {
+                if (merged.size < MAX_NATIVE_TRANSCRIPT_ROWS) merged.set(toolUseId, entry);
+                else unidentifiedOperations = Math.min(MAX_NATIVE_TRANSCRIPT_ROWS, unidentifiedOperations + 1);
+            } else if (existing !== entry) {
+                merged.set(toolUseId, "conflict");
+            }
+        }
+    }
+    const byCategory: NativeTurnOperationsEvidence["byCategory"] = {
+        file_read: 0,
+        file_write: 0,
+        shell: 0,
+        search: 0,
+        web: 0,
+        mcp: 0,
+        agent: 0,
+        planning: 0,
+        other: 0
+    };
+    let totalOperations = 0;
+    let conflictingOperations = 0;
+    for (const entry of merged.values()) {
+        if (entry === "conflict") conflictingOperations += 1;
+        else {
+            byCategory[entry] += 1;
+            totalOperations += 1;
+        }
+    }
+    const coverage: NativeTurnOperationsEvidence["coverage"] =
+        isSnapshotComplete && conflictingOperations === 0 && unidentifiedOperations === 0
+            ? "observed"
+            : totalOperations > 0 || conflictingOperations > 0 || unidentifiedOperations > 0 || requests.length > 0
+              ? "partial"
+              : "unavailable";
+    return {
+        coverage,
+        totalOperations,
+        conflictingOperations,
+        unidentifiedOperations,
+        byCategory
+    };
+}
+
+function summarizeTurnModelsAndProvider(requests: readonly RequestPair[]): {
+    models: string[];
+    provider: string | null;
+    hasTruncatedModels: boolean;
+} {
+    const models = new Set<string>();
+    const providers = new Set<string>();
+    let confirmedProviderRequests = 0;
+    let hasTruncatedModels = false;
+    for (const { observation } of requests) {
+        if (observation.provider !== null) {
+            providers.add(observation.provider);
+            confirmedProviderRequests += 1;
+        }
+        if (observation.model === null || models.has(observation.model)) continue;
+        if (models.size < MAX_NATIVE_TRANSCRIPT_MODELS_PER_TURN) models.add(observation.model);
+        else hasTruncatedModels = true;
+    }
+    return {
+        models: models.values().toArray(),
+        provider:
+            requests.length > 0 && confirmedProviderRequests === requests.length && providers.size === 1
+                ? (providers.values().next().value ?? null)
+                : null,
+        hasTruncatedModels
+    };
+}
+
+function buildTurnSegment(
+    start: TurnStartEntry,
+    index: number,
+    requests: readonly RequestPair[],
+    boundary: NativeTurnBoundary,
+    isSnapshotComplete: boolean
+): { segment: NativeTurnSegment; hasTruncatedModels: boolean } {
+    let firstRequestAt: string | null = null;
+    let lastRequestAt: string | null = null;
+    for (const { observation } of requests) {
+        firstRequestAt = mergeTimestampMin(firstRequestAt, observation.firstRecordedAt);
+        lastRequestAt = mergeTimestampMax(lastRequestAt, observation.lastRecordedAt);
+    }
+    const apiErrorRequests = requests.filter(({ observation }) => observation.apiError === true).length;
+    const successfulRequests = requests.filter(({ observation }) => observation.apiError !== true && observation.stopReason !== null).length;
+    const { models, provider, hasTruncatedModels } = summarizeTurnModelsAndProvider(requests);
+    return {
+        hasTruncatedModels,
+        segment: {
+            index,
+            origin: start.origin,
+            boundary,
+            startedAt: start.startedAt,
+            firstRequestAt,
+            lastRequestAt,
+            provider,
+            models,
+            requests: requests.length,
+            successfulRequests,
+            apiErrorRequests,
+            unknownOutcomeRequests: requests.length - apiErrorRequests - successfulRequests,
+            usage: summarizeRequestUsage(requests, isSnapshotComplete),
+            operations: summarizeTurnOperations(requests, isSnapshotComplete)
+        }
+    };
+}
+
+function partitionRequestsByStart(
+    validStarts: readonly TurnStartEntry[],
+    acceptedRequests: readonly RequestPair[],
+    visibleCount: number
+): { requestsBySegment: RequestPair[][]; unattributedRequests: number } {
+    const startIndexById = new Map<string, number>();
+    for (const [index, start] of validStarts.entries()) startIndexById.set(start.id, index);
+    const requestsBySegment: RequestPair[][] = Array.from({ length: visibleCount }, () => []);
+    let unattributedRequests = 0;
+    for (const pair of acceptedRequests) {
+        const startIndex = pair.startId === null || pair.hasStartConflict ? undefined : startIndexById.get(pair.startId);
+        if (startIndex === undefined) {
+            unattributedRequests += 1;
+            continue;
+        }
+        const bucket = requestsBySegment[startIndex];
+        if (bucket) bucket.push(pair);
+    }
+    return { requestsBySegment, unattributedRequests };
+}
+
+function resolveTurnsCoverage({
+    totalStarts,
+    unattributedRequests,
+    isSnapshotComplete,
+    isTruncated,
+    hasTruncatedModels,
+    segments
+}: {
+    readonly totalStarts: number;
+    readonly unattributedRequests: number;
+    readonly isSnapshotComplete: boolean;
+    readonly isTruncated: boolean;
+    readonly hasTruncatedModels: boolean;
+    readonly segments: readonly NativeTurnSegment[];
+}): NativeTranscriptTurnsEvidence["coverage"] {
+    if (!isSnapshotComplete && totalStarts === 0 && unattributedRequests === 0) return "unavailable";
+    if (
+        isSnapshotComplete &&
+        !isTruncated &&
+        unattributedRequests === 0 &&
+        !hasTruncatedModels &&
+        segments.every((segment) => segment.operations.coverage === "observed")
+    ) {
+        return "observed";
+    }
+    return "partial";
+}
+
+function summarizeTurns(
+    validStarts: readonly TurnStartEntry[],
+    acceptedRequests: readonly RequestPair[],
+    isSnapshotComplete: boolean
+): NativeTranscriptTurnsEvidence {
+    const visibleCount = Math.min(validStarts.length, MAX_NATIVE_TRANSCRIPT_TURNS);
+    const { requestsBySegment, unattributedRequests } = partitionRequestsByStart(validStarts, acceptedRequests, visibleCount);
+    const isTruncated = validStarts.length > MAX_NATIVE_TRANSCRIPT_TURNS;
+    const segments: NativeTurnSegment[] = [];
+    let hasTruncatedModels = false;
+    for (const [index, start] of validStarts.slice(0, visibleCount).entries()) {
+        const boundary: NativeTurnBoundary = index < validStarts.length - 1 ? "ended_by_next_start" : isSnapshotComplete ? "open" : "unknown";
+        const built = buildTurnSegment(start, index, requestsBySegment[index] ?? [], boundary, isSnapshotComplete);
+        if (built.hasTruncatedModels) hasTruncatedModels = true;
+        segments.push(built.segment);
+    }
+    const coverage = resolveTurnsCoverage({
+        totalStarts: validStarts.length,
+        unattributedRequests,
+        isSnapshotComplete,
+        isTruncated,
+        hasTruncatedModels,
+        segments
+    });
+    return {
+        coverage,
+        totalStarts: validStarts.length,
+        truncated: isTruncated,
+        unattributedRequests,
+        segments
+    };
 }
 
 class HostEvidenceCollector {
@@ -311,6 +696,7 @@ export function summarizeClaudeNativeTranscript(rows: Iterable<unknown>, session
     const hostEvidence = new HostEvidenceCollector();
     let hasMatchingRows = false;
     let rowsRead = 0;
+    let activeStartId: string | null = null;
     for (const raw of rows) {
         rowsRead += 1;
         if (rowsRead > MAX_NATIVE_TRANSCRIPT_ROWS) {
@@ -328,17 +714,21 @@ export function summarizeClaudeNativeTranscript(rows: Iterable<unknown>, session
         }
         hasMatchingRows = true;
         if (!hostEvidence.accept(raw)) isComplete = false;
-        if (raw.type === "assistant") requestEvidence.accept(raw);
-        else userEvidence.accept(raw);
+        if (raw.type === "assistant") requestEvidence.accept(raw, activeStartId);
+        else activeStartId = userEvidence.accept(raw, activeStartId);
     }
     if (!hasMatchingRows) return unavailableTranscript();
-    const requests = requestEvidence.summarize(isComplete);
+    const acceptedRequests = requestEvidence.acceptedPairs();
+    const requests = requestEvidence.summarize(isComplete, acceptedRequests);
     const userEvents = userEvidence.summarize(isComplete);
+    const isSnapshotComplete = requests.coverage === "observed" && userEvents.coverage === "observed";
+    const turns = summarizeTurns(userEvidence.validStarts(), acceptedRequests, isSnapshotComplete);
     return {
         source: "claude_project_transcript",
-        status: requests.coverage === "observed" && userEvents.coverage === "observed" ? "observed" : "partial",
+        status: isSnapshotComplete ? "observed" : "partial",
         requests,
         userEvents,
+        turns,
         ...hostEvidence.summarize()
     };
 }

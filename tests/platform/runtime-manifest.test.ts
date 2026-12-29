@@ -403,12 +403,6 @@ test("Runtime shared contracts are Runtime-owned and loaded through workspace ex
             legacyFile: "src/shared/tool-names.ts"
         },
         {
-            exportPath: "./shared/environment",
-            exportTarget: "./src/shared/environment.ts",
-            runtimeFile: "runtime/src/shared/environment.ts",
-            legacyFile: "src/shared/environment.ts"
-        },
-        {
             exportPath: "./shared/output",
             exportTarget: "./src/shared/output.ts",
             runtimeFile: "runtime/src/shared/output.ts",

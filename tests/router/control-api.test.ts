@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve as resolvePath } from "node:path";
-import { Writable } from "node:stream";
+import { Readable, Writable } from "node:stream";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -188,11 +188,8 @@ function seedConsumerWorkspaceCatalog(): string {
 }
 
 /**
-The request double the Control API handler consumes.
-
-The handler subscribes to the request's "aborted" event, so the double
-carries its own subscription registry instead of inheriting Node's
-EventEmitter.
+The Control API handler consumes this IncomingMessage-shaped Readable so body
+collection and lifecycle listeners use Node's real stream contract.
 */
 function makeRequest(
     method: string,
@@ -213,27 +210,12 @@ function makeRequest(
         headers["content-type"] = "application/json";
         body = Buffer.from(typeof options.body === "string" ? options.body : JSON.stringify(options.body));
     }
-    const subscriptions = new Map<string, Map<() => void, () => void>>();
-    return {
+    return Object.assign(Readable.from(body.length > 0 ? [body] : []), {
         method,
         url,
         headers,
-        socket: { remoteAddress: "127.0.0.1" },
-        once(event: string, listener: () => void) {
-            const eventSubscriptions = subscriptions.get(event) ?? new Map<() => void, () => void>();
-            eventSubscriptions.set(listener, () => {
-                eventSubscriptions.delete(listener);
-                listener();
-            });
-            subscriptions.set(event, eventSubscriptions);
-        },
-        removeListener(event: string, listener: () => void) {
-            subscriptions.get(event)?.delete(listener);
-        },
-        async *[Symbol.asyncIterator]() {
-            if (body.length > 0) yield body;
-        }
-    };
+        socket: { remoteAddress: "127.0.0.1" }
+    });
 }
 
 function makeResponse() {

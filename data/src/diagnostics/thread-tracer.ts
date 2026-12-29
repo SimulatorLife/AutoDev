@@ -30,6 +30,13 @@ import {
 
 import { isPathWithin } from "../files/path-containment.ts";
 import { type AppendedLinesCursor, fileIdentity, readAppendedLines } from "./appended-lines.ts";
+import {
+    type CodexRolloutTurnState,
+    createCodexRolloutTurnState,
+    foldCodexRolloutBaselineRecord,
+    foldCodexRolloutTurnRecord,
+    summarizeCodexRolloutTurnState
+} from "./codex-native-rollout.ts";
 import { isMcpToolKey, mcpToolKey, observeXacpxCall } from "./delegation.ts";
 import type { MutableFailure, MutableGap, MutableInvestigation, MutableItem, MutableTurn } from "./mutable-session-types.ts";
 import { parseSessionMetaPayload, type SessionMetaPayload } from "./rollout-discovery.ts";
@@ -1178,6 +1185,11 @@ function buildThreadEfficiency(accumulator: ThreadTraceAccumulator, window: Trac
     };
 }
 
+function summarizeThreadTurnEvidence(state: ThreadTraceState, meta: SessionMetaPayload, sessionId: string | null) {
+    if (!state.metaSeen || typeof meta.id !== "string") return null;
+    return summarizeCodexRolloutTurnState(state.codexTurns, { threadId: meta.id, ...(sessionId !== null && { sessionId }) });
+}
+
 function buildThreadTrace(
     file: string,
     state: ThreadTraceState,
@@ -1197,6 +1209,7 @@ function buildThreadTrace(
             : accumulator.investigation;
     const id = typeof meta.id === "string" ? meta.id : file;
     const sessionId = typeof meta.session_id === "string" ? meta.session_id : null;
+    const turnEvidence = summarizeThreadTurnEvidence(state, meta, sessionId);
     return {
         id,
         sessionId,
@@ -1226,6 +1239,7 @@ function buildThreadTrace(
         }),
         efficiency: efficiency,
         investigation: investigation,
+        ...(turnEvidence !== null && { turnEvidence }),
         ...(options.shouldIncludeItems && {
             items: accumulator.items.map((item) => ({ ...item, threadId: id }))
         })
@@ -1258,6 +1272,7 @@ interface ThreadTraceState {
     start: string | null;
     end: string | null;
     accumulator: ThreadTraceAccumulator;
+    codexTurns: CodexRolloutTurnState;
 }
 
 /**
@@ -1289,6 +1304,8 @@ function foldTraceRecord(state: ThreadTraceState, record: RolloutPayload, should
             state.windowContextSeen = true;
             state.windowContext = payload;
         }
+        if (position === "before") foldCodexRolloutBaselineRecord(state.codexTurns, record);
+        else if (position !== "after") foldCodexRolloutTurnRecord(state.codexTurns, record);
         incrementCount(state.accumulator, record.type);
         return;
     }
@@ -1297,21 +1314,30 @@ function foldTraceRecord(state: ThreadTraceState, record: RolloutPayload, should
         // cumulative usage is still the baseline the window's usage is
         // measured from.
         recordWindowBaseline(record, state.accumulator, typeof at === "string" ? at : null, window);
+        if (position === "before") foldCodexRolloutBaselineRecord(state.codexTurns, record);
         return;
     }
     if (typeof at === "string") {
         if (state.start === null || compareStrings(at, state.start) < 0) state.start = at;
         if (state.end === null || compareStrings(at, state.end) > 0) state.end = at;
     }
+    foldCodexRolloutTurnRecord(state.codexTurns, record);
     accumulateTraceRecord(record, shouldIncludeItems, state.accumulator, window);
 }
 
 /**
 Fold a whole rollout's records, with the metadata found first.
 */
-function traceStateOf(records: readonly RolloutPayload[], shouldIncludeItems: boolean, window: TraceWindow | undefined): ThreadTraceState {
+function traceStateOf(
+    records: readonly RolloutPayload[],
+    shouldIncludeItems: boolean,
+    window: TraceWindow | undefined,
+    hasMalformedLines = false
+): ThreadTraceState {
     const metaRecord = records.find((record) => record.type === "session_meta");
     const meta = (metaRecord?.payload as SessionMetaPayload | undefined) ?? {};
+    const codexTurns = createCodexRolloutTurnState();
+    if (hasMalformedLines) codexTurns.isComplete = false;
     const state: ThreadTraceState = {
         meta,
         metaSeen: metaRecord !== undefined,
@@ -1321,7 +1347,8 @@ function traceStateOf(records: readonly RolloutPayload[], shouldIncludeItems: bo
         windowContextSeen: false,
         start: null,
         end: null,
-        accumulator: createTraceAccumulator(meta)
+        accumulator: createTraceAccumulator(meta),
+        codexTurns
     };
     for (const record of records) foldTraceRecord(state, record, shouldIncludeItems, window);
     return state;
@@ -1427,12 +1454,16 @@ export function clearThreadTraceCache(): void {
 
 function readRolloutRecords(file: string, cursor: AppendedLinesCursor | null) {
     const records: RolloutPayload[] = [];
+    let hasMalformedLines = false;
     const read = readAppendedLines(file, cursor, (line) => {
         const record = parseRolloutLine(line);
         if (record) records.push(record);
+        else hasMalformedLines = true;
     });
     if (!read) return null;
-    return { read, records, tail: read.tail === null ? null : parseRolloutLine(read.tail) };
+    const tail = read.tail === null ? null : parseRolloutLine(read.tail);
+    const hasMalformedTail = read.tail !== null && tail === null;
+    return { read, records, tail, hasMalformedLines, hasMalformedTail };
 }
 
 /**
@@ -1441,7 +1472,8 @@ A whole-file trace, read without the cache.
 function traceWholeRollout(file: string, shouldIncludeItems: boolean, window?: TraceWindow | undefined): SessionThreadTrace {
     const whole = readRolloutRecords(file, null);
     const records = whole ? [...whole.records, ...(whole.tail ? [whole.tail] : [])] : [];
-    return buildThreadTrace(file, traceStateOf(records, shouldIncludeItems, window), { shouldIncludeItems, window });
+    const hasMalformed = whole ? whole.hasMalformedLines || whole.hasMalformedTail : false;
+    return buildThreadTrace(file, traceStateOf(records, shouldIncludeItems, window, hasMalformed), { shouldIncludeItems, window });
 }
 
 /**
@@ -1467,17 +1499,19 @@ function traceSummary(file: string): SessionThreadTrace {
     let state: ThreadTraceState;
     if (cached && next.read.wasResumed && next.records.every((record) => !doesChangeMetadata(cached.state, record))) {
         state = cached.state;
+        if (next.hasMalformedLines) state.codexTurns.isComplete = false;
         for (const record of next.records) foldTraceRecord(state, record, false, undefined);
     } else {
         if (cached && next.read.wasResumed) next = readRolloutRecords(file, null) ?? next;
-        state = traceStateOf(next.records, false, undefined);
+        state = traceStateOf(next.records, false, undefined, next.hasMalformedLines);
     }
     rememberTrace(next.read.cursor.identity, { cursor: next.read.cursor, state });
     const tail = next.tail;
-    if (!tail) return structuredClone(buildThreadTrace(file, state, { shouldIncludeItems: false }));
-    if (doesChangeMetadata(state, tail)) return traceWholeRollout(file, false);
+    if (!tail && !next.hasMalformedTail) return structuredClone(buildThreadTrace(file, state, { shouldIncludeItems: false }));
+    if (tail && doesChangeMetadata(state, tail)) return traceWholeRollout(file, false);
     const withTail = structuredClone(state);
-    foldTraceRecord(withTail, tail, false, undefined);
+    if (next.hasMalformedTail) withTail.codexTurns.isComplete = false;
+    if (tail) foldTraceRecord(withTail, tail, false, undefined);
     return buildThreadTrace(file, withTail, { shouldIncludeItems: false });
 }
 

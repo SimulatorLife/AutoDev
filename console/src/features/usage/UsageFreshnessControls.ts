@@ -12,6 +12,7 @@ import { ResourceUnavailable } from "../../components/status/ResourceUnavailable
 import { NOT_OBSERVED_STATUS, StatusBadge, type StatusBadgeVariant } from "../../components/status/StatusBadge.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
+import { readBoundedJsonResponse } from "../../lib/bounded-response.ts";
 import { usageApiUrl } from "./usage-contract.ts";
 import { ACTIVE_SESSIONS_REFRESH_INTERVAL_MS, HISTORICAL_USAGE_REFRESH_INTERVAL_MS, startUsageRefreshLoop } from "./usage-refresh.ts";
 
@@ -246,11 +247,15 @@ export function UsageFreshnessControls({
             });
             let parsed: UsageRefreshPayload | null = null;
             if (response.ok) {
-                try {
-                    parsed = (await response.json()) as UsageRefreshPayload;
-                } catch {
-                    parsed = null;
-                }
+                const bodyRead = await readBoundedJsonResponse(response, {
+                    maxBytes: 256 * 1024,
+                    timeoutMs: 15_000,
+                    label: "Usage refresh response"
+                });
+                parsed =
+                    bodyRead.kind === "ok" && bodyRead.data !== null && typeof bodyRead.data === "object"
+                        ? (bodyRead.data as UsageRefreshPayload)
+                        : null;
             }
             if (parsed === null) {
                 setObservedAt(new Date().toISOString());

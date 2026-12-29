@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { chmodSync, linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { readPrivateDiagnosticJson } from "../../src/diagnostics/private-json.ts";
+import { readPrivateDiagnosticJson, readPrivateDiagnosticJsonResult } from "../../src/diagnostics/private-json.ts";
 
 test("reads JSON from a private regular file", () => {
     const home = mkdtempSync(path.join(tmpdir(), "autodev-private-diagnostic-json-"));
@@ -56,7 +57,22 @@ test("fails closed for unavailable, malformed, shared, linked, or oversized diag
         writeFileSync(oversized, "x".repeat(1_048_577), { mode: 0o600 });
         chmodSync(oversized, 0o600);
         assert.equal(readPrivateDiagnosticJson(oversized), null);
+        assert.equal(readPrivateDiagnosticJsonResult(oversized).status, "too_large");
         assert.equal(readPrivateDiagnosticJson(directory), null);
+        assert.equal(readPrivateDiagnosticJsonResult(directory).status, "unsafe");
+
+        const invalidUtf8 = path.join(directory, "invalid-utf8.json");
+        writeFileSync(invalidUtf8, Uint8Array.from([0xff, 0xfe]), { mode: 0o600 });
+        chmodSync(invalidUtf8, 0o600);
+        assert.equal(readPrivateDiagnosticJson(invalidUtf8), null);
+        assert.equal(readPrivateDiagnosticJsonResult(invalidUtf8).status, "malformed");
+
+        if (process.platform !== "win32") {
+            const fifo = path.join(directory, "fifo.json");
+            execFileSync("mkfifo", ["-m", "600", fifo]);
+            assert.equal(readPrivateDiagnosticJson(fifo), null);
+            assert.equal(readPrivateDiagnosticJsonResult(fifo).status, "unsafe");
+        }
     } finally {
         rmSync(home, { recursive: true, force: true });
     }

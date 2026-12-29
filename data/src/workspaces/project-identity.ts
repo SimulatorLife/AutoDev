@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { realpathSync, statSync } from "node:fs";
-import path from "node:path";
+import { statSync } from "node:fs";
 
+import { resolveExistingPhysicalDirectory } from "../files/path-containment.ts";
 import {
     nearestRepositoryBoundary,
     readRepositoryCommonDirectory,
@@ -61,13 +61,15 @@ export function checkoutIdForIdentity(identity: ProjectDirectoryIdentity): strin
 
 export function physicalProjectDirectoryIdentity(directory: string): ProjectDirectoryIdentity {
     try {
-        const resolvedDirectory = realpathSync(path.resolve(directory));
+        const resolvedDirectory = resolveExistingPhysicalDirectory(directory);
         const info = statSync(resolvedDirectory, { bigint: true });
-        if (!info.isDirectory()) throw new ProjectIdentityError("Project checkout root must be a directory.");
         if (info.ino === 0n) throw new ProjectIdentityError("Project checkout root has no stable physical identity.");
         return { device: info.dev.toString(), inode: info.ino.toString() };
     } catch (error) {
         if (error instanceof ProjectIdentityError) throw error;
+        if ((error as NodeJS.ErrnoException).code === "ENOTDIR") {
+            throw new ProjectIdentityError("Project checkout root must be a directory.");
+        }
         throw new ProjectIdentityError("Project checkout root is unavailable.");
     }
 }
@@ -80,7 +82,7 @@ the POSIX user identity API, so those platforms fail closed for enrollment.
 export function isUserControlledProjectDirectory(directory: string): boolean {
     if (typeof process.getuid !== "function") return false;
     try {
-        const resolvedDirectory = realpathSync(path.resolve(directory));
+        const resolvedDirectory = resolveExistingPhysicalDirectory(directory);
         const info = statSync(resolvedDirectory, { bigint: true });
         return info.isDirectory() && info.uid === BigInt(process.getuid()) && (info.mode & 0o022n) === 0n;
     } catch {
@@ -90,11 +92,11 @@ export function isUserControlledProjectDirectory(directory: string): boolean {
 
 function physicalDirectory(directory: string): string {
     try {
-        const physical = realpathSync(path.resolve(directory));
-        if (!statSync(physical).isDirectory()) throw new ProjectIdentityError("Project selection must be a directory.");
-        return physical;
+        return resolveExistingPhysicalDirectory(directory);
     } catch (error) {
-        if (error instanceof ProjectIdentityError) throw error;
+        if ((error as NodeJS.ErrnoException).code === "ENOTDIR") {
+            throw new ProjectIdentityError("Project selection must be a directory.");
+        }
         throw new ProjectIdentityError("Project selection is unavailable.");
     }
 }

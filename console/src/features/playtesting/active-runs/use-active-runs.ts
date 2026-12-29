@@ -10,6 +10,7 @@ every rendered status came from a server response.
 */
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { readBoundedJsonResponse } from "../../../lib/bounded-response.ts";
 import { responseMessage } from "../playtesting-run-messages.ts";
 import {
     createPollLoop,
@@ -106,8 +107,14 @@ export function usePlaytestingActiveRuns({ workspaceId, paused = false }: UsePla
                     headers: { accept: "application/json" },
                     signal: controller.signal
                 });
-                const payload: unknown = await response.json();
+                const bodyRead = await readBoundedJsonResponse(response, {
+                    maxBytes: 4 * 1024 * 1024,
+                    timeoutMs: 10_000,
+                    signal: controller.signal,
+                    label: "Playtesting active-runs response"
+                });
                 if (isCancelled) return;
+                const payload: unknown = bodyRead.kind === "ok" ? bodyRead.data : null;
                 if (!response.ok) throw new Error(responseMessage(payload));
                 const next = readActiveRuns(payload);
                 if (!next) {
@@ -121,7 +128,13 @@ export function usePlaytestingActiveRuns({ workspaceId, paused = false }: UsePla
                             headers: { accept: "application/json" },
                             signal: controller.signal
                         });
-                        const statusPayload: unknown = await statusResponse.json();
+                        const statusRead = await readBoundedJsonResponse(statusResponse, {
+                            maxBytes: 4 * 1024 * 1024,
+                            timeoutMs: 10_000,
+                            signal: controller.signal,
+                            label: "Playtesting run-status response"
+                        });
+                        const statusPayload: unknown = statusRead.kind === "ok" ? statusRead.data : null;
                         if (!statusResponse.ok) {
                             throw new Error(responseMessage(statusPayload));
                         }

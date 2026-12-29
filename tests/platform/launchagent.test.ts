@@ -168,7 +168,7 @@ test("resolveLaunchAgentValues derives the console port the installer renders", 
         assert.equal(resolveLaunchAgentValues(paths, {}).consolePort, "3300", "an unset port must render the documented default, not a placeholder");
         assert.throws(
             () => resolveLaunchAgentValues(paths, { AUTODEV_CONSOLE_PORT: "not-a-port" }),
-            /AUTODEV_CONSOLE_PORT must be an integer/u,
+            /AUTODEV_CONSOLE_PORT must be a whole decimal number/u,
             "a bad override must fail at install time rather than reach launchd"
         );
     }));

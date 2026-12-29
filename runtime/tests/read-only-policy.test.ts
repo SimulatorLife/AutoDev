@@ -402,3 +402,27 @@ test("disallowed heredoc commands report the disallowed command rather than a re
     assert.equal(catHeredoc.allowed, false);
     assertAllowed('rg "a << b" src');
 });
+
+test("read-only tool policy allows valid MCP syntax, denies filesystem writes, and denies malformed MCP namespace attempts", () => {
+    for (const allowed of ["mcp__code-graph__find_symbols", "mcp__my-server__read.v2", "mcp__filesystem__read_text_file"]) {
+        assert.equal(evaluateReadOnlyToolCall({ toolName: allowed, toolInput: {} }).allowed, true, allowed);
+    }
+
+    for (const fsWrite of [
+        "mcp__filesystem__write_file",
+        "mcp__filesystem__edit_file",
+        "mcp__filesystem__create_directory",
+        "mcp__filesystem__move_file",
+        "mcp__filesystem__write-file"
+    ]) {
+        const decision = evaluateReadOnlyToolCall({ toolName: fsWrite, toolInput: {} });
+        assert.equal(decision.allowed, false, fsWrite);
+        assert.match(decision.reason ?? "", /filesystem MCP server/u);
+    }
+
+    for (const malformed of ["mcp__filesystem", "mcp__filesystem__read__extra", "MCP__code-graph__find_symbols", "mcp__code-graph__bad tool"]) {
+        const decision = evaluateReadOnlyToolCall({ toolName: malformed, toolInput: {} });
+        assert.equal(decision.allowed, false, malformed);
+        assert.match(decision.reason ?? "", /malformed MCP tool/u);
+    }
+});

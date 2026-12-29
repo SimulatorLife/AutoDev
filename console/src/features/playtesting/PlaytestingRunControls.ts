@@ -22,6 +22,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Button } from "../../components/forms/Button.ts";
 import { LoadingSpinner } from "../../components/status/LoadingSpinner.ts";
 import { MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
+import { readBoundedJsonResponse } from "../../lib/bounded-response.ts";
 import { responseMessage } from "./playtesting-run-messages.ts";
 import type { PlaytestLaunchRequestDraft } from "./PlaytestingLaunchForm.ts";
 
@@ -183,6 +184,9 @@ function requestForConcurrentTab(
     return restorePendingLaunch(value.launchRequest, workspaceId);
 }
 
+const PLAYTESTING_RUN_CONTROL_MAX_BYTES = 256 * 1024;
+const PLAYTESTING_RUN_CONTROL_TIMEOUT_MS = 10_000;
+
 async function readRunRequest(
     workspaceId: string,
     requestId: string
@@ -199,7 +203,12 @@ async function readRunRequest(
             headers: { accept: "application/json" },
             cache: "no-store"
         });
-        const payload: unknown = await response.json();
+        const bodyRead = await readBoundedJsonResponse(response, {
+            maxBytes: PLAYTESTING_RUN_CONTROL_MAX_BYTES,
+            timeoutMs: PLAYTESTING_RUN_CONTROL_TIMEOUT_MS,
+            label: "Playtesting request-recovery response"
+        });
+        const payload: unknown = bodyRead.kind === "ok" ? bodyRead.data : null;
         if (!response.ok || !isRecord(payload) || payload.kind !== "ok") {
             return { kind: "error", message: responseMessage(payload) };
         }
@@ -244,7 +253,12 @@ async function postRunLaunch(launchRequest: PlaytestLaunchRequest): Promise<Laun
             },
             body: form
         });
-        const payload: unknown = await response.json();
+        const bodyRead = await readBoundedJsonResponse(response, {
+            maxBytes: PLAYTESTING_RUN_CONTROL_MAX_BYTES,
+            timeoutMs: PLAYTESTING_RUN_CONTROL_TIMEOUT_MS,
+            label: "Playtesting run-launch response"
+        });
+        const payload: unknown = bodyRead.kind === "ok" ? bodyRead.data : null;
         if (!response.ok) {
             const stale = response.status === 409 && isRecord(payload) && payload.code === "autodev_control_playtesting_capability_revision_changed";
             return stale ? { kind: "stale-capabilities" } : { kind: "rejected", message: responseMessage(payload) };

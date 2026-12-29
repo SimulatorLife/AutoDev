@@ -28,7 +28,7 @@ import { createServer, type Server, type Socket } from "node:net";
 import path from "node:path";
 
 import { controlApiRoutingResponseSchema, isRecord, providerRoutingIntentSchema } from "@simulatorlife/autodev-core";
-import { isPathWithin, physicalPath } from "@simulatorlife/autodev-data/files";
+import { isPathWithin, resolveExistingPhysicalDirectory, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
 import { verifiedOpencliSettlement } from "@simulatorlife/autodev-runtime/providers/opencli-role";
 import { AllocationUnavailableError } from "@simulatorlife/autodev-runtime/router/routing";
 import { type AgentLaunchRejection, recordAgentLaunchStage, recordXacpxRecoveryEvent } from "@simulatorlife/autodev-runtime/router/telemetry";
@@ -267,8 +267,8 @@ function isRoleReadOnly(role: string | undefined): boolean {
 
 function arePathsOverlapping(leftPath: string, rightPath: string): boolean {
     try {
-        const left = physicalPath(leftPath);
-        const right = physicalPath(rightPath);
+        const left = resolvePathWithExistingAncestor(leftPath);
+        const right = resolvePathWithExistingAncestor(rightPath);
         return isPathWithin(left, right) || isPathWithin(right, left);
     } catch {
         return true; // Fail closed when paths cannot be resolved.
@@ -1720,8 +1720,13 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
 
     function isAutoDevelopmentRepositoryCoordinator(coordinatorSession: string): boolean {
         const workspaceRoot = coordinators.get(coordinatorSession)?.workspaceRoot;
+        if (!workspaceRoot) return false;
         const routingRoot = options.repositoryRoot ?? (environment.AUTODEV_REPO_ROOT?.trim() || repositoryRoot);
-        return Boolean(workspaceRoot && physicalPath(workspaceRoot) === physicalPath(routingRoot));
+        try {
+            return resolveExistingPhysicalDirectory(workspaceRoot) === resolveExistingPhysicalDirectory(routingRoot);
+        } catch {
+            return false;
+        }
     }
 
     async function handleProviderRoutingView(

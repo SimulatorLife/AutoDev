@@ -4,6 +4,7 @@ import * as Ariakit from "@ariakit/react";
 import { type ControlApiSearchResult, type ControlApiSearchSource, isExactExecutionReference } from "@simulatorlife/autodev-core";
 import React from "react";
 
+import { readBoundedJsonResponse } from "../../lib/bounded-response.ts";
 import { CANONICAL_NAV_GROUPS, type CanonicalNavSection, canonicalSectionPurpose } from "../../lib/navigation.ts";
 import { canonicalNavPath } from "../../lib/routes.ts";
 import { LoadingSpinner } from "../status/LoadingSpinner.ts";
@@ -183,12 +184,18 @@ export function CommandPaletteDialog({
                           const response = await fetch(`/api/console/search?${new URLSearchParams({ q: trimmed }).toString()}`, {
                               signal: controller.signal
                           });
-                          const data: unknown = await response.json();
+                          const bodyRead = await readBoundedJsonResponse(response, {
+                              maxBytes: 512 * 1024,
+                              timeoutMs: 10_000,
+                              signal: controller.signal,
+                              label: "Console search response"
+                          });
                           if (controller.signal.aborted) return;
+                          const data: unknown = bodyRead.kind === "ok" ? bodyRead.data : null;
                           const body = data !== null && typeof data === "object" ? (data as Record<string, unknown>) : {};
                           const parsedResults = Array.isArray(body.results) ? body.results.filter(isControlApiSearchResult) : [];
                           const unavailableSources = Array.isArray(body.unavailableSources) ? body.unavailableSources.filter(isSearchSource) : [];
-                          if (!response.ok && unavailableSources.length === 0) unavailableSources.push("endpoint");
+                          if ((!response.ok || bodyRead.kind !== "ok") && unavailableSources.length === 0) unavailableSources.push("endpoint");
                           setServerSearch({ query: trimmed, results: parsedResults, unavailableSources });
                       } catch {
                           if (controller.signal.aborted) return;

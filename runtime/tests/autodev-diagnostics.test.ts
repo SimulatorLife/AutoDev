@@ -82,7 +82,7 @@ test("Incur diagnostics read session, recent, scan and hook data directly from t
         assert.equal((recent as { schema: string }).schema, "autodev-session-recent-v1");
         assert.equal((recent as { sessions: Array<{ id: string }> }).sessions[0]?.id, SESSION_ID);
         assert.equal((scan as { schema: string }).schema, "autodev-session-fleet-scan-v2");
-        assert.equal((hooks as { schema: string }).schema, "autodev-session-hook-denials-v1");
+        assert.equal((hooks as { schema: string }).schema, "autodev-session-hook-denials-v2");
     } finally {
         cleanup();
     }

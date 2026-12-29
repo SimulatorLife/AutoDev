@@ -347,7 +347,7 @@ test("the hook denials and the fleet scan are available as Incur operations", as
     try {
         const hooks = await withControlApiCredential(CREDENTIAL, () => call("/control/operations/list-hook-denials?sinceDays=7", codexHome));
         assert.equal(hooks.statusCode, 200);
-        assert.equal(responseBody(hooks)?.schema, "autodev-session-hook-denials-v1");
+        assert.equal(responseBody(hooks)?.schema, "autodev-session-hook-denials-v2");
 
         const scan = await withControlApiCredential(CREDENTIAL, () => call("/control/operations/get-recent-session-scan?limit=5", codexHome));
         assert.equal(scan.statusCode, 200);

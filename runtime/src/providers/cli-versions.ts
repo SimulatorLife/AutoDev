@@ -15,16 +15,14 @@ refreshes in the background and the Control API answers from the snapshot
 it holds.
 */
 
-import { ANTIGRAVITY_PROVIDERS, type ControlApiProviderCliVersion, type ControlApiProviderVersionsResponse } from "@simulatorlife/autodev-core";
+import { type ControlApiProviderCliVersion, type ControlApiProviderVersionsResponse } from "@simulatorlife/autodev-core";
 import { runCommand } from "@simulatorlife/autodev-data/subprocess";
 import {
-    findAgyBinary,
-    findClaudeBinary,
-    findCodexBinary,
-    findCopilotBinary,
-    findMcodeBinary,
-    findOpencliCommand
-} from "@simulatorlife/autodev-runtime/shared/executables";
+    locateProviderCli,
+    type ProviderCliCommand,
+    providerCliIdentity,
+    VERSIONED_PROVIDER_ROUTES
+} from "@simulatorlife/autodev-runtime/shared/acp-executors";
 import { managedToolchainPath } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
 
 import { didSettleWithin } from "../shared/bounded-wait.ts";
@@ -57,148 +55,6 @@ const CLI_VERSION_REFRESH_INTERVAL_MS = 10 * 60_000;
 How long a stopped service waits for its cancelled probe to settle.
 */
 const CLI_VERSION_SETTLE_MS = 2000;
-/**
-How one provider's CLI is run.
-
-`command` is the name an operator would type, which is what the Console
-shows beside the version. `program` and `args` are what is actually
-executed: opencli is a package dependency rather than a global install, so
-it runs as the current Node with the package's entry point.
-*/
-export interface ProviderCliCommand {
-    readonly command: string;
-    readonly program: string;
-    readonly args: readonly string[];
-}
-
-/**
-The CLIs that serve providers, and how each one is found.
-*/
-interface ProviderCliDefinition {
-    /**
-  The name an operator would type.
-  */
-    readonly command: string;
-    /**
-  The provider's name in the product.
-  */
-    readonly label: string;
-    /**
-  Where the CLI is, or null when it is not installed.
-  */
-    readonly locate: (environment: NodeJS.ProcessEnv) => ProviderCliCommand | null;
-}
-
-function located(command: string, program: string, arguments_: readonly string[] = []): ProviderCliCommand {
-    return { command, program, args: arguments_ };
-}
-
-/**
-The Codex CLI, which is resolved by the shared lookup the role bridge uses.
-A CLI that is not installed, and a `CODEX_BIN` that names something
-unusable, are both facts to report rather than errors to throw while the
-page is being built.
-*/
-function locateCodex(environment: NodeJS.ProcessEnv): ProviderCliCommand | null {
-    try {
-        const binary = findCodexBinary(environment);
-        return binary ? located("codex", binary) : null;
-    } catch {
-        return null;
-    }
-}
-
-const PROVIDER_CLIS: Readonly<Record<string, ProviderCliDefinition>> = {
-    claude: {
-        command: "claude",
-        label: "Claude Code",
-        locate: (environment) => {
-            const binary = findClaudeBinary(environment);
-            return binary ? located("claude", binary) : null;
-        }
-    },
-    codex: {
-        command: "codex",
-        label: "Codex",
-        locate: locateCodex
-    },
-    // The Antigravity providers are all served by the one `agy` CLI.
-    ...Object.fromEntries(
-        ANTIGRAVITY_PROVIDERS.map((provider) => [
-            provider,
-            {
-                command: "agy",
-                label: "Antigravity",
-                locate: locateAgy
-            } satisfies ProviderCliDefinition
-        ])
-    ),
-    minimax: {
-        command: "mcode",
-        label: "MiniMax",
-        locate: (environment) => {
-            const binary = findMcodeBinary(environment);
-            return binary ? located("mcode", binary) : null;
-        }
-    },
-    copilot: {
-        command: "copilot",
-        label: "Copilot",
-        locate: (environment) => {
-            const binary = findCopilotBinary(environment);
-            return binary ? located("copilot", binary) : null;
-        }
-    },
-    "opencli-chatgpt": {
-        command: "opencli",
-        label: "opencli",
-        locate: locateOpencli
-    },
-    "opencli-gemini": {
-        command: "opencli",
-        label: "opencli",
-        locate: locateOpencli
-    }
-};
-
-function locateAgy(environment: NodeJS.ProcessEnv): ProviderCliCommand | null {
-    const binary = findAgyBinary(environment);
-    return binary ? located("agy", binary) : null;
-}
-
-/**
-opencli is a package dependency rather than a global install, so it runs
-as the current Node with the package's entry point. The version it prints
-is the version the lockfile pins, which is the version the bridge talks to
-its daemon with.
-*/
-function locateOpencli(environment: NodeJS.ProcessEnv): ProviderCliCommand | null {
-    const command = findOpencliCommand(environment);
-    if (!command) return null;
-    return located("opencli", command.command, command.args);
-}
-
-/**
-The name of the CLI that serves a provider, or null when the provider has
-no CLI.
-
-The name is known whether or not the CLI is installed: an operator asking
-"which CLI serves this provider" is answered by the name, and a provider
-whose CLI is missing is still served by that CLI in every sense but the
-one where it is on this machine.
-*/
-function providerCliName(provider: string): string | null {
-    return PROVIDER_CLIS[provider]?.command ?? null;
-}
-
-/**
-The CLI a provider is served by, or null when the provider has no CLI or
-the CLI is not installed.
-*/
-function providerCliCommand(provider: string, environment: NodeJS.ProcessEnv = process.env): ProviderCliCommand | null {
-    return PROVIDER_CLIS[provider]?.locate(environment) ?? null;
-}
-
 /**
 The outcome of reading one CLI's version.
 */
@@ -327,18 +183,18 @@ export class ProviderCliVersionService {
     private readonly cancellation = new AbortController();
 
     constructor(options: ProviderCliVersionOptions = {}) {
-        this.providerIds = options.providerIds ?? (() => Object.keys(PROVIDER_CLIS));
+        this.providerIds = options.providerIds ?? (() => VERSIONED_PROVIDER_ROUTES);
         this.env = options.env ?? process.env;
         this.now = options.now ?? (() => new Date());
         this.capture =
             options.capture ?? ((command, environment) => captureCliVersion(command, CLI_VERSION_TIMEOUT_MS, environment, this.cancellation.signal));
-        this.locate = options.locate ?? ((provider, environment) => providerCliCommand(provider, environment));
+        this.locate = options.locate ?? ((provider, environment) => locateProviderCli(provider, environment));
         this.refreshLoop = new ProviderRefreshLoop(() => this.refresh(), options.refreshIntervalMs ?? CLI_VERSION_REFRESH_INTERVAL_MS);
         for (const provider of this.providerIds()) {
             this.states.set(provider, {
                 status: "unavailable",
                 kind: "not-readable",
-                command: providerCliName(provider),
+                command: providerCliIdentity(provider)?.command ?? null,
                 reason: "The CLI version has not been read yet.",
                 lastAttemptAt: null
             });
@@ -366,7 +222,7 @@ export class ProviderCliVersionService {
                     this.states.set(provider, {
                         status: "unavailable",
                         kind: "not-installed",
-                        command: providerCliName(provider),
+                        command: providerCliIdentity(provider)?.command ?? null,
                         reason: this.notInstalledReason(provider),
                         lastAttemptAt: attemptedAt
                     });
@@ -395,11 +251,11 @@ export class ProviderCliVersionService {
     }
 
     private notInstalledReason(provider: string): string {
-        const definition = PROVIDER_CLIS[provider];
-        if (!definition) {
+        const identity = providerCliIdentity(provider);
+        if (!identity) {
             return "This provider is not served by a local CLI.";
         }
-        return `The ${definition.label} CLI (${definition.command}) is not installed.`;
+        return `The ${identity.label} CLI (${identity.command}) is not installed.`;
     }
 
     /**
@@ -416,7 +272,7 @@ export class ProviderCliVersionService {
                     ({
                         status: "unavailable",
                         kind: "not-readable",
-                        command: providerCliName(provider),
+                        command: providerCliIdentity(provider)?.command ?? null,
                         reason: "The CLI version has not been read yet.",
                         lastAttemptAt: null
                     } satisfies ControlApiProviderCliVersion)

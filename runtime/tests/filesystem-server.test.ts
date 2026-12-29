@@ -240,3 +240,36 @@ test("Codex attachments and gateway logs are separate read-only MCP roots", () =
         rmSync(root, { recursive: true, force: true });
     }
 });
+
+test("localFilesystemReadOnlyDirectories allows absent codexHome, rejects dangling codexHome, and omits dangling or redirected provider paths", () => {
+    using temporary = mkdtempDisposableSync(path.join(tmpdir(), "fs-readonly-dangling-"));
+    const root = realpathSync(temporary.path);
+    const runtimeSource = path.resolve(import.meta.dirname, "..", "src");
+    const home = path.join(root, "home");
+    const external = path.join(root, "external");
+    mkdirSync(home, { recursive: true });
+    mkdirSync(external, { recursive: true });
+
+    // Absent codexHome is permitted and yields empty provider directories.
+    const absentCodexHome = path.join(root, "absent-codex-home");
+    assert.deepEqual(localFilesystemReadOnlyDirectories(runtimeSource, home, absentCodexHome), []);
+
+    // Dangling codexHome fails closed instead of silently falling back to lexical resolution.
+    const danglingCodexHome = path.join(root, "dangling-codex-home");
+    symlinkSync(path.join(root, "missing-target"), danglingCodexHome);
+    assert.throws(
+        () => localFilesystemReadOnlyDirectories(runtimeSource, home, danglingCodexHome),
+        (error: NodeJS.ErrnoException) => error.code === "ENOENT"
+    );
+
+    // Dangling or redirected provider candidates are never admitted; real canonical directories are.
+    const codexHome = path.join(root, "codex-home");
+    const realLogs = path.join(codexHome, "mcp-gateway", "logs");
+    mkdirSync(realLogs, { recursive: true });
+    symlinkSync(path.join(root, "missing-attachments"), path.join(codexHome, "attachments"));
+    symlinkSync(external, path.join(home, ".claude"));
+    const directories = localFilesystemReadOnlyDirectories(runtimeSource, home, codexHome);
+    assert.ok(directories.includes(realLogs));
+    assert.ok(!directories.includes(path.join(codexHome, "attachments")));
+    assert.ok(directories.every((directory) => !directory.includes(".claude") && directory !== external));
+});

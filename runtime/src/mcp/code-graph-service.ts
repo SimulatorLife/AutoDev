@@ -13,7 +13,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
 
-import { isPathWithin, physicalPath, tryAcquireDirectoryLease } from "@simulatorlife/autodev-data/files";
+import { isPathWithin, resolveExistingPhysicalDirectory, tryAcquireDirectoryLease } from "@simulatorlife/autodev-data/files";
 
 import { autodevStateHome } from "../shared/autodev-home.ts";
 import type { CodeGraphRequest, CodeGraphResponse, CodeGraphStatus, CodeGraphTool } from "./code-graph-protocol.ts";
@@ -55,7 +55,7 @@ A workspace's cache directory, named by the digest of its physical path so
 two spellings of one checkout share one index and two checkouts never do.
 */
 function codeGraphCacheDirectory(workspace: string, environment: NodeJS.ProcessEnv = process.env): string {
-    return path.join(codeGraphCacheRoot(environment), createHash("sha256").update(physicalPath(workspace)).digest("hex"));
+    return path.join(codeGraphCacheRoot(environment), createHash("sha256").update(resolveExistingPhysicalDirectory(workspace)).digest("hex"));
 }
 
 interface Pending {
@@ -169,8 +169,14 @@ export class CodeGraphService {
     workspace graph: indexing one would read everything beneath it.
     */
     private admittedRoot(workspace: string): string {
-        const root = physicalPath(workspace);
-        const home = physicalPath(this.environment.HOME?.trim() || homedir());
+        let root: string;
+        let home: string;
+        try {
+            root = resolveExistingPhysicalDirectory(workspace);
+            home = resolveExistingPhysicalDirectory(this.environment.HOME?.trim() || homedir());
+        } catch {
+            throw new CodeGraphCallError("The code graph requires an existing, accessible project workspace directory.");
+        }
         if (isPathWithin(root, home) || path.dirname(root) === root)
             throw new CodeGraphCallError(
                 "The code graph serves project workspaces, not the home directory, one of its ancestors or the filesystem root."
@@ -234,7 +240,13 @@ export class CodeGraphService {
     */
     async status(workspace: string): Promise<CodeGraphStatus | null> {
         if (!this.worker) return null;
-        const reply = await this.request({ type: "status", id: this.nextId++, root: physicalPath(workspace) });
+        let root: string;
+        try {
+            root = resolveExistingPhysicalDirectory(workspace);
+        } catch {
+            return null;
+        }
+        const reply = await this.request({ type: "status", id: this.nextId++, root });
         return reply.type === "status" ? reply.status : null;
     }
 

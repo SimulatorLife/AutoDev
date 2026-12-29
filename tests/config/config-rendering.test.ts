@@ -5,14 +5,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
+import { compareStrings } from "@simulatorlife/autodev-core";
+import { RuleSyncRepository } from "@simulatorlife/autodev-data";
 import { readRuleSyncSubagent, readRuleSyncSubagents, SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
 import {
     compose,
+    isBridgeMcpCatalogueCurrent,
     loadPortable,
     renderBridgeMcpCatalogue,
     serializeToml,
     type TomlTable,
-    validateProviderContracts
+    validateProviderContracts,
+    writeBridgeMcpCatalogueToFile
 } from "@simulatorlife/autodev-runtime/config";
 import { userLevelSkills } from "@simulatorlife/autodev-runtime/platform/user-level-skills";
 import { listBundledPlugins } from "@simulatorlife/autodev-runtime/shared/bundled-plugins";
@@ -379,6 +383,78 @@ test("the gateway catalogue keeps the remote backends the clients never name", a
     } finally {
         await rm(directory, { recursive: true, force: true });
     }
+});
+
+test("bridge MCP catalogue applies wholesale codexcli overrides, keeps disabled registrations, drops null exclusions, and fails closed on invalid overrides", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "autodev-mcp-codex-overrides-"));
+    try {
+        const source = join(directory, "mcp.jsonc");
+        await writeFile(
+            source,
+            JSON.stringify({
+                mcpServers: {
+                    replaced: { command: "node", args: ["old.js"], cwd: "/old" },
+                    excluded: { command: "node", args: ["drop.js"] },
+                    "disabled-stdio": { command: "bash", args: ["-lc", "adapter off"], disabled: true },
+                    context7: { command: "bash", args: ["-lc", "adapter context7"], disabled: true }
+                },
+                gatewayBackends: {
+                    context7: {
+                        url: "https://mcp.context7.com/mcp",
+                        headers: { "X-Static": "${STATIC_VAR}" },
+                        env_http_headers: { "X-Api-Key": "CONTEXT7_API_KEY" }
+                    }
+                },
+                codexcli: {
+                    mcpServers: {
+                        replaced: { command: "python3", args: ["new.py"] },
+                        excluded: null,
+                        "codex-only": { command: "node", args: ["codex.js"] }
+                    }
+                }
+            })
+        );
+
+        const catalogue = JSON.parse(renderBridgeMcpCatalogue(source)) as Record<string, Record<string, unknown>>;
+        assert.deepEqual(catalogue, {
+            "codex-only": { command: "node", args: ["codex.js"] },
+            context7: {
+                url: "https://mcp.context7.com/mcp",
+                http_headers: {
+                    "X-Static": "${STATIC_VAR}",
+                    "X-Api-Key": "${CONTEXT7_API_KEY}"
+                }
+            },
+            "disabled-stdio": { command: "bash", args: ["-lc", "adapter off"] },
+            // Wholesale replacement: shared `cwd: "/old"` is NOT merged into the override.
+            replaced: { command: "python3", args: ["new.py"] }
+        });
+
+        const output = join(directory, "mcp-servers.json");
+        writeBridgeMcpCatalogueToFile(source, output);
+        assert.equal(isBridgeMcpCatalogueCurrent(source, output), true);
+
+        // Malformed codexcli target map and invalid override entries fail closed instead of being silently skipped.
+        const badTargetMap = join(directory, "bad-target-map.jsonc");
+        await writeFile(badTargetMap, JSON.stringify({ mcpServers: { fs: { command: "node" } }, codexcli: { mcpServers: "bad" } }));
+        assert.throws(() => renderBridgeMcpCatalogue(badTargetMap), /codexcli\.mcpServers/u);
+
+        const badOverride = join(directory, "bad-override.jsonc");
+        await writeFile(badOverride, JSON.stringify({ mcpServers: { fs: { command: "node" } }, codexcli: { mcpServers: { fs: 42 } } }));
+        assert.throws(() => renderBridgeMcpCatalogue(badOverride), /codexcli\.mcpServers\.fs/u);
+    } finally {
+        await rm(directory, { recursive: true, force: true });
+    }
+});
+
+test("canonical repository bridge MCP catalogue agrees with the shared Data codexcli target inventory", () => {
+    const repositoryRoot = join(import.meta.dirname, "../..");
+    const repository = new RuleSyncRepository(repositoryRoot);
+    const codexInventory = repository.loadMcpTargetInventory("codexcli");
+    assert.equal(codexInventory.valid, true);
+
+    const catalogue = JSON.parse(renderBridgeMcpCatalogue(join(repositoryRoot, ".rulesync", "mcp.jsonc"))) as Record<string, unknown>;
+    assert.deepEqual(Object.keys(catalogue).sort(compareStrings), codexInventory.servers.map((entry) => entry.name).sort(compareStrings));
 });
 
 test("execution-contract provider delegation is explicit and rejects legacy fields", () => {

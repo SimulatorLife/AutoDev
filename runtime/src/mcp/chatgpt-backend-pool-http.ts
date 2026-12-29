@@ -1,11 +1,13 @@
 /**
 Loopback Streamable HTTP server for the pooled MCP backend host.
 */
-import { timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 
 import { isRecord } from "@simulatorlife/autodev-core";
+
+import { isExactBearerRequest } from "../shared/bearer-credential.ts";
+import { readHttpRequestBody } from "../shared/http-request-body.ts";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -34,27 +36,9 @@ export interface PoolHttpRoute {
     handleRequest(message: JsonRecord, sessionId: string, signal?: AbortSignal): Promise<JsonRecord | null>;
 }
 
-function isTimingSafeBearerMatch(header: string | undefined, expectedToken: string): boolean {
-    if (!header) return false;
-    const expected = `Bearer ${expectedToken}`;
-    const actualBuffer = Buffer.from(header, "utf8");
-    const expectedBuffer = Buffer.from(expected, "utf8");
-    if (actualBuffer.length !== expectedBuffer.length) return false;
-    return timingSafeEqual(actualBuffer, expectedBuffer);
-}
-
-async function readBody(request: IncomingMessage): Promise<string> {
-    const chunks: Buffer[] = [];
-    let total = 0;
-    for await (const chunk of request) {
-        const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-        total += buffer.length;
-        if (total > MAX_BODY_BYTES) {
-            throw new Error("Request body exceeds limit");
-        }
-        chunks.push(buffer);
-    }
-    return Buffer.concat(chunks).toString("utf8");
+async function readBody(request: IncomingMessage, response: ServerResponse): Promise<string> {
+    const body = await readHttpRequestBody(request, response, { maxBytes: MAX_BODY_BYTES });
+    return body.toString("utf8");
 }
 
 function sendJsonRpcError(response: ServerResponse, statusCode: number, code: number, message: string): void {
@@ -86,7 +70,7 @@ async function parseJsonRpcMessages(
 ): Promise<{ readonly messages: JsonRecord[]; readonly isBatch: boolean } | null> {
     let payload: unknown;
     try {
-        payload = JSON.parse(await readBody(request));
+        payload = JSON.parse(await readBody(request, response));
     } catch {
         sendJsonRpcError(response, 400, -32_700, "Parse error");
         return null;
@@ -196,7 +180,7 @@ async function handlePoolHttpRequest(
     token: string,
     resolveRoute: (routeKey: string) => PoolHttpRoute | undefined
 ): Promise<void> {
-    if (!isTimingSafeBearerMatch(request.headers.authorization, token)) {
+    if (!isExactBearerRequest(request, token, { headerPolicy: "raw-headers-only" })) {
         sendJsonRpcError(response, 401, -32_000, "Unauthorized");
         return;
     }

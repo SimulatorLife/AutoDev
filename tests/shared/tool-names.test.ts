@@ -14,9 +14,13 @@ import {
     CODEX_APP_REQUEST_USER_INPUT_TOOL,
     COPILOT_NATIVE_TOOL_EXCEPTIONS,
     EXEC_TOOL,
+    hasMcpNamespacePrefix,
     isCanonicalToolName,
     isDisabledNativeDelegationTool,
     isDisabledNativeWebTool,
+    isMalformedMcpToolName,
+    isValidMcpBareToolName,
+    isValidMcpServerName,
     MCP_NAMESPACE,
     MCP_SERVER_COCOINDEX,
     MCP_SERVER_CODE_GRAPH,
@@ -28,6 +32,7 @@ import {
     MCP_SERVER_OPENAI_DEVELOPER_DOCS,
     MCP_SERVER_PLAYTEST,
     MCP_SERVER_PLAYWRIGHT,
+    mcpServerPermissionKey,
     mcpToolName,
     MULTI_AGENT_CLOSE_TOOL,
     MULTI_AGENT_RESUME_TOOL,
@@ -35,6 +40,10 @@ import {
     MULTI_AGENT_SPAWN_TOOL,
     MULTI_AGENT_WAIT_TOOL,
     multiAgentToolName,
+    parseMcpPermissionKey,
+    parseMcpToolName,
+    tryMcpServerPermissionKey,
+    tryMcpToolName,
     WEB_FETCH_TOOL,
     WEB_SEARCH_TOOL
 } from "@simulatorlife/autodev-runtime/shared/tool-names";
@@ -249,4 +258,72 @@ test("source folders never hard-code a multi_agent_v1__* tool name outside Runti
             .map((o) => `  ${o.file}:${o.line}  ${o.literal}`)
             .join("\n")}`
     );
+});
+
+test("canonical MCP tool and permission-key grammar round-trips valid names and rejects malformed/ambiguous ones", () => {
+    const validPairs: readonly (readonly [string, string])[] = [
+        ["cocoindex-code", "search"],
+        ["code-graph", "find_symbols"],
+        ["my_server", "query-docs"],
+        ["Server-1", "search.v2"],
+        ["filesystem", "Get_File.v1-beta"]
+    ];
+    for (const [server, tool] of validPairs) {
+        assert.equal(isValidMcpServerName(server), true, server);
+        assert.equal(isValidMcpBareToolName(tool), true, tool);
+        const qualified = mcpToolName(server, tool);
+        assert.equal(qualified, `mcp__${server}__${tool}`);
+        assert.equal(tryMcpToolName(server, tool), qualified);
+        assert.deepEqual(parseMcpToolName(qualified), { server, tool, qualifiedName: qualified });
+        assert.deepEqual(parseMcpPermissionKey(qualified), { kind: "tool", server, tool, key: qualified });
+        assert.equal(hasMcpNamespacePrefix(qualified), true);
+        assert.equal(isMalformedMcpToolName(qualified), false);
+
+        const serverKey = mcpServerPermissionKey(server);
+        assert.equal(serverKey, `mcp__${server}`);
+        assert.equal(tryMcpServerPermissionKey(server), serverKey);
+        assert.deepEqual(parseMcpPermissionKey(serverKey), { kind: "server", server, key: serverKey });
+    }
+
+    const invalidServers = ["", " ", "bad__server", "_leading", "trailing_", "-leading", "has space", "a.b", "a/b"];
+    for (const server of invalidServers) {
+        assert.equal(isValidMcpServerName(server), false, server);
+        assert.equal(tryMcpToolName(server, "search"), null, server);
+        assert.equal(tryMcpServerPermissionKey(server), null, server);
+        assert.throws(() => mcpToolName(server, "search"), RangeError);
+        assert.throws(() => mcpServerPermissionKey(server), RangeError);
+    }
+
+    const invalidTools = ["", " ", "bad__tool", "_leading", "trailing_", ".leading", "-leading", "has space", "a/b"];
+    for (const tool of invalidTools) {
+        assert.equal(isValidMcpBareToolName(tool), false, tool);
+        assert.equal(tryMcpToolName("code-graph", tool), null, tool);
+        assert.throws(() => mcpToolName("code-graph", tool), RangeError);
+    }
+
+    const malformedMcpNames = [
+        "mcp__",
+        "mcp__code-graph",
+        "mcp__code-graph__",
+        "mcp__code-graph__bad__tool",
+        "mcp__bad__server__tool",
+        "mcp__code_graph___bad",
+        "mcp__code-graph__bad tool",
+        "MCP__code-graph__find_symbols",
+        "mcp__-bad__search"
+    ];
+    for (const candidate of malformedMcpNames) {
+        assert.equal(parseMcpToolName(candidate), null, candidate);
+        assert.equal(hasMcpNamespacePrefix(candidate), true, candidate);
+        assert.equal(isMalformedMcpToolName(candidate), true, candidate);
+    }
+
+    for (const invalidKey of ["read_file", "mcp__", "mcp__bad__server__tool", "mcp__server_", "mcp__code-graph__bad tool", "MCP__code-graph"]) {
+        assert.equal(parseMcpPermissionKey(invalidKey), null, invalidKey);
+    }
+
+    for (const nonMcp of ["read_file", "exec", "filesystem__read_text_file", ""]) {
+        assert.equal(hasMcpNamespacePrefix(nonMcp), false, nonMcp);
+        assert.equal(isMalformedMcpToolName(nonMcp), false, nonMcp);
+    }
 });

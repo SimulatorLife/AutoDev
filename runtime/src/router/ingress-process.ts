@@ -8,12 +8,14 @@ in-process.
 */
 import { createServer, type Server } from "node:http";
 
+import { resolveDurationMs, resolveServiceHost, resolveServicePort, serviceEndpointUrl } from "@simulatorlife/autodev-core";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 
 import type { HostPressureObservationOwner } from "../shared/host-pressure/host-pressure-monitor.ts";
+import { ROUTER_WORKER_SHUTDOWN_TIMEOUT_MS } from "../shared/router-ingress-client.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 import { configuredControlApiListener } from "./control-plane-config.ts";
-import { RouterIngress } from "./ingress.ts";
+import { DEFAULT_EXECUTION_DRAIN_CEILING_MS, DEFAULT_RETIREMENT_DRAIN_TIMEOUT_MS, RouterIngress } from "./ingress.ts";
 import { RouterIngressSupervisor } from "./ingress-control.ts";
 import type { ManagedTransportReadiness } from "./managed-transport-readiness.ts";
 import { recordRouterIngressEvent } from "./telemetry.ts";
@@ -43,11 +45,13 @@ export async function startRouterIngressProcess(
     if (!controlSocket || !releasesDirectory) {
         throw new Error("Ingress requires CONTROL_SOCKET and RELEASES_DIRECTORY");
     }
-    const port = Number(environment.CODEX_MODEL_ROUTER_PORT ?? "4100");
-    if (!Number.isSafeInteger(port) || port < 0 || port > 65_535) {
-        throw new Error("Invalid ingress public port");
-    }
-    const host = environment.CODEX_MODEL_ROUTER_HOST ?? "127.0.0.1";
+    const port = resolveServicePort(environment.CODEX_MODEL_ROUTER_PORT, {
+        kind: "listener",
+        name: "CODEX_MODEL_ROUTER_PORT",
+        fallback: 4100,
+        allowEphemeral: true
+    });
+    const host = resolveServiceHost(environment.CODEX_MODEL_ROUTER_HOST, "127.0.0.1", "CODEX_MODEL_ROUTER_HOST");
     // Every configuration error is raised before anything listens, so a bad
     // setting cannot leave the supervisor's control socket open behind it.
     const controlListener = configuredControlApiListener(port, environment);
@@ -59,10 +63,20 @@ export async function startRouterIngressProcess(
     const ingress = new RouterIngress({
         onEvent: recordRouterIngressEvent,
         ...(drainTimeout !== undefined && {
-            retirementDrainTimeoutMs: Number(drainTimeout)
+            retirementDrainTimeoutMs: resolveDurationMs(drainTimeout, {
+                name: "AUTODEV_ROUTER_INGRESS_DRAIN_MS",
+                fallback: DEFAULT_RETIREMENT_DRAIN_TIMEOUT_MS,
+                minimum: 1,
+                maximum: 2_147_483_647
+            })
         }),
         ...(executionDrainCeiling !== undefined && {
-            executionDrainCeilingMs: Number(executionDrainCeiling)
+            executionDrainCeilingMs: resolveDurationMs(executionDrainCeiling, {
+                name: "AUTODEV_ROUTER_INGRESS_EXECUTION_DRAIN_MS",
+                fallback: DEFAULT_EXECUTION_DRAIN_CEILING_MS,
+                minimum: 1,
+                maximum: 2_147_483_647
+            })
         })
     });
     const supervisor = new RouterIngressSupervisor({
@@ -73,7 +87,12 @@ export async function startRouterIngressProcess(
         ...(managedTransportReadiness && { managedTransportReadiness }),
         ...(hostPressure && { readHostPressure: () => hostPressure.read() }),
         ...(workerShutdownTimeout !== undefined && {
-            workerShutdownTimeoutMs: Number(workerShutdownTimeout)
+            workerShutdownTimeoutMs: resolveDurationMs(workerShutdownTimeout, {
+                name: "AUTODEV_ROUTER_INGRESS_WORKER_SHUTDOWN_MS",
+                fallback: ROUTER_WORKER_SHUTDOWN_TIMEOUT_MS,
+                minimum: 1,
+                maximum: 2_147_483_647
+            })
         })
     });
     await supervisor.listen();
@@ -93,7 +112,7 @@ export async function startRouterIngressProcess(
                 });
             });
             controlApiServer = boundControlApiServer;
-            writeErrorLine(`AutoDev Control API ingress listening at http://${controlListener.host}:${controlListener.port}`);
+            writeErrorLine(`AutoDev Control API ingress listening at ${serviceEndpointUrl(controlListener.host, controlListener.port, "/")}`);
         }
     } catch (error) {
         await closeListeningServer(controlApiServer);

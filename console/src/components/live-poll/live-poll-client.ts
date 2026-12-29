@@ -9,6 +9,8 @@ keep the credential on the server and let a five-second cadence cost one
 narrow read instead of a whole route re-render.
 */
 
+import { readBoundedJsonResponse } from "../../lib/bounded-response.ts";
+
 /**
 How long the browser waits for the endpoint before giving the read up.
 
@@ -19,6 +21,7 @@ polling slot forever and the live values would stop moving while the page
 still looked fine.
 */
 const LIVE_POLL_READ_TIMEOUT_MS = 30_000;
+const LIVE_POLL_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 
 const LIVE_PROJECTION_FAILURE_PREFIX = /^autodev_live_projection_/u;
 
@@ -94,10 +97,12 @@ export async function readLiveProjectionEndpoint<Answer>(options: LivePollClient
             credentials: "same-origin",
             signal: controller.signal
         });
-        let body: unknown;
-        try {
-            body = await response.json();
-        } catch {
+        const bodyResult = await readBoundedJsonResponse(response, {
+            maxBytes: LIVE_POLL_MAX_RESPONSE_BYTES,
+            signal: controller.signal,
+            label: "Console live-projection response"
+        });
+        if (bodyResult.kind !== "ok") {
             const aborted = abortFailure();
             if (aborted !== null) return options.failure(aborted.code, aborted.message);
             return options.failure(
@@ -105,7 +110,7 @@ export async function readLiveProjectionEndpoint<Answer>(options: LivePollClient
                 "The Console's live-projection endpoint answered with a body the Console could not read."
             );
         }
-        const parsed = options.parse(body);
+        const parsed = options.parse(bodyResult.data);
         if (parsed !== null) {
             return parsed;
         }

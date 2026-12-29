@@ -144,7 +144,7 @@ function diagnosticsReport(
             return Promise.resolve({ report: scanRecentSessions({ codexHome: root, routerLog, limit: query.limit }) });
         }
         case "hooks": {
-            return Promise.resolve({ report: hookDenialsResponse(root, query.sinceDays) });
+            return Promise.resolve({ report: hookDenialsResponse(root, { sinceDays: query.sinceDays }) });
         }
         default: {
             return Promise.reject(new Error("Unsupported AutoDev diagnostics query."));

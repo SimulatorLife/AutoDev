@@ -7740,6 +7740,79 @@ export interface operations {
                                         transcriptVersions: string[];
                                         desktopAppVersion: null;
                                     } | null;
+                                    turns: {
+                                        /**
+                                        @enum {string}
+                                        */
+                                        coverage: "observed" | "partial" | "unavailable";
+                                        totalStarts: number;
+                                        truncated: boolean;
+                                        unattributedRequests: number;
+                                        segments: {
+                                            index: number;
+                                            /**
+                                            @enum {string}
+                                            */
+                                            origin: "human" | "host_synthetic" | "task_notification" | "peer" | "unknown";
+                                            /**
+                                            @enum {string}
+                                            */
+                                            boundary: "open" | "ended_by_next_start" | "unknown";
+                                            startedAt: string | null;
+                                            firstRequestAt: string | null;
+                                            lastRequestAt: string | null;
+                                            provider: string | null;
+                                            models: string[];
+                                            requests: number;
+                                            successfulRequests: number;
+                                            apiErrorRequests: number;
+                                            unknownOutcomeRequests: number;
+                                            usage: {
+                                                /**
+                                                @enum {string}
+                                                */
+                                                coverage: "observed" | "partial" | "unavailable";
+                                                completeRequests: number;
+                                                input: {
+                                                    observedRequests: number;
+                                                    tokens: number | null;
+                                                };
+                                                cacheReadInput: {
+                                                    observedRequests: number;
+                                                    tokens: number | null;
+                                                };
+                                                cacheCreationInput: {
+                                                    observedRequests: number;
+                                                    tokens: number | null;
+                                                };
+                                                output: {
+                                                    observedRequests: number;
+                                                    tokens: number | null;
+                                                };
+                                                totalTokens: number | null;
+                                            };
+                                            operations: {
+                                                /**
+                                                @enum {string}
+                                                */
+                                                coverage: "observed" | "partial" | "unavailable";
+                                                totalOperations: number;
+                                                conflictingOperations: number;
+                                                unidentifiedOperations: number;
+                                                byCategory: {
+                                                    file_read: number;
+                                                    file_write: number;
+                                                    shell: number;
+                                                    search: number;
+                                                    web: number;
+                                                    mcp: number;
+                                                    agent: number;
+                                                    planning: number;
+                                                    other: number;
+                                                };
+                                            };
+                                        }[];
+                                    } | null;
                                 };
                             };
                             acpPins?: {
@@ -8202,6 +8275,79 @@ export interface operations {
                                         graph: number;
                                         lsp: number;
                                     };
+                                };
+                                turnEvidence?: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    coverage: "observed" | "partial" | "unavailable";
+                                    totalStarts: number;
+                                    truncated: boolean;
+                                    unattributedRequests: number;
+                                    segments: {
+                                        index: number;
+                                        /**
+                                        @enum {string}
+                                        */
+                                        origin: "human" | "host_synthetic" | "task_notification" | "peer" | "unknown";
+                                        /**
+                                        @enum {string}
+                                        */
+                                        boundary: "open" | "ended_by_next_start" | "unknown";
+                                        startedAt: string | null;
+                                        firstRequestAt: string | null;
+                                        lastRequestAt: string | null;
+                                        provider: string | null;
+                                        models: string[];
+                                        requests: number;
+                                        successfulRequests: number;
+                                        apiErrorRequests: number;
+                                        unknownOutcomeRequests: number;
+                                        usage: {
+                                            /**
+                                            @enum {string}
+                                            */
+                                            coverage: "observed" | "partial" | "unavailable";
+                                            completeRequests: number;
+                                            input: {
+                                                observedRequests: number;
+                                                tokens: number | null;
+                                            };
+                                            cacheReadInput: {
+                                                observedRequests: number;
+                                                tokens: number | null;
+                                            };
+                                            cacheCreationInput: {
+                                                observedRequests: number;
+                                                tokens: number | null;
+                                            };
+                                            output: {
+                                                observedRequests: number;
+                                                tokens: number | null;
+                                            };
+                                            totalTokens: number | null;
+                                        };
+                                        operations: {
+                                            /**
+                                            @enum {string}
+                                            */
+                                            coverage: "observed" | "partial" | "unavailable";
+                                            totalOperations: number;
+                                            conflictingOperations: number;
+                                            unidentifiedOperations: number;
+                                            byCategory: {
+                                                file_read: number;
+                                                file_write: number;
+                                                shell: number;
+                                                search: number;
+                                                web: number;
+                                                mcp: number;
+                                                agent: number;
+                                                planning: number;
+                                                other: number;
+                                            };
+                                        };
+                                    }[];
                                 };
                                 items?: {
                                     at: string;
@@ -8849,7 +8995,7 @@ export interface operations {
                             /**
                             @constant
                             */
-                            schema: "autodev-session-hook-denials-v1";
+                            schema: "autodev-session-hook-denials-v2";
                             summary: {
                                 logFile: string;
                                 sinceDays: number;
@@ -8871,6 +9017,25 @@ export interface operations {
                                     policy: string;
                                     count: number;
                                 }[];
+                                coverage: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    status: "complete" | "partial" | "missing";
+                                    fileBytes: number;
+                                    startOffset: number;
+                                    endOffset: number;
+                                    scannedBytes: number;
+                                    oversizedLines: number;
+                                    reasons: (
+                                        | "byte_budget"
+                                        | "line_budget"
+                                        | "oversized_line"
+                                        | "aggregate_cardinality_budget"
+                                        | "file_changed_during_read"
+                                        | "unreadable"
+                                    )[];
+                                };
                             };
                         };
                         meta: {

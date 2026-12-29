@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { parseNonNegativeInteger } from "@simulatorlife/autodev-runtime/shared/environment";
+import { resolveDurationMs } from "@simulatorlife/autodev-core";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { SERVICE_TEMPORARY_FAILURE_EXIT_CODE } from "@simulatorlife/autodev-runtime/shared/service-lifecycle";
@@ -13,7 +13,22 @@ import { ControlApiUnavailableError, readControlApiConfig, verifyControlApiCompa
 // refusal up to the startup budget while failing immediately on auth or
 // contract mismatches.
 const DEFAULT_STARTUP_WAIT_MS = 30_000;
-const startupWaitMs = parseNonNegativeInteger(process.env.AUTODEV_CONTROL_API_STARTUP_WAIT_MS, DEFAULT_STARTUP_WAIT_MS);
+const MAX_STARTUP_WAIT_MS = 2_147_483_647;
+let startupWaitMs: number;
+try {
+    startupWaitMs = resolveDurationMs(process.env.AUTODEV_CONTROL_API_STARTUP_WAIT_MS, {
+        name: "AUTODEV_CONTROL_API_STARTUP_WAIT_MS",
+        fallback: DEFAULT_STARTUP_WAIT_MS,
+        maximum: MAX_STARTUP_WAIT_MS
+    });
+} catch (error) {
+    if (error instanceof RangeError) {
+        writeErrorLine(`[console] Invalid startup wait duration: ${error.message}`);
+        process.exitCode = 1;
+        process.exit(1);
+    }
+    throw error;
+}
 
 try {
     await verifyControlApiCompatibility(readControlApiConfig(), fetch, {

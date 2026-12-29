@@ -12,13 +12,13 @@ import { createPlaytestingOperationOptions } from "../playtesting/mcp-main.ts";
 import { type PlaytestRunControl, PlaytestSessionContextError } from "../playtesting/run-control.ts";
 import { getDefaultPlaytestEpisodeToolRegistry, getDefaultPlaytestRunControl } from "../playtesting/run-control-service.ts";
 import { errorBody, sendJson } from "../router/proxy.ts";
+import { isExactBearerHeader, readExactAuthorizationHeader } from "../shared/bearer-credential.ts";
 import {
     authorizeControlApiRequest,
+    CONTROL_API_BEARER_HEADER_POLICY,
     controlApiActorClaim,
-    controlApiHeader,
     getControlApiAvailability,
-    isControlApiActorId,
-    isControlApiSecretMatches
+    isControlApiActorId
 } from "../shared/control-api-authorization.ts";
 import { auditMutation } from "./operation-audit.ts";
 import { didHandleAutoDevelopmentOperationsRequest } from "./operations.ts";
@@ -132,13 +132,13 @@ function authorizePlaytestingService(
 ): { readonly kind: "not-matched" } | { readonly kind: "denied" } | { readonly kind: "authorized"; readonly actor: ControlApiActor } {
     if (!pathname.startsWith(PLAYTESTING_OPERATIONS_PATH)) return PLAYTEST_SERVICE_NOT_MATCHED;
 
-    const authorization = controlApiHeader(request, "authorization");
-    if (!authorization) return PLAYTEST_SERVICE_NOT_MATCHED;
+    const authorization = readExactAuthorizationHeader(request, { headerPolicy: CONTROL_API_BEARER_HEADER_POLICY });
+    if (authorization === null) return PLAYTEST_SERVICE_NOT_MATCHED;
     const configuredRole = process.env.AUTODEV_PLAYTEST_CONTROL_API_ROLE?.trim();
     const playtestingServiceRole = CONTROL_API_PLAYTESTING_SERVICE_ROLES.find((role) => role === configuredRole);
     const configuredToken =
         process.env.AUTODEV_PLAYTEST_CONTROL_API_TOKEN?.trim() || readRuntimeSecret("AUTODEV_PLAYTEST_CONTROL_API_TOKEN", process.env) || "";
-    if (!configuredToken || !playtestingServiceRole || !isControlApiSecretMatches(authorization, "Bearer " + configuredToken)) {
+    if (!configuredToken || !playtestingServiceRole || !isExactBearerHeader(authorization, configuredToken)) {
         return PLAYTEST_SERVICE_NOT_MATCHED;
     }
     const actor = process.env.AUTODEV_PLAYTEST_CONTROL_API_ACTOR?.trim() || "autodev-playtesting-runtime";

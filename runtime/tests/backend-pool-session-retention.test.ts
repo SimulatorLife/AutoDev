@@ -724,3 +724,47 @@ test(
         }
     }
 );
+
+test("the shared body collector preserves JSON-RPC batch dispatch and response order", { timeout: 120_000 }, async (t) => {
+    const temporary = mkdtempDisposableSync(path.join(tmpdir(), "autodev-pool-batch-body-"));
+    writeFileSync(path.join(temporary.path, "backend.mjs"), FIXTURE_BACKEND);
+    let pool: Awaited<ReturnType<typeof startChatgptBackendPool>> | undefined;
+    try {
+        pool = await startFixturePool(temporary.path);
+        const client = createClient(pool.port, pool.token, FIXTURE_ROUTE);
+        const sessionId = await client.open(t.signal);
+        const response = await client.post(
+            sessionId,
+            [
+                {
+                    jsonrpc: "2.0",
+                    id: 1,
+                    method: "tools/call",
+                    params: { name: "task", arguments: { label: "batch-first" }, task: {} }
+                },
+                {
+                    jsonrpc: "2.0",
+                    id: 2,
+                    method: "tools/call",
+                    params: { name: "task", arguments: { label: "batch-second" }, task: {} }
+                }
+            ],
+            t.signal
+        );
+
+        assert.equal(response.status, 200);
+        assert.deepEqual(
+            ((await response.json()) as Array<{ id: number; result: { task: { taskId: string } } }>).map((reply) => [
+                reply.id,
+                reply.result.task.taskId
+            ]),
+            [
+                [1, "task-batch-first"],
+                [2, "task-batch-second"]
+            ]
+        );
+    } finally {
+        await pool?.close();
+        temporary.remove();
+    }
+});

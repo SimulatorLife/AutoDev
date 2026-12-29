@@ -1,7 +1,6 @@
 /**
 The Runtime's canonical service credential and operator/verifier allowlist check.
 */
-import { timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 
 import {
@@ -11,7 +10,11 @@ import {
     LOCAL_CONTROL_API_ACTOR
 } from "@simulatorlife/autodev-core";
 
+import { isExactBearerRequest } from "./bearer-credential.ts";
+
 const ACTOR_ID_PATTERN = /^[A-Za-z0-9@._:+-]{1,128}$/u;
+
+export const CONTROL_API_BEARER_HEADER_POLICY = "raw-headers-or-parsed" as const;
 
 export function isControlApiActorId(actor: string): boolean {
     return ACTOR_ID_PATTERN.test(actor);
@@ -58,12 +61,6 @@ export function controlApiActorClaim(request: IncomingMessage): string | null {
     return actor && isControlApiActorId(actor) ? actor : null;
 }
 
-export function isControlApiSecretMatches(actual: string, expected: string): boolean {
-    const a = Buffer.from(actual);
-    const b = Buffer.from(expected);
-    return a.length === b.length && timingSafeEqual(a, b);
-}
-
 export function authorizeControlApiRequest(
     request: IncomingMessage,
     availability: ControlApiAvailability = getControlApiAvailability()
@@ -76,8 +73,7 @@ export function authorizeControlApiRequest(
             message: availability.reason
         };
     }
-    const authorization = controlApiHeader(request, "authorization");
-    if (!authorization || !isControlApiSecretMatches(authorization, "Bearer " + availability.config.serviceToken)) {
+    if (!isExactBearerRequest(request, availability.config.serviceToken, { headerPolicy: CONTROL_API_BEARER_HEADER_POLICY })) {
         return {
             authorized: false,
             status: 401,

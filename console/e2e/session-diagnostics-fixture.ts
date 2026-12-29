@@ -497,7 +497,7 @@ The hook-denial summary.
 */
 export function hookDenialsResponse(): Record<string, unknown> {
     return {
-        schema: "autodev-session-hook-denials-v1",
+        schema: "autodev-session-hook-denials-v2",
         summary: {
             logFile: "/repo/hooks/hooks.log",
             sinceDays: 7,
@@ -513,7 +513,16 @@ export function hookDenialsResponse(): Record<string, unknown> {
             topCommands: [
                 { commandHead: "cat .env", policy: "no-secrets", count: 3 },
                 { commandHead: "rm -rf build", policy: "no-rm", count: 1 }
-            ]
+            ],
+            coverage: {
+                status: "complete",
+                fileBytes: 2048,
+                startOffset: 0,
+                endOffset: 2048,
+                scannedBytes: 2048,
+                oversizedLines: 0,
+                reasons: []
+            }
         }
     };
 }

@@ -4156,3 +4156,60 @@ test("a managed executor bind that fails is a startup failure: no executor launc
     assert.deepEqual(released, [true], "nothing ran, so the admission is released as settled");
     await manager.closeAllSessions();
 });
+
+test("ACP permission policy accepts valid hyphenated/dotted MCP identities and fails closed on malformed or unannounced ones", async () => {
+    const permissionOptions = [
+        { optionId: "allow_once", name: "Allow", kind: "allow_once" as const },
+        { optionId: "reject_once", name: "Reject", kind: "reject_once" as const }
+    ];
+    const agent = new AgentApp({ name: "mcp-identity-acp-test" }).onRequest(AGENT_METHODS.session_prompt, async ({ client, params }) => {
+        const cases: readonly { label: string; title: string; expected: "allow_once" | "reject_once" }[] = [
+            { label: "valid hyphenated server + underscore tool", title: "mcp__code-graph__find_symbols", expected: "allow_once" },
+            { label: "valid hyphenated server + dotted tool", title: "mcp__cocoindex-code__search.v2", expected: "allow_once" },
+            { label: "valid hyphenated server + hyphenated tool", title: "mcp__cocoindex-code__query-docs", expected: "allow_once" },
+            { label: "malformed server-only key", title: "mcp__code-graph", expected: "reject_once" },
+            { label: "malformed double-underscore tool", title: "mcp__code-graph__find__symbols", expected: "reject_once" },
+            { label: "malformed triple-underscore boundary", title: "mcp__code_graph___bad", expected: "reject_once" },
+            { label: "malformed uppercase prefix", title: "MCP__code-graph__find_symbols", expected: "reject_once" },
+            { label: "malformed whitespace tool", title: "mcp__code-graph__find symbols", expected: "reject_once" }
+        ];
+        for (const [index, entry] of cases.entries()) {
+            const decision = await client.request(CLIENT_METHODS.session_request_permission, {
+                sessionId: params.sessionId,
+                toolCall: { toolCallId: `tc-mcp-${index}`, title: entry.title },
+                options: permissionOptions
+            });
+            assert.deepEqual(decision, { outcome: { outcome: "selected", optionId: entry.expected } }, entry.label);
+        }
+
+        // An announced session/update with an invalid server/tool pair must not register a valid grant.
+        await client.notify("session/update", {
+            sessionId: params.sessionId,
+            update: {
+                sessionUpdate: "tool_call",
+                toolCallId: "tc-invalid-announced",
+                title: "code-graph: bad__tool",
+                status: "in_progress",
+                _meta: { is_mcp_tool_call: true },
+                rawInput: { server: "code-graph", tool: "bad__tool", arguments: {} }
+            }
+        });
+        const invalidAnnouncedDecision = await client.request(CLIENT_METHODS.session_request_permission, {
+            sessionId: params.sessionId,
+            _meta: { is_mcp_tool_approval: true },
+            toolCall: { toolCallId: "tc-invalid-announced", kind: "execute", status: "pending" },
+            options: permissionOptions
+        });
+        assert.deepEqual(invalidAnnouncedDecision, { outcome: { outcome: "selected", optionId: "reject_once" } });
+
+        return { stopReason: "end_turn" };
+    });
+
+    const connection = createAcpRoleClient("explorer", "mcp-identity-acp-test").connect(agent);
+    try {
+        const response = await connection.agent.request(AGENT_METHODS.session_prompt, { sessionId: "session", prompt: [] });
+        assert.equal(response.stopReason, "end_turn");
+    } finally {
+        connection.close();
+    }
+});

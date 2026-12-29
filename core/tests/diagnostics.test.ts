@@ -383,7 +383,16 @@ function hookSummary(): HookDenialSummary {
         byPolicy: { "no-secrets": 2 },
         byRole: { worker: 2 },
         byReason: [{ reason: "no secrets", count: 2 }],
-        topCommands: [{ commandHead: "cat .env", policy: "no-secrets", count: 2 }]
+        topCommands: [{ commandHead: "cat .env", policy: "no-secrets", count: 2 }],
+        coverage: {
+            status: "complete",
+            fileBytes: 512,
+            startOffset: 0,
+            endOffset: 512,
+            scannedBytes: 512,
+            oversizedLines: 0,
+            reasons: []
+        }
     };
 }
 
@@ -750,8 +759,112 @@ test("the hook denial text separates an empty window from a populated one", () =
     assert.match(empty, /no structured PreToolUse denial entries/u);
 
     const populated = renderHookDenialsReport(hookSummary());
-    assert.match(populated, /preToolUseDenials=2/u);
+    assert.match(populated, /preToolUseDenials=2 coverage=complete/u);
     assert.match(populated, /cat \.env/u);
+
+    const partial = renderHookDenialsReport({
+        ...hookSummary(),
+        coverage: {
+            status: "partial",
+            fileBytes: 1024,
+            startOffset: 512,
+            endOffset: 1024,
+            scannedBytes: 512,
+            oversizedLines: 1,
+            reasons: ["byte_budget", "oversized_line"]
+        }
+    });
+    assert.match(partial, /coverage=partial \(byte_budget,oversized_line; scanned 512\/1024 bytes\)/u);
+
+    const missing = renderHookDenialsReport({
+        ...hookSummary(),
+        totalLines: 0,
+        preToolUseDenials: 0,
+        coverage: {
+            status: "missing",
+            fileBytes: 0,
+            startOffset: 0,
+            endOffset: 0,
+            scannedBytes: 0,
+            oversizedLines: 0,
+            reasons: []
+        }
+    });
+    assert.match(missing, /coverage=missing/u);
+
+    assert.equal(
+        isSessionHookDenialsResponse({
+            schema: SESSION_HOOK_DENIALS_SCHEMA,
+            summary: {
+                ...hookSummary(),
+                coverage: {
+                    status: "missing",
+                    fileBytes: 0,
+                    startOffset: 0,
+                    endOffset: 0,
+                    scannedBytes: 0,
+                    oversizedLines: 0,
+                    reasons: []
+                }
+            }
+        }),
+        true
+    );
+    assert.equal(
+        isSessionHookDenialsResponse({
+            schema: SESSION_HOOK_DENIALS_SCHEMA,
+            summary: {
+                ...hookSummary(),
+                coverage: {
+                    status: "missing",
+                    fileBytes: 10,
+                    startOffset: 0,
+                    endOffset: 10,
+                    scannedBytes: 10,
+                    oversizedLines: 0,
+                    reasons: []
+                }
+            }
+        }),
+        false
+    );
+
+    assert.equal(
+        isSessionHookDenialsResponse({
+            schema: SESSION_HOOK_DENIALS_SCHEMA,
+            summary: {
+                ...hookSummary(),
+                coverage: {
+                    status: "complete",
+                    fileBytes: 512,
+                    startOffset: 0,
+                    endOffset: 512,
+                    scannedBytes: 512,
+                    oversizedLines: 0,
+                    reasons: ["byte_budget"]
+                }
+            }
+        }),
+        false
+    );
+    assert.equal(
+        isSessionHookDenialsResponse({
+            schema: SESSION_HOOK_DENIALS_SCHEMA,
+            summary: {
+                ...hookSummary(),
+                coverage: {
+                    status: "partial",
+                    fileBytes: 512,
+                    startOffset: 0,
+                    endOffset: 512,
+                    scannedBytes: 512,
+                    oversizedLines: 0,
+                    reasons: []
+                }
+            }
+        }),
+        false
+    );
 });
 
 test("diagnostics validator and text renderer support source-confirmed ACP pin attribution", () => {

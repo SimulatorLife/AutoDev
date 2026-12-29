@@ -98,7 +98,7 @@ weekly windows. That spends a tiny amount of Claude quota per read, which
 is why Claude has its own read interval. quota-axi rejects the flag on a
 read that does not include Claude, so it rides only on reads that do.
 */
-function quotaAxiArguments(plan: QuotaPollPlan): string[] {
+export function quotaAxiArguments(plan: QuotaPollPlan): string[] {
     const arguments_ = ["--json", "--full", "--no-credential-refresh"];
     if (plan.providers !== null) arguments_.push(`--provider=${plan.providers.join(",")}`);
     if (plan.providers === null || plan.providers.includes("claude")) arguments_.push("--allow-claude-inference");

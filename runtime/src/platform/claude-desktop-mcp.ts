@@ -1,10 +1,12 @@
 /**
 The Claude desktop app's own MCP configuration projection and drift checks.
 */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
-import { atomicWriteSync, parseJsoncObject } from "@simulatorlife/autodev-data/files";
+import { RuleSyncRepository } from "@simulatorlife/autodev-data";
+import { commitJsonObjectSnapshotSync, type JsonConfigSnapshot, readJsonObjectSnapshotSync } from "@simulatorlife/autodev-data/files";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 
@@ -28,7 +30,6 @@ other clients are projected from.
 */
 export const CLAUDE_DESKTOP_MCP_TARGET = "claudedesktop";
 
-const MCP_SOURCE_RELATIVE = path.join(".rulesync", "mcp.jsonc");
 const AUTODEV_GATEWAY_MCP_LAUNCH_PATTERN = /run-autodev-mcp\.sh["']?\s+[A-Za-z0-9_-]+\s*$/u;
 
 export interface ClaudeDesktopMcpServer {
@@ -117,33 +118,72 @@ function serverEntry(value: unknown): ClaudeDesktopMcpServer | null {
     return environment === undefined ? { command, args: arguments_ } : { command, args: arguments_, env: environment };
 }
 
-function readConfigObject(configPath: string): JsonObject {
-    if (!existsSync(configPath)) return {};
-    let parsed: unknown;
-    try {
-        parsed = JSON.parse(readFileSync(configPath, "utf8"));
-    } catch {
-        throw new Error(`Claude desktop configuration is not readable JSON: ${configPath}`);
+function readConfigSnapshot(configPath: string): JsonConfigSnapshot {
+    const snapshot = readJsonObjectSnapshotSync(configPath, "Claude desktop configuration");
+    if (snapshot.value !== undefined && snapshot.value.mcpServers !== undefined && !isRecord(snapshot.value.mcpServers)) {
+        throw new Error(`Claude desktop configuration mcpServers must be a JSON object: ${configPath}`);
     }
-    if (!isRecord(parsed)) throw new Error(`Claude desktop configuration is not a JSON object: ${configPath}`);
-    return parsed;
+    return snapshot;
+}
+
+interface ClaudeDesktopMcpPlan {
+    readonly snapshot: JsonConfigSnapshot;
+    readonly drift: ClaudeDesktopMcpDrift;
+    readonly nextConfig: JsonObject;
+    readonly written: readonly string[];
+    readonly preserved: readonly string[];
+    readonly removed: readonly string[];
+    readonly changed: boolean;
+}
+
+/**
+Plan the desktop app's MCP reconciliation from a single snapshot so drift
+checks and apply operations agree on every managed, stale, and foreign entry.
+*/
+function planClaudeDesktopMcp(snapshot: JsonConfigSnapshot, expected: ClaudeDesktopMcpServers): ClaudeDesktopMcpPlan {
+    const config: JsonObject = snapshot.value ? { ...snapshot.value } : {};
+    const existing = isRecord(config.mcpServers) ? config.mcpServers : {};
+    const expectedNames = Object.keys(expected).sort(compareStrings);
+    const missing = expectedNames.filter((name) => {
+        const expectedServer = expected[name];
+        return !expectedServer || !isSameEntry(existing[name], expectedServer);
+    });
+
+    const projected: JsonObject = {};
+    const stale: string[] = [];
+    const foreign: string[] = [];
+    for (const [name, value] of Object.entries(existing)) {
+        if (Object.hasOwn(expected, name)) {
+            projected[name] = expected[name];
+        } else if (isManagedGatewayMcpEntry(value)) {
+            stale.push(name);
+        } else {
+            projected[name] = value;
+            foreign.push(name);
+        }
+    }
+    for (const name of expectedNames) {
+        if (!Object.hasOwn(projected, name)) projected[name] = expected[name];
+    }
+
+    stale.sort(compareStrings);
+    foreign.sort(compareStrings);
+    config.mcpServers = projected;
+
+    return {
+        snapshot,
+        drift: { missing, stale, foreign },
+        nextConfig: config,
+        written: expectedNames,
+        preserved: foreign,
+        removed: stale,
+        changed: !snapshot.exists || !isDeepStrictEqual(snapshot.value, config)
+    };
 }
 
 function isSameEntry(actual: unknown, expected: ClaudeDesktopMcpServer): boolean {
-    const entry = serverEntry(actual);
-    if (
-        !entry ||
-        entry.command !== expected.command ||
-        entry.args.length !== expected.args.length ||
-        entry.args.some((value, index) => value !== expected.args[index])
-    )
-        return false;
-    const actualEnvironment = entry.env ?? {};
-    const expectedEnvironment = expected.env ?? {};
-    const actualKeys = Object.keys(actualEnvironment).sort(compareStrings);
-    const expectedKeys = Object.keys(expectedEnvironment).sort(compareStrings);
-    if (actualKeys.length !== expectedKeys.length) return false;
-    return actualKeys.every((key, index) => key === expectedKeys[index] && actualEnvironment[key] === expectedEnvironment[key]);
+    if (!isRecord(actual)) return false;
+    return isDeepStrictEqual(actual, expected);
 }
 
 /**
@@ -163,27 +203,25 @@ function isManagedGatewayMcpEntry(value: unknown): boolean {
 
 /**
 The gateway-facing registrations the desktop app is enrolled with, rendered
-from the canonical declaration: the shared `mcpServers` map with this
-target's overrides applied (a `null` override removes a server). Only
-servers the app can launch itself are projected, because the app skips a
-server that has a URL and no command.
+from the Data-owned resolved `claudedesktop` target inventory: shared
+`mcpServers` with wholesale target overrides and explicit `null` exclusions
+applied. Only enabled stdio command entries are serialized, because the app
+honors `disabled: true` and cannot launch URL-only entries.
 */
 export function renderClaudeDesktopMcpServers(repositoryRoot: string): ClaudeDesktopMcpServers {
-    const sourcePath = path.join(repositoryRoot, MCP_SOURCE_RELATIVE);
-    if (!existsSync(sourcePath)) throw new Error(`Missing canonical MCP declaration: ${sourcePath}`);
-    const parsed = parseJsoncObject(readFileSync(sourcePath, "utf8"), sourcePath);
-    const shared = isRecord(parsed.mcpServers) ? parsed.mcpServers : {};
-    const target = isRecord(parsed[CLAUDE_DESKTOP_MCP_TARGET]) ? parsed[CLAUDE_DESKTOP_MCP_TARGET] : undefined;
-    const overrides = target && isRecord(target.mcpServers) ? target.mcpServers : {};
-    const merged: Record<string, unknown> = { ...shared };
-    for (const [name, override] of Object.entries(overrides)) {
-        if (override === null) delete merged[name];
-        else merged[name] = override;
+    const inventory = new RuleSyncRepository(repositoryRoot).loadMcpTargetInventory(CLAUDE_DESKTOP_MCP_TARGET);
+    if (inventory.valid === null) {
+        throw new Error(`Missing or unreadable canonical MCP declaration: ${path.join(repositoryRoot, inventory.source)}`);
+    }
+    if (inventory.valid === false) {
+        const details = inventory.issues.map((issue) => `${issue.location}: ${issue.message}`).join("; ");
+        throw new Error(`Invalid canonical MCP declaration (${inventory.source}): ${details || "unknown error"}`);
     }
     const servers: Record<string, ClaudeDesktopMcpServer> = {};
-    for (const name of Object.keys(merged).sort(compareStrings)) {
-        const entry = serverEntry(merged[name]);
-        if (entry) servers[name] = entry;
+    for (const entry of inventory.servers) {
+        if (entry.disabled) continue;
+        const serialized = serverEntry(entry.registration);
+        if (serialized) servers[entry.name] = serialized;
     }
     return servers;
 }
@@ -192,22 +230,7 @@ export function renderClaudeDesktopMcpServers(repositoryRoot: string): ClaudeDes
 The drift between the desktop app's configuration file and the projection.
 */
 export function claudeDesktopMcpDrift(configPath: string, expected: ClaudeDesktopMcpServers): ClaudeDesktopMcpDrift {
-    const config = readConfigObject(configPath);
-    const servers = isRecord(config.mcpServers) ? config.mcpServers : {};
-    const missing = Object.keys(expected)
-        .sort(compareStrings)
-        .filter((name) => {
-            const expectedServer = expected[name];
-            return !expectedServer || !isSameEntry(servers[name], expectedServer);
-        });
-    const stale: string[] = [];
-    const foreign: string[] = [];
-    for (const name of Object.keys(servers).sort(compareStrings)) {
-        if (Object.hasOwn(expected, name)) continue;
-        if (isManagedGatewayMcpEntry(servers[name])) stale.push(name);
-        else foreign.push(name);
-    }
-    return { missing, stale, foreign };
+    return planClaudeDesktopMcp(readConfigSnapshot(configPath), expected).drift;
 }
 
 /**
@@ -215,30 +238,28 @@ Project the gateway-facing registrations into the desktop app's own
 configuration file. Every other key in the file -- the app's preferences,
 its workspace paths -- is preserved, and so is any MCP server the operator
 configured themselves; stale AutoDev-managed gateway entries are removed.
+
+Skips no-op writes when the file already matches the projection and fails
+with `JsonConfigConflictError` if an operator edits the file after planning.
 */
-export function writeClaudeDesktopMcpServers(configPath: string, servers: ClaudeDesktopMcpServers): ClaudeDesktopMcpWriteResult {
-    const config = readConfigObject(configPath);
-    const existing = isRecord(config.mcpServers) ? config.mcpServers : {};
-    const projected: JsonObject = {};
-    const preserved: string[] = [];
-    const removed: string[] = [];
-    for (const [name, value] of Object.entries(existing)) {
-        if (Object.hasOwn(servers, name)) projected[name] = servers[name];
-        else if (isManagedGatewayMcpEntry(value)) removed.push(name);
-        else {
-            projected[name] = value;
-            preserved.push(name);
-        }
-    }
-    for (const name of Object.keys(servers).sort(compareStrings)) {
-        if (!Object.hasOwn(projected, name)) projected[name] = servers[name];
-    }
-    config.mcpServers = projected;
-    atomicWriteSync(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+export function writeClaudeDesktopMcpServers(
+    configPath: string,
+    servers: ClaudeDesktopMcpServers,
+    options: { readonly beforeWrite?: () => void } = {}
+): ClaudeDesktopMcpWriteResult {
+    const plan = planClaudeDesktopMcp(readConfigSnapshot(configPath), servers);
+    commitJsonObjectSnapshotSync({
+        filePath: configPath,
+        snapshot: plan.snapshot,
+        nextObject: plan.nextConfig,
+        changed: plan.changed,
+        mode: 0o600,
+        ...(options.beforeWrite !== undefined && { beforeWrite: options.beforeWrite })
+    });
     return {
-        written: Object.keys(servers).sort(compareStrings),
-        preserved: preserved.sort(compareStrings),
-        removed: removed.sort(compareStrings)
+        written: plan.written,
+        preserved: plan.preserved,
+        removed: plan.removed
     };
 }
 

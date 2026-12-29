@@ -173,3 +173,63 @@ test("router server removes its process handlers with the listener", async () =>
         }
     }
 });
+
+test("router server logs actual bound ephemeral ports and IPv6-bracketed origins", async () => {
+    const prior = {
+        host: process.env.AUTODEV_CONTROL_API_LISTEN_HOST,
+        port: process.env.AUTODEV_CONTROL_API_LISTEN_PORT,
+        token: process.env.AUTODEV_CONTROL_API_TOKEN,
+        viewers: process.env.AUTODEV_CONTROL_VIEWERS,
+        operators: process.env.AUTODEV_CONTROL_OPERATORS
+    };
+    const captured: string[] = [];
+    const originalWrite = process.stderr.write.bind(process.stderr);
+    process.stderr.write = ((chunk: string | Uint8Array) => {
+        captured.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"));
+        return true;
+    }) as typeof process.stderr.write;
+
+    let server: Server | undefined;
+    try {
+        process.env.AUTODEV_CONTROL_API_LISTEN_HOST = "127.0.0.1";
+        process.env.AUTODEV_CONTROL_API_LISTEN_PORT = "0";
+        process.env.AUTODEV_CONTROL_API_TOKEN = "ephemeral-control-log-token-0123456789";
+        process.env.AUTODEV_CONTROL_VIEWERS = "control-viewer";
+        process.env.AUTODEV_CONTROL_OPERATORS = "";
+
+        const { startRouterServer } = await import("@simulatorlife/autodev-runtime/router/server-api");
+        server = startRouterServer({ port: 0, host: "::1" });
+        await once(server, "listening");
+        const bound = server.address();
+        assert.ok(bound && typeof bound !== "string" && bound.port > 0);
+
+        for (let attempt = 0; attempt < 50; attempt += 1) {
+            const output = captured.join("");
+            if (output.includes("Codex model router listening at ") && output.includes("AutoDev Control API listening at ")) break;
+            await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+
+        const output = captured.join("");
+        assert.match(output, new RegExp(String.raw`Codex model router listening at http://\[::1\]:${bound.port}\b`, "u"));
+        assert.match(output, /AutoDev Control API listening at http:\/\/127\.0\.0\.1:[1-9]\d*/u);
+        assert.doesNotMatch(output, /listening at http:\/\/[^\s]+:0\b/u);
+    } finally {
+        process.stderr.write = originalWrite;
+        if (server?.listening) {
+            const closed = once(server, "close");
+            server.close();
+            await closed;
+        }
+        const previousEnvironmentValues = {
+            AUTODEV_CONTROL_API_LISTEN_HOST: prior.host,
+            AUTODEV_CONTROL_API_LISTEN_PORT: prior.port,
+            AUTODEV_CONTROL_API_TOKEN: prior.token,
+            AUTODEV_CONTROL_VIEWERS: prior.viewers,
+            AUTODEV_CONTROL_OPERATORS: prior.operators
+        };
+        for (const [key, value] of Object.entries(previousEnvironmentValues)) {
+            if (value === undefined) delete process.env[key];
+            else process.env[key] = value;
+        }
+    }
+});

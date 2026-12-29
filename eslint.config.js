@@ -134,6 +134,11 @@ const architectureFiles = [
         pattern: "console/src/lib/observed-project-context.ts"
     },
     {
+        // Pure browser/server bounded HTTP response reader with no server-layer imports.
+        category: "console-bounded-response",
+        pattern: "console/src/lib/bounded-response.ts"
+    },
+    {
         category: "console-generated-operations",
         pattern: "console/src/lib/server/operations-openapi.ts"
     },
@@ -232,7 +237,8 @@ const architecturePolicies = [
     // Telemetry records read-only Git evidence through Data's shared subprocess API.
     allowOnly("runtime-telemetry", ["core", "data", "runtime-shared", "runtime-telemetry-context"]),
     allowOnly("runtime-hooks", ["core", "data", "runtime-agents", "runtime-mcp", "runtime-platform", "runtime-shared", "runtime-telemetry"]),
-    allowOnly("runtime-platform", ["data", "runtime-config", "runtime-shared"]),
+    // Endpoint, port, and duration contracts are foundational Core types shared by Runtime and Console.
+    allowOnly("runtime-platform", ["core", "data", "runtime-config", "runtime-shared"]),
     // Qualification observes the installed system across the layers that own
     // its parts: the platform's services and installers, the router's policy
     // and recovery evidence, and the MCP layer's Commands and goal records.
@@ -336,6 +342,10 @@ const architecturePolicies = [
     {
         from: { element: { type: "console-features" } },
         allow: { to: { file: { categories: "console-observed-project" } } }
+    },
+    {
+        from: { element: { type: "console-features" } },
+        allow: { to: { file: { categories: "console-bounded-response" } } }
     },
     // The generated operation types are declarations without runtime code, so a
     // feature may read a contract type from them: the dependency is type-only

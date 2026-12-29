@@ -37,7 +37,7 @@ export async function handlePlaytestEpisodeToolRequest(
         sendError(response, 405, "autodev_control_api_method", "Episode tools accept POST only.");
         return;
     }
-    const body = await readControlApiJsonObject(request, MAX_TOOL_REQUEST_BYTES);
+    const body = await readControlApiJsonObject(request, response, MAX_TOOL_REQUEST_BYTES);
     if (!body.ok) {
         sendError(response, body.status, body.code, body.message);
         return;

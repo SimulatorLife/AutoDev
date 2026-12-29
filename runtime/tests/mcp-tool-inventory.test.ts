@@ -40,6 +40,13 @@ test("inventory projection preserves native metadata and marks bounded descripti
     assert.equal(observed.status, "observed");
     assert.equal(observed.reason, null);
     assert.equal(exactName.tools[0]?.name, " read_file ");
+
+    const wireNames = ["Get_Item.v2", "bad__tool", "my-server/read tool", "MCP__Raw__Name"];
+    const projectedWireNames = projectMcpToolInventory(wireNames.map((name) => ({ ...nativeTool, name })));
+    assert.deepEqual(
+        projectedWireNames.tools.map((tool) => tool.name),
+        wireNames
+    );
     assert.deepEqual(observed.tools[0]?.annotations, { readOnlyHint: true, destructiveHint: false });
     assert.deepEqual(observed.tools[0]?.inputSchema, nativeTool.inputSchema);
 

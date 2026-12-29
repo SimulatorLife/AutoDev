@@ -62,7 +62,6 @@ import {
     mkdtempDisposableSync,
     readFileSync,
     readlinkSync,
-    realpathSync,
     rmSync,
     symlinkSync,
     unlinkSync
@@ -70,7 +69,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
-import { arePathsOverlapping, atomicWriteSync, parseJsoncObject } from "@simulatorlife/autodev-data/files";
+import { arePathsOverlapping, atomicWriteSync, parseJsoncObject, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
 import {
     MCODE_MANAGED_REGION,
     mcodeManagedProfileDirectory,
@@ -690,25 +689,6 @@ function removeObsoleteProfileFiles(
 }
 
 /**
-Resolve existing ancestors even when the final profile is not created yet.
-In particular, a symlinked parent must not turn managed-profile cleanup
-into writes inside the operator's standalone profile.
-*/
-function resolvedProfilePath(value: string): string {
-    const absolute = path.resolve(value);
-    try {
-        return realpathSync(absolute);
-    } catch (error) {
-        if (!(error instanceof Error) || (error as NodeJS.ErrnoException).code !== "ENOENT") {
-            throw error;
-        }
-        const parent = path.dirname(absolute);
-        if (parent === absolute) throw error;
-        return path.join(resolvedProfilePath(parent), path.basename(absolute));
-    }
-}
-
-/**
 The operator's standalone MiniMax Code profile for `home`.
 */
 export function operatorMcodeProfileDirectory(home: string): string {
@@ -724,7 +704,7 @@ neither may ever act on the other's tree.
 function assertProfilesDisjoint(managedProfile: string, operatorProfile: string): void {
     if (
         arePathsOverlapping(path.resolve(managedProfile), path.resolve(operatorProfile)) ||
-        arePathsOverlapping(resolvedProfilePath(managedProfile), resolvedProfilePath(operatorProfile))
+        arePathsOverlapping(resolvePathWithExistingAncestor(managedProfile), resolvePathWithExistingAncestor(operatorProfile))
     ) {
         throw new Error("Managed MiniMax Code profile overlaps the operator profile.");
     }
@@ -1115,7 +1095,7 @@ export function enrollMcodeOperatorProfile(options: {
     const home = options.home ?? process.env.HOME?.trim() ?? homedir();
     const profileDirectory = operatorMcodeProfileDirectory(home);
     assertProfilesDisjoint(options.managedProfileDirectory, profileDirectory);
-    if (arePathsOverlapping(resolvedProfilePath(options.enrollmentRecord), resolvedProfilePath(profileDirectory))) {
+    if (arePathsOverlapping(resolvePathWithExistingAncestor(options.enrollmentRecord), resolvePathWithExistingAncestor(profileDirectory))) {
         throw new Error("The MiniMax Code operator enrollment record must live outside the operator profile.");
     }
     let profileStat;

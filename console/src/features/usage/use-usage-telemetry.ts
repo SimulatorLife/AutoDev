@@ -3,7 +3,11 @@
 import { type UsageOperationQuery, type UsageScopedPanelResponse } from "@simulatorlife/autodev-core";
 import { useEffect, useState } from "react";
 
+import { readBoundedJsonResponse } from "../../lib/bounded-response.ts";
 import { usageApiUrl } from "./usage-contract.ts";
+
+const USAGE_TELEMETRY_MAX_BYTES = 4 * 1024 * 1024;
+const USAGE_TELEMETRY_READ_TIMEOUT_MS = 20_000;
 
 /**
 What the browser knows about a scoped telemetry read.
@@ -49,9 +53,18 @@ export function useUsageTelemetry(query: UsageOperationQuery): UsageTelemetrySta
                     if (!isCancelled) setState({ status: "unavailable" });
                     return;
                 }
-                const payload = (await response.json()) as UsageScopedPanelResponse;
+                const bodyRead = await readBoundedJsonResponse(response, {
+                    maxBytes: USAGE_TELEMETRY_MAX_BYTES,
+                    timeoutMs: USAGE_TELEMETRY_READ_TIMEOUT_MS,
+                    signal: controller.signal,
+                    label: "Usage telemetry response"
+                });
                 if (isCancelled) return;
-                setState({ status: "ready", payload });
+                if (bodyRead.kind !== "ok") {
+                    setState({ status: "unavailable" });
+                    return;
+                }
+                setState({ status: "ready", payload: bodyRead.data as UsageScopedPanelResponse });
             } catch {
                 // The read failed in transport, or the panel was unmounted before it
                 // answered. Either way there is no answer to render, and an answer

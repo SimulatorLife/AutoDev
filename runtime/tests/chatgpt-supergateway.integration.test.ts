@@ -85,6 +85,7 @@ import {
     resolveSupergateway,
     verifyPublishedInventory
 } from "../src/platform/mcp-gateway-service.ts";
+import { observed as observedValue, unavailable as unavailableObservation } from "../src/platform/os-observation.ts";
 import { withXacpxDiscoveryProbe } from "../src/router/xacpx-discovery.ts";
 import { autodevRunDirectory } from "../src/shared/autodev-home.ts";
 import { didStopChild } from "../src/shared/bounded-wait.ts";
@@ -994,52 +995,47 @@ test("a service listener must belong to the actual launchd job or its spawned ch
         probes++;
         return true;
     };
-    assert.equal(
-        await isServiceReady(launchd, label, [3311], {
-            listeners: () => ["456"],
-            probe,
-            parentPid: () => "1"
-        }),
-        false
-    );
+    const listeners =
+        (...pids: number[]) =>
+        () =>
+            observedValue(pids);
+    const parentOf = (parent: number | null) => () => observedValue(parent);
+    assert.equal(await isServiceReady(launchd, label, [3311], { listeners: listeners(456), probe, parentPid: parentOf(1) }), false);
     assert.equal(probes, 0);
+    assert.equal(await isServiceReady(launchd, label, [3311], { listeners: listeners(123, 456), probe, parentPid: parentOf(null) }), false);
+    assert.equal(await isServiceReady(launchd, label, [3311], { listeners: listeners(123), probe, parentPid: parentOf(null) }), true);
     assert.equal(
         await isServiceReady(launchd, label, [3311], {
-            listeners: () => ["123", "456"],
-            probe
-        }),
-        false
-    );
-    assert.equal(
-        await isServiceReady(launchd, label, [3311], {
-            listeners: () => ["123"],
-            probe
-        }),
-        true
-    );
-    assert.equal(
-        await isServiceReady(launchd, label, [3311], {
-            listeners: () => ["456"],
+            listeners: listeners(456),
             probe,
-            parentPid: (pid) => (pid === "456" ? "123" : null)
+            parentPid: (pid) => observedValue(pid === 456 ? 123 : null)
         }),
         true
     );
     assert.equal(
-        await isServiceReady(launchd, label, [3311], {
-            listeners: () => ["123"],
-            probe: async () => false
-        }),
+        await isServiceReady(launchd, label, [3311], { listeners: listeners(123), probe: async () => false, parentPid: parentOf(null) }),
         false
     );
     assert.equal(
         await isServiceReady(launchd, label, [3311, 3312], {
-            listeners: (target) => [target === 3311 ? "456" : "789"],
+            listeners: (target) => observedValue([target === 3311 ? 456 : 789]),
             probe,
-            parentPid: (pid) => (pid === "456" ? "123" : "1")
+            parentPid: (pid) => observedValue(pid === 456 ? 123 : 1)
         }),
         false
     );
+});
+
+test("an unobserved listener set or parent is never a ready service", async () => {
+    const launchd = { print: () => "\tpid = 123\n" };
+    const probe = async () => true;
+    const denied = () => unavailableObservation("access-denied", "denied");
+    assert.equal(await isServiceReady(launchd, "l", [3311], { listeners: denied, probe, parentPid: () => observedValue(null) }), false);
+    assert.equal(
+        await isServiceReady(launchd, "l", [3311], { listeners: () => observedValue([]), probe, parentPid: () => observedValue(null) }),
+        false
+    );
+    assert.equal(await isServiceReady(launchd, "l", [3311], { listeners: () => observedValue([456]), probe, parentPid: denied }), false);
 });
 
 test("official CLI argv, scope and sanitized authorization failure", () => {

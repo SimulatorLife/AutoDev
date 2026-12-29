@@ -17,7 +17,8 @@ import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import path from "node:path";
 
-import { runCheckedCommandSync, runCommandSync } from "@simulatorlife/autodev-data/subprocess";
+import { type ListenerPort, resolveServicePort } from "@simulatorlife/autodev-core";
+import { runCheckedCommandSync } from "@simulatorlife/autodev-data/subprocess";
 import { writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { z } from "zod";
 
@@ -78,6 +79,7 @@ import {
     type GatewayReplacementDrainOutcome,
     gatewayReplacementStatusFile
 } from "./mcp-gateway-replacement.ts";
+import { type Observation, observeParentPid, observeTcpListeners } from "./os-observation.ts";
 import { RUNTIME_SOURCE_LINK } from "./runtime-source-generation.ts";
 import { sleep } from "./sleep.ts";
 
@@ -99,7 +101,6 @@ const GATEWAY_RUNTIME_SOURCE = realpathSync(path.resolve(import.meta.dirname, ".
 The shapes the service's readiness probe reads: a whitespace-separated
 listener list and the pid a launchd job reports.
 */
-const LISTENER_SEPARATOR_PATTERN = /\s+/u;
 const LAUNCHD_PID_PATTERN = /^\s*pid = (\d+)$/mu;
 
 export interface ServicePaths {
@@ -308,11 +309,14 @@ export function installedServiceRunner(paths: ServicePaths, relativePath: string
 /**
 A loopback service port from its environment override or persisted value.
 */
-export function servicePort(value: string | number | undefined, fallback: number, name: string): number {
-    const raw = value === undefined ? "" : String(value).trim();
-    const port = raw ? Number(raw) : fallback;
-    if (!Number.isSafeInteger(port) || port < 1024 || port > 65_535) throw new Error(`${name} must be an integer from 1024 to 65535`);
-    return port;
+export function servicePort(value: string | number | undefined, fallback: number, name: string): ListenerPort {
+    return resolveServicePort(value, {
+        kind: "listener",
+        name,
+        fallback,
+        minimum: 1024,
+        maximum: 65_535
+    });
 }
 
 /**
@@ -550,29 +554,23 @@ export function readMcpGatewayStateRaw(codexHome: string): string {
 How a service's listeners and health are observed.
 */
 interface ServiceReadyDependencies {
-    readonly listeners: (value: number) => string[];
+    readonly listeners: (value: number) => Observation<readonly number[]>;
     readonly probe: (value: number) => Promise<boolean>;
-    readonly parentPid?: (pid: string) => string | null;
+    readonly parentPid: (pid: number) => Observation<number | null>;
 }
 
 function defaultServiceReadyDependencies(): ServiceReadyDependencies {
     return {
-        listeners: (value: number) =>
-            runCommandSync("/usr/sbin/lsof", ["-nP", "-tiTCP:" + value, "-sTCP:LISTEN"], { stdio: "pipe", timeoutMs: 3000 })
-                .stdout.trim()
-                .split(LISTENER_SEPARATOR_PATTERN),
+        listeners: observeTcpListeners,
         probe: (value: number) => httpHealthProbe(`http://127.0.0.1:${value}/readyz`)(),
-        parentPid: (pid: string) =>
-            runCommandSync("/bin/ps", ["-o", "ppid=", "-p", pid], {
-                stdio: "pipe",
-                timeoutMs: 3000
-            }).stdout.trim() || null
+        parentPid: observeParentPid
     };
 }
 
 /**
 Whether the LaunchAgent `label` owns the single listener on each port (or
-its direct child does) and each port answers `/readyz`.
+its direct child does) and each port answers `/readyz`. Every listener is
+accounted for, and an unobserved listener set or parent is not ready.
 */
 export async function isServiceReady(
     launchd: Pick<LaunchdClient, "print">,
@@ -581,17 +579,23 @@ export async function isServiceReady(
     dependencies: ServiceReadyDependencies = defaultServiceReadyDependencies()
 ): Promise<boolean> {
     try {
-        const pid = LAUNCHD_PID_PATTERN.exec(launchd.print(label))?.[1];
-        if (!pid) return false;
+        const jobPid = LAUNCHD_PID_PATTERN.exec(launchd.print(label))?.[1];
+        if (!jobPid) return false;
+        const pid = Number(jobPid);
         // Each port is observed in turn, and the next one is only observed
         // after the previous one answered.
         const arePortsReady = async (remaining: readonly number[]): Promise<boolean> => {
             const [port, ...rest] = remaining;
             if (port === undefined) return true;
             const listeners = dependencies.listeners(port);
-            if (listeners.length !== 1 || !listeners[0]) return false;
-            const isOwned = listeners[0] === pid || dependencies.parentPid?.(listeners[0]) === pid;
-            if (!isOwned || !(await dependencies.probe(port))) return false;
+            if (listeners.status !== "observed" || listeners.value.length !== 1) return false;
+            const [listener] = listeners.value;
+            if (listener === undefined) return false;
+            if (listener !== pid) {
+                const parent = dependencies.parentPid(listener);
+                if (parent.status !== "observed" || parent.value !== pid) return false;
+            }
+            if (!(await dependencies.probe(port))) return false;
             return arePortsReady(rest);
         };
         const isReady: boolean = await arePortsReady(ports);
@@ -601,9 +605,13 @@ export async function isServiceReady(
     }
 }
 
+/**
+A port is free only when its listener set was observed and is empty; a port
+that could not be observed is not known to be free.
+*/
 export function isPortFree(port: number): boolean {
-    const result = runCommandSync("/usr/sbin/lsof", ["-nP", "-tiTCP:" + port, "-sTCP:LISTEN"], { stdio: "pipe", timeoutMs: 3000 });
-    return result.status === 1 && !result.stderr.trim();
+    const listeners = observeTcpListeners(port);
+    return listeners.status === "observed" && listeners.value.length === 0;
 }
 
 /*
@@ -948,7 +956,7 @@ async function reconcileGateway(
     const node = launchValues.nodeBin;
     const catalogue = readBridgeMcpCatalogue(paths.codexHome);
     const supergateway = dependencies.supergateway(GATEWAY_RUNTIME_SOURCE);
-    const mcpPort = servicePort(environment[MCP_GATEWAY_PORT_ENV]?.trim() || prior?.mcpPort, DEFAULT_CHATGPT_MCP_PORT, MCP_GATEWAY_PORT_ENV);
+    const mcpPort = servicePort(environment[MCP_GATEWAY_PORT_ENV] ?? prior?.mcpPort, DEFAULT_CHATGPT_MCP_PORT, MCP_GATEWAY_PORT_ENV);
     const servicePath = serviceSearchPath(paths.home, [node, supergateway]);
     const gatewayEnvironment = chatgptSupergatewayEnvironment(paths, workspace, node, servicePath, { role, environment });
     const policyOverride = environment[MCP_GATEWAY_POLICY_FILE_ENV]?.trim();

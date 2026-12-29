@@ -29,6 +29,7 @@ are process-local facts; they do not leak any operator data or
 credentials.
 */
 
+import { type ListenerPort, resolveServicePort } from "@simulatorlife/autodev-core";
 import { NextResponse } from "next/server.js";
 
 export interface ConsoleHealthPayload {
@@ -42,16 +43,13 @@ export interface ConsoleHealthPayload {
 }
 
 const DEFAULT_CONSOLE_PORT = 3300;
-const PORT_PATTERN = /^[0-9]+$/u;
 
-function resolveConsolePort(environment: Readonly<Record<string, string | undefined>> = process.env): number {
-    const raw = environment.AUTODEV_CONSOLE_PORT?.trim();
-    if (!raw || !PORT_PATTERN.test(raw)) return DEFAULT_CONSOLE_PORT;
-    const value = Number(raw);
-    if (!Number.isSafeInteger(value) || value <= 0 || value > 65_535) {
-        return DEFAULT_CONSOLE_PORT;
-    }
-    return value;
+function resolveConsolePort(environment: Readonly<Record<string, string | undefined>> = process.env): ListenerPort {
+    return resolveServicePort(environment.AUTODEV_CONSOLE_PORT, {
+        kind: "listener",
+        name: "AUTODEV_CONSOLE_PORT",
+        fallback: DEFAULT_CONSOLE_PORT
+    });
 }
 
 export const dynamic = "force-dynamic";

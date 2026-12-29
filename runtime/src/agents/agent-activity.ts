@@ -3,10 +3,10 @@ import {
     type ClientSurface,
     CONTROL_API_LIVE_SESSION_IDENTITY_LIMIT,
     mergeNativeWorkspaceObservation,
+    resolveDurationMs,
     safeAutoDevelopmentSessionId
 } from "@simulatorlife/autodev-core";
 
-import { parseIntegerPrefix } from "../shared/environment.ts";
 import { nativeSessionIdentity, type NativeSessionObservation } from "../shared/native-session-observation.ts";
 import { compareStrings } from "../shared/sorting.ts";
 
@@ -215,11 +215,15 @@ function hasTrackedEventId(set: Set<string>, eventId: unknown): boolean {
 }
 
 /**
-Reads the TTL from the environment, falling back to the documented default for anything unset or invalid.
+Reads the TTL from the environment, using the documented default only when the value is unset or empty.
 */
 export function resolveAgentActivityTtlMs(environment: Record<string, string | undefined> = process.env): number {
-    const parsed = parseIntegerPrefix(environment?.[AGENT_ACTIVITY_TTL_ENV] ?? "");
-    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : DEFAULT_AGENT_ACTIVITY_TTL_MS;
+    return resolveDurationMs(environment[AGENT_ACTIVITY_TTL_ENV], {
+        name: AGENT_ACTIVITY_TTL_ENV,
+        fallback: DEFAULT_AGENT_ACTIVITY_TTL_MS,
+        minimum: 1,
+        maximum: 2_147_483_647
+    });
 }
 
 function snapshotRecord(rec: ActivityRecord, at: number): AgentActivitySnapshot {
@@ -320,7 +324,12 @@ export function createAgentActivityTracker({
     ttlMs = resolveAgentActivityTtlMs(),
     now = () => Date.now()
 }: { ttlMs?: number; now?: () => number } = {}) {
-    const effectiveTtlMs = Number.isSafeInteger(ttlMs) && ttlMs > 0 ? ttlMs : DEFAULT_AGENT_ACTIVITY_TTL_MS;
+    const effectiveTtlMs = resolveDurationMs(ttlMs, {
+        name: "agent activity TTL",
+        fallback: DEFAULT_AGENT_ACTIVITY_TTL_MS,
+        minimum: 1,
+        maximum: 2_147_483_647
+    });
     const subjects = new Map<string, ActivityRecord>();
 
     /**

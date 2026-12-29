@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { closeSync, existsSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
-import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 
 import {
     type ClientSurface,
@@ -12,10 +11,17 @@ import {
     type ControlApiProviderCooldown,
     type ControlApiProviderHealth,
     type ControlApiProviderModelDiscovery,
+    type EndpointHost,
     isRecord,
+    type ListenerPort,
     type ManagedTurnDenial,
     providerActiveFailure,
+    resolveBoundedInteger,
+    resolveDurationMs,
+    resolveServiceHost,
+    resolveServicePort,
     roleEligibilitySnapshotSchema,
+    serviceEndpointUrl,
     SIGN_IN_REQUIRED_FAILURE_CLASS
 } from "@simulatorlife/autodev-core";
 import { agentActivity } from "@simulatorlife/autodev-runtime/agents";
@@ -60,6 +66,7 @@ import { isDirectory, parseTurnMetadataJson, WORKSPACE_KEYS } from "@simulatorli
 import { didHandleControlApiRequest } from "../control-api/request-handler.ts";
 import { didRestoreProviderModelDiscoveryPersistence, providerModelDiscoveryPersistenceSnapshot } from "../providers/model-discovery.ts";
 import { providerCapabilities } from "../shared/execution-contract.ts";
+import { readHttpRequestBody } from "../shared/http-request-body.ts";
 import { authorizeManagedTurnReceipt, openManagedTurnReceipt, settleManagedTurnReceipt } from "../shared/managed-turn-receipt.ts";
 import { didHandleAcpRoute } from "../xacpx/http.ts";
 import { requestClientSurface } from "./client-surface.ts";
@@ -96,21 +103,21 @@ const GIT_EXTENSION_PATTERN = /\.git$/i;
 const REPO_ID_SANITIZE_PATTERN = /[^A-Za-z0-9._-]/g;
 const URL_QUERY_FRAGMENT_SPLIT_PATTERN = /[?#]/;
 
-/**
-The number an environment variable names, or NaN when it names none. An unset
-or empty variable names no number, so the caller's own default applies.
-*/
-function environmentNumber(value: string | undefined): number {
-    if (!value) return NaN;
-    return Math.trunc(Number(value));
-}
-
-export const HOST = process.env.CODEX_MODEL_ROUTER_HOST ?? "127.0.0.1";
-export const PORT = environmentNumber(process.env.CODEX_MODEL_ROUTER_PORT ?? "4100");
+export const HOST: EndpointHost = resolveServiceHost(process.env.CODEX_MODEL_ROUTER_HOST, "127.0.0.1", "CODEX_MODEL_ROUTER_HOST");
+export const PORT: ListenerPort = resolveServicePort(process.env.CODEX_MODEL_ROUTER_PORT, {
+    kind: "listener",
+    name: "CODEX_MODEL_ROUTER_PORT",
+    fallback: 4100,
+    allowEphemeral: true
+});
 getDefaultUsageTracker().setActivityTracker(agentActivity);
 const CODEX_HOME = process.env.CODEX_HOME ?? `${process.env.HOME ?? process.cwd()}/.codex`;
 const ROUTER_STARTED_AT = new Date().toISOString();
-const SHUTDOWN_DRAIN_TIMEOUT_MS = environmentNumber(process.env.CODEX_ROUTER_SHUTDOWN_DRAIN_MS ?? "30000");
+const SHUTDOWN_DRAIN_TIMEOUT_MS = resolveDurationMs(process.env.CODEX_ROUTER_SHUTDOWN_DRAIN_MS, {
+    name: "CODEX_ROUTER_SHUTDOWN_DRAIN_MS",
+    fallback: 30_000,
+    maximum: 2_147_483_647
+});
 
 export const providerTelemetry = new Map(
     ROUTES.map(({ provider }) => [
@@ -142,7 +149,11 @@ const routerLifecycle = new RouterLifecycle({
 });
 setDefaultRouterLifecycle(routerLifecycle);
 
-const MAX_RECENT_EVENTS = environmentNumber(process.env.CODEX_ROUTER_MAX_RECENT_EVENTS ?? "100");
+const MAX_RECENT_EVENTS = resolveBoundedInteger(process.env.CODEX_ROUTER_MAX_RECENT_EVENTS, {
+    name: "CODEX_ROUTER_MAX_RECENT_EVENTS",
+    fallback: 100,
+    maximum: 100_000
+});
 const liveFeedEvents = new LiveFeedRecorder();
 
 function usageWorkspaceForEvent(
@@ -907,20 +918,8 @@ export function getRouterStatus(now = Date.now()) {
     };
 }
 
-export async function requestBody(request: IncomingMessage, maxBytes = Infinity): Promise<string> {
-    const chunks: Buffer[] = [];
-    let bytes = 0;
-    for await (const chunk of request) {
-        const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
-        bytes += buffer.length;
-        if (bytes > maxBytes) throw new Error("Request body exceeds its limit");
-        chunks.push(buffer);
-    }
-    const body = Buffer.concat(chunks);
-    const encoding = String(request.headers["content-encoding"] ?? "").toLowerCase();
-    if (encoding === "gzip") return gunzipSync(body).toString("utf8");
-    if (encoding === "br") return brotliDecompressSync(body).toString("utf8");
-    if (encoding === "deflate") return inflateSync(body).toString("utf8");
+async function readRouterRequestBody(request: IncomingMessage, response: ServerResponse, maxBytes: number): Promise<string> {
+    const body = await readHttpRequestBody(request, response, { maxBytes });
     return body.toString("utf8");
 }
 
@@ -1166,12 +1165,12 @@ export function addWorkspaceIdToTurnMetadata(payload: Record<string, unknown> | 
 }
 
 export async function handleRequest(request: IncomingMessage, response: ServerResponse): Promise<void> {
-    const pathname = new URL(request.url ?? "/", `http://${HOST}:${PORT}`).pathname;
+    const pathname = new URL(request.url ?? "/", serviceEndpointUrl(HOST, PORT, "/")).pathname;
     if (
         (await didHandlePreflightRoutes(pathname, request, response)) ||
         (await didHandleObservationRoute(pathname, request, response, {
             codexHome: CODEX_HOME,
-            readRequestBody: requestBody,
+            readRequestBody: readRouterRequestBody,
             recordLiveFeedEvent: (event) => liveFeedEvents.record(event)
         })) ||
         (await didHandleAcpRoute(request, response, pathname))

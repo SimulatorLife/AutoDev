@@ -4,16 +4,11 @@ Specialized launchers require independent supervisor registration before launch.
 Ordinary managed turns retain capacity until the owning worker reports settlement.
 A disconnected generation is never evidence of settlement.
 */
-import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 
-import {
-    hasModeBits,
-    type ManagedTurnReservation,
-    type ManagedTurnReservations,
-    type SpecializedTurnRecoveryReportContract
-} from "@simulatorlife/autodev-core";
-import { tryAcquireDirectoryLease } from "@simulatorlife/autodev-data/files";
+import { type ManagedTurnReservation, type ManagedTurnReservations, type SpecializedTurnRecoveryReportContract } from "@simulatorlife/autodev-core";
+import { readPrivateTextFile, tryAcquireDirectoryLease } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
 import { isRecordedProcessAlive, readProcessStartIdentitySync } from "../mcp/command-process-tree.ts";
@@ -83,26 +78,13 @@ export function specializedTurnRecoveryDirectory(stateFile: string): string {
 }
 
 function readPrivateReceipt(file: string, identity: z.infer<typeof receiptIdentity>): string | null {
-    let fd: number | undefined;
-    try {
-        fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-        const stat = fstatSync(fd);
-        if (
-            !stat.isFile() ||
-            stat.nlink !== 1 ||
-            hasModeBits(stat.mode, 0o077, process.platform) ||
-            (process.getuid && stat.uid !== process.getuid()) ||
-            stat.dev !== identity.dev ||
-            stat.ino !== identity.ino ||
-            stat.size > 1024
-        )
-            return null;
-        return readFileSync(fd, "utf8");
-    } catch {
-        return null;
-    } finally {
-        if (fd !== undefined) closeSync(fd);
-    }
+    const result = readPrivateTextFile(file, {
+        maxBytes: 1024,
+        directoryPolicy: "none",
+        ownerPolicy: "current-user",
+        expectedIdentity: identity
+    });
+    return result.ok ? result.content : null;
 }
 
 function readRecoveryReceipt(directory: string, record: RecoveryRecord): string | null {
