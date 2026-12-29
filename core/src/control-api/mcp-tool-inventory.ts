@@ -51,6 +51,9 @@ export const mcpToolInventoryRoleSchema = z
         tools: z.array(mcpToolInventoryToolSchema).max(MCP_TOOL_INVENTORY_MAX_TOOLS_PER_ROLE).readonly()
     })
     .superRefine((role, context) => {
+        if (new Set(role.tools.map((tool) => tool.name)).size !== role.tools.length) {
+            context.addIssue({ code: "custom", path: ["tools"], message: "Tool names must be unique within a role inventory." });
+        }
         const hasUnexpectedReason = role.status === "observed" && role.reason !== null;
         const isMissingFailureReason = role.status !== "observed" && role.reason === null;
         if (hasUnexpectedReason || isMissingFailureReason) {

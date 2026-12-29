@@ -63,3 +63,20 @@ test("inventory projection preserves native metadata and marks bounded descripti
     assert.equal(oversizedSchema.tools[0]?.inputSchema, null);
     assert.equal(oversizedSchema.tools[0]?.schemaTruncated, true);
 });
+
+test("duplicate names cannot attest a complete role inventory or select an arbitrary schema", () => {
+    const tool: Tool = { name: "ambiguous", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } };
+    const conflicting: Tool = { ...tool, inputSchema: { type: "object", required: ["other"] }, annotations: { destructiveHint: true } };
+    const independent: Tool = { name: "independent", inputSchema: { type: "object" } };
+    const partial = projectMcpToolInventory([tool, independent, conflicting]);
+    assert.equal(partial.status, "partial");
+    assert.equal(partial.reason, "discovery_failed");
+    assert.deepEqual(
+        partial.tools.map(({ name }) => name),
+        [independent.name]
+    );
+    assert.deepEqual(projectMcpToolInventory([tool, conflicting]), { status: "unavailable", reason: "discovery_failed", tools: [] });
+    assert.equal(projectMcpToolInventory([tool]).status, "observed");
+    assert.equal(projectMcpToolInventory([conflicting]).status, "observed", "a separately scoped source may use the same name");
+    assert.equal(projectMcpToolInventory([]).status, "observed", "a genuinely complete empty listing remains observed");
+});

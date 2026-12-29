@@ -82,15 +82,8 @@ export async function discoverMcpServerTools(codexHome: string, role: string, se
     } catch (error) {
         const partial = projectMcpToolInventory(tools);
         const isLimited = didExceedToolLimit || error instanceof McpToolDiscoveryLimitError;
-        if (tools.length === 0) {
-            return {
-                status: "unavailable",
-                reason: isLimited ? "inventory_limit" : "discovery_failed",
-                tools: []
-            };
-        }
         return {
-            status: "partial",
+            status: partial.tools.length === 0 ? "unavailable" : "partial",
             reason: partial.reason ?? (isLimited ? "inventory_limit" : "discovery_failed"),
             tools: partial.tools
         };

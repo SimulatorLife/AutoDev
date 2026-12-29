@@ -75,3 +75,12 @@ test("MCP tool inventory contract rejects untrusted fields and inconsistent disc
         false
     );
 });
+
+test("the inventory contract refuses duplicate tool names within one role, not across independent roles", () => {
+    const role = response.roles[0]!;
+    assert.equal(
+        controlApiMcpToolInventoryResponseSchema.safeParse({ ...response, roles: [{ ...role, tools: [...role.tools, ...role.tools] }] }).success,
+        false
+    );
+    assert.equal(controlApiMcpToolInventoryResponseSchema.safeParse({ ...response, roles: [role, { ...role, role: "worker" }] }).success, true);
+});

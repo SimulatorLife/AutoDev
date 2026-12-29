@@ -41,35 +41,19 @@ function schemaBytes(schema: Record<string, unknown> | undefined): number {
     return schema === undefined ? 0 : Buffer.byteLength(JSON.stringify(schema), "utf8");
 }
 
-export function projectMcpToolInventory(tools: readonly Tool[]): McpServerToolDiscoveryResult {
-    const projected: McpToolInventoryTool[] = [];
-    let schemaBytesUsed = 0;
-    let isLimited = false;
-
-    for (const tool of tools) {
-        if (projected.length >= MCP_TOOL_INVENTORY_MAX_TOOLS_PER_ROLE) {
-            isLimited = true;
-            break;
-        }
-        const name = tool.name;
-        if (!name.trim() || name.length > 256) {
-            isLimited = true;
-            continue;
-        }
-
-        const description = tool.description ?? null;
-        const isDescriptionTruncated = description !== null && description.length > MCP_TOOL_DESCRIPTION_MAX_CHARS;
-        const boundedDescription = isDescriptionTruncated ? description.slice(0, MCP_TOOL_DESCRIPTION_MAX_CHARS) : description;
-        if (isDescriptionTruncated) isLimited = true;
-        const inputBytes = schemaBytes(tool.inputSchema);
-        const outputBytes = schemaBytes(tool.outputSchema);
-        const isSchemaTruncated = schemaBytesUsed + inputBytes + outputBytes > MCP_TOOL_SCHEMA_MAX_BYTES;
-        const annotations = safeAnnotations(tool);
-        if (isSchemaTruncated || annotations.truncated) isLimited = true;
-        if (!isSchemaTruncated) schemaBytesUsed += inputBytes + outputBytes;
-
-        projected.push({
-            name,
+function projectToolMetadata(
+    tool: Tool,
+    remainingSchemaBytes: number
+): { readonly tool: McpToolInventoryTool; readonly schemaBytesUsed: number; readonly limited: boolean } {
+    const description = tool.description ?? null;
+    const isDescriptionTruncated = description !== null && description.length > MCP_TOOL_DESCRIPTION_MAX_CHARS;
+    const boundedDescription = isDescriptionTruncated ? description.slice(0, MCP_TOOL_DESCRIPTION_MAX_CHARS) : description;
+    const bytes = schemaBytes(tool.inputSchema) + schemaBytes(tool.outputSchema);
+    const isSchemaTruncated = bytes > remainingSchemaBytes;
+    const annotations = safeAnnotations(tool);
+    return {
+        tool: {
+            name: tool.name,
             description: boundedDescription,
             descriptionTruncated: isDescriptionTruncated,
             inputSchema: isSchemaTruncated ? null : tool.inputSchema,
@@ -77,9 +61,43 @@ export function projectMcpToolInventory(tools: readonly Tool[]): McpServerToolDi
             annotations: annotations.annotations,
             annotationsTruncated: annotations.truncated,
             schemaTruncated: isSchemaTruncated
-        });
+        },
+        schemaBytesUsed: isSchemaTruncated ? 0 : bytes,
+        limited: isDescriptionTruncated || isSchemaTruncated || annotations.truncated
+    };
+}
+
+export function projectMcpToolInventory(tools: readonly Tool[]): McpServerToolDiscoveryResult {
+    const projected: McpToolInventoryTool[] = [];
+    let schemaBytesUsed = 0;
+    const bounded = tools.slice(0, MCP_TOOL_INVENTORY_MAX_TOOLS_PER_ROLE);
+    let isLimited = bounded.length < tools.length;
+    const names = new Set<string>();
+    const ambiguous = new Set<string>();
+    for (const { name } of bounded) {
+        if (names.has(name)) ambiguous.add(name);
+        names.add(name);
     }
 
+    for (const tool of bounded) {
+        const name = tool.name;
+        // Neither occurrence of a duplicated identifier can establish which
+        // schema/annotations this server would actually use for the tool.
+        if (ambiguous.has(name)) continue;
+        if (!name.trim() || name.length > 256) {
+            isLimited = true;
+            continue;
+        }
+
+        const metadata = projectToolMetadata(tool, MCP_TOOL_SCHEMA_MAX_BYTES - schemaBytesUsed);
+        schemaBytesUsed += metadata.schemaBytesUsed;
+        isLimited ||= metadata.limited;
+        projected.push(metadata.tool);
+    }
+
+    if (ambiguous.size > 0) {
+        return { status: projected.length > 0 ? "partial" : "unavailable", reason: "discovery_failed", tools: projected };
+    }
     return {
         status: isLimited ? "partial" : "observed",
         reason: isLimited ? "inventory_limit" : null,

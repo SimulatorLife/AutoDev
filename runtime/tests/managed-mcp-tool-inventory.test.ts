@@ -28,7 +28,9 @@ test("managed inventory reads only exact current signed role tools and refuses p
     const claims = { workspace, role: "docs-researcher", session: "docs-inventory-fixture", runtimeSession: true as const };
     const grant = issueSessionGrant(admission.secret, claims);
     const names = ["resolve-library-id", "query-docs"];
-    let mode: "complete" | "cycle" | "duplicate" | "empty" | "missing" | "limit" = "complete";
+    let mode:
+        "complete" | "cycle" | "duplicate" | "empty" | "missing" | "limit" | "public_duplicate" | "public_only_duplicate" | "public_duplicate_cycle" =
+        "complete";
     let calls = 0;
     let listings = 0;
     let publicListings = 0;
@@ -44,6 +46,17 @@ test("managed inventory reads only exact current signed role tools and refuses p
         const server = new Server({ name: "fixture-role-inventory", version: "1" }, { capabilities: { tools: {} } });
         const tool = (name: string) => ({ name, inputSchema: { type: "object" as const } });
         server.setRequestHandler(ListToolsRequestSchema, async ({ params }) => {
+            if (["public_duplicate", "public_only_duplicate", "public_duplicate_cycle"].includes(mode)) {
+                assert.equal(params?._meta?.[SESSION_GRANT_META_KEY], undefined);
+                publicListings += 1;
+                const original = { ...tool(names[0]!), annotations: { readOnlyHint: true } };
+                if (!params?.cursor)
+                    return { tools: [original, ...(mode === "public_duplicate" ? [tool(names[1]!)] : [])], nextCursor: "duplicate-next" };
+                return {
+                    tools: [{ ...original, inputSchema: { type: "object", required: ["different"] }, annotations: { destructiveHint: true } }],
+                    ...(mode === "public_duplicate_cycle" && { nextCursor: "duplicate-next" })
+                };
+            }
             if (mode === "limit") {
                 assert.equal(params?._meta?.[SESSION_GRANT_META_KEY], undefined);
                 publicListings += 1;
@@ -110,6 +123,23 @@ test("managed inventory reads only exact current signed role tools and refuses p
     assert.equal(output, "");
     assert.equal(listings, beforeForged);
 
+    mode = "public_duplicate";
+    const duplicate = await discoverMcpServerTools(codexHome, "docs-researcher", "context7");
+    assert.equal(publicListings, 2);
+    assert.equal(duplicate.status, "partial");
+    assert.equal(duplicate.reason, "discovery_failed");
+    assert.deepEqual(
+        duplicate.tools.map((tool) => tool.name),
+        [names[1]]
+    );
+    mode = "public_only_duplicate";
+    const ambiguous = await discoverMcpServerTools(codexHome, "docs-researcher", "context7");
+    assert.equal(publicListings, 4);
+    assert.deepEqual(ambiguous, { status: "unavailable", reason: "discovery_failed", tools: [] });
+    mode = "public_duplicate_cycle";
+    assert.deepEqual(await discoverMcpServerTools(codexHome, "docs-researcher", "context7"), ambiguous);
+    assert.equal(publicListings, 6);
+    publicListings = 0;
     mode = "limit";
     const partial = await discoverMcpServerTools(codexHome, "docs-researcher", "context7");
     assert.equal(publicListings, MCP_TOOL_INVENTORY_MAX_TOOLS_PER_ROLE);
