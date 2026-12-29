@@ -11,7 +11,7 @@ Use `autodev-request-capture` for offline wire-request reproduction. For current
 
 ## 1. Obtain authoritative evidence
 
-In an authorized AutoDev repository orchestrator session, use the internal `autodev` MCP first. These tools read the existing authenticated Control API and diagnostics engine; they do not maintain a second report parser or store.
+Use the internal `autodev` MCP for admitted operations. Detailed session diagnostics require the trusted local CLI or authenticated Control API read authority; repository and orchestrator role alone do not authorize access to private session records. Scoped gateway diagnostics remain unavailable until their exact session/task and content-free coverage are qualified. The following canonical diagnostic operations share the Runtime engine; they do not maintain a second report parser or store.
 
 - Call `list-recent-sessions` when the relevant session ID is unknown.
 - Call `get-session-diagnostics` for one session or thread. Start with default summary fields; request `includeFailures`, `includeEfficiency`, `includeItems`, or `includeEvents` only when they answer a specific question.
@@ -19,9 +19,9 @@ In an authorized AutoDev repository orchestrator session, use the internal `auto
 - Call `list-hook-denials` for permission and PreToolUse denial patterns.
 - Call `get-session-investigation-comparison` with before/after session IDs to compare observed investigation metrics. It fetches both reports itself; do not save JSON files and run a local comparison script.
 
-The Control API contract excludes prompt bodies and credentials. Its deployment version and coverage still matter: distinguish historical Codex records from current pinned ACP sessions and XACPX task lifecycle. Do not assume every provider produces the same records.
+Detailed diagnostic reports can contain redacted excerpts. Redaction is not authorization, and a detailed report is not metadata-only. Its deployment version and coverage still matter: distinguish historical Codex records from current pinned ACP sessions and XACPX task lifecycle. Do not assume every provider produces the same records.
 
-If the required AutoDev MCP operation is absent or denied, use the same canonical Runtime CLI operation from the AutoDev repository only when the current role permits shell execution:
+Use the same canonical Runtime CLI operation from the AutoDev repository only in an explicitly authorized local CLI context. A gateway-bound CLI remains scoped; changing transports cannot grant access:
 
 ```bash
 pnpm autodev -- operations list-recent-sessions --limit 10

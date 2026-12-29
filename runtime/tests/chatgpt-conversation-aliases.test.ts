@@ -47,6 +47,7 @@ function createChatgptDiagnosticsCli(
             CODEX_HOME: codexHome
         },
         operatorActor: "test-operator",
+        fullDiagnosticsAccess: true,
         ...options
     });
 }

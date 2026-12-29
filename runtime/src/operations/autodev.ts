@@ -150,6 +150,10 @@ export interface AutoDevelopmentOperationsOptions {
     readonly diagnostics?: (query: AutoDevelopmentDiagnosticsQuery, options?: AutoDevelopmentDiagnosticsOptions) => Promise<unknown>;
     readonly evaluationRepository?: Pick<EvaluationRepository, "listEvaluations">;
     readonly operatorActor?: string | null;
+    /**
+    Set only by the trusted local CLI or authenticated Control API factory (not a caller option).
+    */
+    readonly fullDiagnosticsAccess?: boolean;
     readonly chatgptBrowserTabDriver?: () => ChatgptBrowserTabDriver;
     readonly chatgptTunnel?: {
         readonly status?: typeof chatgptTunnelStatus;
@@ -364,6 +368,7 @@ export function createAutoDevelopmentCli({
     diagnostics = readAutoDevelopmentDiagnostics,
     evaluationRepository = new EvaluationRepository(),
     operatorActor = null,
+    fullDiagnosticsAccess = false,
     chatgptBrowserTabDriver,
     chatgptTunnel,
     mcpToolInventory,
@@ -413,7 +418,8 @@ export function createAutoDevelopmentCli({
             })
         );
 
-    const readDiagnostics = createSessionDiagnosticsReader(environment, diagnostics);
+    const diagnosticsContext = { environment, diagnostics, fullDiagnosticsAccess };
+    const readDiagnostics = createSessionDiagnosticsReader(diagnosticsContext);
 
     let operations = Cli.create("operations", {
         description: "AutoDev first-party operations.",
@@ -853,7 +859,7 @@ export function createAutoDevelopmentCli({
         createCommandExecutionTaskOperations(createCommandExecutionTaskSessionResolver(environment, operatorActor, commandExecutionTaskAdapter))
     );
 
-    registerTelemetryAndStatusOperations(operations, { environment, diagnostics });
+    registerTelemetryAndStatusOperations(operations, diagnosticsContext);
     registerCatalogOperations(operations, {
         environment,
         operatorActor,

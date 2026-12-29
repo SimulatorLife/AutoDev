@@ -35,6 +35,7 @@ import {
 } from "@simulatorlife/autodev-core";
 import { Cli, Mcp, Schema, z } from "incur";
 
+import { createOperationsCliContext } from "../src/cli/operation-context.ts";
 import {
     getControlApiProviderModelDiscoverySnapshot,
     readControlApiModelCatalog,
@@ -1245,11 +1246,67 @@ async function assertProviderRouting(client: McpTestClient): Promise<void> {
     assert.ok(Array.isArray(updatedInventory.providers), "general routing updates return the Runtime provider inventory");
 }
 
+test("repository-scoped but non-operator MCP cannot read unrestricted session diagnostics", async () => {
+    const reads: AutoDevelopmentDiagnosticsQuery[] = [];
+    const cli = createAutoDevelopmentCli({
+        environment: {
+            ...process.env,
+            AUTODEV_AGENT_ROLE: "orchestrator",
+            AUTODEV_MCP_WORKSPACE: REPOSITORY_ROOT,
+            AUTODEV_INTERNAL_REPO_ROOT: REPOSITORY_ROOT,
+            AUTODEV_XACPX_COORDINATOR_SESSION: "scoped-diagnostics-unverified"
+        },
+        diagnostics: async (query) => {
+            reads.push(query);
+            return diagnosticsResult(query);
+        }
+    });
+    const client = await connectMcp(cli);
+    const operations: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
+        ["get-session-diagnostics", { sessionId: "unrelated-session", includeItems: true, includeEvents: true, includeFailures: true }],
+        ["list-recent-sessions", { limit: 3 }],
+        ["get-recent-session-scan", { limit: 3 }],
+        ["list-hook-denials", { sinceDays: 7 }],
+        ["get-session-investigation-comparison", { beforeSessionId: "unrelated-before", afterSessionId: "unrelated-after" }]
+    ];
+    for (const [name, options] of operations) {
+        const result = await mcpToolCall(client, name, options);
+        assert.equal(result?.isError, true, name);
+        assert.match(JSON.stringify(result), /diagnostics.*authoriz|authoriz.*diagnostics/iu, name);
+    }
+    assert.deepEqual(reads, [], "an unverified scope must never reach the unrestricted diagnostics reader");
+    const http = await cli.fetch(new Request("http://autodev.test/list-recent-sessions?limit=3"));
+    assert.notEqual(http.status, 200);
+    const local = await runIncurCliWithExit(cli, ["list-recent-sessions", "--limit", "3", "--json"]);
+    assert.equal(typeof local.exitCode, "number");
+    assert.notEqual(local.exitCode, 0);
+    assert.match(local.output, /diagnostics.*authoriz|authoriz.*diagnostics/iu);
+    assert.deepEqual(reads, [], "changing the invocation transport cannot grant diagnostic authority");
+});
+
+test("local CLI factory grants full diagnostics only outside a gateway scope", async () => {
+    const local = createOperationsCliContext({}, REPOSITORY_ROOT);
+    assert.equal(local.fullDiagnosticsAccess, true);
+    assert.equal(local.operatorActor, "cli");
+    const gateway = createOperationsCliContext(local.environment, REPOSITORY_ROOT);
+    assert.equal(gateway.fullDiagnosticsAccess, false);
+    assert.equal(gateway.operatorActor, null);
+    const partial = createOperationsCliContext({ AUTODEV_AGENT_ROLE: "orchestrator" }, REPOSITORY_ROOT);
+    assert.equal(partial.fullDiagnosticsAccess, false);
+    const cli = createAutoDevelopmentCli({
+        ...local,
+        diagnostics: async (query) => diagnosticsResult(query)
+    });
+    const result = await runIncurCli(cli, ["list-recent-sessions", "--limit", "3", "--json"]);
+    assert.match(result, /autodev-session-recent-v1/u);
+});
+
 test("CLI parity captures only Incur output without replacing the test runner stdout", async () => {
     const originalStdoutWrite = process.stdout.write;
     let observedStdoutWrite: typeof originalStdoutWrite | undefined;
     const query = { kind: "recent", limit: 3 } as const;
     const cli = createAutoDevelopmentCli({
+        fullDiagnosticsAccess: true,
         environment: {
             ...process.env,
             AUTODEV_AGENT_ROLE: "orchestrator",
@@ -1338,6 +1395,7 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
 
     const diagnosticQueries: AutoDevelopmentDiagnosticsQuery[] = [];
     const cli = createAutoDevelopmentCli({
+        fullDiagnosticsAccess: true,
         operatorActor: "test-operator",
         environment: {
             ...process.env,
@@ -1669,6 +1727,7 @@ test("canonical read operations have CLI, MCP, and HTTP execution and validation
 test("Incur generates the HTTP API and OpenAPI contract from the operation definitions", async () => {
     const diagnosticQueries: AutoDevelopmentDiagnosticsQuery[] = [];
     const cli = createAutoDevelopmentCli({
+        fullDiagnosticsAccess: true,
         operatorActor: "test-operator",
         environment: {
             ...process.env,
@@ -2217,6 +2276,7 @@ test("defaultable read-only handlers execute with parity through CLI, MCP, and t
         } as unknown as PlaytestingRepositoryOps
     };
     const cli = createAutoDevelopmentCli({
+        fullDiagnosticsAccess: true,
         operatorActor: "operation-parity-operator",
         environment: {
             ...process.env,
@@ -2506,6 +2566,7 @@ test("Playtesting run lifecycle and review handlers execute with parity across C
         AUTODEV_XACPX_COORDINATOR_SESSION: "autodev-playtest-operation-parity"
     };
     const cli = createAutoDevelopmentCli({
+        fullDiagnosticsAccess: true,
         operatorActor: "operation-parity-operator",
         environment,
         diagnostics: async (query) => diagnosticsResult(query),
@@ -3576,6 +3637,7 @@ test("MCP disconnect stops playtest.wait without cancelling the Runtime run", { 
 
 test("session investigation comparison executes its canonical handler through CLI, MCP, and authenticated HTTP", async () => {
     const cli = createAutoDevelopmentCli({
+        fullDiagnosticsAccess: true,
         environment: {
             ...process.env,
             AUTODEV_AGENT_ROLE: "orchestrator",

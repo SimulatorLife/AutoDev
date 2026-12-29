@@ -240,6 +240,7 @@ function controlApiOperationsCli(
     const options = {
         environment,
         operatorActor,
+        fullDiagnosticsAccess: actor.playtestingService !== true,
         readRoutingView: () => readControlApiRoutingView(Date.now()),
         ...(requestOptions.evaluationRepository !== undefined && { evaluationRepository: requestOptions.evaluationRepository }),
         playtestingOptions,

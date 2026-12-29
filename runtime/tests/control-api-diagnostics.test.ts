@@ -104,6 +104,24 @@ test("the generated operation route requires the Control API credential", async 
     }
 });
 
+test("an authenticated Control API viewer retains detailed diagnostics read authority", async () => {
+    const { codexHome, cleanup } = fixture();
+    try {
+        const viewerCredential = { token: SERVICE_TOKEN, viewers: "diagnostics-test" };
+        const [recent, session] = await withControlApiCredential(viewerCredential, async () => [
+            await call("/control/operations/list-recent-sessions", codexHome),
+            await call(`/control/operations/get-session-diagnostics?sessionId=${SESSION_ID}&offline=true`, codexHome)
+        ]);
+        assert.equal(recent.statusCode, 200);
+        assert.equal(responseBody(recent)?.schema, "autodev-session-recent-v1");
+        assert.equal(session.statusCode, 200);
+        assert.equal(responseBody(session)?.schema, "autodev-session-diagnostics-v3");
+        assert.equal(responseBody(session)?.rootSessionId, SESSION_ID);
+    } finally {
+        cleanup();
+    }
+});
+
 test("the Incur recent-sessions operation publishes the canonical schema and default", async () => {
     const { codexHome, cleanup } = fixture();
     try {

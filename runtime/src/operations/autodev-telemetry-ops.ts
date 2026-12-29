@@ -44,7 +44,6 @@ import {
     AutoDevelopmentDiagnosticsError,
     type AutoDevelopmentDiagnosticsOptions,
     lookupAutoDevelopmentTaskEvidence,
-    readAutoDevelopmentDiagnostics,
     resolveAutoDevelopmentCodexHome
 } from "./autodev-diagnostics.ts";
 import { execute, READ_ONLY_MCP_ANNOTATIONS, resolveAutoDevelopmentMcpScope } from "./autodev-helpers.ts";
@@ -199,25 +198,29 @@ export type AutoDevelopmentDiagnosticsQuery =
 export interface TelemetryOperationsContext {
     readonly environment: NodeJS.ProcessEnv;
     readonly diagnostics: (query: AutoDevelopmentDiagnosticsQuery, options?: AutoDevelopmentDiagnosticsOptions) => Promise<unknown>;
+    readonly fullDiagnosticsAccess: boolean;
 }
 
-export function createSessionDiagnosticsReader(
-    environment: NodeJS.ProcessEnv,
-    diagnostics: TelemetryOperationsContext["diagnostics"] = readAutoDevelopmentDiagnostics
-) {
+export function createSessionDiagnosticsReader({ environment, diagnostics, fullDiagnosticsAccess }: TelemetryOperationsContext) {
     return async <T extends z.ZodType>(
         query: AutoDevelopmentDiagnosticsQuery,
         outputSchema: T,
         { includeNativeTranscript = false }: Pick<AutoDevelopmentDiagnosticsOptions, "includeNativeTranscript"> = {}
     ): Promise<z.output<T>> => {
         resolveAutoDevelopmentMcpScope(environment);
+        if (!fullDiagnosticsAccess) {
+            throw new AutoDevelopmentDiagnosticsError(
+                "autodev_control_api_forbidden",
+                "Unrestricted session diagnostics require explicitly authorized local CLI or authenticated Control API access. Scoped gateway diagnostics are not yet available."
+            );
+        }
         return outputSchema.parse(await diagnostics(query, { environment, includeNativeTranscript }));
     };
 }
 
 export function registerTelemetryAndStatusOperations(operations: Cli.Cli, context: TelemetryOperationsContext): void {
-    const { environment, diagnostics } = context;
-    const readDiagnostics = createSessionDiagnosticsReader(environment, diagnostics);
+    const { environment } = context;
+    const readDiagnostics = createSessionDiagnosticsReader(context);
 
     operations
         .command("get-router-status", {
@@ -291,7 +294,7 @@ export function registerTelemetryAndStatusOperations(operations: Cli.Cli, contex
         .command("get-session-diagnostics", {
             description: [
                 "Read a bounded, redacted diagnostics report for one session or thread from the Runtime diagnostics engine.",
-                "Prompt bodies and credentials are not returned."
+                "Authorized detailed reports may contain redacted excerpts; gateway scope alone is not authorization to read them."
             ].join(" "),
             options: sessionDiagnosticsOptionsSchema,
             output: sessionDiagnosticsReportSchema,

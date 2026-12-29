@@ -3,6 +3,7 @@ import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/
 export interface OperationsCliContext {
     readonly environment: NodeJS.ProcessEnv;
     readonly operatorActor: string | null;
+    readonly fullDiagnosticsAccess: boolean;
 }
 
 /**
@@ -16,7 +17,7 @@ export function createOperationsCliContext(environment: NodeJS.ProcessEnv = proc
         environment.AUTODEV_INTERNAL_REPO_ROOT,
         environment.AUTODEV_XACPX_COORDINATOR_SESSION
     ].some((value) => value !== undefined);
-    if (hasGatewayScope) return { environment, operatorActor: null };
+    if (hasGatewayScope) return { environment, operatorActor: null, fullDiagnosticsAccess: false };
 
     const operationsRoot = environment.AUTODEV_INTERNAL_REPO_ROOT ?? resolveRuntimeSourceRoot(import.meta.dirname, environment.AUTODEV_REPO_ROOT);
     return {
@@ -27,6 +28,7 @@ export function createOperationsCliContext(environment: NodeJS.ProcessEnv = proc
             AUTODEV_INTERNAL_REPO_ROOT: operationsRoot,
             AUTODEV_XACPX_COORDINATOR_SESSION: `autodev-cli-${process.pid}`
         },
-        operatorActor: "cli"
+        operatorActor: "cli",
+        fullDiagnosticsAccess: true
     };
 }
