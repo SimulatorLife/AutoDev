@@ -1,12 +1,22 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { compareStrings, MCP_TOOL_INVENTORY_MAX_TOOLS_PER_ROLE } from "@simulatorlife/autodev-core";
+import { ErrorCode, LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js";
+import { compareStrings, isRecord, MCP_TOOL_INVENTORY_MAX_TOOLS_PER_ROLE } from "@simulatorlife/autodev-core";
 
+import { EXTERNAL_ADMISSION_REFUSAL_CODE, EXTERNAL_CONVERSATION_IDENTITY_REQUIRED } from "../src/mcp/session-grant.ts";
 import { listPaginatedMcpTools } from "../src/mcp/tool-discovery.ts";
 import { missingRequiredXacpxTools } from "../src/platform/mcp-gateway-policy-review.ts";
-import { compareGatewayToolInventory, type GatewayXacpxReport, requireGatewayXacpxReady } from "../src/platform/mcp-gateway-task-listing.ts";
+import {
+    compareGatewayToolInventory,
+    type GatewayXacpxReport,
+    probeNativeTaskListing,
+    requireGatewayXacpxReady,
+    summarizeGatewayTaskListing
+} from "../src/platform/mcp-gateway-task-listing.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../src/shared/xacpx-socket-path.ts";
 
 const role = "orchestrator";
@@ -197,4 +207,81 @@ test("MCP discovery accepts the exact page bound and refuses invalid policy budg
             RangeError
         );
     assert.equal(requests, 2);
+});
+
+test("unbound hosted refusal requires the exact canonical code and message, not arbitrary MCP errors", async () => {
+    let reply: Record<string, unknown> = {};
+    const methods: string[] = [];
+    const server = createServer(async (request, response) => {
+        if (request.method !== "POST") {
+            response.writeHead(405).end();
+            return;
+        }
+        const chunks: Buffer[] = [];
+        for await (const chunk of request) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        const rpc: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        assert.ok(isRecord(rpc) && typeof rpc.method === "string");
+        methods.push(rpc.method);
+        if (rpc.method === "notifications/initialized") {
+            response.writeHead(202).end();
+            return;
+        }
+        assert.ok(rpc.method === "initialize" || rpc.method === "tasks/list");
+        const payload =
+            rpc.method === "initialize"
+                ? {
+                      result: {
+                          protocolVersion: LATEST_PROTOCOL_VERSION,
+                          capabilities: { tasks: { list: {} } },
+                          serverInfo: { name: "fixture", version: "1" }
+                      }
+                  }
+                : reply;
+        response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, ...payload }));
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    await using _serverLifetime = server;
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const endpoint = new URL("http://127.0.0.1:" + String(address.port) + "/mcp");
+    const exact = { code: EXTERNAL_ADMISSION_REFUSAL_CODE, message: EXTERNAL_CONVERSATION_IDENTITY_REQUIRED };
+    for (const [payload, expected] of [
+        [{ error: exact }, "unbound-refusal"],
+        [{ error: { ...exact, code: ErrorCode.InternalError } }, "listing-failed"],
+        [{ error: { ...exact, message: "Unrelated admission error" } }, "listing-failed"],
+        [{ error: { ...exact, message: "Prefix " + exact.message } }, "listing-failed"],
+        [{ error: { code: ErrorCode.InvalidParams, message: "Invalid request" } }, "listing-failed"],
+        [{ error: { code: ErrorCode.MethodNotFound, message: "Method not found" } }, "method-not-found"],
+        [{ result: { tasks: [] } }, "unexpected-tasks"]
+    ] as const) {
+        reply = payload;
+        const report = await probeNativeTaskListing(endpoint, "fixture-key", { expectUnboundRefusal: true });
+        assert.equal(report.status, expected);
+    }
+    reply = { error: exact };
+    assert.equal((await probeNativeTaskListing(endpoint, "fixture-key")).status, "listing-failed");
+    assert.equal(methods.filter((method) => method === "tasks/list").length, 8);
+    assert.equal(methods.includes("tools/call"), false);
+});
+
+test("task listing summary never conflates admitted listings and hosted unbound refusals", () => {
+    const positive = { role: "local", surface: "local-commands", status: "ok" } as const;
+    const negative = { role: "hosted", surface: "combined", status: "unbound-refusal" } as const;
+    const wrongBound = { ...positive, status: "unbound-refusal" } as const;
+    const wrongUnbound = { ...negative, status: "ok" } as const;
+    const unsupported = { ...negative, status: "not-advertised" } as const;
+    const failure = { ...negative, status: "listing-failed" } as const;
+    assert.deepEqual(summarizeGatewayTaskListing([negative]), {
+        observedBound: 0,
+        observedUnbound: 1,
+        notAdvertised: 0,
+        failures: []
+    });
+    assert.deepEqual(summarizeGatewayTaskListing([positive, negative, wrongBound, wrongUnbound, unsupported, failure]), {
+        observedBound: 1,
+        observedUnbound: 1,
+        notAdvertised: 1,
+        failures: [wrongBound, wrongUnbound, failure]
+    });
 });

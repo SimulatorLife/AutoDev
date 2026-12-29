@@ -13,11 +13,12 @@ import {
     type GatewayTaskListingReport,
     type GatewayToolListingReport,
     isMcpGatewayReady,
-    readMcpGatewayState
+    readMcpGatewayState,
+    summarizeGatewayTaskListing
 } from "@simulatorlife/autodev-runtime/platform";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
-import { blocked, failed, passed, type QualificationCheck, unsupported } from "../types.ts";
+import { blocked, failed, passed, type QualificationCheck, unsupported, untested } from "../types.ts";
 
 export const gatewayChecks: readonly QualificationCheck[] = [
     {
@@ -45,7 +46,7 @@ export const gatewayChecks: readonly QualificationCheck[] = [
     {
         id: "gateway.task-listing",
         area: "gateway",
-        title: "The gateway publishes a working task listing",
+        title: "Admitted task listings and unbound hosted refusals are observed separately",
         run: async (context) => {
             let reports: readonly GatewayTaskListingReport[];
             try {
@@ -56,20 +57,18 @@ export const gatewayChecks: readonly QualificationCheck[] = [
             if (reports.length === 0) {
                 return blocked("The gateway published no role surface to qualify.");
             }
-            const broken = reports.filter((report) => report.status !== "ok" && report.status !== "not-advertised");
-            if (broken.length > 0) {
+            const summary = summarizeGatewayTaskListing(reports);
+            if (summary.failures.length > 0) {
                 return failed(
-                    `The gateway's task listing failed for ${broken.map((report) => report.role).join(", ")}.`,
+                    `The gateway's task listing check failed for ${summary.failures.map((report) => `${report.role} (${report.status})`).join(", ")}.`,
                     "Inspect the gateway's published role surfaces, then qualify again."
                 );
             }
-            const unadvertised = reports.filter((report) => report.status === "not-advertised");
-            if (unadvertised.length === reports.length) {
+            if (summary.notAdvertised === reports.length) {
                 return unsupported("No published gateway surface advertises task listing on this host.");
             }
-            return passed(
-                `The gateway's task listing works for ${String(reports.length - unadvertised.length)} of ${String(reports.length)} surfaces.`
-            );
+            const detail = `Admitted empty task listings: ${String(summary.observedBound)}; exact unbound refusals: ${String(summary.observedUnbound)}; not advertised: ${String(summary.notAdvertised)}. Hosted bound task listing remains untested.`;
+            return summary.observedBound > 0 ? passed(detail) : untested(detail);
         }
     },
     {

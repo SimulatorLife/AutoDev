@@ -2596,7 +2596,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-        Verify the installed gateway lists no native tasks on its exposed role surfaces.
+        Verify admitted empty task listings and exact unbound hosted refusals without exposing task records.
         */
         get: operations["getHostGatewayCheckTasks"];
         put?: never;
@@ -29367,6 +29367,7 @@ export interface operations {
                                 */
                                 status:
                                     | "ok"
+                                    | "unbound-refusal"
                                     | "not-advertised"
                                     | "method-not-found"
                                     | "listing-failed"

@@ -694,11 +694,11 @@ test("external-admitted backend pool enforces concurrent workspace isolation, re
     pool = await startPool();
     try {
         // Unbound native task-listing probe against external-admitted route must
-        // verify tasks.list advertisement AND unbound refusal (status: "ok").
+        // verify tasks.list advertisement AND exact unbound refusal, not admitted task listing.
         const taskProbe = await probeNativeTaskListing(new URL(`http://127.0.0.1:${String(pool.port)}/mcp/orchestrator.filesystem`), pool.token, {
             expectUnboundRefusal: true
         });
-        assert.equal(taskProbe.status, "ok");
+        assert.equal(taskProbe.status, "unbound-refusal");
 
         const initAfterRestart = await postPool(pool.port, pool.token, "orchestrator.filesystem", {
             jsonrpc: "2.0",

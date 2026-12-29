@@ -32,6 +32,16 @@ The request metadata key that carries a grant to the gateway.
 export const SESSION_GRANT_META_KEY = "autodev/grant";
 
 /**
+The platform-supplied conversation identity ChatGPT attaches to requests, in
+client-set metadata rather than model-written tool arguments. The exact
+refusal for a missing identity is negative admission proof only, never
+proof of an admitted request.
+*/
+export const CHATGPT_CONVERSATION_META_KEY = "openai/session";
+export const EXTERNAL_ADMISSION_REFUSAL_CODE = -32_000;
+export const EXTERNAL_CONVERSATION_IDENTITY_REQUIRED = `This request requires a platform conversation identity (_meta "${CHATGPT_CONVERSATION_META_KEY}").`;
+
+/**
 A signed per-call observation hint carrying the Runtime-selected provider and model.
 It stays separate from admission claims and is bound to one exact session grant.
 */

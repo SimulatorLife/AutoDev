@@ -85,6 +85,7 @@ import {
     resolveSupergateway,
     verifyPublishedInventory
 } from "../src/platform/mcp-gateway-service.ts";
+import { probeNativeTaskListing } from "../src/platform/mcp-gateway-task-listing.ts";
 import { withXacpxDiscoveryProbe } from "../src/router/xacpx-discovery.ts";
 import { autodevRunDirectory } from "../src/shared/autodev-home.ts";
 import { didStopChild } from "../src/shared/bounded-wait.ts";
@@ -5192,6 +5193,10 @@ test(
                 inspector.request({ method: "tasks/list", params: {} }, ListTasksResultSchema),
                 /workspace|binding|identity|conversation|admission/iu
             );
+            const unboundListing = await probeNativeTaskListing(new URL(`http://127.0.0.1:${String(port)}/chatgpt/mcp`), token, {
+                expectUnboundRefusal: true
+            });
+            assert.equal(unboundListing.status, "unbound-refusal");
             const wrongIdentity = { "openai/session": "unrelated-conversation" };
             await assert.rejects(
                 inspector.request({ method: "tasks/get", params: { taskId: task.taskId, _meta: wrongIdentity } }, GetTaskResultSchema),

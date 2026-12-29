@@ -83,7 +83,7 @@ test("gateway checks execute through the canonical command handlers and output c
                 {
                     role: "project",
                     surface: "combined",
-                    status: "ok",
+                    status: "unbound-refusal",
                     protocolVersion: "2025-11-25"
                 }
             ];
@@ -123,10 +123,30 @@ test("gateway checks execute through the canonical command handlers and output c
         assert.equal(data.ok, true);
         assert.deepEqual(
             data.roles.map((role) => role.status),
-            ["ok"]
+            [command === "check-tasks" ? "unbound-refusal" : "ok"]
         );
         assert.equal(result.exitCode, undefined);
         assert.equal(calls.at(-1), expectedCall);
+    }
+});
+
+test("gateway task CLI accepts only the expected proof for each surface", async () => {
+    for (const [surface, status, expected] of [
+        ["combined", "unbound-refusal", true],
+        ["local-commands", "ok", true],
+        ["combined", "ok", false],
+        ["local-commands", "unbound-refusal", false],
+        ["combined", "listing-failed", false],
+        ["combined", "not-advertised", false]
+    ] as const) {
+        const cli = createGatewayCli({
+            checkTasks: async () => [{ role: "fixture", surface, status }],
+            checkTools: async () => [],
+            checkXacpx: async () => []
+        });
+        const result = await invoke(cli, ["check-tasks", "--json"]);
+        assert.deepEqual(jsonData(result.output), { ok: expected, roles: [{ role: "fixture", surface, status }] });
+        assert.equal(result.exitCode, expected ? undefined : 1);
     }
 });
 

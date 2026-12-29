@@ -1,5 +1,10 @@
 import { chatgptGoalBrowserTabViewSchema, QUALIFICATION_AREAS, qualificationRunSchema } from "@simulatorlife/autodev-core";
-import { gatewayTaskListingReportSchema, gatewayToolListingReportSchema, gatewayXacpxReportSchema } from "@simulatorlife/autodev-runtime/platform";
+import {
+    gatewayTaskListingReportSchema,
+    gatewayToolListingReportSchema,
+    gatewayXacpxReportSchema,
+    summarizeGatewayTaskListing
+} from "@simulatorlife/autodev-runtime/platform";
 import { Cli, z } from "incur";
 
 import { defaultGatewayBackend, type GatewayCommandBackend } from "../../cli/gateway.ts";
@@ -91,7 +96,7 @@ export function createGatewayCli(backend: GatewayCommandBackend = defaultGateway
         ...(!isMcpVisible && { mcp: false })
     })
         .command("check-tasks", {
-            description: "Verify the installed gateway lists no native tasks on its exposed role surfaces.",
+            description: "Verify admitted empty task listings and exact unbound hosted refusals without exposing task records.",
             options: z.object({}).strict(),
             output: z
                 .object({
@@ -103,9 +108,10 @@ export function createGatewayCli(backend: GatewayCommandBackend = defaultGateway
             ...(!isMcpVisible && { mcp: false }),
             run: async () => {
                 const roles = await backend.checkTasks();
-                const ok = roles.length > 0 && roles.every((role) => role.status === "ok");
-                if (!ok) process.exitCode = 1;
-                return { ok, roles };
+                const summary = summarizeGatewayTaskListing(roles);
+                const isOk = roles.length > 0 && summary.failures.length === 0 && summary.notAdvertised === 0;
+                if (!isOk) process.exitCode = 1;
+                return { ok: isOk, roles };
             }
         })
         .command("check-tools", {

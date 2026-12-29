@@ -14,7 +14,7 @@ import { z } from "zod";
 import { CHATGPT_SURFACE_NAME, qualifiedToolNames } from "../config/render-chatgpt-supergateway.ts";
 import { inspectLiveMcpInventory } from "../mcp/chatgpt-supergateway-probe.ts";
 import { resolveGatewayClient } from "../mcp/gateway-client.ts";
-import { SESSION_GRANT_META_KEY } from "../mcp/session-grant.ts";
+import { EXTERNAL_ADMISSION_REFUSAL_CODE, EXTERNAL_CONVERSATION_IDENTITY_REQUIRED, SESSION_GRANT_META_KEY } from "../mcp/session-grant.ts";
 import { closeToolDiscoverySession, listPaginatedMcpTools } from "../mcp/tool-discovery.ts";
 import { WORKSPACE_CONTROL_SERVER } from "../mcp/workspace-control.ts";
 import { hasCanonicalRoutingConstraint } from "../mcp/xacpx-routing-tool-contract.ts";
@@ -36,6 +36,7 @@ const ADMISSION_FAILED_STATUS = "admission-failed";
 
 const taskListingStatusSchema = z.enum([
     "ok",
+    "unbound-refusal",
     "not-advertised",
     "method-not-found",
     LISTING_FAILED_STATUS,
@@ -66,7 +67,8 @@ export type GatewayTaskListingReport = z.infer<typeof gatewayTaskListingReportSc
 /**
 Never create or mutate tasks, supply a forged conversation identity, or
 return task data. A fresh external session must not see any other owner's
-tasks. Distinguish a missing method from a generic transport failure.
+tasks. An exact unbound refusal never proves a working admitted listing.
+Distinguish a missing method from a generic transport failure.
 */
 export async function probeNativeTaskListing(
     endpoint: URL,
@@ -111,8 +113,13 @@ export async function probeNativeTaskListing(
             };
         } catch (error) {
             if (error instanceof McpError && error.code === ErrorCode.MethodNotFound) return { ...protocol, status: "method-not-found" };
-            if (options?.expectUnboundRefusal && error instanceof McpError) {
-                return { ...protocol, status: "ok" };
+            if (
+                options.expectUnboundRefusal &&
+                error instanceof McpError &&
+                error.code === EXTERNAL_ADMISSION_REFUSAL_CODE &&
+                error.message === new McpError(EXTERNAL_ADMISSION_REFUSAL_CODE, EXTERNAL_CONVERSATION_IDENTITY_REQUIRED).message
+            ) {
+                return { ...protocol, status: "unbound-refusal" };
             }
             return {
                 ...protocol,
@@ -122,6 +129,24 @@ export async function probeNativeTaskListing(
     } finally {
         await closeToolDiscoverySession(client, transport);
     }
+}
+
+/**
+Exact admitted listings and the hosted unbound refusal are independent
+observations. An unexpected result on either surface cannot become success.
+*/
+export function summarizeGatewayTaskListing(reports: readonly GatewayTaskListingReport[]) {
+    let observedBound = 0;
+    let observedUnbound = 0;
+    let notAdvertised = 0;
+    const failures: GatewayTaskListingReport[] = [];
+    for (const report of reports) {
+        if (report.surface === "local-commands" && report.status === "ok") observedBound += 1;
+        else if (report.surface === "combined" && report.status === "unbound-refusal") observedUnbound += 1;
+        else if (report.status === "not-advertised") notAdvertised += 1;
+        else failures.push(report);
+    }
+    return { observedBound, observedUnbound, notAdvertised, failures };
 }
 
 // Use only the installed, validated generation and private ingress key.

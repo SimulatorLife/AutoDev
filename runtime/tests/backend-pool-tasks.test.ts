@@ -371,6 +371,17 @@ test("read-only task listing detects capability and routing gaps", async () => {
     }
 });
 
+test("an unavailable task backend is not proof of the intended unbound refusal", async () => {
+    const f = await fixture({ taskListing: "missing" });
+    try {
+        const report = await probeNativeTaskListing(f.endpoint, f.pool.token, { expectUnboundRefusal: true });
+        assert.equal(report.status, "listing-failed");
+        assert.equal(f.pool.stats().fixture?.retainedTasks, 0);
+    } finally {
+        await f.close();
+    }
+});
+
 test(
     "native task handles retain their backend past idle and unrelated RPC timeout",
     {

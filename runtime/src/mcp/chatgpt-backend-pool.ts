@@ -167,6 +167,9 @@ import {
 import { localMcpCredentialEnvironment } from "./launcher.ts";
 import type { McpToolCallCorrelation, ToolCallOutcome } from "./mcp-telemetry.ts";
 import {
+    CHATGPT_CONVERSATION_META_KEY,
+    EXTERNAL_ADMISSION_REFUSAL_CODE,
+    EXTERNAL_CONVERSATION_IDENTITY_REQUIRED,
     MCP_ATTRIBUTION_CONTEXT_META_KEY,
     SESSION_GRANT_META_KEY,
     type SessionGrantClaims,
@@ -4086,14 +4089,6 @@ function taskOwner(parameters: unknown, sessionId: string | null): string | null
 }
 const MAX_CONVERSATION_IDENTITY_LENGTH = 512;
 /**
-The platform-supplied conversation identity ChatGPT attaches to every tool
-call: "an anonymized conversation id you can use to correlate requests within
-a ChatGPT session" (Apps SDK changelog). It travels in request metadata the
-client sets, never in tool arguments the model writes.
-*/
-const CHATGPT_CONVERSATION_META_KEY = "openai/session";
-
-/**
 The digest a conversation is known by inside AutoDev.
 
 The raw identifier never reaches a process argument, environment or log.
@@ -4711,7 +4706,6 @@ An external conversation's workspace authorization: the platform
 conversation identity, its grant, and the workspace selection it earned.
 */
 function resolveExternalClaims(
-    name: string,
     spec: AdmittedBackendSpec | ExternalAdmittedBackendSpec,
     options: ChatgptBackendPoolOptions,
     admission: GatewayAdmission,
@@ -4719,7 +4713,7 @@ function resolveExternalClaims(
 ): AdmittedClaims | string {
     const { message, meta, parameters, settlementProbe } = request;
     const conversationKey = chatgptConversationKey(meta);
-    if (!conversationKey) return `${name} requires a platform conversation identity (_meta "${CHATGPT_CONVERSATION_META_KEY}").`;
+    if (!conversationKey) return EXTERNAL_CONVERSATION_IDENTITY_REQUIRED;
     if (!settlementProbe && options.isExternalSwitching?.(conversationKey, spec.role)) {
         return "This conversation is changing workspace; retry after selection settles.";
     }
@@ -4977,7 +4971,7 @@ function admitted(
                       hostedRecovery: false
                   })
             : undefined;
-    const refuse = (refusal: string): ScopeResolution => (isExternal ? { refusal, code: -32_000 } : refusal);
+    const refuse = (refusal: string): ScopeResolution => (isExternal ? { refusal, code: EXTERNAL_ADMISSION_REFUSAL_CODE } : refusal);
     return new ScopedController(
         name,
         provisioned(admission.catalogueWorkspace, undefined, catalogueCommandsServiceConnection),
@@ -4985,9 +4979,7 @@ function admitted(
             const parameters = isRecord(message.params) ? message.params : {};
             const meta = isRecord(parameters._meta) ? parameters._meta : {};
             const request: AdmittedRequest = { message, meta, parameters, settlementProbe: settlementProbe === true };
-            const admittedClaims = isExternal
-                ? resolveExternalClaims(name, spec, options, admission, request)
-                : resolveLocalClaims(name, admission, meta);
+            const admittedClaims = isExternal ? resolveExternalClaims(spec, options, admission, request) : resolveLocalClaims(name, admission, meta);
             if (typeof admittedClaims === "string") return refuse(admittedClaims);
             const { claims, conversationKey } = admittedClaims;
             if (claims.role !== spec.role) return refuse(`This session's grant is for the ${claims.role} role, not ${spec.role}.`);
