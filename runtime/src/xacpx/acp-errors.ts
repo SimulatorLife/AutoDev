@@ -487,6 +487,34 @@ export function classifyAcpError(executor: string, error: unknown, routedProvide
     return classifyAcpDiagnostic(executor, acpErrorDetail(error), routedProvider);
 }
 
+const CLAUDE_MODEL_CHECK_AUTHENTICATION = /\bauthenticat(?:e|ion)\b|\bOAuth\b/iu;
+
+/**
+Classify a Claude model selection that failed without judging the model.
+
+The Claude adapter answers `invalid params` only when the CLI says the session
+cannot use the model. Every other failure means the CLI could not check it:
+sign-in, limits or the network. That concerns the provider, not the model, so
+trying the account's next model would fail the same way. The provider's own
+text can carry account details, so only its class is published.
+*/
+export function classifyClaudeModelCheckFailure(error: unknown): AcpTurnFailure | null {
+    if (!(error instanceof RequestError) || error.code === RequestError.invalidParams().code) return null;
+    const detail = acpErrorDetail(error);
+    const stated = classifyProviderFailure(0, detail);
+    const failureClass = CLAUDE_MODEL_CHECK_AUTHENTICATION.test(detail)
+        ? "authentication"
+        : ["invalid_model", "request_error"].includes(stated)
+          ? "unavailable"
+          : stated;
+    return new AcpTurnFailure(
+        `Claude Code could not check the allocated model (${failureClass}).`,
+        statedLimit(failureClass, detail),
+        "",
+        failureClass
+    );
+}
+
 /**
 The limit an upstream message states, for a failure classified as one.
 */

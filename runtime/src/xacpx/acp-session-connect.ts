@@ -40,6 +40,7 @@ import {
     type AcpTransportFactory,
     AcpTurnFailure,
     classifyAcpError,
+    classifyClaudeModelCheckFailure,
     type LiveAcpSessionHandle,
     type PlanSessionRequest
 } from "./acp-errors.ts";
@@ -440,9 +441,11 @@ async function applyAcpConfigOption(
         // credentials). Keep authoritative provider classification separate
         // from the fact that the configuration request itself failed.
         optionsForRequest?.cancellationSignal?.throwIfAborted();
-        const diagnostic = classifyAcpError(launch.provider, error, launch.routingProvider);
-        // An adapter that answered is running: whatever its error code, it
-        // refused this allocation, which concerns only the allocated model.
+        const diagnostic =
+            classifyAcpError(launch.provider, error, launch.routingProvider) ??
+            (requiresVerifiedClaudeModel ? classifyClaudeModelCheckFailure(error) : null);
+        // An adapter that answered is running. Without a more specific
+        // diagnosis its refusal concerns only the allocated model.
         // Any other error means no answer came, so the provider is unavailable.
         const isRefusal = error instanceof RequestError;
         throw new AcpConfigRejected(
