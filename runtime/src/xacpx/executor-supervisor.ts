@@ -320,8 +320,16 @@ export async function startExecutor(
                         priorFailures
                     });
                 },
-                onPersistentFailure: () => {
+                onPersistentFailure: (consecutiveFailures) => {
                     failure ??= "observation_failed";
+                    appendExecutorDiagnostic(diagnostics, {
+                        event: "observation_warning",
+                        at: new Date().toISOString(),
+                        consecutiveFailures
+                    });
+                    // No later process snapshot can reconstruct this gap. Stop further
+                    // unobserved work via the same cleanup owner, preserving the failure.
+                    void close().catch(() => undefined);
                 }
             });
         }
