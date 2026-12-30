@@ -10,7 +10,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { JSONRPCMessage, RequestId } from "@modelcontextprotocol/sdk/types.js";
-import { isRecord, MAX_WORKSPACE_SCRIPT_TIMEOUT_MS } from "@simulatorlife/autodev-core";
+import { isRecord } from "@simulatorlife/autodev-core";
 
 import { createWorkspaceGoalOperations, type WorkspaceGoalOperationsContext } from "../operations/workspace-goals.ts";
 import { didSettleWithin, didStopChild, signalChild } from "../shared/bounded-wait.ts";
@@ -25,7 +25,6 @@ import { CODE_GRAPH_TOOLS, type CodeGraphTool } from "./code-graph-protocol.ts";
 import type { CodeGraphService } from "./code-graph-service.ts";
 import { observeCommandWorkspaceRevision } from "./command-input-revision.ts";
 import type { CommandScheduler } from "./command-scheduler.ts";
-import { RUN_SCRIPT_COMMAND_ID } from "./command-scripts.ts";
 import { type HostedRecovery, isHostedNativeRequestId } from "./command-task-store.ts";
 import type { CommandInputCoverage } from "./commands-catalogue.ts";
 import type { CommandsServer } from "./commands-server.ts";
@@ -406,7 +405,7 @@ export async function connectCommandsInMemoryBackend(
     commandsScheduler: CommandScheduler,
     goals: WorkspaceControl["goals"] | undefined
 ): Promise<PooledLiveBackend> {
-    const [{ resolveCommandsScope, startCommandsServer }, { effectiveCommands, effectiveScriptRunner }] = await Promise.all([
+    const [{ resolveCommandsScope, startCommandsServer }, { commandsScopeTimeoutMs }] = await Promise.all([
         import("./commands-main.ts"),
         import("./commands-server.ts")
     ]);
@@ -415,8 +414,6 @@ export async function connectCommandsInMemoryBackend(
         env: childEnvironment,
         args: [...arguments_]
     });
-    const effective = effectiveCommands(resolved);
-    const scriptRunner = effectiveScriptRunner(resolved);
     const [client, server] = InMemoryTransport.createLinkedPair();
     const running = await startCommandsServer(resolved, server, {
         scheduler: commandsScheduler,
@@ -428,17 +425,7 @@ export async function connectCommandsInMemoryBackend(
         client,
         () => running.close(),
         "Commands transport closed",
-        (tool, toolArguments) => {
-            if (tool !== RUN_SCRIPT_COMMAND_ID || !scriptRunner) return effective.get(tool)?.timeoutMs;
-            if (isRecord(toolArguments) && typeof toolArguments.script === "string") {
-                return resolved.currentScripts().get(toolArguments.script)?.timeoutMs;
-            }
-            // Task retrieval has no new script arguments. Its existing task
-            // may have been admitted before a manifest change or withdrawal.
-            // Preserve the bounded maximum rather than re-authorizing against
-            // the manifest or reusing a stale admission-time snapshot.
-            return MAX_WORKSPACE_SCRIPT_TIMEOUT_MS;
-        },
+        commandsScopeTimeoutMs(resolved),
         running.server.hostedRecovery
     );
 }

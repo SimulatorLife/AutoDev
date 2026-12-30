@@ -34,6 +34,7 @@ import { createBrowserTurnHistoryStore } from "./chatgpt-browser-turns.ts";
 import { createChatgptConversationAliasStore, syncVerifiedEnrollmentsToAliases } from "./chatgpt-conversation-aliases.ts";
 import { externalMcpBackend } from "./chatgpt-filesystem-sandbox.ts";
 import { resolveCommandsScope } from "./commands-main.ts";
+import { commandsScopeTimeoutMs } from "./commands-server.ts";
 import { type CommandsServiceGrantInput, issueCommandsServiceGrantToken } from "./commands-service.ts";
 import { createCommandsServiceOriginAuthority } from "./commands-service-origin.ts";
 import { createExternalProjectPolicy } from "./external-project-policy.ts";
@@ -231,7 +232,8 @@ function createCommandsServiceConnectionIssuer(
               };
               return {
                   socketPath: service.socketPath,
-                  token: issueCommandsServiceGrantToken(service.secret, grant, authority)
+                  token: issueCommandsServiceGrantToken(service.secret, grant, authority),
+                  commandTimeoutMs: commandsScopeTimeoutMs(resolved)
               };
           }
         : undefined;

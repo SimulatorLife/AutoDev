@@ -521,75 +521,74 @@ test("[host] run_script runs a declared script, follows its current declaration 
     assert.match(JSON.stringify(withdrawn.content), /declares no such script/u);
 });
 
-test(
-    "[host] a warm run_script resolves actual manifest updates inside one MCP session",
-    { skip: !isHost },
-    async (t) => {
-        const scope = scopeFixture(t);
-        const taskPrefix = path.join(tmpdir(), "autodev-warm-manifest-tasks-");
-        const taskDirectory = realpathSync(mkdtempSync(taskPrefix));
-        t.after(() => rmSync(taskDirectory, { recursive: true, force: true }));
-        const manifest = path.join(scope.workspace, "autodev.jsonc");
-        const declare = (scripts: Record<string, unknown>) =>
-            writeFileSync(manifest, JSON.stringify({ schema: WORKSPACE_CONFIG_SCHEMA, commands: { scripts } }));
-        declare({});
-        const currentScripts = () => workspaceScriptCommands(shellRunner, scope.workspace);
-        const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-        const created = createCommandsMcpServer({
-            role: "orchestrator",
-            workspaceId: "owner/repo",
-            commandProfile: "p",
-            catalogue: parseCommandCatalogue({
-                version: 1,
-                commands: {},
-                profiles: { p: { [RUN_SCRIPT_COMMAND_ID]: shellRunner } }
-            }),
-            scope,
-            taskDirectory,
-            isAuthorized: () => true,
-            tryAcquireWorkspace: () => ({ noteCommand: () => {}, release: () => {} }),
-            currentScripts
-        });
-        const client = new Client({ name: "warm-manifest-script-test", version: "1.0.0" });
-        t.after(async () => {
-            await client.close();
-            await created.close();
-        });
-        await created.server.connect(serverTransport);
-        await client.connect(clientTransport);
-        const before = (await client.listTools()).tools.find((tool) => tool.name === RUN_SCRIPT_COMMAND_ID);
-        assert.ok(before);
-        const callBuild = () => client.callTool({ name: RUN_SCRIPT_COMMAND_ID, arguments: { script: "build" } });
-        assert.equal((await callBuild()).isError, true);
-        assert.equal(existsSync(path.join(scope.workspace, "ran")), false);
+test("[host] a warm run_script resolves actual manifest updates inside one MCP session", { skip: !isHost }, async (t) => {
+    const scope = scopeFixture(t);
+    const taskPrefix = path.join(tmpdir(), "autodev-warm-manifest-tasks-");
+    const taskDirectory = realpathSync(mkdtempSync(taskPrefix));
+    t.after(() => rmSync(taskDirectory, { recursive: true, force: true }));
+    const manifest = path.join(scope.workspace, "autodev.jsonc");
+    const declare = (scripts: Record<string, unknown>) =>
+        writeFileSync(manifest, JSON.stringify({ schema: WORKSPACE_CONFIG_SCHEMA, commands: { scripts } }));
+    declare({});
+    const currentScripts = () => workspaceScriptCommands(shellRunner, scope.workspace);
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const created = createCommandsMcpServer({
+        role: "orchestrator",
+        workspaceId: "owner/repo",
+        commandProfile: "p",
+        catalogue: parseCommandCatalogue({
+            version: 1,
+            commands: {},
+            profiles: { p: { [RUN_SCRIPT_COMMAND_ID]: shellRunner } }
+        }),
+        scope,
+        taskDirectory,
+        isAuthorized: () => true,
+        tryAcquireWorkspace: () => ({ noteCommand: () => {}, release: () => {} }),
+        currentScripts
+    });
+    const client = new Client({ name: "warm-manifest-script-test", version: "1.0.0" });
+    t.after(async () => {
+        await client.close();
+        await created.close();
+    });
+    await created.server.connect(serverTransport);
+    await client.connect(clientTransport);
+    const before = (await client.listTools()).tools.find((tool) => tool.name === RUN_SCRIPT_COMMAND_ID);
+    assert.ok(before);
+    const callBuild = () => client.callTool({ name: RUN_SCRIPT_COMMAND_ID, arguments: { script: "build" } });
+    assert.equal((await callBuild()).isError, true);
+    assert.equal(existsSync(path.join(scope.workspace, "ran")), false);
 
-        declare({ build: { description: "Build", args: ["--fast"] } });
-        const added = await callBuild();
-        assert.equal(added.isError, false, JSON.stringify(added));
-        assert.equal(readFileSync(path.join(scope.workspace, "ran"), "utf8"), "build --fast");
-        const native = await client.request(
-            {
-                method: "tools/call",
-                params: { name: RUN_SCRIPT_COMMAND_ID, arguments: { script: "build" }, task: { ttl: 60_000 } }
-            },
-            CreateTaskResultSchema
-        );
-        declare({});
-        const withdrawn = await callBuild();
-        assert.equal(withdrawn.isError, true);
-        assert.match(JSON.stringify(withdrawn.content), /declares no such script/u);
-        const retrieved = await client.experimental.tasks.getTaskResult(native.task.taskId, CallToolResultSchema);
-        assert.equal(retrieved.isError, false, JSON.stringify(retrieved));
-        const injected = await client.callTool({
-            name: RUN_SCRIPT_COMMAND_ID,
-            arguments: { script: "build", args: ["--host"] }
-        });
-        assert.equal(injected.isError, true);
-        assert.deepEqual((await client.listTools()).tools.find((tool) => tool.name === RUN_SCRIPT_COMMAND_ID), before);
-        writeFileSync(manifest, "{ invalid");
-        assert.equal((await callBuild()).isError, true);
-    }
-);
+    declare({ build: { description: "Build", args: ["--fast"] } });
+    const added = await callBuild();
+    assert.equal(added.isError, false, JSON.stringify(added));
+    assert.equal(readFileSync(path.join(scope.workspace, "ran"), "utf8"), "build --fast");
+    const native = await client.request(
+        {
+            method: "tools/call",
+            params: { name: RUN_SCRIPT_COMMAND_ID, arguments: { script: "build" }, task: { ttl: 60_000 } }
+        },
+        CreateTaskResultSchema
+    );
+    declare({});
+    const withdrawn = await callBuild();
+    assert.equal(withdrawn.isError, true);
+    assert.match(JSON.stringify(withdrawn.content), /declares no such script/u);
+    const retrieved = await client.experimental.tasks.getTaskResult(native.task.taskId, CallToolResultSchema);
+    assert.equal(retrieved.isError, false, JSON.stringify(retrieved));
+    const injected = await client.callTool({
+        name: RUN_SCRIPT_COMMAND_ID,
+        arguments: { script: "build", args: ["--host"] }
+    });
+    assert.equal(injected.isError, true);
+    assert.deepEqual(
+        (await client.listTools()).tools.find((tool) => tool.name === RUN_SCRIPT_COMMAND_ID),
+        before
+    );
+    writeFileSync(manifest, "{ invalid");
+    assert.equal((await callBuild()).isError, true);
+});
 
 test("[host] a warm script tool admits current manifest additions and withdrawal without another tool listing", { skip: !isHost }, async (t) => {
     const scope = scopeFixture(t);

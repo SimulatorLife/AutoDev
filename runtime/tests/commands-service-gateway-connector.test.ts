@@ -1,18 +1,23 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { CallToolResultSchema, LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js";
+import { isRecord, WORKSPACE_CONFIG_SCHEMA } from "@simulatorlife/autodev-core";
 
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { connectCommandsServiceBackend, type ConnectPooledTransportHost, type PooledLiveBackend } from "../src/mcp/chatgpt-backend-pool-transport.ts";
 import { hostedNativeRequestId } from "../src/mcp/command-task-store.ts";
 import { resolveCommandsScope } from "../src/mcp/commands-main.ts";
 import { issueCommandsServiceGrantToken, startRuntimeCommandsService } from "../src/mcp/commands-service.ts";
+import { admitExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
 import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
-import { issueSessionGrant, newGrantSession, SESSION_GRANT_META_KEY } from "../src/mcp/session-grant.ts";
+import { CHATGPT_CONVERSATION_META_KEY, issueSessionGrant, newGrantSession, SESSION_GRANT_META_KEY } from "../src/mcp/session-grant.ts";
 import { readLocalAdmission } from "../src/shared/local-admission.ts";
 import { createShortTemporaryDirectory } from "../src/shared/short-temporary-directory.ts";
 import {
@@ -384,3 +389,245 @@ test("gateway pool routes admitted Commands discovery and task execution through
         await service.scheduler.close();
     }
 });
+
+test(
+    "gateway-admitted hosted Commands service keeps warm workspace scripts current across add, admission, withdrawal, and retrieval",
+    { timeout: 25_000 },
+    async (t) => {
+        const directory = mkdtempSync(path.join(tmpdir(), "autodev-hosted-warm-scripts-"));
+        const root = realpathSync(directory);
+        t.after(() => rmSync(root, { recursive: true, force: true }));
+
+        const home = root;
+        const codexHome = path.join(root, ".codex");
+        const workspace = path.join(root, "workspace");
+        const installedRoot = path.join(root, "installed");
+        const runtimeSource = path.join(installedRoot, "src");
+        const configDirectory = path.join(installedRoot, "config");
+        const repositoryRoot = path.resolve(import.meta.dirname, "../../..");
+        for (const directoryPath of [codexHome, workspace, path.join(workspace, ".git"), runtimeSource, configDirectory]) {
+            mkdirSync(directoryPath, { recursive: true, mode: 0o755 });
+        }
+        writeFileSync(path.join(workspace, "pnpm-workspace.yaml"), "packages:\n  - .\n", { mode: 0o644 });
+        const manifestPath = path.join(workspace, "autodev.jsonc");
+        const declareScripts = (scripts: Record<string, unknown>) =>
+            writeFileSync(manifestPath, JSON.stringify({ schema: WORKSPACE_CONFIG_SCHEMA, commands: { scripts } }), { mode: 0o644 });
+        declareScripts({});
+
+        const node = realpathSync(process.execPath);
+        const scriptRunnerScript = [
+            'const fs = require("node:fs");',
+            'fs.writeFileSync("script-ran", process.argv[1]);',
+            'console.log("ran:" + process.argv[1]);'
+        ].join(" ");
+        writeFileSync(
+            path.join(configDirectory, "commands.json"),
+            JSON.stringify({
+                version: 1,
+                commands: {},
+                profiles: {
+                    "pnpm-node": {
+                        run_script: {
+                            description: "Run a workspace script",
+                            executable: "node",
+                            args: ["-e", scriptRunnerScript, "{script}"],
+                            parameters: {
+                                script: {
+                                    type: "string",
+                                    description: "Script name",
+                                    minLength: 1,
+                                    maxLength: 128,
+                                    pattern: "^[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$",
+                                    forbidLeadingDash: true
+                                }
+                            },
+                            timeoutMs: 60_000,
+                            executionClass: "workspace_mutation",
+                            concurrency: "exclusive"
+                        }
+                    }
+                }
+            }),
+            { mode: 0o644 }
+        );
+
+        const environment = {
+            ...process.env,
+            HOME: home,
+            CODEX_HOME: codexHome,
+            AUTODEV_REPO_ROOT: repositoryRoot,
+            PATH: `${path.dirname(node)}:${process.env.PATH ?? ""}`
+        };
+        ensureLocalAdmission(codexHome);
+        const sessionToken = "hosted-warm-scripts-session";
+        const meta = { [CHATGPT_CONVERSATION_META_KEY]: sessionToken };
+        const conversationKey = createHash("sha256").update(sessionToken).digest("hex").slice(0, 24);
+        for (const role of ["orchestrator", "worker"]) {
+            admitExternalWorkspace({
+                codexHome,
+                env: environment,
+                conversationKey,
+                role,
+                workspace,
+                admittedBy: "operator"
+            });
+        }
+
+        const socketDirectory = createShortTemporaryDirectory("adhws-", Buffer.byteLength("/commands.sock"));
+        t.after(() => rmSync(socketDirectory, { recursive: true, force: true }));
+        const socketPath = path.join(socketDirectory, "commands.sock");
+        const resolveScope = (role: string, targetWorkspace: string) =>
+            resolveCommandsScope({
+                moduleDirectory: path.join(runtimeSource, "mcp"),
+                env: {
+                    ...environment,
+                    AUTODEV_AGENT_ROLE: role,
+                    AUTODEV_MCP_WORKSPACE: targetWorkspace,
+                    AUTODEV_XACPX_WORKSPACE: targetWorkspace
+                },
+                args: ["--role", role, "--workspace", targetWorkspace],
+                home
+            });
+        const service = await startRuntimeCommandsService({
+            codexHome,
+            originContext: { home, repositoryRoot, catalogueWorkspace: workspace },
+            socketPath,
+            secret: FIXTURE_SECRET,
+            resolveScope: (grant) => resolveScope(grant.role, grant.workspace),
+            isGrantCurrent: (grant) => grant.generation === FIXTURE_GENERATION
+        });
+        t.after(async () => {
+            await service.close();
+            await service.scheduler.close();
+        });
+
+        const admission = createGatewayAdmission({
+            repositoryRoot,
+            node,
+            home,
+            codexHome,
+            catalogueWorkspace: workspace,
+            runtimeSource,
+            backend: () => ({ command: node, args: ["-e", "process.exit(1)"] }),
+            environment,
+            commandsService: { socketPath, secret: FIXTURE_SECRET, generation: FIXTURE_GENERATION }
+        });
+        const pool = await startChatgptBackendPool(
+            {
+                version: 1,
+                servers: {
+                    "orchestrator.commands": {
+                        kind: "external-admitted",
+                        role: "orchestrator",
+                        server: "commands",
+                        tools: ["run_script"]
+                    },
+                    "worker.commands": {
+                        kind: "external-admitted",
+                        role: "worker",
+                        server: "commands",
+                        tools: ["run_script"]
+                    }
+                }
+            },
+            { gatewayEnv: environment, commandsScheduler: service.scheduler, admission }
+        );
+        t.after(() => pool.close());
+
+        const requestInit = { headers: { Authorization: `Bearer ${pool.token}` } };
+        const orchestratorClient = new Client({ name: "hosted-warm-orchestrator", version: "1.0.0" });
+        const workerClient = new Client({ name: "hosted-warm-worker", version: "1.0.0" });
+        const orchestratorTransport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/orchestrator.commands`), {
+            requestInit
+        });
+        const workerTransport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/worker.commands`), { requestInit });
+        await Promise.all([orchestratorClient.connect(orchestratorTransport), workerClient.connect(workerTransport)]);
+        t.after(async () => {
+            await Promise.allSettled([orchestratorClient.close(), workerClient.close()]);
+        });
+
+        // Empty manifest: run_script is discoverable for orchestrator, but undeclared script is refused.
+        const initialTools = await orchestratorClient.listTools({ _meta: meta });
+        assert.ok(initialTools.tools.some((tool) => tool.name === "run_script"));
+        await assert.rejects(
+            orchestratorClient.callTool({
+                name: "run_script",
+                arguments: { script: "build", idempotencyKey: "hosted-warm-empty-0001" },
+                _meta: meta
+            }),
+            (error: unknown) => error instanceof Error && /Invalid command arguments/u.test(error.message)
+        );
+        assert.equal(existsSync(path.join(workspace, "script-ran")), false);
+
+        // Warm add: declare build without reconnecting or refreshing tools/list.
+        declareScripts({ build: { description: "Build workspace", args: ["--fast"] } });
+        const admittedCall = await orchestratorClient.callTool({
+            name: "run_script",
+            arguments: { script: "build", idempotencyKey: "hosted-warm-build-0001" },
+            _meta: meta
+        });
+        assert.notEqual(admittedCall.isError, true, JSON.stringify(admittedCall));
+        const receipt = admittedCall._meta?.["autodev/hosted-command"];
+        assert.ok(isRecord(receipt), JSON.stringify(admittedCall));
+        assert.equal(typeof receipt.taskId, "string");
+        assert.partialDeepStrictEqual(admittedCall.structuredContent, { commandId: "run_script", executionId: receipt.taskId });
+        const taskResult = await orchestratorClient.request(
+            { method: "tasks/result", params: { taskId: receipt.taskId, _meta: meta } },
+            CallToolResultSchema
+        );
+        assert.partialDeepStrictEqual(taskResult.structuredContent, { commandId: "run_script", status: "succeeded" });
+        assert.equal(readFileSync(path.join(workspace, "script-ran"), "utf8"), "build");
+
+        // Workspace manifest cannot grant run_script to a non-privileged role.
+        const workerTools = await workerClient.listTools({ _meta: meta });
+        assert.equal(
+            workerTools.tools.some((tool) => tool.name === "run_script"),
+            false
+        );
+        rmSync(path.join(workspace, "script-ran"), { force: true });
+        const workerCall = await workerClient.callTool({
+            name: "run_script",
+            arguments: { script: "build", idempotencyKey: "hosted-warm-worker-0001" },
+            _meta: meta
+        });
+        assert.equal(workerCall.isError, true, JSON.stringify(workerCall));
+        assert.equal(existsSync(path.join(workspace, "script-ran")), false);
+
+        // Undeclared arguments are denied.
+        await assert.rejects(
+            orchestratorClient.callTool({
+                name: "run_script",
+                arguments: { script: "build", args: ["--host"], idempotencyKey: "hosted-warm-injected-0001" },
+                _meta: meta
+            }),
+            (error: unknown) => error instanceof Error && /Invalid|additional|schema|argument/iu.test(error.message)
+        );
+
+        // Warm withdrawal: new submission is refused, while prior task receipt retrieval still succeeds.
+        declareScripts({});
+        await assert.rejects(
+            orchestratorClient.callTool({
+                name: "run_script",
+                arguments: { script: "build", idempotencyKey: "hosted-warm-withdrawn-0002" },
+                _meta: meta
+            }),
+            (error: unknown) => error instanceof Error && /Invalid command arguments/u.test(error.message)
+        );
+
+        const retrievedReceipt = await orchestratorClient.callTool({
+            name: "run_script",
+            arguments: { script: "build", idempotencyKey: "hosted-warm-build-0001" },
+            _meta: meta
+        });
+        assert.notEqual(retrievedReceipt.isError, true, JSON.stringify(retrievedReceipt));
+        assert.partialDeepStrictEqual(retrievedReceipt._meta?.["autodev/hosted-command"], {
+            taskId: receipt.taskId,
+            status: "settled"
+        });
+        const retrievedTaskResult = await orchestratorClient.request(
+            { method: "tasks/result", params: { taskId: receipt.taskId, _meta: meta } },
+            CallToolResultSchema
+        );
+        assert.partialDeepStrictEqual(retrievedTaskResult.structuredContent, { commandId: "run_script", status: "succeeded" });
+    }
+);

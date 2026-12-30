@@ -22,7 +22,7 @@ import { createHash } from "node:crypto";
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
-import { hasControlCharacters } from "@simulatorlife/autodev-core";
+import { hasControlCharacters, isRecord, MAX_WORKSPACE_SCRIPT_TIMEOUT_MS } from "@simulatorlife/autodev-core";
 import { Cli } from "incur";
 
 import { roleContract } from "../shared/execution-contract.ts";
@@ -40,6 +40,7 @@ import {
     commandInputSchema,
     type CommandResult,
     commandResultSchema,
+    HOSTED_COMMAND_SUBMISSION_KEY,
     isWorkspaceChangePossible,
     MAX_COMMAND_INPUT_ELEMENTS,
     parseCommandCatalogue,
@@ -378,6 +379,33 @@ export function effectiveScriptRunner(
     grant: Pick<CommandsServerGrant, "role" | "workspaceId" | "commandProfile" | "catalogue">
 ): CommandDefinition | undefined {
     return grantedProfileCommands(grant).get(RUN_SCRIPT_COMMAND_ID);
+}
+
+/**
+Resolve the trusted per-call timeout for a granted Commands scope, reading
+current workspace script declarations on each call so warm manifest edits
+and withdrawals take effect without expanding granted role privileges.
+*/
+export function commandsScopeTimeoutMs(
+    grant: Pick<CommandsServerGrant, "role" | "workspaceId" | "commandProfile" | "catalogue" | "scopedCommands" | "currentScripts">
+): (tool: string, toolArguments?: unknown) => number | undefined {
+    const effective = effectiveCommands(grant);
+    const scriptRunner = effectiveScriptRunner(grant);
+    return (tool, toolArguments) => {
+        if (tool !== RUN_SCRIPT_COMMAND_ID || !scriptRunner) return effective.get(tool)?.timeoutMs;
+        if (isRecord(toolArguments) && typeof toolArguments.script === "string") {
+            const current = grant.currentScripts?.().get(toolArguments.script)?.timeoutMs;
+            if (current !== undefined) return current;
+            // A hosted retry with an idempotencyKey may be retrieving a task
+            // admitted before the script was withdrawn from the manifest.
+            return Object.hasOwn(toolArguments, HOSTED_COMMAND_SUBMISSION_KEY) ? MAX_WORKSPACE_SCRIPT_TIMEOUT_MS : undefined;
+        }
+        // Task retrieval has no new script arguments. Its existing task
+        // may have been admitted before a manifest change or withdrawal.
+        // Preserve the bounded maximum rather than re-authorizing against
+        // the manifest or reusing a stale admission-time snapshot.
+        return MAX_WORKSPACE_SCRIPT_TIMEOUT_MS;
+    };
 }
 
 /**
