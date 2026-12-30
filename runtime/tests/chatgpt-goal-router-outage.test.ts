@@ -456,3 +456,46 @@ test("model-facing guidance directs agents to keep the goal open, set providerWa
     );
     assert.equal(unknownDominates, "The XACPX worker did not confirm the coordinator request");
 });
+
+const generationLost = "The Router worker that owned this XACPX coordinator is gone.";
+const noWorker = "No live router worker generation is available for XACPX orchestration.";
+const unknownOutcome = "The XACPX worker did not reply. The request may have executed.";
+const xacpxFailure = (text: string, code?: string) => ({
+    result: { isError: true, content: [{ type: "text", text }], ...(code && { structuredContent: { error: { code } } }) }
+});
+
+test("XACPX reissue accepts the exact proxy proof and pinned typed observation envelope", () => {
+    assert.equal(isXacpxGenerationLostResponse(xacpxFailure(generationLost)), true);
+    assert.equal(isXacpxGenerationLostResponse(xacpxFailure("ORCHESTRATION_SESSION_GENERATION_LOST")), true);
+    assert.equal(isXacpxGenerationLostResponse(xacpxFailure(`ORCHESTRATION_SESSION_GENERATION_LOST: ${generationLost}`)), true);
+    assert.equal(
+        isXacpxGenerationLostResponse(
+            xacpxFailure("XACPX observation did not complete (ORCHESTRATION_SESSION_GENERATION_LOST).", "ORCHESTRATION_SESSION_GENERATION_LOST")
+        ),
+        true
+    );
+    assert.equal(isXacpxUnavailableResponse(xacpxFailure(noWorker)), true);
+    assert.equal(
+        isXacpxUnavailableResponse(xacpxFailure("XACPX observation did not complete (ORCHESTRATION_UNAVAILABLE).", "ORCHESTRATION_UNAVAILABLE")),
+        true
+    );
+});
+
+for (const code of ["ORCHESTRATION_REQUEST_OUTCOME_UNKNOWN", "TARGET_NOT_FOUND", "ORCHESTRATION_INTERNAL_ERROR", "ORCHESTRATION_INVALID_REQUEST"]) {
+    test(`XACPX reissue refuses contradictory structured evidence (${code})`, () => {
+        assert.equal(isXacpxGenerationLostResponse(xacpxFailure(generationLost, code)), false);
+        assert.equal(isXacpxUnavailableResponse(xacpxFailure(noWorker, code)), false);
+    });
+}
+
+test("XACPX reissue does not accept generation-loss markers embedded in arbitrary error prose", () => {
+    assert.equal(isXacpxGenerationLostResponse(xacpxFailure(`Provider reported a diagnostic: ${generationLost}`)), false);
+    assert.equal(isXacpxGenerationLostResponse(xacpxFailure("Rejected target: ORCHESTRATION_SESSION_GENERATION_LOST")), false);
+});
+
+test("XACPX reissue and offline fallback yield to the canonical untyped unknown-outcome sentence", () => {
+    assert.equal(isXacpxGenerationLostResponse(xacpxFailure(`${generationLost}\n${unknownOutcome}`)), false);
+    assert.equal(isXacpxGenerationLostResponse(xacpxFailure(unknownOutcome, "ORCHESTRATION_SESSION_GENERATION_LOST")), false);
+    assert.equal(isXacpxUnavailableResponse(xacpxFailure(`${noWorker}\n${unknownOutcome}`)), false);
+    assert.equal(classifyXacpxStartupFailure(`${noWorker}\n${unknownOutcome}`), "The XACPX worker did not confirm the coordinator request");
+});

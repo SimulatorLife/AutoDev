@@ -1368,19 +1368,40 @@ test("[host] Commands MCP lease detects PID reuse via OS start identity and sche
     }
 });
 
-for (const isContradictory of [false, true]) {
-    test(
-        isContradictory
-            ? "ChatGPT backend pool does not replay contradictory generation lost and unknown outcome"
-            : "ChatGPT backend pool recycles stale xacpx frontend once on ORCHESTRATION_SESSION_GENERATION_LOST",
-        async (t) => {
-            const root = makeTemporaryRoot("autodev-pool-recycle-");
-            t.after(() => rmSync(root, { recursive: true, force: true }));
-            const counterFile = path.join(root, "spawns.txt");
-            const fakeXacpx = path.join(root, "fake-xacpx.mjs");
-            writeFileSync(
-                fakeXacpx,
-                String.raw`import { appendFileSync, readFileSync } from "node:fs";
+const generationLossCode = "ORCHESTRATION_SESSION_GENERATION_LOST";
+const generationLossMessage = "The Router worker that owned this XACPX coordinator is gone.";
+const generationLossText = `${generationLossCode}: ${generationLossMessage}`;
+const unknownOutcomeText = "ORCHESTRATION_REQUEST_OUTCOME_UNKNOWN: The XACPX worker did not reply. The request may have executed.";
+
+for (const { label, texts, structuredCode, shouldReplay } of [
+    { label: "recovers exact generation-loss proof", texts: [generationLossText], shouldReplay: true },
+    {
+        label: "recovers pinned typed generation-loss proof",
+        texts: [`XACPX observation did not complete (${generationLossCode}).`],
+        structuredCode: generationLossCode,
+        shouldReplay: true
+    },
+    {
+        label: "does not replay contradictory generation lost and unknown outcome",
+        texts: [generationLossText, unknownOutcomeText],
+        shouldReplay: false
+    },
+    {
+        label: "does not replay contradictory typed unknown outcome",
+        texts: [generationLossMessage],
+        structuredCode: "ORCHESTRATION_REQUEST_OUTCOME_UNKNOWN",
+        shouldReplay: false
+    },
+    { label: "does not replay arbitrary generation-loss prose", texts: [`Upstream reported: ${generationLossMessage}`], shouldReplay: false }
+]) {
+    test(`ChatGPT backend pool ${label}`, async (t) => {
+        const root = makeTemporaryRoot("autodev-pool-recycle-");
+        t.after(() => rmSync(root, { recursive: true, force: true }));
+        const counterFile = path.join(root, "spawns.txt");
+        const fakeXacpx = path.join(root, "fake-xacpx.mjs");
+        writeFileSync(
+            fakeXacpx,
+            String.raw`import { appendFileSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const counterFile = ${JSON.stringify(counterFile)};
 appendFileSync(counterFile, "1\n");
@@ -1413,10 +1434,8 @@ rl.on("line", (line) => {
         id: msg.id,
         result: {
           isError: true,
-          content: [
-            { type: "text", text: "ORCHESTRATION_SESSION_GENERATION_LOST: The Router worker that owned this XACPX coordinator is gone." },
-            ...(${JSON.stringify(isContradictory)} ? [{type:"text",text:"ORCHESTRATION_REQUEST_OUTCOME_UNKNOWN: The XACPX worker did not reply. The request may have executed."}] : [])
-          ]
+          content: ${JSON.stringify(texts.map((text) => ({ type: "text", text })))},
+          ...${JSON.stringify(structuredCode ? { structuredContent: { error: { code: structuredCode } } } : {})}
         }
       }) + "\n");
     } else {
@@ -1431,80 +1450,82 @@ rl.on("line", (line) => {
   }
 });
 `,
-                { mode: 0o755 }
-            );
+            { mode: 0o755 }
+        );
 
-            const pool = await startChatgptBackendPool(
-                {
-                    version: 1,
-                    servers: {
-                        xacpx: {
-                            kind: "stdio",
-                            server: "xacpx",
-                            command: process.execPath,
-                            args: [fakeXacpx],
-                            cwd: root,
-                            tools: ["task_list"]
-                        }
-                    }
-                },
-                {
-                    token: "pool-recycle-token",
-                    gatewayEnv: {
-                        HOME: root,
-                        PATH: process.env.PATH ?? "/usr/bin:/bin"
+        const pool = await startChatgptBackendPool(
+            {
+                version: 1,
+                servers: {
+                    xacpx: {
+                        kind: "stdio",
+                        server: "xacpx",
+                        command: process.execPath,
+                        args: [fakeXacpx],
+                        cwd: root,
+                        tools: ["task_list"]
                     }
                 }
-            );
-            t.after(() => pool.close());
-
-            const headers = {
-                authorization: `Bearer ${pool.token}`,
-                "content-type": "application/json",
-                accept: "application/json"
-            };
-            const initResponse = await fetch(`http://127.0.0.1:${pool.port}/mcp/xacpx`, {
-                method: "POST",
-                headers,
-                body: JSON.stringify({
-                    jsonrpc: "2.0",
-                    id: 1,
-                    method: "initialize",
-                    params: {
-                        protocolVersion: "2025-03-26",
-                        capabilities: {},
-                        clientInfo: { name: "test", version: "1.0" }
-                    }
-                })
-            });
-            assert.equal(initResponse.status, 200);
-            const mcpSession = initResponse.headers.get("mcp-session-id")!;
-
-            const callResponse = await fetch(`http://127.0.0.1:${pool.port}/mcp/xacpx`, {
-                method: "POST",
-                headers: { ...headers, "mcp-session-id": mcpSession },
-                body: JSON.stringify({
-                    jsonrpc: "2.0",
-                    id: 2,
-                    method: "tools/call",
-                    params: { name: "task_list", arguments: {} }
-                })
-            });
-            assert.equal(callResponse.status, 200);
-            const payload = (await callResponse.json()) as {
-                result?: { isError?: boolean; content?: Array<{ text?: string }> };
-            };
-            if (isContradictory) {
-                assert.equal(payload.result?.isError, true);
-                assert.match(payload.result?.content?.[1]?.text ?? "", /ORCHESTRATION_REQUEST_OUTCOME_UNKNOWN/u);
-                assert.equal(readFileSync(counterFile, "utf8"), "1\n", "uncertain operation was never replayed");
-            } else {
-                assert.notEqual(payload.result?.isError, true);
-                assert.equal(payload.result?.content?.[0]?.text, "RECOVERED_ON_SPAWN_2");
-                assert.equal(readFileSync(counterFile, "utf8"), "1\n1\n");
+            },
+            {
+                token: "pool-recycle-token",
+                gatewayEnv: {
+                    HOME: root,
+                    PATH: process.env.PATH ?? "/usr/bin:/bin"
+                }
             }
+        );
+        t.after(() => pool.close());
+
+        const headers = {
+            authorization: `Bearer ${pool.token}`,
+            "content-type": "application/json",
+            accept: "application/json"
+        };
+        const initResponse = await fetch(`http://127.0.0.1:${pool.port}/mcp/xacpx`, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({
+                jsonrpc: "2.0",
+                id: 1,
+                method: "initialize",
+                params: {
+                    protocolVersion: "2025-03-26",
+                    capabilities: {},
+                    clientInfo: { name: "test", version: "1.0" }
+                }
+            })
+        });
+        assert.equal(initResponse.status, 200);
+        const mcpSession = initResponse.headers.get("mcp-session-id")!;
+
+        const callResponse = await fetch(`http://127.0.0.1:${pool.port}/mcp/xacpx`, {
+            method: "POST",
+            headers: { ...headers, "mcp-session-id": mcpSession },
+            body: JSON.stringify({
+                jsonrpc: "2.0",
+                id: 2,
+                method: "tools/call",
+                params: { name: "task_list", arguments: {} }
+            })
+        });
+        assert.equal(callResponse.status, 200);
+        const payload = (await callResponse.json()) as {
+            result?: { isError?: boolean; content?: Array<{ text?: string }> };
+        };
+        if (shouldReplay) {
+            assert.notEqual(payload.result?.isError, true);
+            assert.equal(payload.result?.content?.[0]?.text, "RECOVERED_ON_SPAWN_2");
+            assert.equal(readFileSync(counterFile, "utf8"), "1\n1\n");
+        } else {
+            assert.equal(payload.result?.isError, true);
+            assert.deepEqual(
+                payload.result?.content?.map(({ text }) => text),
+                texts
+            );
+            assert.equal(readFileSync(counterFile, "utf8"), "1\n", "uncertain operation was never replayed");
         }
-    );
+    });
 }
 
 test("the Incur recovery operation and CLI xacpx list expose actionable recovery status", async (t) => {

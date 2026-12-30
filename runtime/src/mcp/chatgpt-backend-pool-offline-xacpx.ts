@@ -30,14 +30,16 @@ const XACPX_ORCHESTRATION_IPC_UNAVAILABLE_PATTERN = /xacpx daemon orchestration 
 const XACPX_IPC_PERMISSION_DENIED_PATTERN = /connect (?:EACCES|EPERM)\b/u;
 const XACPX_WORKSPACE_UNCONFIGURED_PATTERN = /workspace "[^"\r\n]*" is not configured/u;
 const XACPX_SESSION_CONFLICT_PATTERN = /conflicts with an existing logical session|already bound to workspace/u;
-const XACPX_REQUEST_OUTCOME_UNKNOWN_PATTERN = /ORCHESTRATION_REQUEST_OUTCOME_UNKNOWN/u;
+const XACPX_REQUEST_OUTCOME_UNKNOWN_PATTERN =
+    /ORCHESTRATION_REQUEST_OUTCOME_UNKNOWN|The XACPX worker did not reply\. The request may have executed\./u;
 const XACPX_SESSION_AFFINITY_UNAVAILABLE_PATTERN =
     /ORCHESTRATION_SESSION_AFFINITY_UNAVAILABLE|The Router could not record the coordinator's session ownership\./u;
 const XACPX_SESSION_GENERATION_LOST_PATTERN = /ORCHESTRATION_SESSION_GENERATION_LOST|The Router worker that owned this XACPX coordinator is gone\./u;
 const XACPX_ORCHESTRATION_UNAVAILABLE_PATTERN = /ORCHESTRATION_UNAVAILABLE/u;
 const XACPX_PROCESS_PERMISSION_DENIED_PATTERN = /\b(?:EACCES|EPERM|Operation not permitted|Permission denied)\b/u;
 
-const XACPX_GENERATION_LOST_PATTERN = /ORCHESTRATION_SESSION_GENERATION_LOST|The Router worker that owned this XACPX coordinator is gone\./u;
+const XACPX_GENERATION_LOST_CODE = "ORCHESTRATION_SESSION_GENERATION_LOST";
+const XACPX_GENERATION_LOST_PROOF = "The Router worker that owned this XACPX coordinator is gone.";
 const XACPX_UNAVAILABLE_PATTERN =
     /Router has no live XACPX worker generation|Router XACPX orchestration(?: IPC)? is unavailable|No live router worker generation is available for XACPX orchestration\.|ORCHESTRATION_UNAVAILABLE/u;
 const XACPX_OFFLINE_READ_ONLY_TOOLS = new Set(["task_list", "task_get", "peer_list", "peer_get", "agent_message_get"]);
@@ -83,18 +85,46 @@ function xacpxFailureTexts(response: JsonRecord): readonly string[] {
     return texts;
 }
 
+/** The pinned frontend carries an orchestration error code in these result
+shapes. A malformed or conflicting structured failure cannot be overridden by
+text from the same response. Undefined means the legacy text-only form. */
+function xacpxStructuredFailureCode(response: JsonRecord): string | null | undefined {
+    const result = isRecord(response.result) ? response.result : null;
+    const structured = isRecord(result?.structuredContent) ? result.structuredContent : null;
+    const error = isRecord(structured?.error) ? structured.error : null;
+    return result?.isError !== true || result.structuredContent === undefined ? undefined : typeof error?.code === "string" ? error.code : null;
+}
+
 /** Only a consistent live-worker-unavailable response permits retained
 read-only evidence in place of the live response. */
 export function isXacpxUnavailableResponse(response: JsonRecord): boolean {
     const texts = xacpxFailureTexts(response);
-    return texts.every((text) => !XACPX_REQUEST_OUTCOME_UNKNOWN_PATTERN.test(text)) && texts.some(isXacpxUnavailableText);
+    const code = xacpxStructuredFailureCode(response);
+    return (
+        (code === undefined || code === "ORCHESTRATION_UNAVAILABLE") &&
+        texts.every((text) => !XACPX_REQUEST_OUTCOME_UNKNOWN_PATTERN.test(text)) &&
+        texts.some(isXacpxUnavailableText)
+    );
 }
 
-/** Only a consistent pre-forward generation-loss response permits the caller
-to recycle the frontend and reissue the operation. Unknown outcomes are never replayed. */
+/** Only the proxy's fixed pre-forward generation-loss message or its pinned
+frontend typed representation permits automatic reissue. Arbitrary provider
+or refusal prose containing that message is not a pre-forward receipt. */
 export function isXacpxGenerationLostResponse(response: JsonRecord): boolean {
     const texts = xacpxFailureTexts(response);
-    return texts.every((text) => !XACPX_REQUEST_OUTCOME_UNKNOWN_PATTERN.test(text)) && texts.some((text) => XACPX_GENERATION_LOST_PATTERN.test(text));
+    const code = xacpxStructuredFailureCode(response);
+    if (code !== undefined && code !== XACPX_GENERATION_LOST_CODE) return false;
+    if (texts.some((text) => XACPX_REQUEST_OUTCOME_UNKNOWN_PATTERN.test(text))) return false;
+    const isExactProof = (text: string) => {
+        const normalized = text.trim();
+        return (
+            normalized === XACPX_GENERATION_LOST_CODE ||
+            normalized === XACPX_GENERATION_LOST_PROOF ||
+            normalized === `${XACPX_GENERATION_LOST_CODE}: ${XACPX_GENERATION_LOST_PROOF}` ||
+            (code === XACPX_GENERATION_LOST_CODE && normalized === `XACPX observation did not complete (${XACPX_GENERATION_LOST_CODE}).`)
+        );
+    };
+    return (code === XACPX_GENERATION_LOST_CODE || texts.length > 0) && texts.every(isExactProof);
 }
 
 function xacpxJournalRootForEnvironment(environment: Readonly<Record<string, string>> | undefined): string {
