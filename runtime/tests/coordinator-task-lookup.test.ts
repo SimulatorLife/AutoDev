@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -14,6 +14,7 @@ import {
     lookupCoordinatorTask,
     lookupScopedCoordinatorTaskEvidence,
     openXacpxCoordinatorJournal,
+    searchCoordinatorTasks,
     type XacpxCoordinatorCheckpoint,
     xacpxCoordinatorJournalDirectory
 } from "../src/xacpx/coordinator-journal.ts";
@@ -603,6 +604,54 @@ test("task lookup is unresolved without journals and conflicts across coordinato
         saveJournal(f, "coord-a", [TASK]);
         saveJournal(f, "coord-b", [TASK]);
         assert.deepEqual(lookupCoordinatorTask(f.root, TASK), { status: "conflict" });
+    } finally {
+        f.cleanup();
+    }
+});
+
+test("retained task lookup and search survive an unrelated deleted workspace without granting execution access", async () => {
+    const f = fixture();
+    try {
+        saveJournal(f, "coord-old", ["task-historical"], { outcome: { status: "failed", failureKind: "startup" } });
+        rmSync(f.workspace, { recursive: true });
+        const current = { ...f, workspace: path.join(f.codexHome, "current") };
+        mkdirSync(current.workspace);
+        saveJournal(current, "coord-current", [TASK]);
+        assert.throws(() => openXacpxCoordinatorJournal(f.root, "coord-old", f.workspace));
+        const lookup = lookupCoordinatorTask(f.root, TASK);
+        assert.equal(lookup.status, "resolved");
+        assert.equal(lookup.status === "resolved" && lookup.task.workspace, "current");
+        assert.equal(lookupCoordinatorTask(f.root, "task-historical").status, "resolved");
+        assert.equal(lookupCoordinatorTask(f.root, "task-absent").status, "unresolved");
+        // Reusing the old path for another directory cannot rewrite recorded ownership.
+        symlinkSync(current.workspace, f.workspace, "dir");
+        assert.throws(() => openXacpxCoordinatorJournal(f.root, "coord-old", f.workspace), /workspace or identity mismatch/u);
+        assert.equal(lookupCoordinatorTask(f.root, "task-historical").status, "resolved");
+        assert.deepEqual(
+            searchCoordinatorTasks(f.root, TASK, 10).map(({ taskId }) => taskId),
+            [TASK]
+        );
+        const response = await route(f.codexHome, `taskId=${TASK}`);
+        assert.equal(response.statusCode, 200);
+        assert.doesNotMatch(response.body, /PRIVATE/u);
+        saveJournal(current, "coord-duplicate", ["task-historical"]);
+        assert.deepEqual(lookupCoordinatorTask(f.root, "task-historical"), { status: "conflict" });
+    } finally {
+        f.cleanup();
+    }
+});
+
+test("historical task records still refuse lexical workspace escapes", () => {
+    const f = fixture();
+    try {
+        saveJournal(f, "coord-old", [TASK]);
+        const directory = createHash("sha256").update("coord-old").digest("hex");
+        const filename = path.join(f.root, directory, "checkpoint.json");
+        const record = JSON.parse(readFileSync(filename, "utf8"));
+        record.tasks[0].cwd = path.join(f.codexHome, "outside");
+        writeFileSync(filename, JSON.stringify(record), { mode: 0o600 });
+        rmSync(f.workspace, { recursive: true });
+        assert.throws(() => lookupCoordinatorTask(f.root, TASK), /invalid task ownership/u);
     } finally {
         f.cleanup();
     }

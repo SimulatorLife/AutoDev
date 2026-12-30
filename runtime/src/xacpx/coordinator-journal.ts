@@ -435,26 +435,23 @@ function directory(root: string, session: string): string {
     return path.join(root, createHash("sha256").update(session).digest("hex"));
 }
 
-function decode(raw: string, session: string, workspace: string): XacpxCoordinatorCheckpoint {
-    const parsed = snapshotSchema.parse(JSON.parse(raw));
-    const root = resolveExistingPhysicalDirectory(workspace);
+function validateCheckpointOwnership(
+    parsed: z.infer<typeof snapshotSchema>,
+    session: string,
+    root: string,
+    isOwnedCwd: (cwd: string) => boolean
+): XacpxCoordinatorCheckpoint {
     if (parsed.coordinatorSession !== session || parsed.workspaceRoot !== root)
         throw new Error("XACPX coordinator checkpoint workspace or identity mismatch.");
     const ids = new Set<string>();
     for (const task of parsed.tasks) {
-        if (
-            task.coordinatorSession !== session ||
-            task.sourceHandle !== session ||
-            !path.isAbsolute(task.cwd) ||
-            !isPathWithin(root, resolvePathWithExistingAncestor(task.cwd)) ||
-            ids.has(task.taskId)
-        )
+        if (task.coordinatorSession !== session || task.sourceHandle !== session || !isOwnedCwd(task.cwd) || ids.has(task.taskId))
             throw new Error("XACPX coordinator checkpoint contains invalid task ownership.");
         ids.add(task.taskId);
     }
     if (parsed.ticketMetadata) {
         for (const [key, meta] of Object.entries(parsed.ticketMetadata)) {
-            if (meta.ticketId !== key || !path.isAbsolute(meta.cwd) || !isPathWithin(root, resolvePathWithExistingAncestor(meta.cwd))) {
+            if (meta.ticketId !== key || !isOwnedCwd(meta.cwd)) {
                 throw new Error("XACPX coordinator checkpoint contains invalid ticket metadata.");
             }
         }
@@ -473,6 +470,37 @@ function decode(raw: string, session: string, workspace: string): XacpxCoordinat
     }
     // All optional fields come from JSON, which cannot contain explicit undefined.
     return parsed as XacpxCoordinatorCheckpoint;
+}
+
+/**
+Current recovery and execution ownership must resolve through the live filesystem.
+*/
+function decode(raw: string, session: string, workspace: string): XacpxCoordinatorCheckpoint {
+    const parsed = snapshotSchema.parse(JSON.parse(raw));
+    const root = resolveExistingPhysicalDirectory(workspace);
+    return validateCheckpointOwnership(
+        parsed,
+        session,
+        root,
+        (cwd) => path.isAbsolute(cwd) && isPathWithin(root, resolvePathWithExistingAncestor(cwd))
+    );
+}
+
+/**
+Operator-only retained task metadata describes the canonical paths captured
+at admission, not their present filesystem state. A deleted or repurposed
+historical checkout must not invalidate unrelated identities. This read
+never grants workspace access or reopens a journal for execution.
+*/
+function validateRetainedTaskCheckpoint(snapshot: z.infer<typeof snapshotSchema>): XacpxCoordinatorCheckpoint {
+    const root = snapshot.workspaceRoot;
+    if (!path.isAbsolute(root) || path.resolve(root) !== root) throw new Error("Invalid retained coordinator workspace path.");
+    return validateCheckpointOwnership(
+        snapshot,
+        snapshot.coordinatorSession,
+        root,
+        (cwd) => path.isAbsolute(cwd) && path.resolve(cwd) === cwd && isPathWithin(root, cwd)
+    );
 }
 
 function ticketPathInDirectory(journalDirectory: string, id: string): string {
@@ -884,7 +912,7 @@ function scanCoordinatorTaskRecords(root: string): {
         remainingBytes -= Buffer.byteLength(raw);
         const snapshot = snapshotSchema.parse(JSON.parse(raw));
         if (directory(root, snapshot.coordinatorSession) !== journalDirectory) throw new Error("Coordinator identity mismatch.");
-        const decoded = decode(raw, snapshot.coordinatorSession, snapshot.workspaceRoot).tasks;
+        const decoded = validateRetainedTaskCheckpoint(snapshot).tasks;
         for (const candidate of decoded) {
             workerTaskCounts.set(candidate.workerSession, (workerTaskCounts.get(candidate.workerSession) ?? 0) + 1);
             tasks.push(candidate);
