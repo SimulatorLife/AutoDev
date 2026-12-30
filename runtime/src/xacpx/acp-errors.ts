@@ -152,6 +152,12 @@ export type XacpxTurnEvent = {
     | {
           readonly type: "turn_failed";
           readonly cancelled: boolean;
+          /**
+    What the agent reported it spent before the turn failed, or null when
+    it reported nothing. A turn cut off at a limit, refused or cancelled
+    still consumed these tokens.
+    */
+          readonly usage: XacpxTurnUsage | null;
           readonly phases: ProviderPhaseTiming | null;
           /**
     The model the provider confirmed for this session, or null when

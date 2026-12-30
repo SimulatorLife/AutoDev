@@ -24,7 +24,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { AGENT_METHODS, AgentApp, PROTOCOL_VERSION, type SessionUpdate } from "@agentclientprotocol/sdk";
+import { AGENT_METHODS, AgentApp, PROTOCOL_VERSION, type SessionUpdate, type StopReason } from "@agentclientprotocol/sdk";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 import { identifyProject } from "@simulatorlife/autodev-data/workspaces";
 
@@ -65,7 +65,7 @@ setTelemetryExporter(exporter);
 An agent that reports the usage its turn consumed, in the shape the ACP
 protocol defines.
 */
-function usageReportingAgent(launch: AcpProviderLaunchSpec, usage: unknown, toolUpdates: readonly SessionUpdate[] = []): AgentApp {
+function usageReportingAgent(launch: AcpProviderLaunchSpec, usage: unknown, toolUpdates: readonly SessionUpdate[], stopReason: StopReason): AgentApp {
     const config = acpAdapterSessionConfig(launch);
     return new AgentApp({ name: "usage-reporting-agent" })
         .onRequest(AGENT_METHODS.initialize, async () => ({
@@ -83,7 +83,7 @@ function usageReportingAgent(launch: AcpProviderLaunchSpec, usage: unknown, tool
                     content: { type: "text", text: "done" }
                 }
             });
-            return usage === null ? { stopReason: "end_turn" } : { stopReason: "end_turn", usage };
+            return usage === null ? { stopReason } : { stopReason, usage };
         })
         .onRequest(AGENT_METHODS.session_close, async () => ({}));
 }
@@ -108,7 +108,8 @@ async function withIsolatedAdmissionHome(run: () => Promise<void>): Promise<void
 async function attemptSpanOf(
     usage: unknown,
     cwd: string = REPO_ROOT,
-    toolUpdates: readonly SessionUpdate[] = []
+    toolUpdates: readonly SessionUpdate[] = [],
+    stopReason: StopReason = "end_turn"
 ): Promise<{
     readonly input: unknown;
     readonly output: unknown;
@@ -123,16 +124,17 @@ async function attemptSpanOf(
         const manager = new XacpxSessionManager({
             policy: seededRoutingPolicy(),
             eventSink: XACPX_TURN_OBSERVATION,
-            acpTransportFactory: (launch) => ({ target: usageReportingAgent(launch, usage, toolUpdates) })
+            acpTransportFactory: (launch) => ({ target: usageReportingAgent(launch, usage, toolUpdates, stopReason) })
         });
         try {
-            await manager.executeTurn({
+            const turn = manager.executeTurn({
                 sessionId: "child-worker-token-usage",
                 role: "worker",
                 cwd,
                 systemPrompt: "Worker",
                 promptOrTask: "do the work"
             });
+            await (stopReason === "end_turn" ? turn : assert.rejects(turn));
         } finally {
             await manager.closeAllSessions();
         }
@@ -191,6 +193,39 @@ test("a turn whose agent reported no usage publishes no token counts", async () 
     assert.equal(published.cacheRead, undefined);
     assert.equal(published.cacheWrite, undefined);
 });
+
+test("an agent that fills its usage with zeros has measured nothing", async () => {
+    // What MiniMax Code reports for a hosted model API that streamed no usage.
+    const unmeasured = await attemptSpanOf({ inputTokens: 0, outputTokens: 0, cachedReadTokens: 0, totalTokens: 0 });
+
+    assert.equal(unmeasured.input, undefined, "a submitted prompt is never zero tokens");
+    assert.equal(unmeasured.output, undefined);
+    assert.equal(unmeasured.cacheRead, undefined);
+
+    const outputOnly = await attemptSpanOf({ inputTokens: 0, outputTokens: 12, totalTokens: 12 });
+    assert.equal(outputOnly.input, undefined);
+    assert.equal(outputOnly.output, 12, "a count the agent did measure is kept");
+
+    const emptyReply = await attemptSpanOf({ inputTokens: 40, outputTokens: 0, totalTokens: 40 });
+    assert.equal(emptyReply.input, 40);
+    assert.equal(emptyReply.output, 0, "an empty reply to a measured prompt is a real zero");
+});
+
+for (const stopReason of ["max_tokens", "max_turn_requests", "refusal", "cancelled"] as const) {
+    test(`a turn that ended with ${stopReason} still publishes the tokens its agent reported`, async () => {
+        const usage = { inputTokens: 10, outputTokens: 4, cachedReadTokens: 90, totalTokens: 104 };
+        const published = await attemptSpanOf(usage, REPO_ROOT, [], stopReason);
+
+        assert.equal(published.attributes["gen_ai.error.type"] ?? published.attributes["error.type"], "turn_failed");
+        assert.equal(published.input, 100);
+        assert.equal(published.output, 4);
+        assert.equal(published.cacheRead, 90);
+
+        const unreported = await attemptSpanOf(null, REPO_ROOT, [], stopReason);
+        assert.equal(unreported.input, undefined, "a failed turn that reported nothing stays unmeasured");
+        assert.equal(unreported.output, undefined);
+    });
+}
 
 test("XACPX request and attempt spans use the canonical repository identity", async () => {
     const workspace = mkdtempSync(path.join(tmpdir(), "autodev-xacpx-workspace-"));

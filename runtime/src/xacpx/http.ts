@@ -284,6 +284,7 @@ function endTurnSpans(event: Extract<XacpxTurnEvent, { readonly type: "turn_comp
     endAttemptSpan(open.attempt, {
         status: "error",
         errorType,
+        usage: event.usage,
         phases: event.phases,
         ...(event.servedModel !== null && { responseModel: event.servedModel })
     });

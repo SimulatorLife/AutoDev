@@ -269,6 +269,12 @@ The input tokens are the prompt's total and the cache reads and the cache
 writes are the parts of that prompt the provider served from its cache and
 wrote to it, which is the shape the Usage surface reads: a cache-read rate
 is the cached share of the prompt.
+
+A submitted prompt is never empty, so a prompt of zero tokens is not a
+measurement. It is how an agent fills in the field when its model API sent
+no usage (MiniMax Code hosting a model API) or when the turn ended before
+any model call settled. Its prompt counts are therefore unreported, and so
+is a zero output beside them.
 */
 function reportedTurnUsage(response: object): XacpxTurnUsage | null {
     const usage: unknown = "usage" in response ? response.usage : null;
@@ -277,12 +283,11 @@ function reportedTurnUsage(response: object): XacpxTurnUsage | null {
     const cacheRead = reportedTokenCount(fields.cachedReadTokens);
     const cacheWrite = reportedTokenCount(fields.cachedWriteTokens);
     const output = reportedTokenCount(fields.outputTokens);
-    const reported: XacpxTurnUsage = {
-        input: reportedPromptTokens(reportedTokenCount(fields.inputTokens), cacheRead, cacheWrite, output, reportedTokenCount(fields.totalTokens)),
-        output,
-        cacheRead,
-        cacheWrite
-    };
+    const input = reportedPromptTokens(reportedTokenCount(fields.inputTokens), cacheRead, cacheWrite, output, reportedTokenCount(fields.totalTokens));
+    const reported: XacpxTurnUsage =
+        input === 0
+            ? { input: null, output: output === 0 ? null : output, cacheRead: null, cacheWrite: null }
+            : { input, output, cacheRead, cacheWrite };
     return reported.input === null && reported.output === null && reported.cacheRead === null && reported.cacheWrite === null ? null : reported;
 }
 
@@ -703,8 +708,9 @@ export class XacpxSessionManager {
         readonly lease: ManagedTurnLease;
         readonly turn: TurnEventMetadata;
         readonly markStarted: () => void;
+        readonly recordUsage: (usage: XacpxTurnUsage | null) => void;
     }): Promise<SessionTurnResult> {
-        const { request, plan, signal, recordLaunch, lease, turn, markStarted } = context;
+        const { request, plan, signal, recordLaunch, lease, turn, markStarted, recordUsage } = context;
         const handle = await this.acquireLiveAcpSession(request, plan, signal, lease);
         markStarted();
         recordLaunch("started", plan.session);
@@ -762,6 +768,10 @@ export class XacpxSessionManager {
             const activity = toolActivity.evidence(isToolObservationComplete);
             if (activity) this.eventSink?.emit({ ...turn, type: "turn_tool_activity", activity });
         }
+        // The agent spent what it reported whether or not the turn then counts
+        // as completed, so the usage is recorded before that is decided.
+        const usage = reportedTurnUsage(promptResponse);
+        recordUsage(usage);
         verifyAcpTurnCompletion(acpPlanExecutor(plan), promptResponse.stopReason, outputText, signal, plan.session.provider);
         recordLaunch("succeeded", plan.session);
         this.endSessionActivity(plan.session, turn.turnId, "success");
@@ -769,7 +779,7 @@ export class XacpxSessionManager {
             ...turn,
             type: "turn_completed",
             stopReason: promptResponse.stopReason,
-            usage: reportedTurnUsage(promptResponse),
+            usage,
             phases: null,
             servedModel: handle.servedModel
         });
@@ -836,6 +846,7 @@ export class XacpxSessionManager {
         isCancelled: boolean,
         isCleanupFailure: boolean,
         isExecutorStarted: boolean,
+        usage: XacpxTurnUsage | null,
         turn: TurnEventMetadata,
         recordLaunch: (stage: AgentLaunchStage, session?: PinnedSessionRecord) => void
     ): {
@@ -863,6 +874,7 @@ export class XacpxSessionManager {
             ...turn,
             type: "turn_failed",
             cancelled: isCancelled,
+            usage,
             phases: plan.kind === "opencli" && error instanceof OpencliCommandError ? error.phases : null,
             started: isExecutorStarted,
             detail,
@@ -881,11 +893,12 @@ export class XacpxSessionManager {
         readonly isProvisional: boolean;
         readonly isExecutorStarted: boolean;
         readonly isOpencliCancelled: boolean;
+        readonly usage: XacpxTurnUsage | null;
         readonly opencli: LiveOpencliSessionHandle | undefined;
         readonly turn: TurnEventMetadata;
         readonly recordLaunch: (stage: AgentLaunchStage, session?: PinnedSessionRecord) => void;
     }): Promise<never> {
-        const { error, request, plan, signal, isProvisional, isExecutorStarted, isOpencliCancelled, opencli, turn, recordLaunch } = context;
+        const { error, request, plan, signal, isProvisional, isExecutorStarted, isOpencliCancelled, usage, opencli, turn, recordLaunch } = context;
         if ((error instanceof AcpSessionCleanupFailure || opencli?.cleanupUncertain) && plan.session.parentSessionId) {
             this.uncertainWorkerCleanup.set(plan.session.sessionId, plan.session.parentSessionId);
             this.uncertainCoordinatorCleanup.add(plan.session.parentSessionId);
@@ -899,6 +912,7 @@ export class XacpxSessionManager {
             isCancelled,
             isCleanupFailure,
             isExecutorStarted,
+            usage,
             turn,
             recordLaunch
         );
@@ -960,6 +974,7 @@ export class XacpxSessionManager {
             isExecutorStarted: false,
             isOpencliCancelled: false
         };
+        const reported: { usage: XacpxTurnUsage | null } = { usage: null };
         let opencli: LiveOpencliSessionHandle | undefined;
         if (plan.kind === "opencli") {
             opencli = this.opencliSessions.get(request.sessionId) ?? {
@@ -1019,6 +1034,9 @@ export class XacpxSessionManager {
                 turn,
                 markStarted: () => {
                     opencliState.isExecutorStarted = true;
+                },
+                recordUsage: (usage) => {
+                    reported.usage = usage;
                 }
             });
         } catch (error) {
@@ -1030,6 +1048,7 @@ export class XacpxSessionManager {
                 isProvisional,
                 isExecutorStarted: opencliState.isExecutorStarted,
                 isOpencliCancelled: opencliState.isOpencliCancelled,
+                usage: reported.usage,
                 opencli,
                 turn,
                 recordLaunch
