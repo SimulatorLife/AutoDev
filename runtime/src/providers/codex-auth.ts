@@ -11,9 +11,14 @@ The Codex auth file the codex route authenticates with. It is resolved per
 call so a deployment -- or a test -- can point the router at a specific
 file without restarting the process.
 */
+function nativeCodexAuthFile(environment: NodeJS.ProcessEnv): string {
+    // quota-axi treats an empty CODEX_HOME as the default HOME/.codex.
+    const codexHome = environment.CODEX_HOME || path.join(environment.HOME || homedir(), ".codex");
+    return path.join(codexHome, "auth.json");
+}
+
 function codexAuthFile(environment: NodeJS.ProcessEnv): string {
-    const codexHome = environment.CODEX_HOME ?? `${environment.HOME ?? process.cwd()}/.codex`;
-    return environment.CODEX_ROUTER_AUTH_FILE ?? `${codexHome}/auth.json`;
+    return environment.CODEX_ROUTER_AUTH_FILE ?? nativeCodexAuthFile(environment);
 }
 
 export async function loadCodexAuth(environment: NodeJS.ProcessEnv = process.env): Promise<{
@@ -41,7 +46,7 @@ No raw credential or account identity crosses the persistence boundary.
 export function readCodexQuotaCredential(environment: NodeJS.ProcessEnv = process.env): ProviderCredential | null {
     try {
         const file = codexAuthFile(environment);
-        const quotaFile = path.join(environment.CODEX_HOME || homedir(), "auth.json");
+        const quotaFile = nativeCodexAuthFile(environment);
         if (path.resolve(file) !== path.resolve(quotaFile)) return null;
         const descriptor = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK);
         try {

@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
 import type { QuotaAxiResponse } from "quota-axi";
 
 import { claudeCollectorCredential, isClaudeSubscriptionQuotaRead, readClaudeQuotaCredential } from "../src/providers/claude-credential.ts";
-import { readCodexQuotaCredential } from "../src/providers/codex-auth.ts";
+import { loadCodexAuth, readCodexQuotaCredential } from "../src/providers/codex-auth.ts";
 import { mergeQuotaPollPersistence, QuotaPoll, type QuotaPollPlan } from "../src/router/quota-poll.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 
@@ -803,6 +803,28 @@ test("a newer ambiguous or absent quota lane cannot resurrect discarded evidence
         merged.report?.providers.some((row) => row.provider === "claude"),
         false
     );
+});
+
+test("the default Codex quota credential selects HOME/.codex exactly like the collector", async () => {
+    const root = createShortTemporaryDirectory("adcq-default-", DAEMON_SOCKET_RESERVED_BYTES);
+    const home = path.join(root, ".codex");
+    const environment = { HOME: root };
+    const credential = (accountId: string) => JSON.stringify({ tokens: { access_token: "fixture-token", account_id: accountId } });
+    try {
+        mkdirSync(home);
+        writeFileSync(path.join(root, "auth.json"), credential("unrelated-home-file"), { mode: 0o600 });
+        assert.equal(readCodexQuotaCredential(environment), null);
+        writeFileSync(path.join(home, "auth.json"), credential("same-codex-account"), { mode: 0o600 });
+        const actual = readCodexQuotaCredential(environment);
+        assert.ok(actual);
+        assert.equal(actual.accountId, "same-codex-account");
+        assert.deepEqual(actual, readCodexQuotaCredential({ ...environment, CODEX_HOME: home }));
+        assert.deepEqual(actual, readCodexQuotaCredential({ ...environment, CODEX_HOME: "" }));
+        assert.equal((await loadCodexAuth(environment)).accountId, actual.accountId);
+        assert.equal(readCodexQuotaCredential({ ...environment, CODEX_ROUTER_AUTH_FILE: path.join(root, "auth.json") }), null);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
 });
 
 test("native Codex credential generation changes on file rotation and refuses alternate or missing files", () => {
