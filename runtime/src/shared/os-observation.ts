@@ -75,7 +75,10 @@ export const systemObservationHost: ObservationHost = {
 };
 
 const QUERY_TIMEOUT_MS = 3000;
-const SNAPSHOT_TIMEOUT_MS = 4000;
+/**
+How long one ordinary process snapshot may take.
+*/
+export const PROCESS_SNAPSHOT_TIMEOUT_MS = 4000;
 const WINDOWS_TIMEOUT_MS = 15_000;
 const QUERY_OUTPUT_LIMIT = 256 * 1024;
 const SNAPSHOT_OUTPUT_LIMIT = 8 * 1024 * 1024;
@@ -413,7 +416,7 @@ function processSnapshotQuery(host: ObservationHost): ProcessSnapshotQuery {
         : {
               command: PS,
               arguments_: ["-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid=", "-o", "stat=", "-o", "lstart="],
-              options: queryOptions(host, { timeoutMs: SNAPSHOT_TIMEOUT_MS, maxOutput: SNAPSHOT_OUTPUT_LIMIT })
+              options: queryOptions(host, { timeoutMs: PROCESS_SNAPSHOT_TIMEOUT_MS, maxOutput: SNAPSHOT_OUTPUT_LIMIT })
           };
 }
 
@@ -447,17 +450,25 @@ export function observeProcessSnapshot(requiredPid: number, host: ObservationHos
 }
 
 /**
+How long a caller waits for a snapshot, and the signal that ends the wait.
+*/
+export interface ProcessSnapshotWait {
+    readonly timeoutMs?: number;
+    readonly signal?: AbortSignal;
+}
+
+/**
 Asynchronous variant for event loops that cannot tolerate a blocking process
 snapshot. Hosts without an asynchronous runner use the synchronous seam for
 deterministic tests.
 */
 export async function observeProcessSnapshotAsync(
     requiredPid: number,
-    host: ObservationHost = systemObservationHost
+    { host = systemObservationHost, ...wait }: ProcessSnapshotWait & { readonly host?: ObservationHost } = {}
 ): Promise<Observation<Map<number, ProcessRecord>>> {
     if (!host.runAsync) return observeProcessSnapshot(requiredPid, host);
     const query = processSnapshotQuery(host);
-    const result = await host.runAsync(query.command, query.arguments_, query.options);
+    const result = await host.runAsync(query.command, query.arguments_, { ...query.options, ...wait });
     return processSnapshotResult(requiredPid, host, query.command, result);
 }
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { CommandOutcome } from "@simulatorlife/autodev-data/subprocess";
+import type { CommandOptions, CommandOutcome } from "@simulatorlife/autodev-data/subprocess";
 
 import {
     type ObservationHost,
@@ -14,7 +14,8 @@ import {
     observeRecordedProcess,
     observeTcpListeners,
     observeWorkingDirectory,
-    parsePosixProcessSnapshot
+    parsePosixProcessSnapshot,
+    PROCESS_SNAPSHOT_TIMEOUT_MS
 } from "../src/shared/os-observation.ts";
 
 function outcome(fields: Partial<CommandOutcome>): CommandOutcome {
@@ -177,17 +178,24 @@ test("POSIX snapshots reject malformed or incomplete output rather than reading 
 
 test("an asynchronous process snapshot uses the asynchronous bounded command runner", async () => {
     let asyncCalls = 0;
+    let options: CommandOptions | undefined;
     const { host: fake, calls } = host("linux", () => outcome({ stdout: SNAPSHOT }), {
-        runAsync: async (_command, _arguments_, options) => {
+        runAsync: async (_command, _arguments_, given) => {
             asyncCalls += 1;
-            assert.equal(options.timeoutMs, 4000);
-            assert.equal(options.maxOutput, 8 * 1024 * 1024);
+            options = given;
+            assert.equal(given.maxOutput, 8 * 1024 * 1024);
             return outcome({ stdout: SNAPSHOT });
         }
     });
-    const snapshot = await observeProcessSnapshotAsync(100, fake);
+    const snapshot = await observeProcessSnapshotAsync(100, { host: fake });
     assert.equal(snapshot.status, "observed");
     assert.equal(asyncCalls, 1);
+    assert.equal(options?.timeoutMs, PROCESS_SNAPSHOT_TIMEOUT_MS, "an ordinary snapshot has the ordinary deadline");
+
+    const { signal } = new AbortController();
+    await observeProcessSnapshotAsync(100, { host: fake, timeoutMs: 20_000, signal });
+    assert.equal(options?.timeoutMs, 20_000, "a caller may wait longer for one listing");
+    assert.equal(options?.signal, signal, "and may end it");
     assert.equal(calls.length, 0, "the synchronous runner was not called");
 });
 

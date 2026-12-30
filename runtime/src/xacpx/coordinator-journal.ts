@@ -5,6 +5,7 @@ import path from "node:path";
 import {
     type DelegatedTaskEvidence,
     type DelegatedTaskLookup,
+    type ExecutorObservationGap,
     safeAutoDevelopmentSessionId,
     type TaskLifecycleEvent
 } from "@simulatorlife/autodev-core";
@@ -162,7 +163,9 @@ const diagnosticSchema = z.discriminatedUnion("event", [
         .object({
             event: z.literal("observation_warning"),
             at: diagnosticAt,
-            consecutiveFailures: z.number().int().positive()
+            consecutiveFailures: z.number().int().positive(),
+            // Absent from records retained from before causes were kept.
+            cause: z.enum(["timeout", "access-denied", "unsupported", "malformed", "command-failed", "unclassified"]).optional()
         })
         .strict(),
     z
@@ -217,6 +220,20 @@ export interface XacpxBlockingScope {
     readonly readOnly?: boolean;
     readonly settlementState: string;
     readonly failureReason?: string;
+    readonly observationGap?: ExecutorObservationGap;
+}
+
+/**
+The worst observation gap an executor's supervisor recorded.
+*/
+function worstObservationGap(receipt: ExecutorReceiptEvidence): ExecutorObservationGap | null {
+    let worst: ExecutorObservationGap | null = null;
+    const events = receipt.diagnostics ?? [];
+    for (const event of events) {
+        if (event.event !== "observation_warning" || event.consecutiveFailures <= (worst?.consecutiveFailures ?? 0)) continue;
+        worst = { at: event.at, consecutiveFailures: event.consecutiveFailures, cause: event.cause ?? null };
+    }
+    return worst;
 }
 
 function classifyCheckpointRecovery(
@@ -282,6 +299,7 @@ function classifyCheckpointRecovery(
         const provider = meta?.provider ?? admitted?.attribution.provider;
         const model = meta?.model ?? admitted?.attribution.model;
         const transport = meta?.transport ?? admitted?.attribution.transport;
+        const observationGap = receipt.reason === "observation_failed" ? worstObservationGap(receipt) : null;
         return {
             scope: meta ? "worker_and_path" : "coordinator",
             ticketId: receipt.ticketId,
@@ -295,7 +313,8 @@ function classifyCheckpointRecovery(
             cwd: meta?.cwd ?? snapshot.workspaceRoot,
             ...(meta !== undefined && { readOnly: meta.readOnly }),
             settlementState: receipt.state,
-            ...(receipt.reason && { failureReason: receipt.reason })
+            ...(receipt.reason && { failureReason: receipt.reason }),
+            ...(observationGap && { observationGap })
         };
     });
 

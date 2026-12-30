@@ -14,10 +14,13 @@ import { fileURLToPath } from "node:url";
 import { isEntryPoint } from "../shared/entry-point.ts";
 import {
     type Observation,
+    type ObservationFailure,
     observeProcessSnapshotAsync,
     observeProcessStart,
     observeRecordedProcess,
-    type ProcessRecord
+    PROCESS_SNAPSHOT_TIMEOUT_MS,
+    type ProcessRecord,
+    type ProcessSnapshotWait
 } from "../shared/os-observation.ts";
 import { CLEANUP_BUDGET_MS, CommandProcessLedger, type CommandProcessNode } from "./command-process-ledger.ts";
 
@@ -170,16 +173,32 @@ export function didReleaseObservedExecutor(
 }
 
 /**
+Why a process observation failed; `unclassified` is a failure that was not the
+host refusing an answer.
+*/
+export type ProcessObservationFailureCause = ObservationFailure | "unclassified";
+
+class HostObservationError extends Error {
+    readonly failure: ObservationFailure;
+
+    constructor(failure: ObservationFailure, detail: string) {
+        super(`Host process observation failed (${failure}): ${detail}`);
+        this.name = "HostObservationError";
+        this.failure = failure;
+    }
+}
+
+/**
 The observed value, or an error naming why the host could not be observed:
 a failed observation is never an absent process.
 */
 function observedOrThrow<T>(observation: Observation<T>): T {
     if (observation.status === "observed") return observation.value;
-    throw new Error(`Host process observation failed (${observation.failure}): ${observation.detail}`);
+    throw new HostObservationError(observation.failure, observation.detail);
 }
 
-async function readProcesses(): Promise<Map<number, ProcessRecord>> {
-    return observedOrThrow(await observeProcessSnapshotAsync(process.pid));
+async function readProcesses(wait?: ProcessSnapshotWait): Promise<Map<number, ProcessRecord>> {
+    return observedOrThrow(await observeProcessSnapshotAsync(process.pid, wait));
 }
 
 /**
@@ -204,12 +223,17 @@ export function isRecordedProcessAlive(pid: number, expectedStart: string | null
 
 export interface ProcessTreeObserverOptions {
     readonly intervalMs?: number;
+    /**
+  How long an observation may be outstanding before it counts as a failure,
+  and again for every further period it stays outstanding.
+  */
+    readonly attemptMs?: number;
     readonly maxConsecutiveFailures?: number;
     readonly isActive?: () => boolean;
     readonly onSuccess?: () => void;
-    readonly onTransientFailure?: (consecutiveFailures: number) => void;
+    readonly onTransientFailure?: (consecutiveFailures: number, cause: ProcessObservationFailureCause) => void;
     readonly onRecovered?: (priorFailures: number) => void;
-    readonly onPersistentFailure?: (consecutiveFailures: number) => void;
+    readonly onPersistentFailure?: (consecutiveFailures: number, cause: ProcessObservationFailureCause) => void;
 }
 
 /**
@@ -217,6 +241,12 @@ Shared background process-tree observer for both ACP and Commands supervisors.
 Isolated transient host snapshot stalls (for example, `/bin/ps` contention
 under heavy parallel load) are retried instead of poisoning settlement or
 aborting healthy work. Persistent consecutive failures still fail closed.
+
+A host too busy to list its processes in time is not helped by ending the
+listing and starting another: that throws away the work done and adds more. One
+listing is left to finish within the whole failure budget, and each period it
+is outstanding counts as a failure, so the budget is no longer than that of
+separate attempts and a late answer is still an answer.
 */
 export function startProcessTreeObserver(
     tree: CommandProcessTree,
@@ -228,32 +258,48 @@ export function startProcessTreeObserver(
     readonly persistentlyFailed: boolean;
 } {
     const intervalMs = options.intervalMs ?? PROCESS_OBSERVATION_INTERVAL_MS;
+    const attemptMs = options.attemptMs ?? PROCESS_SNAPSHOT_TIMEOUT_MS;
     const maxFailures = options.maxConsecutiveFailures ?? PROCESS_OBSERVATION_MAX_CONSECUTIVE_FAILURES;
     let isStopped = false;
+    let attempt: { readonly startedAt: number; readonly controller: AbortController } | undefined;
     let observing: Promise<void> | undefined;
     let consecutiveFailures = 0;
     let transientFailures = 0;
     let isPersistentlyFailed = false;
 
+    const recordFailure = (cause: ProcessObservationFailureCause): void => {
+        consecutiveFailures += 1;
+        transientFailures += 1;
+        if (consecutiveFailures < maxFailures) {
+            options.onTransientFailure?.(consecutiveFailures, cause);
+            return;
+        }
+        attempt?.controller.abort();
+        if (isPersistentlyFailed) return;
+        isPersistentlyFailed = true;
+        options.onPersistentFailure?.(consecutiveFailures, cause);
+    };
+
     const observeOnce = async (): Promise<void> => {
+        const controller = new AbortController();
+        attempt = { startedAt: performance.now(), controller };
+        const outstanding = setInterval(() => {
+            if (!controller.signal.aborted) recordFailure("timeout");
+        }, attemptMs);
+        outstanding.unref();
         try {
-            await tree.observe();
+            await tree.observe({ timeoutMs: attemptMs * maxFailures, signal: controller.signal });
+            if (controller.signal.aborted) return;
             const prior = consecutiveFailures;
             consecutiveFailures = 0;
             if (prior > 0) options.onRecovered?.(prior);
             options.onSuccess?.();
-        } catch {
-            consecutiveFailures += 1;
-            transientFailures += 1;
-            if (consecutiveFailures >= maxFailures) {
-                if (!isPersistentlyFailed) {
-                    isPersistentlyFailed = true;
-                    options.onPersistentFailure?.(consecutiveFailures);
-                }
-            } else {
-                options.onTransientFailure?.(consecutiveFailures);
-            }
+        } catch (error) {
+            // An observation this owner ended is not a further failure.
+            if (!controller.signal.aborted) recordFailure(error instanceof HostObservationError ? error.failure : "unclassified");
         } finally {
+            clearInterval(outstanding);
+            attempt = undefined;
             observing = undefined;
         }
     };
@@ -270,7 +316,21 @@ export function startProcessTreeObserver(
         async stop(): Promise<void> {
             isStopped = true;
             clearInterval(timer);
-            await observing;
+            if (!attempt) return;
+            // The observation in flight may hold the last sight of a
+            // descendant, so it keeps its ordinary time, and no longer.
+            const { startedAt, controller } = attempt;
+            const expiry = setTimeout(
+                () => {
+                    controller.abort();
+                },
+                Math.max(0, attemptMs - (performance.now() - startedAt))
+            );
+            try {
+                await observing;
+            } finally {
+                clearTimeout(expiry);
+            }
         },
         get consecutiveFailures(): number {
             return consecutiveFailures;
@@ -293,7 +353,7 @@ function signalProcess(pid: number, signal: NodeJS.Signals): void {
 }
 
 export interface CommandProcessTreeHost {
-    readonly snapshot: () => Promise<Map<number, ProcessRecord>>;
+    readonly snapshot: (wait?: ProcessSnapshotWait) => Promise<Map<number, ProcessRecord>>;
     readonly signal: (pid: number, signal: NodeJS.Signals) => void;
     readonly now: () => number;
     readonly pause: (milliseconds: number) => Promise<unknown>;
@@ -425,7 +485,7 @@ export class CommandProcessTree {
         };
     }
 
-    observe(): Promise<CommandProcessNode[]> {
+    observe(wait?: ProcessSnapshotWait): Promise<CommandProcessNode[]> {
         if (!this.pending) {
             // A snapshot already in flight at root exit may still contain its
             // final descendants. Use its original observation phase for discovery
@@ -433,7 +493,7 @@ export class CommandProcessTree {
             const rootExitedAtStart = this.rootExited;
             this.pending = (async () => {
                 try {
-                    const processes = await this.host.snapshot();
+                    const processes = await this.host.snapshot(wait);
                     this.observerStart ??= processes.get(process.pid)?.started;
                     return this.ledger
                         .observe(processes, this.rootPid, process.pid, rootExitedAtStart)

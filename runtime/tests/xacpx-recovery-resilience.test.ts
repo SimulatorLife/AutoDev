@@ -1595,7 +1595,15 @@ test("the Incur recovery operation and CLI xacpx list expose actionable recovery
     );
     writeSync(ticket.receipt, "failed=observation_failed\n");
     closeSync(ticket.receipt);
-    if (ticket.diagnostics !== undefined) closeSync(ticket.diagnostics);
+    assert.ok(ticket.diagnostics !== undefined);
+    for (const event of [
+        { event: "observation_warning", at: "2026-12-29T20:00:00.000Z", consecutiveFailures: 1 },
+        { event: "observation_recovered", at: "2026-12-29T20:00:02.000Z", priorFailures: 1 },
+        { event: "observation_warning", at: "2026-12-30T03:09:45.000Z", consecutiveFailures: 1, cause: "timeout" },
+        { event: "observation_warning", at: "2026-12-30T03:10:05.000Z", consecutiveFailures: 5, cause: "timeout" }
+    ])
+        writeSync(ticket.diagnostics, `${JSON.stringify(event)}\n`);
+    closeSync(ticket.diagnostics);
     journal.close();
 
     // The canonical Incur CLI exposes the dirty journal summary.
@@ -1627,13 +1635,18 @@ test("the Incur recovery operation and CLI xacpx list expose actionable recovery
             xacpxCoordinators: Array<{
                 coordinatorSession: string;
                 recoveryState: string;
-                blockingScopes: Array<{ failureReason?: string }>;
+                blockingScopes: Array<{ failureReason?: string; observationGap?: unknown }>;
             }>;
         };
         assert.equal(body.summary.blockedCoordinators, 1);
         assert.equal(body.xacpxCoordinators[0]?.coordinatorSession, "diag-coord");
         assert.equal(body.xacpxCoordinators[0]?.recoveryState, "failed_process_observation");
         assert.equal(body.xacpxCoordinators[0]?.blockingScopes[0]?.failureReason, "observation_failed");
+        assert.deepEqual(
+            body.xacpxCoordinators[0]?.blockingScopes[0]?.observationGap,
+            { at: "2026-12-30T03:10:05.000Z", consecutiveFailures: 5, cause: "timeout" },
+            "the report says when observation was lost and why"
+        );
     } finally {
         restoreCredential();
     }

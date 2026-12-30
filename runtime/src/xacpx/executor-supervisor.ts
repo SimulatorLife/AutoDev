@@ -15,6 +15,7 @@ import {
     observedExecutorGate,
     observeExecutorGate,
     PROCESS_OBSERVATION_INTERVAL_MS,
+    type ProcessObservationFailureCause,
     startProcessTreeObserver
 } from "../mcp/command-process-tree.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
@@ -66,6 +67,7 @@ export type ExecutorDiagnostic =
           readonly event: "observation_warning";
           readonly at: string;
           readonly consecutiveFailures: number;
+          readonly cause: ProcessObservationFailureCause;
       }
     | {
           readonly event: "observation_recovered";
@@ -314,12 +316,13 @@ export async function startExecutor(
                 intervalMs: PROCESS_OBSERVATION_INTERVAL_MS,
                 isActive: () => !cleanup && !isRootExited,
                 onSuccess: recordIdentity,
-                onTransientFailure: (consecutiveFailures) => {
+                onTransientFailure: (consecutiveFailures, cause) => {
                     if (consecutiveFailures === 1) {
                         appendExecutorDiagnostic(diagnostics, {
                             event: "observation_warning",
                             at: new Date().toISOString(),
-                            consecutiveFailures
+                            consecutiveFailures,
+                            cause
                         });
                     }
                 },
@@ -330,12 +333,13 @@ export async function startExecutor(
                         priorFailures
                     });
                 },
-                onPersistentFailure: (consecutiveFailures) => {
+                onPersistentFailure: (consecutiveFailures, cause) => {
                     failure ??= "observation_failed";
                     appendExecutorDiagnostic(diagnostics, {
                         event: "observation_warning",
                         at: new Date().toISOString(),
-                        consecutiveFailures
+                        consecutiveFailures,
+                        cause
                     });
                     // No later process snapshot can reconstruct this gap. Stop further
                     // unobserved work via the same cleanup owner, preserving the failure.

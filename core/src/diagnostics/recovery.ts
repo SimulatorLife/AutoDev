@@ -13,6 +13,21 @@ export const xacpxRecoveryStateSchema = z.enum([
 
 export type XacpxRecoveryStateContract = z.infer<typeof xacpxRecoveryStateSchema>;
 
+/**
+The worst gap in an executor's process observation: when it was recorded, how
+many consecutive observations had failed, and why the last one did. The cause
+is null for a record written before causes were kept.
+*/
+export const executorObservationGapSchema = z
+    .object({
+        at: z.string(),
+        consecutiveFailures: z.number().int().positive(),
+        cause: z.string().nullable()
+    })
+    .readonly();
+
+export type ExecutorObservationGap = z.infer<typeof executorObservationGapSchema>;
+
 export const xacpxBlockingScopeSchema = z
     .object({
         scope: z.enum(["coordinator", "worker_and_path"]),
@@ -27,7 +42,8 @@ export const xacpxBlockingScopeSchema = z
         cwd: z.string().optional(),
         readOnly: z.boolean().optional(),
         settlementState: z.string(),
-        failureReason: z.string().optional()
+        failureReason: z.string().optional(),
+        observationGap: executorObservationGapSchema.optional()
     })
     .readonly();
 

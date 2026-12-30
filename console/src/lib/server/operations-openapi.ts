@@ -9386,6 +9386,11 @@ export interface operations {
                                     readOnly?: boolean;
                                     settlementState: string;
                                     failureReason?: string;
+                                    readonly observationGap?: {
+                                        at: string;
+                                        consecutiveFailures: number;
+                                        cause: string | null;
+                                    };
                                 }[];
                                 recommendedAction: string;
                                 recoveryTickets: number | null;
