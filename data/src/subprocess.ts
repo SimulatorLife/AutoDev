@@ -38,7 +38,7 @@ export interface CommandOptions {
   process itself has, exactly as the process it replaces did; it is not
   extended with it.
   */
-    readonly env?: NodeJS.ProcessEnv | undefined;
+    readonly env?: Readonly<Record<string, string | undefined>> | undefined;
     /**
   Whether to hide the subprocess window on Windows.
   */

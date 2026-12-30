@@ -867,6 +867,53 @@ test("child session overview identifies the exact worker model instead of the na
     assert.match(markup, /Parent native session/u);
 });
 
+test("a managed worker's page states the worker's own evidence, never its parent's", () => {
+    const base = sessionDiagnosticsReport();
+    assert.ok(isSessionDiagnosticsReport(base));
+    const pin = {
+        sessionId: "child-worker-own",
+        parentSessionId: "native:chatgpt:aaaaaaaaaaaaaaaaaaaaaaaa",
+        acpSessionId: "worker-acp",
+        role: "worker",
+        provider: "lattice",
+        model: "deepseek-v4.1-flash",
+        servedModel: "deepseek-v4.1-flash",
+        reasoningEffort: null,
+        transport: "acp" as const,
+        cwd: "/worker-project",
+        createdAt: "2026-12-30T14:40:00.000Z",
+        updatedAt: "2026-12-30T14:54:31.000Z",
+        closedAt: null
+    };
+    const report = {
+        ...base,
+        requestedId: pin.sessionId,
+        threads: [],
+        aggregates: { ...base.aggregates, threadCount: 0, turnsTotal: 0 },
+        acpPins: [pin],
+        nativeSession: {
+            startedAt: "2026-12-29T01:00:00.000Z",
+            lastObservedAt: "2026-12-30T20:00:00.000Z",
+            endedAt: null,
+            lastEvent: "tool_stop",
+            model: null,
+            workspace: "ParentProject"
+        }
+    };
+    const markup = render("overview", undefined, report);
+    const header = markup.slice(0, markup.indexOf("Parent native session"));
+    assert.match(header, /2026-12-30T14:40:00/u, "the worker's own start");
+    assert.match(header, /2026-12-30T14:54:31/u, "the worker's own last activity");
+    assert.doesNotMatch(header, /2026-12-29T01:00:00|2026-12-30T20:00:00|ParentProject|No tool call in flight/u);
+    assert.doesNotMatch(markup, /are not observed/u, "the parent's missing transcript is not the worker's");
+    assert.match(markup, />Session tokens</u, "the worker's token evidence has its panel");
+    assert.doesNotMatch(markup, />Context, prompts and tools</u, "rollout counts are not shown as zeros");
+
+    const closed = render("overview", undefined, { ...report, acpPins: [{ ...pin, closedAt: "2026-12-30T14:55:00.000Z" }] });
+    assert.match(closed, /2026-12-30T14:55:00/u);
+    assert.match(closed, /End observed/u);
+});
+
 test("a ChatGPT session's header shows its observed activity instead of an unreported start, end or CLI", () => {
     const base = sessionDiagnosticsReport();
     const firstObservedAt = "2026-12-09T17:31:26.000Z";

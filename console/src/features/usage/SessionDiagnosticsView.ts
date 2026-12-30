@@ -442,6 +442,15 @@ function scopedSessionPin(report: SessionDiagnosticsReport): AcpPinRecord | unde
     return report.acpPins?.find((pin) => pin.sessionId === id || pin.acpSessionId === id);
 }
 
+/**
+The host session the page is about. A managed worker's report also carries the
+native session that delegated it; that session's lifecycle, workspace and
+missing transcript are the parent's facts, never the worker's.
+*/
+function ownNativeSession(report: SessionDiagnosticsReport): SessionDiagnosticsReport["nativeSession"] {
+    return scopedSessionPin(report) ? undefined : report.nativeSession;
+}
+
 const NOT_APPLICABLE_LABEL = "Not applicable";
 
 /**
@@ -505,7 +514,9 @@ What is running in the session now, from the evidence each kind of session
 has: an open rollout turn, or a native session's last observed event.
 */
 function liveState(report: SessionDiagnosticsReport, rootId: string | undefined, now: number): string {
-    const native = report.nativeSession;
+    const pin = scopedSessionPin(report);
+    if (pin && report.threads.length === 0) return pin.closedAt ? "End observed" : NOT_OBSERVED_LABEL;
+    const native = ownNativeSession(report);
     if (!native) return report.live?.openThreads.some((thread) => thread.id === rootId) === true ? "Open turn" : "Not running";
     if (native.endedAt) return "End observed";
     if (isNativeToolCallInFlight(native.lastEvent, native.lastObservedAt, now)) return "Tool call in flight";
@@ -581,33 +592,37 @@ function clientVersionValue(report: SessionDiagnosticsReport): React.ReactNode {
 
 function renderContextHeader(report: SessionDiagnosticsReport, now: number, state: SessionDiagnosticsViewState): React.JSX.Element {
     const pin = scopedSessionPin(report);
-    const native = report.nativeSession;
+    const native = ownNativeSession(report);
     const root = report.threads.find((thread) => thread.parentId === null);
     const live = liveState(report, root?.id, now);
-    const workspace = root?.cwd ?? native?.workspace ?? null;
+    const workspace = root?.cwd ?? pin?.cwd ?? native?.workspace ?? null;
     const started = native
         ? (native.startedAt ?? undefined)
-        : report.threads
+        : (report.threads
               .map((thread) => thread.start)
               .filter((value): value is string => typeof value === "string")
-              .sort(compareStrings)[0];
+              .sort(compareStrings)[0] ?? pin?.createdAt);
     const ended = native
         ? (native.endedAt ?? undefined)
-        : report.threads
+        : (report.threads
               .map((thread) => thread.end)
               .filter((value): value is string => typeof value === "string")
               .sort(compareStrings)
-              .at(-1);
+              .at(-1) ??
+          pin?.closedAt ??
+          undefined);
+    const lastActivity = native?.lastObservedAt ?? pin?.updatedAt;
     // A native host has no rollout threads and, for ChatGPT, no CLI: those
     // fields do not apply rather than being unobserved.
     const isNativeWithoutThreads = native !== undefined && report.threads.length === 0;
+    const observedThreads = pin && report.threads.length === 0 ? NOT_OBSERVED_VALUE : String(report.aggregates.threadCount);
     const transcript = scopedNativeTranscript(report, state);
     return React.createElement(
         DetailGrid,
         { columns: 3 },
         React.createElement(DetailValue, { label: "Session" }, report.rootSessionId ?? report.requestedId),
         React.createElement(DetailValue, { label: "Project" }, workspaceCell(workspace)),
-        React.createElement(DetailValue, { label: "Threads" }, isNativeWithoutThreads ? NOT_APPLICABLE_LABEL : String(report.aggregates.threadCount)),
+        React.createElement(DetailValue, { label: "Threads" }, isNativeWithoutThreads ? NOT_APPLICABLE_LABEL : observedThreads),
         React.createElement(
             DetailValue,
             { label: "Started" },
@@ -616,8 +631,8 @@ function renderContextHeader(report: SessionDiagnosticsReport, now: number, stat
         React.createElement(
             DetailValue,
             { label: "Ended" },
-            native && !native.endedAt
-                ? lifecycleInstant("Ended", undefined, { value: native.lastObservedAt, note: "Last observed activity; no end reported" })
+            ended === undefined && lastActivity !== undefined
+                ? lifecycleInstant("Ended", undefined, { value: lastActivity, note: "Last observed activity; no end reported" })
                 : React.createElement(InstantDisplay, { value: ended, label: "Ended" })
         ),
         ...renderHostVersionFields(report, transcript, root?.cliVersion),
@@ -965,7 +980,10 @@ Rollout threads measure a Codex session; a session without any is measured
 by the router's spans instead.
 */
 function sessionTokensFor(aggregates: SessionDiagnosticsReport["aggregates"], spans: UsageSessionEvidence | null): React.JSX.Element {
-    return spans && aggregates.threadCount === 0 ? spanTokenStats(spans) : sessionTokenStats(aggregates);
+    if (aggregates.threadCount > 0) return sessionTokenStats(aggregates);
+    return spans
+        ? spanTokenStats(spans)
+        : React.createElement("p", { className: MUTED_BODY_CLASS }, "Token usage could not be read for this session.");
 }
 
 function sessionTokenStats(aggregates: SessionDiagnosticsReport["aggregates"]): React.JSX.Element {
@@ -1016,8 +1034,8 @@ function routerTurnStats(aggregates: SessionDiagnosticsReport["aggregates"], est
         }),
         React.createElement(StatCard, {
             title: "Turns",
-            value: count(aggregates.turnsTotal),
-            subtitle: `${count(aggregates.gapsCount)} gap(s) of 60s or more`
+            value: count(aggregates.threadCount === 0 ? null : aggregates.turnsTotal),
+            subtitle: aggregates.threadCount === 0 ? "No session rollout was observed" : `${count(aggregates.gapsCount)} gap(s) of 60s or more`
         }),
         React.createElement(StatCard, {
             title: "Estimated cost",
@@ -2378,7 +2396,7 @@ function renderAcpPinsPanel(
         : null;
 }
 
-function renderOverviewCharts(report: SessionDiagnosticsReport, isNativeWithoutRollouts: boolean): React.ReactNode[] {
+function renderOverviewCharts(report: SessionDiagnosticsReport, isWithoutRollouts: boolean): React.ReactNode[] {
     const aggregates = report.aggregates;
     const routerObserved = report.found && (report.router.length > 0 || aggregates.routerRequests > 0);
     const byProvider = routerObserved
@@ -2448,7 +2466,7 @@ function renderOverviewCharts(report: SessionDiagnosticsReport, isNativeWithoutR
                 barClass: CHART_PALETTE.series1.bar
             })
         ),
-        isNativeWithoutRollouts
+        isWithoutRollouts
             ? null
             : panel(
                   "Turns by outcome",
@@ -2460,8 +2478,8 @@ function renderOverviewCharts(report: SessionDiagnosticsReport, isNativeWithoutR
                       barClass: CHART_PALETTE.series2.bar
                   })
               ),
-        isNativeWithoutRollouts ? null : panel("Top tool calls", toolCallsChart),
-        isNativeWithoutRollouts
+        isWithoutRollouts ? null : panel("Top tool calls", toolCallsChart),
+        isWithoutRollouts
             ? null
             : panel(
                   "Tool failures by category",
@@ -2507,18 +2525,21 @@ function renderOverview(
     const sessionThreadColumns = threadColumns(state, report.router);
     const skillRows = sessionSkillUsage(report);
     const sessionSkillColumns = skillUsageColumns(state);
-    const isNativeWithoutRollouts = report.nativeSession !== undefined && report.threads.length === 0;
+    const worker = scopedSessionPin(report);
+    // A native host and a managed worker have no rollout, so the panels read
+    // from one do not apply. The worker's tokens are on the Router's spans.
+    const isWithoutRollouts = (worker !== undefined || report.nativeSession !== undefined) && report.threads.length === 0;
 
     const transcript = scopedNativeTranscript(report, state);
     const nativeUsageAggregate = scopedNativeUsageAggregate(report, state);
     const nativeSessionPanel = report.nativeSession
         ? panel(
-              scopedSessionPin(report) ? "Parent native session" : "Native session",
+              worker ? "Parent native session" : "Native session",
               React.createElement(
                   "div",
                   { className: PANEL_CONTENT_STACK_CLASS },
                   renderNativeSummaryGrid(report.nativeSession, report.clientSurface),
-                  transcript === undefined
+                  transcript === undefined && worker === undefined
                       ? React.createElement(
                             "p",
                             { className: MUTED_BODY_CLASS },
@@ -2543,7 +2564,7 @@ function renderOverview(
             { className: PAGE_SECTION_STACK_CLASS },
             nativeSessionPanel,
             transcript === undefined ? renderNativeUsageAggregatePanel(nativeUsageAggregate) : renderNativeTranscriptPanel(transcript),
-            renderNativeInvocationEvidencePanel(report.nativeSession?.invocationEvidence),
+            renderNativeInvocationEvidencePanel(ownNativeSession(report)?.invocationEvidence),
             renderMcpActivityPanel(spans, spansFailure, state.scope),
             renderProviderToolActivityPanel(spans, state.scope),
             renderChildUsagePanel(childUsage),
@@ -2551,7 +2572,7 @@ function renderOverview(
             peerRequestsPanel,
             linkedGoalsPanel,
             renderAcpPinsPanel(acpPins, childUsageById, state),
-            isNativeWithoutRollouts ? null : panel("Session tokens", sessionTokensFor(aggregates, spans)),
+            isWithoutRollouts && worker === undefined ? null : panel("Session tokens", sessionTokensFor(aggregates, spans)),
             report.changeAttribution
                 ? React.createElement(ChangeAttributionPanel, {
                       report: report.changeAttribution,
@@ -2562,13 +2583,13 @@ function renderOverview(
                       ...(state.customRange !== undefined && { customRange: state.customRange })
                   })
                 : null,
-            !isNativeWithoutRollouts || aggregates.routerRequests > 0
+            !isWithoutRollouts || aggregates.routerRequests > 0
                 ? panel("Router and turns", routerTurnStats(aggregates, spans?.estimatedCostUsd ?? null))
                 : null,
-            isNativeWithoutRollouts ? null : panel("Context, prompts and tools", contextPromptToolStats(aggregates)),
+            isWithoutRollouts ? null : panel("Context, prompts and tools", contextPromptToolStats(aggregates)),
             panel("Delegation", delegationStats(report.delegation)),
-            ...renderOverviewCharts(report, isNativeWithoutRollouts),
-            isNativeWithoutRollouts
+            ...renderOverviewCharts(report, isWithoutRollouts),
+            isWithoutRollouts
                 ? null
                 : panel(
                       "Threads",
@@ -2580,7 +2601,7 @@ function renderOverview(
                           label: "Session threads"
                       })
                   ),
-            isNativeWithoutRollouts
+            isWithoutRollouts
                 ? null
                 : panel(
                       "Skill usage",
