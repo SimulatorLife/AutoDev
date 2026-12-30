@@ -5,6 +5,7 @@ import type { ControlApiProviderRecord } from "@simulatorlife/autodev-core";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { ProviderEnablementControl } from "../src/features/providers/ProviderEnablementControl.ts";
 import { ProviderLimitsControls } from "../src/features/providers/ProviderLimitsControls.ts";
 
 function createMockProvider(overrides?: Partial<ControlApiProviderRecord>): ControlApiProviderRecord {
@@ -79,6 +80,12 @@ function createMockProvider(overrides?: Partial<ControlApiProviderRecord>): Cont
     };
 }
 
+function buttonWith(markup: string, attribute: string): string {
+    const button = markup.match(/<button\b[^>]*>/gu)?.find((tag) => tag.includes(attribute));
+    assert.ok(button, `no button with ${attribute}`);
+    return button;
+}
+
 test("ProviderLimitsControls renders steppers with truthful labels, step values, and display", () => {
     const provider = createMockProvider({
         agentLimits: { perSession: 5, acrossSessions: 20 }
@@ -128,15 +135,17 @@ test("ProviderLimitsControls renders infinity symbol and clamped step when unlim
     );
 
     // Steppers display ∞ with title "Unlimited"
-    assert.match(markup, /data-limit-value="anthropic-perSession"[^>]*title="Unlimited"[^>]*>∞<\/span>/u);
-    assert.match(markup, /data-limit-value="anthropic-acrossSessions"[^>]*title="Unlimited"[^>]*>∞<\/span>/u);
+    assert.match(markup, /data-limit-value="anthropic-perSession"[^>]*aria-label="Unlimited"[^>]*>∞<\/span>/u);
+    assert.match(markup, /data-limit-value="anthropic-acrossSessions"[^>]*aria-label="Unlimited"[^>]*>∞<\/span>/u);
 
     // Stepping an unlimited axis starts from minimum (1)
     assert.match(markup, /<button\b(?=[^>]*name="setPerSession")(?=[^>]*value="1")[^>]*data-step="anthropic-perSession-minus"/u);
     assert.match(markup, /<button\b(?=[^>]*name="setPerSession")(?=[^>]*value="2")[^>]*data-step="anthropic-perSession-plus"/u);
 
-    // Unlimited button state is checked
-    assert.match(markup, /data-limit-unlimited="anthropic"[^>]*data-checked="true"/u);
+    // Unlimited is the limit in force, so its button is pressed and has nothing to submit.
+    const unlimited = buttonWith(markup, 'data-limit-unlimited="anthropic"');
+    assert.match(unlimited, /aria-pressed="true"/u);
+    assert.match(unlimited, / disabled=""/u);
     assert.match(markup, /✓<\/span>/u);
 
     // No contradictory empty state
@@ -153,14 +162,17 @@ test("ProviderLimitsControls clamps a step to the range a provider limit may tak
         })
     );
 
-    // The ceiling holds: a step up from the maximum stays at the maximum.
-    assert.match(markup, /<button\b(?=[^>]*name="setPerSession")(?=[^>]*value="999")[^>]*data-step="anthropic-perSession-plus"/u);
+    // The ceiling holds: there is no step up from the maximum.
+    const perSessionPlus = buttonWith(markup, 'data-step="anthropic-perSession-plus"');
+    assert.match(perSessionPlus, / disabled=""/u);
+    assert.match(perSessionPlus, /title="Already at the maximum of 999"/u);
+    assert.doesNotMatch(buttonWith(markup, 'data-step="anthropic-perSession-minus"'), / disabled=""/u);
     assert.match(markup, /<button\b(?=[^>]*name="setPerSession")(?=[^>]*value="998")[^>]*data-step="anthropic-perSession-minus"/u);
 
-    // The floor holds: a step down from one stays at one. Zero is not a limit
+    // The floor holds: there is no step down from one. Zero is not a limit
     // here -- it would read as "no agents allowed", which is a different
     // decision from "no limit set".
-    assert.match(markup, /<button\b(?=[^>]*name="setAcrossSessions")(?=[^>]*value="1")[^>]*data-step="anthropic-acrossSessions-minus"/u);
+    assert.match(buttonWith(markup, 'data-step="anthropic-acrossSessions-minus"'), / disabled=""/u);
     assert.match(markup, /<button\b(?=[^>]*name="setAcrossSessions")(?=[^>]*value="2")[^>]*data-step="anthropic-acrossSessions-plus"/u);
 });
 
@@ -216,45 +228,39 @@ test("ProviderLimitsControls satisfies responsive layout class contracts", () =>
         /class="[^"]*inline-flex h-7 w-8 shrink-0 items-center justify-center text-center font-mono text-xs tabular-nums text-fg[^"]*"[^>]*data-limit-value="anthropic-perSession"/u
     );
 
-    // Both actions use an explicit compact Button size and stack in the same cell.
+    // The Unlimited action uses the explicit compact Button size.
     const unlimited = markup.match(/<button\b(?=[^>]*data-limit-unlimited="anthropic")[^>]*>/u)?.[0];
-    const disabled = markup.match(/<button\b(?=[^>]*data-provider-disabled="anthropic")[^>]*>/u)?.[0];
     assert.ok(unlimited);
-    assert.ok(disabled);
     assert.match(unlimited, /px-2 py-1 text-xs font-medium/u);
     assert.match(unlimited, /inline-flex shrink-0 items-center gap-1\.5/u);
-    assert.match(disabled, /px-2 py-1 text-xs font-medium/u);
-    assert.match(disabled, /inline-flex shrink-0 items-center gap-1\.5/u);
     assert.doesNotMatch(unlimited, /px-3|py-1\.5/u);
-    assert.doesNotMatch(disabled, /px-3|py-1\.5/u);
-    assert.match(markup, /<form\b[^>]*class="flex min-w-0 flex-col items-start gap-1"[^>]*data-provider-toggle-form="anthropic"/u);
 });
 
-test("ProviderLimitsControls describes disabled state truthfully and handles toggle forms", () => {
-    const enabledProvider = createMockProvider({ disabled: false });
-    const disabledProvider = createMockProvider({ disabled: true });
+test("ProviderLimitsControls keeps one unlimited axis apart from the other axis's finite limit", () => {
+    const provider = createMockProvider({ agentLimits: { perSession: null, acrossSessions: 5 } });
+    const markup = renderToStaticMarkup(React.createElement(ProviderLimitsControls, { provider, returnTo: "/providers" }));
 
-    const enabledMarkup = renderToStaticMarkup(
-        React.createElement(ProviderLimitsControls, {
-            provider: enabledProvider,
-            returnTo: "/providers"
-        })
-    );
-    const disabledMarkup = renderToStaticMarkup(
-        React.createElement(ProviderLimitsControls, {
-            provider: disabledProvider,
-            returnTo: "/providers"
-        })
-    );
-
-    // Enabled provider: button says Disable, data-checked is false, no "Provider disabled" text
-    assert.match(enabledMarkup, /data-provider-disabled="anthropic"[^>]*data-checked="false"[^>]*>[\s\S]*?Disable<\/button>/u);
-    assert.match(enabledMarkup, /aria-label="Disable provider anthropic"/u);
-    assert.equal(enabledMarkup.includes("Provider disabled"), false);
-
-    // Disabled provider: button says Enable, data-checked is true, "Provider disabled" text is present
-    assert.match(disabledMarkup, /data-provider-disabled="anthropic"[^>]*data-checked="true"[^>]*>[\s\S]*?Enable<\/button>/u);
-    assert.match(disabledMarkup, /aria-label="Enable provider anthropic"/u);
-    assert.ok(disabledMarkup.includes("Provider disabled"));
-    assert.match(disabledMarkup, /<span class="[^"]*text-warning font-medium[^"]*">Provider disabled<\/span>/u);
+    assert.match(markup, /data-limit-value="anthropic-perSession"[^>]*aria-label="Unlimited"/u);
+    assert.match(markup, /data-limit-value="anthropic-acrossSessions"[^>]*>5<\/span>/u);
+    assert.match(markup, /name="perSession" value="unlimited"/u);
+    assert.match(markup, /name="acrossSessions" value="5"/u);
+    const unlimited = buttonWith(markup, 'data-limit-unlimited="anthropic"');
+    assert.match(unlimited, /aria-pressed="false"/u);
+    assert.doesNotMatch(unlimited, / disabled=""/u);
 });
+
+for (const [disabled, state, action] of [
+    [false, "Enabled", "Disable provider anthropic, preserving"],
+    [true, "Disabled", "Enable provider anthropic, restoring"]
+] as const) {
+    test(`ProviderEnablementControl shows ${state} and submits only the opposite state`, () => {
+        const provider = createMockProvider({ disabled });
+        const markup = renderToStaticMarkup(React.createElement(ProviderEnablementControl, { provider, returnTo: "/providers" }));
+
+        assert.match(markup, new RegExp(`>${state}</button>`, "u"));
+        assert.match(markup, new RegExp(`aria-label="${state}: ${action}`, "u"));
+        assert.match(markup, /action="\/api\/providers\/anthropic"/u);
+        assert.match(markup, new RegExp(`name="disabled" value="${String(!disabled)}"`, "u"));
+        assert.equal(markup.match(/<input\b/gu)?.length, 3, "the route accepts exactly three fields");
+    });
+}

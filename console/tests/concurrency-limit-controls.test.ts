@@ -102,7 +102,7 @@ test("ConcurrencyLimitControl renders stepper and checked Unlimited button when 
     assert.match(markup, /data-concurrency-stepper="true"/);
     assert.match(markup, />∞<\/span>/);
     assert.match(markup, /data-concurrency-unlimited="true"/);
-    assert.match(markup, /data-checked="true"/);
+    assert.match(markup, /<button[^>]*disabled=""[^>]*aria-pressed="true"[^>]*data-concurrency-unlimited="true"/);
     // Nothing declared a limit, so the limit in force is the router's default.
     // It is not the config file's limit, and saying so is the point: the
     // Runtime publishes the source rather than the Console inferring it.
@@ -122,7 +122,7 @@ test("ConcurrencyLimitControl renders numeric value and unchecked Unlimited butt
     assert.match(markup, /name="returnTo" value="\/agents\/orchestrator"/);
     assert.match(markup, /name="revision" value="2"/);
     assert.match(markup, />8<\/span>/);
-    assert.match(markup, /data-checked="false"/);
+    assert.match(markup, /aria-pressed="false"/);
     // The limit in force is the config file's own limit, and the page says so.
     // The Runtime used to publish the config file's *location* under this field,
     // so this branch was unreachable and every configured limit was labelled a
@@ -143,8 +143,8 @@ test("ConcurrencyLimitControl clamps a step to the range a concurrency limit may
             returnTo: "/agents"
         })
     );
-    // The ceiling holds: a step up from the maximum stays at the maximum.
-    assert.match(atCeiling, /<button\b(?=[^>]*name="setLimit")(?=[^>]*value="999")[^>]*data-step="concurrency-plus"/u);
+    // The ceiling holds: there is no step up from the maximum.
+    assert.match(atCeiling, /<button\b(?=[^>]*name="setLimit")(?=[^>]*disabled="")[^>]*data-step="concurrency-plus"/u);
     assert.match(atCeiling, /<button\b(?=[^>]*name="setLimit")(?=[^>]*value="998")[^>]*data-step="concurrency-minus"/u);
 
     const atFloor = renderToStaticMarkup(
@@ -153,10 +153,10 @@ test("ConcurrencyLimitControl clamps a step to the range a concurrency limit may
             returnTo: "/agents"
         })
     );
-    // The floor holds: a step down from zero stays at zero. Zero is a real
+    // The floor holds: there is no step down from zero. Zero is a real
     // limit here -- "no subagent threads at all" is a decision an operator can
     // make -- so it is a floor rather than a value the control steps past.
-    assert.match(atFloor, /<button\b(?=[^>]*name="setLimit")(?=[^>]*value="0")[^>]*data-step="concurrency-minus"/u);
+    assert.match(atFloor, /<button\b(?=[^>]*name="setLimit")(?=[^>]*disabled="")[^>]*data-step="concurrency-minus"/u);
     assert.match(atFloor, /<button\b(?=[^>]*name="setLimit")(?=[^>]*value="1")[^>]*data-step="concurrency-plus"/u);
 });
 

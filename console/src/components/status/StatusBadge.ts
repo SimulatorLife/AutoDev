@@ -4,7 +4,8 @@ import React from "react";
 import { MUTED_TEXT_CLASS } from "../ui/text-classes.ts";
 import { ACCENT_TONE_CLASS, ERROR_TONE_CLASS, NEUTRAL_TONE_CLASS, SUCCESS_TONE_CLASS, WARNING_TONE_CLASS } from "../ui/tones.ts";
 
-export type StatusBadgeVariant = "configured" | "valid" | "invalid" | "ready" | "unavailable" | "converged" | "pending" | "error" | "not-observed";
+export type StatusBadgeVariant =
+    "configured" | "valid" | "invalid" | "ready" | "unavailable" | "converged" | "pending" | "error" | "not-observed" | "enabled" | "disabled";
 
 /**
 A status the badge can be handed.
@@ -45,6 +46,10 @@ defined in app/globals.css. No raw Tailwind palette utility is used here:
 
 - configured, pending: accent (an assigned/active value awaiting or
   reflecting an operator decision; not itself a correctness claim).
+- enabled: success (the operator's own decision, in force).
+- disabled: warning (a decision that keeps the resource out of use; this is
+  the tone the chip already wore for a disabled target, and the cue shape
+  keeps it apart from a genuinely unavailable source).
 - valid, ready, converged: success (explicitly observed correct/healthy
   state).
 - unavailable: warning (a known, non-fatal gap in observed state).
@@ -60,7 +65,9 @@ const BADGE_STYLES: Record<StatusBadgeVariant, string> = {
     converged: SUCCESS_TONE_CLASS,
     pending: ACCENT_TONE_CLASS,
     error: ERROR_TONE_CLASS,
-    "not-observed": NEUTRAL_TONE_CLASS
+    "not-observed": NEUTRAL_TONE_CLASS,
+    enabled: SUCCESS_TONE_CLASS,
+    disabled: WARNING_TONE_CLASS
 };
 
 const DEFAULT_STYLE = NEUTRAL_TONE_CLASS;
@@ -167,7 +174,9 @@ const VARIANT_LABEL: Record<StatusBadgeVariant, string> = {
     converged: "Converged",
     pending: "Pending",
     error: "Error",
-    "not-observed": NOT_OBSERVED_LABEL
+    "not-observed": NOT_OBSERVED_LABEL,
+    enabled: "Enabled",
+    disabled: "Disabled"
 };
 
 /**
@@ -210,20 +219,43 @@ export function statusBadgeLabel(status: StatusBadgeStatus): string {
 }
 
 /**
-Foreground token per status variant, for places that carry the status as a
-mark rather than a word (a dot beside a compact chip). Keeps one vocabulary:
-a status never renders green in one component and success-green in another.
+The shape a status carries when it is drawn as a mark instead of a word.
+
+A compact chip has no room for the word that names its state, so the mark is
+the whole of the state it shows. The shape says it without colour or hover.
 */
-const STATUS_DOT_CLASS: Record<StatusBadgeVariant, string> = {
-    configured: "bg-accent",
-    valid: "bg-success",
-    invalid: "bg-error",
-    ready: "bg-success",
-    unavailable: "bg-warning",
-    converged: "bg-success",
-    pending: "bg-accent",
-    error: "bg-error",
-    "not-observed": "bg-neutral"
+type StatusCueShape = "disc" | "square" | "ring" | "frame" | "triangle" | "dash";
+
+const STATUS_CUE_SHAPE_CLASS: Record<StatusCueShape, string> = {
+    disc: "h-1.5 w-1.5 rounded-full",
+    dash: "h-[2px] w-1.5 rounded-full",
+    square: "h-1.5 w-1.5 rounded-[1px]",
+    ring: "h-2 w-2 rounded-full border-2",
+    frame: "h-2 w-2 rounded-[1px] border-2",
+    triangle: "h-0 w-0 border-b-[5px] border-l-[3px] border-r-[3px] border-l-transparent border-r-transparent"
+};
+
+/**
+The shape and tone each status is drawn with.
+
+States that make the same claim share a mark; states that mean different
+things differ in shape, including the pairs that share a tone.
+*/
+const OBSERVED_GOOD_CUE = { shape: "disc", tone: "bg-success" } as const;
+const OBSERVED_BAD_CUE = { shape: "square", tone: "bg-error" } as const;
+const ASSIGNED_CUE = { shape: "dash", tone: "bg-accent" } as const;
+const STATUS_CUE: Record<StatusBadgeVariant, { readonly shape: StatusCueShape; readonly tone: string }> = {
+    configured: ASSIGNED_CUE,
+    valid: OBSERVED_GOOD_CUE,
+    ready: OBSERVED_GOOD_CUE,
+    converged: OBSERVED_GOOD_CUE,
+    enabled: OBSERVED_GOOD_CUE,
+    pending: ASSIGNED_CUE,
+    invalid: OBSERVED_BAD_CUE,
+    error: OBSERVED_BAD_CUE,
+    disabled: { shape: "ring", tone: "border-warning" },
+    unavailable: { shape: "triangle", tone: "border-b-warning" },
+    "not-observed": { shape: "frame", tone: "border-neutral" }
 };
 
 export interface StatusDotProperties {
@@ -235,19 +267,21 @@ export interface StatusDotProperties {
 }
 
 /**
-A status rendered as a colored mark instead of a word, for dense rows where
+A status rendered as a mark instead of a word, for dense rows where
 repeating "Enabled" beside every item triples the row height. The label stays
 available to assistive technology and as a hover title, so compactness never
-costs the state.
+costs the state, and the mark carries the state in its shape as well as its
+colour, so a reader who cannot see the colour is not left with nothing.
 */
 export function StatusDot({ status, label }: StatusDotProperties): React.JSX.Element {
-    const dot = STATUS_DOT_CLASS[status as StatusBadgeVariant] ?? STATUS_DOT_CLASS["not-observed"];
+    const { shape, tone } = STATUS_CUE[status as StatusBadgeVariant] ?? STATUS_CUE["not-observed"];
     return React.createElement("span", {
-        className: `${dot} inline-block h-1.5 w-1.5 shrink-0 rounded-full`,
+        className: `inline-block shrink-0 ${STATUS_CUE_SHAPE_CLASS[shape]} ${tone}`,
         title: label,
         role: "img",
         "aria-label": label,
-        "data-status": status
+        "data-status": status,
+        "data-status-cue": shape
     });
 }
 

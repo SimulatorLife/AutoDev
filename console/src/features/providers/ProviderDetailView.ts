@@ -34,6 +34,7 @@ import {
     unsupportedProviderModels
 } from "./provider-model-discovery.ts";
 import { CredentialBadge, ProviderStatusBadge, quotaCooldownStatus } from "./provider-status.ts";
+import { ProviderEnablementControl } from "./ProviderEnablementControl.ts";
 import { ProviderExternalLinks } from "./ProviderExternalLinks.ts";
 import { ProviderLimitsControls } from "./ProviderLimitsControls.ts";
 import { ProviderModelApiHostControls } from "./ProviderModelApiHostControls.ts";
@@ -162,13 +163,19 @@ function ProviderHostPanel({
 }
 
 function ProviderLimitsPanel({ provider, returnTo }: { readonly provider: ControlApiProviderRecord; readonly returnTo: string }): React.JSX.Element {
+    const heading = React.createElement(
+        "div",
+        { className: "flex flex-wrap items-center gap-2" },
+        React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Agent limits"),
+        React.createElement(ProviderEnablementControl, { provider, returnTo })
+    );
     return React.createElement(
         "section",
         { className: DETAIL_PANEL_CLASS, "data-section": "provider-agent-limits" },
         React.createElement(
             "div",
             { className: "mb-3" },
-            React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Agent limits"),
+            heading,
             React.createElement(
                 "p",
                 { className: `mt-1 ${MUTED_META_CLASS}` },

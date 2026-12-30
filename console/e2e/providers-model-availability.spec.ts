@@ -242,7 +242,7 @@ test("Provider detail reuses provider-wide controls and navigates in place", asy
     await expect(page).toHaveURL(PROVIDER_DETAIL_URL_PATTERN);
     await expect(page.locator(`[data-role-form="${CLAUDE_PROVIDER_ID}-subagent"]`)).toBeVisible();
     await expect(page.locator(`[data-provider-limits="${CLAUDE_PROVIDER_ID}"]`)).toBeVisible();
-    await expect(page.locator(`[data-provider-disabled="${CLAUDE_PROVIDER_ID}"]`)).toBeVisible();
+    await expect(page.locator(`[data-enablement="provider"][data-enablement-target="${CLAUDE_PROVIDER_ID}"]`)).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.dataset.autodevProviderDetailDocumentToken)).toBe(MOUNTED_DOCUMENT_TOKEN);
     expect(await doesDocumentFitViewport(page)).toBe(true);
 

@@ -105,14 +105,17 @@ export interface StatusChipProperties {
 }
 
 /**
-A chip carrying a status dot instead of a spelled-out state.
+A chip carrying a status mark instead of a spelled-out state.
 
 The suffix costs the column more than the name does: `antigravity-cli:
-enabled` is a 175px chip where `antigravity-cli` with a dot is 112px, and on
+enabled` is a 175px chip where `antigravity-cli` with a mark is 112px, and on
 `/mcps`'s Overrides column that difference was the whole reason every
 override read `codex…`. The same shape was already hand-written on
 `/agents`'s provider summary, which is why this is one component rather than
 the third copy of the same `<Chip><StatusDot/>name</Chip>`.
+
+The mark draws the state's shape as well as its colour, so the state reads in
+grayscale and without a hover; its label is what assistive technology reads.
 */
 export function StatusChip({ status, stateLabel, label, title, href, className }: StatusChipProperties): React.JSX.Element {
     return React.createElement(
@@ -120,7 +123,7 @@ export function StatusChip({ status, stateLabel, label, title, href, className }
         {
             ...(href !== undefined && { href }),
             label: title ?? label,
-            className: className ?? "gap-1.5 font-mono"
+            className: `gap-1.5 ${className ?? "font-mono"}`
         },
         React.createElement(StatusDot, { status, label: stateLabel }),
         label

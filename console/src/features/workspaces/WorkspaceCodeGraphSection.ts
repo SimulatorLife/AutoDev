@@ -5,6 +5,7 @@ import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { DETAIL_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import { NOT_OBSERVED_STATUS, StatusBadge, type StatusBadgeVariant } from "../../components/status/StatusBadge.ts";
+import { formatDurationMs } from "../../components/ui/duration.ts";
 import { MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
 
 interface WorkspaceCodeGraphUnavailable {
@@ -28,12 +29,6 @@ const STATE_BADGE: Readonly<Record<WorkspaceCodeGraphState, { readonly variant: 
     failed: { variant: "error", label: "Failed" },
     ready: { variant: "ready", label: "Ready" }
 };
-
-function formatDurationMs(milliseconds: number): string {
-    if (milliseconds < 1000) return `${String(Math.round(milliseconds))} ms`;
-    const seconds = milliseconds / 1000;
-    return seconds < 60 ? `${seconds.toFixed(1)} s` : `${(seconds / 60).toFixed(1)} min`;
-}
 
 function formatParserCoverage(analysis: WorkspaceCodeGraphAnalysis): string {
     const parts = [`${analysis.backend} backend`, `${String(analysis.nativeFilesUsed)} native`];

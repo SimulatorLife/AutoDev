@@ -2,7 +2,7 @@ import type { ControlApiConcurrencyLimitSource, ControlApiConcurrencyStatus } fr
 import React from "react";
 
 import { Button } from "../../components/forms/Button.ts";
-import { boundedLimitStep, type LimitRange, LimitStepper, UnlimitedLimitButton } from "../../components/forms/LimitControls.ts";
+import { type LimitRange, LimitStepper, UnlimitedLimitButton } from "../../components/forms/LimitControls.ts";
 import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
 import { MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
 
@@ -80,9 +80,6 @@ export function ConcurrencyLimitControl({ concurrency, returnTo }: ConcurrencyLi
     const configSource = concurrency.configSource;
     const isStoredOverride = configSource === "stored_override";
     const configFileLimit = concurrency.maxConcurrentThreadsPerSession;
-    const limitRange = concurrencyLimitRange(configFileLimit);
-    const decreaseValue = String(boundedLimitStep(effectiveLimit, -1, limitRange));
-    const increaseValue = String(boundedLimitStep(effectiveLimit, 1, limitRange));
     const valueAttribute = String(effectiveLimit);
 
     const sourceLabel = isStoredOverride
@@ -123,22 +120,11 @@ export function ConcurrencyLimitControl({ concurrency, returnTo }: ConcurrencyLi
         },
         React.createElement(LimitStepper, {
             value: effectiveLimit,
-            decrease: {
-                name: "setLimit",
-                value: decreaseValue,
-                ariaLabel: "Decrease session concurrency limit",
-                title: "Decrease session concurrency limit",
-                dataAttributes: { "data-step": "concurrency-minus" }
-            },
-            increase: {
-                name: "setLimit",
-                value: increaseValue,
-                ariaLabel: "Increase session concurrency limit",
-                title: "Increase session concurrency limit",
-                dataAttributes: { "data-step": "concurrency-plus" }
-            },
+            range: concurrencyLimitRange(configFileLimit),
+            name: "setLimit",
+            subject: "session concurrency limit",
+            stepId: "concurrency",
             valueDataAttributes: { "data-concurrency-value": valueAttribute },
-            valueTitle: isUnlimited ? "Unlimited (no ceiling)" : undefined,
             valueClassName: "border border-border rounded bg-surface"
         })
     );

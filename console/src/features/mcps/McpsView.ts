@@ -176,11 +176,15 @@ export function McpsView({ servers, runtime, validationIssues, sourceValidity }:
                     testId: "mcp-target-overrides",
                     renderItem: ({ target, enabled }) =>
                         React.createElement(StatusChip, {
-                            status: enabled ? "valid" : "unavailable",
+                            // The canonical state is the target's own enablement, not
+                            // a borrowed one: a disabled override is a decision, and
+                            // it is not the same claim as an unavailable source.
+                            status: enabled ? "enabled" : "disabled",
                             stateLabel: enabled ? "Enabled" : "Disabled",
                             label: target,
-                            // The dot carries the state for sighted readers; this is what puts
-                            // it back for everyone else once the chip truncates.
+                            // The mark carries the state in its shape and its colour; the
+                            // title puts the words back for everyone else once the chip
+                            // truncates.
                             title: `${target}: ${enabled ? "enabled" : "disabled"}`
                         })
                 }),

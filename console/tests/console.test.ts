@@ -98,7 +98,6 @@ import { ChatgptTunnelPanel } from "../src/features/mcps/ChatgptTunnelPanel.ts";
 import type { ProviderModelDiscoveryState } from "../src/features/providers/provider-model-discovery.ts";
 import { ProviderStatusBadge } from "../src/features/providers/provider-status.ts";
 import { providerUsageView } from "../src/features/providers/provider-usage/view.ts";
-import { ProviderLimitsControls } from "../src/features/providers/ProviderLimitsControls.ts";
 import { ProviderRoleControls } from "../src/features/providers/ProviderRoleControls.ts";
 import { toolUsageEvidence } from "../src/features/tools/tool-usage.ts";
 import { toolUsageView } from "../src/features/tools/tool-usage-view.ts";
@@ -136,7 +135,7 @@ import {
     FilterBar,
     FilterSearchField,
     formatCount,
-    formatLatency,
+    formatLatencyMs,
     formatTokenCount,
     GithubView,
     HookEventDetailView,
@@ -4043,9 +4042,9 @@ test("Usage values stay readable at large scales and keep unattributed groups ex
     assert.equal(formatCount(8320), "8,320");
     assert.equal(formatTokenCount(1_443_517_000), "1.4B");
     assert.equal(formatTokenCount(3_561_000), "3.6M");
-    assert.equal(formatLatency(42_364.660695649996), "42.4 s");
-    assert.equal(formatLatency(84.31341649999999), "84.3 ms");
-    assert.equal(formatLatency(null), "Not observed");
+    assert.equal(formatLatencyMs(42_364.660695649996), "42.4 s");
+    assert.equal(formatLatencyMs(84.31341649999999), "84.3 ms");
+    assert.equal(formatLatencyMs(null), "Not observed");
 
     const markup = renderToStaticMarkup(
         React.createElement(UsageView, {
@@ -10736,8 +10735,7 @@ test("AgentsView shows read-only provider summaries that link to Providers", () 
     // carries that as a status mark rather than a spelled-out badge, so density
     // does not cost the state: it must stay available to assistive technology
     // and as a hover title.
-    assert.match(markup, /aria-label="Disabled"/);
-    assert.match(markup, /data-status="unavailable"/);
+    assert.match(markup, /aria-label="Disabled" data-status="disabled" data-status-cue="ring"/);
     // Agent enablement lives on the Agent row; provider controls and routing do not.
     assert.match(markup, /data-enablement-form="agent"/);
     assert.equal((markup.match(/data-enablement-form="agent"/gu) ?? []).length, 1, "each Agent row renders one shared enablement control");
@@ -12309,34 +12307,6 @@ test("the workspace catalog fetcher returns the canonical Incur operation result
     assert.equal(unavailable.kind, "ok");
 });
 
-test("Provider limits keep their labels readable and describe disabled state truthfully", () => {
-    const enabledProvider = PROVIDERS_FIXTURE.providers.find((provider) => !provider.disabled);
-    const disabledProvider = PROVIDERS_FIXTURE.providers.find((provider) => provider.disabled);
-    assert.ok(enabledProvider, "fixture includes an enabled provider");
-    assert.ok(disabledProvider, "fixture includes a disabled provider");
-
-    const enabledMarkup = renderToStaticMarkup(
-        React.createElement(ProviderLimitsControls, {
-            provider: enabledProvider,
-            returnTo: "/providers"
-        })
-    );
-    const disabledMarkup = renderToStaticMarkup(
-        React.createElement(ProviderLimitsControls, {
-            provider: disabledProvider,
-            returnTo: "/providers"
-        })
-    );
-
-    assert.equal(enabledMarkup.includes("Provider disabled"), false);
-    assert.ok(disabledMarkup.includes("Provider disabled"));
-    assert.ok(enabledMarkup.includes('aria-label="Disable provider ' + enabledProvider.id + '"'));
-    assert.ok(disabledMarkup.includes('aria-label="Enable provider ' + disabledProvider.id + '"'));
-    assert.match(enabledMarkup, /Per session/u);
-    assert.match(enabledMarkup, /Across sessions/u);
-    assert.match(enabledMarkup, /flex-col items-start gap-1/u);
-});
-
 test("ProvidersView renders configuration columns and live provider counts", () => {
     const markup = renderToStaticMarkup(
         React.createElement(ProvidersView, {
@@ -12483,8 +12453,9 @@ test("ProvidersView renders configuration columns and live provider counts", () 
     // question. Exactly one status badge per row.
     assert.match(markup, /Missing LITELLM_API_KEY/);
     assert.match(markup, />Disabled</);
-    const badges = markup.match(/data-status="/gu) ?? [];
-    // Two providers, two verdicts: the StatCards do not render badges.
+    const badges = (markup.match(/<[^>]*data-status="[^>]*>/gu) ?? []).filter((tag) => !tag.includes("data-enablement="));
+    // Two providers, two verdicts: the StatCards do not render badges, and the
+    // enablement control reports its own state.
     assert.equal(badges.length, 2);
 
     // Agent Limits: both axes per provider, plus the provider-wide disable.
@@ -12495,7 +12466,7 @@ test("ProvidersView renders configuration columns and live provider counts", () 
         assert.match(markup, new RegExp(`data-limit-value="${provider}-perSession"`));
         assert.match(markup, new RegExp(`data-limit-value="${provider}-acrossSessions"`));
     }
-    assert.match(markup, /action="\/api\/providers\/claude"[\s\S]*?data-provider-disabled="claude"/);
+    assert.match(markup, /action="\/api\/providers\/claude"[\s\S]*?data-enablement="provider" data-enablement-target="claude"/);
 
     assert.match(markup, /data-section="routing-priority"/);
     assert.match(markup, /Each scope tries groups in order; providers within a group share load\./);
@@ -12778,7 +12749,7 @@ test("ProviderDetailView keeps the provider's role and model toggles on its page
     assert.equal(roleForms.length, 2);
     assert.match(markup, /data-section="provider-agent-limits"/);
     assert.match(markup, /data-provider-limits="claude"/);
-    assert.match(markup, /data-provider-disabled="claude"/);
+    assert.match(markup, /data-enablement="provider" data-enablement-target="claude"/);
     assert.equal(
         forms.filter((form) => form.includes('action="/api/providers/claude/limits"')).length,
         1,

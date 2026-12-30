@@ -77,6 +77,7 @@ import { formatDurationMs } from "../../components/ui/duration.ts";
 import { InlineDisplayToggle } from "../../components/ui/InlineDisplayToggle.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { measureRepresentations, type MeasureUnit } from "../../components/ui/measure.ts";
+import { formatCostUsd } from "../../components/ui/metrics.ts";
 import { ACTION_LINK_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import { type ObservedProjectCatalog, unavailableObservedProjectCatalog } from "../../lib/observed-project-context.ts";
 import {
@@ -225,12 +226,6 @@ const TOKEN_FORMATTER = new Intl.NumberFormat("en-US", {
     notation: "compact",
     maximumFractionDigits: 1
 });
-const COST_FORMATTER = new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 4
-});
 const NO_FAILURES_MESSAGE = "No tool call failed in this session's observed rollouts.";
 const NO_EVENTS_MESSAGE = "No router event was observed for this session in the router logs.";
 const NO_ITEMS_MESSAGE = "No rollout item was observed for this session.";
@@ -378,10 +373,6 @@ function percentOf(part: number, whole: number): string {
 
 function percent(value: number | null): string {
     return value === null ? NOT_OBSERVED_LABEL : `${value}%`;
-}
-
-function cost(value: number | null): string {
-    return value === null ? NOT_OBSERVED_LABEL : COST_FORMATTER.format(value);
 }
 
 function chartData(entries: Readonly<Record<string, number>>): readonly BarChartDatum[] {
@@ -1030,7 +1021,7 @@ function routerTurnStats(aggregates: SessionDiagnosticsReport["aggregates"], est
         }),
         React.createElement(StatCard, {
             title: "Estimated cost",
-            value: cost(estimatedCostUsd),
+            value: formatCostUsd(estimatedCostUsd),
             subtitle: "OpenLIT's pricing estimate for the session"
         })
     );
@@ -1889,7 +1880,7 @@ function renderChildUsagePanel(childUsage: SessionChildUsageSummary | null | und
     const totalSubtitle = totalTokens === null ? NOT_OBSERVED_VALUE : `${tokens(totalTokens)} total`;
     // A browser transport reports no tokens or cost, so their absence is a fact of the transport.
     const unreported = <T>(value: T): T | string => (childUsage.isBrowserTransportOnly ? BROWSER_TRANSPORT_UNREPORTED_LABEL : value);
-    const costValue = childUsage.estimatedCostUsd === null ? unreported(NOT_OBSERVED_VALUE) : COST_FORMATTER.format(childUsage.estimatedCostUsd);
+    const costValue = childUsage.estimatedCostUsd === null ? unreported(NOT_OBSERVED_VALUE) : formatCostUsd(childUsage.estimatedCostUsd);
     const requestsCard = React.createElement(StatCard, {
         title: "Child model requests",
         value: count(childUsage.modelRequests),
@@ -3464,7 +3455,7 @@ function spanColumns(): readonly ColumnDef<DataTableFeatures, UsageSessionSpanSu
         {
             id: "cost",
             header: "Cost",
-            cell: ({ row: { original: span } }) => (span.costUsd === null ? NOT_OBSERVED_VALUE : COST_FORMATTER.format(span.costUsd)),
+            cell: ({ row: { original: span } }) => (span.costUsd === null ? NOT_OBSERVED_VALUE : formatCostUsd(span.costUsd)),
             meta: { weight: 100, align: "tokens" }
         }
     ];

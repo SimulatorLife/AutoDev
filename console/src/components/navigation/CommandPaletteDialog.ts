@@ -10,6 +10,7 @@ import { canonicalNavPath } from "../../lib/routes.ts";
 import { LoadingSpinner } from "../status/LoadingSpinner.ts";
 import { MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../ui/text-classes.ts";
 import { NavigationLink } from "./NavigationLink.ts";
+import { paletteResultById, paletteResultId } from "./palette-result-identity.ts";
 import {
     isControlApiSearchResult,
     isSearchDestinationMatch,
@@ -36,6 +37,11 @@ and evaluate before it is interactive, for a control most visits never open.
 */
 
 interface PaletteResult {
+    /**
+  The result's element id: one identity for the DOM element, the announced
+  selection and the keyboard activation, derived injectively from the kind of
+  the result and the exact route it opens.
+  */
     readonly id: string;
     readonly title: string;
     readonly section?: CanonicalNavSection;
@@ -60,13 +66,6 @@ selection costs the row no width: a selection that shifted the text would
 move every line below it when the operator pressed an arrow key.
 */
 const PALETTE_ACTIVE_RESULT_CLASS = "data-[active-item]:bg-surface-raised data-[active-item]:shadow-[inset_2px_0_0_0_var(--color-accent)]";
-
-/**
-A result's element id, so the announced selection can name the active row.
-*/
-function resultId(id: string): string {
-    return "command-palette-result-" + id.toLowerCase().replaceAll(/[^a-z0-9]+/gu, "-");
-}
 
 /**
 The field's id, so the label and the input agree on it.
@@ -100,15 +99,44 @@ interface ServerSearchState {
 
 const EMPTY_SERVER_SEARCH: ServerSearchState = { query: null, results: [], unavailableSources: [] };
 
-function serverResultToPaletteResult(item: ControlApiSearchResult): PaletteResult {
+/**
+One search result as a palette result.
+
+The identity it is given is the exact route it opens, so the element id, the
+announced selection and the keyboard activation all name the same
+destination.
+*/
+export function serverResultToPaletteResult(item: ControlApiSearchResult): PaletteResult {
     return {
-        id: `search:${item.kind}:${item.id}`,
+        id: paletteResultId(item.kind, item.consolePath),
         title: item.title,
         path: item.consolePath,
         detail: item.detail,
         type: item.kind,
         matchType: item.matchType
     };
+}
+
+/**
+The palette's own navigation sections as palette results.
+
+The sections are the Console's canonical resource surface, in its own
+order, and each one is a destination the palette offers before it asks the
+canonical search operation about anything else.
+*/
+export function navigationPaletteResults(): readonly PaletteResult[] {
+    return CANONICAL_NAV_GROUPS.flatMap((group) =>
+        group.sections.map((section) => {
+            const path = canonicalNavPath(section);
+            return {
+                id: paletteResultId("section", path),
+                title: section,
+                section,
+                path,
+                detail: canonicalSectionPurpose(section)
+            };
+        })
+    );
 }
 
 /**
@@ -153,19 +181,7 @@ export function CommandPaletteDialog({
     });
     const activeId = Ariakit.useStoreState(combobox, "activeId");
 
-    const results = React.useMemo<readonly PaletteResult[]>(
-        () =>
-            CANONICAL_NAV_GROUPS.flatMap((group) =>
-                group.sections.map((section) => ({
-                    id: `section:${section}`,
-                    title: section,
-                    section,
-                    path: canonicalNavPath(section),
-                    detail: canonicalSectionPurpose(section)
-                }))
-            ),
-        []
-    );
+    const results = React.useMemo<readonly PaletteResult[]>(navigationPaletteResults, []);
 
     React.useEffect(() => {
         const trimmed = query.trim();
@@ -234,7 +250,7 @@ export function CommandPaletteDialog({
         });
     }, [isQueryActive, isServerCurrent, results, serverSearch.results, trimmedQuery]);
 
-    const activeResult = shown.find((result) => resultId(result.id) === activeId) ?? null;
+    const activeResult = paletteResultById(shown, activeId);
 
     const count =
         shown.length === 0
@@ -309,7 +325,7 @@ export function CommandPaletteDialog({
             Ariakit.ComboboxItem,
             {
                 key: result.id,
-                id: resultId(result.id),
+                id: result.id,
                 focusOnHover: true,
                 // Choosing a result closes the palette and hands the focus to the
                 // navigation owner rather than back to the trigger.

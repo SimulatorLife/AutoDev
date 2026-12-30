@@ -26,6 +26,7 @@ import {
     CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
     CONTROL_API_PROMPT_DETAIL_OPERATION_NAME,
     CONTROL_API_PROMPTS_OPERATION_NAME,
+    CONTROL_API_QUALIFICATION_SCHEMA_ID,
     CONTROL_API_RUNTIME_SCHEMA_ID,
     CONTROL_API_SEARCH_OPERATION_NAME,
     CONTROL_API_SEARCH_SCHEMA_ID,
@@ -42,6 +43,7 @@ import {
     type ControlApiHooksResponse,
     type ControlApiPlaytestingCapabilitiesResponse,
     controlApiPlaytestingEpisodeDetailResponseSchema,
+    type ControlApiQualificationResponse,
     type ControlApiRuntimeResponse,
     controlApiRuntimeResponseSchema,
     type ControlApiSearchResponse,
@@ -72,6 +74,8 @@ import {
     PLAYTESTS_MAX_ANALYSIS_SESSIONS,
     PLAYTESTS_MEASUREMENT_VERSION,
     playtestVisualEpisodeRecordId,
+    qualificationCounts,
+    type QualificationEvidence,
     type ReconciliationView,
     RUNTIME_OBSERVATION_SIGNAL_INVENTORY,
     searchWords,
@@ -4200,7 +4204,42 @@ function didHandleAgentAndSkillCatalogRead(url: URL, response: ServerResponse): 
     return didHandleCatalogDetailRead(url, response);
 }
 
+const QUALIFICATION_GENERATION = "generation-1";
+const QUALIFICATION_OBSERVED_AT = "2026-12-01T10:00:00.000Z";
+
+function qualificationCheck(area: QualificationEvidence["area"], status: QualificationEvidence["status"], title: string): QualificationEvidence {
+    return { id: `${area}-${status}`, area, status, title, generation: QUALIFICATION_GENERATION, observedAt: QUALIFICATION_OBSERVED_AT };
+}
+
+const QUALIFICATION_CHECKS: readonly QualificationEvidence[] = [
+    qualificationCheck("config", "passed", "Configuration is valid"),
+    qualificationCheck("browser", "untested", "Console opens in a browser"),
+    { ...qualificationCheck("commands", "failed", "Commands run a declared script"), remediation: "Restart the Commands service." },
+    qualificationCheck("runtime", "passed", "Runtime answers its health check")
+];
+
+const QUALIFICATION_FIXTURE: ControlApiQualificationResponse = {
+    schema: CONTROL_API_QUALIFICATION_SCHEMA_ID,
+    readOnly: true,
+    generation: QUALIFICATION_GENERATION,
+    stale: false,
+    run: {
+        runId: "qualification-run-1",
+        generation: QUALIFICATION_GENERATION,
+        startedAt: QUALIFICATION_OBSERVED_AT,
+        completedAt: QUALIFICATION_OBSERVED_AT,
+        status: "failed",
+        areas: ["config", "runtime", "commands", "browser"],
+        counts: qualificationCounts(QUALIFICATION_CHECKS.map((check) => check.status)),
+        checks: QUALIFICATION_CHECKS
+    }
+};
+
 function didHandleCatalogDetailRead(url: URL, response: ServerResponse): boolean {
+    if (url.pathname === operationPath("get-qualification-status")) {
+        sendOperationSuccess(response, "get-qualification-status", QUALIFICATION_FIXTURE);
+        return true;
+    }
     if (url.pathname === operationPath(CONTROL_API_AGENT_DETAIL_OPERATION_NAME)) {
         const role = url.searchParams.get("role")?.trim().toLowerCase();
         if (!role) {

@@ -427,3 +427,41 @@ test("an unavailable search is announced while section results remain usable", a
     await expect(dialog.locator("[data-search-status]")).toHaveText("Search is unavailable: search service. Section results remain available.");
     await expect(dialog.getByRole("option", { name: /^Agents\b/u })).toBeVisible();
 });
+
+test("the keyboard opens the exact one of two workspaces whose names differ only in punctuation", async ({ page }) => {
+    const names = ["fixture/game-one", "fixture-game/one"];
+    await page.route("**/api/console/search?**", (route) =>
+        route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+                query: "game",
+                results: names.map((name) => ({
+                    kind: "workspace",
+                    id: name,
+                    title: name,
+                    detail: "Workspace",
+                    consolePath: `/workspaces/${name}`,
+                    matchType: "text"
+                })),
+                unavailableSources: []
+            })
+        })
+    );
+    await page.goto("/agents");
+    await waitForPageContent(page);
+    await (await paletteTrigger(page)).click();
+    const field = page.locator("#command-palette-input");
+    await field.fill("game");
+    const second = page.getByRole("option", { name: /^fixture-game\/one/u });
+    await expect(second).toBeVisible();
+    const optionIds = await page.getByRole("option").evaluateAll((options) => options.map((option) => option.id));
+    expect(new Set(optionIds).size).toBe(optionIds.length);
+
+    const active = page.locator("[data-active-item]");
+    for (let step = 0; step < optionIds.indexOf((await second.getAttribute("id"))!); step += 1) await page.keyboard.press("ArrowDown");
+    await expect(active).toContainText("fixture-game/one");
+    await expect(field).toHaveAttribute("aria-activedescendant", (await second.getAttribute("id"))!);
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/\/workspaces\/fixture-game\/one$/u);
+});

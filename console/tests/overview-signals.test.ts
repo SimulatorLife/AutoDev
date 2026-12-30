@@ -640,3 +640,47 @@ test("qualification distinguishes all recorded verdicts, stale generations and m
     assert.match(unavailable, /qualification_unreachable/u);
     assert.doesNotMatch(unavailable, /No qualification run recorded/u);
 });
+
+test("qualification shows what did not pass before the passed checks and never reads missing evidence as passed", () => {
+    const observedAt = "2026-12-30T10:00:00.000Z";
+    const render = (statuses: readonly (typeof QUALIFICATION_STATUSES)[number][], completedAt: string | null = observedAt) => {
+        const run: NonNullable<ControlApiQualificationResponse["run"]> = {
+            runId: "run-1",
+            generation: "generation-1",
+            startedAt: observedAt,
+            completedAt,
+            status: "passed",
+            areas: ["runtime"],
+            counts: qualificationCounts(statuses),
+            checks: statuses.map((status, index) => ({
+                id: `check-${index}`,
+                area: "runtime",
+                title: `Check ${index}`,
+                status,
+                generation: "generation-1",
+                observedAt,
+                remediation: `Fix ${index}`
+            }))
+        };
+        const data = { ...EMPTY_QUALIFICATION, generation: "generation-1", stale: false, run };
+        const html = renderToStaticMarkup(React.createElement(OverviewSignals, { data: { ...OK_DATA, qualification: { status: "ok", data } } }));
+        const disclosureAt = html.indexOf("<details");
+        assert.ok(disclosureAt !== -1);
+        return { html, visible: html.slice(0, disclosureAt), onDemand: html.slice(disclosureAt) };
+    };
+    const order = (html: string) => Array.from(html.matchAll(/data-qualification-status="([^"]+)"/gu), (match) => match[1]);
+
+    const mixed = render(["passed", "unsupported", "untested", "blocked", "failed", "passed"]);
+    assert.deepEqual(order(mixed.visible), ["failed", "blocked", "untested", "unsupported"]);
+    assert.deepEqual(order(mixed.onDemand), ["passed", "passed"]);
+    assert.match(mixed.visible, /data-qualification-verdict="failed"/u);
+    assert.match(mixed.visible, /The recorded report says Passed, but its checks do not support that/u);
+    assert.match(mixed.visible, /Remediation: Fix 4/u);
+    assert.doesNotMatch(mixed.visible, /run-1/u);
+    assert.match(mixed.onDemand, /run-1/u);
+
+    const empty = render([]);
+    assert.match(empty.visible, /data-qualification-verdict="untested"/u);
+    assert.match(render(["passed"], null).visible, /Incomplete run/u);
+    assert.match(render(["passed"]).visible, /data-qualification-verdict="passed"/u);
+});

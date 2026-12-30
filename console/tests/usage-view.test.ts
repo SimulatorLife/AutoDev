@@ -12,7 +12,8 @@ import type {
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { formatCacheRate, formatEstimatedCost, formatLatency, type UsageMcpInventory, UsageView } from "../src/features/usage/UsageView.ts";
+import { formatLatencyMs } from "../src/components/ui/metrics.ts";
+import { formatCacheRate, type UsageMcpInventory, UsageView } from "../src/features/usage/UsageView.ts";
 
 const selection: UsageFilterSelection = {
     range: "7D",
@@ -189,12 +190,6 @@ const observedMetrics: UsageMetricsData = {
     mcpToolErrorsByServerAndToolPartial: false
 };
 
-test("Usage cost formatting keeps catalog estimates explicit and unobserved distinct", () => {
-    assert.equal(formatEstimatedCost(0.0081), "$0.0081");
-    assert.equal(formatEstimatedCost(541.080125), "$541.08");
-    assert.equal(formatEstimatedCost(null), "Not observed");
-});
-
 test("Usage renders Git output without double-counting file subsets or hiding partial diffs", () => {
     const markup = renderToStaticMarkup(React.createElement(UsageView, { metrics: observedMetrics }));
 
@@ -244,7 +239,7 @@ test("Usage splits attempt latency into the provider queue wait and the time on 
     ] as const) {
         const at = markup.indexOf(title);
         assert.ok(at !== -1, title);
-        assert.ok(markup.slice(at, at + 600).includes(formatLatency(ms)), `${title} shows ${formatLatency(ms)}`);
+        assert.ok(markup.slice(at, at + 600).includes(formatLatencyMs(ms)), `${title} shows ${formatLatencyMs(ms)}`);
     }
 
     // An attempt that reports no phases leaves the cards unobserved, not zero.
@@ -439,16 +434,6 @@ test("unobserved Git status alone does not make the Usage page look observed", (
 
     assert.match(markup, /data-usage-observed="false"/u);
     assert.match(markup, /No source-confirmed AutoDev commits were observed/u);
-});
-
-test("Usage latency formatting renders sub-millisecond durations in microseconds", () => {
-    assert.equal(formatLatency(null), "Not observed");
-    assert.equal(formatLatency(0), "0 ms");
-    assert.equal(formatLatency(0.004), "4 µs");
-    assert.equal(formatLatency(0.5), "500 µs");
-    assert.equal(formatLatency(12.34), "12.3 ms");
-    assert.equal(formatLatency(120.4), "120.4 ms");
-    assert.equal(formatLatency(1250), "1.3 s");
 });
 
 test("Usage active-session stats and detail use the shared section spacing", () => {

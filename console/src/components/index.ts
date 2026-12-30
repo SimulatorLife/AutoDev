@@ -21,4 +21,5 @@ export * from "./tables/Chips.ts";
 export * from "./tables/DataTable.ts";
 export * from "./tables/PathText.ts";
 export * from "./tabs/Tabs.ts";
+export * from "./ui/metrics.ts";
 export * from "./ui/state-pill.ts";

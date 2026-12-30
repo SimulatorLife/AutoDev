@@ -1,8 +1,7 @@
 import type { ControlApiProviderRecord } from "@simulatorlife/autodev-core";
 import React from "react";
 
-import { Button } from "../../components/forms/Button.ts";
-import { boundedLimitStep, type LimitRange, LimitStepper, UnlimitedLimitButton } from "../../components/forms/LimitControls.ts";
+import { type LimitRange, LimitStepper, UnlimitedLimitButton } from "../../components/forms/LimitControls.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 
 /**
@@ -65,93 +64,10 @@ function axisValue(provider: ControlApiProviderRecord, axis: LimitAxis): AxisVal
 }
 
 /**
-The provider-level Disabled toggle.
-
-It posts to the enablement route rather than the limits route, because it is a
-different fact about the provider, not a limit. Disabling preserves every
-priority, model and limit, so re-enabling restores the configuration instead
-of requiring it to be re-entered.
-*/
-function ProviderDisabledToggle({
-    provider,
-    returnTo
-}: {
-    readonly provider: ControlApiProviderRecord;
-    readonly returnTo: string;
-}): React.JSX.Element {
-    const toggleDot = React.createElement("span", {
-        className: `h-2 w-2 rounded-full transition-transform ${provider.disabled ? "bg-accent" : "bg-fg-muted"}`
-    });
-    return React.createElement(
-        // A write surface inside a table cell is a group of controls rather
-        // than a landmark: the operator finds it in the cell, and an
-        // anonymous landmark for every row is a list of names that name nothing.
-        "form",
-        {
-            role: "group",
-            action: `/api/providers/${encodeURIComponent(provider.id)}`,
-            method: "POST",
-            className: "flex min-w-0 flex-col items-start gap-1",
-            "data-provider-toggle-form": provider.id
-        },
-        React.createElement("input", {
-            type: "hidden",
-            name: "provider",
-            value: provider.id
-        }),
-        React.createElement("input", {
-            type: "hidden",
-            name: "returnTo",
-            value: returnTo
-        }),
-        React.createElement(
-            Button,
-            {
-                type: "submit",
-                name: "disabled",
-                value: provider.disabled ? "false" : "true",
-                variant: provider.disabled ? "outline" : "secondary",
-                size: "compact",
-                className: "inline-flex shrink-0 items-center gap-1.5",
-                ariaLabel: (provider.disabled ? "Enable provider " : "Disable provider ") + provider.id,
-                title: provider.disabled
-                    ? "Enable this provider again, restoring its roles, models and limits."
-                    : "Disable this provider entirely, preserving its roles, models and limits.",
-                dataAttributes: {
-                    "data-provider-disabled": provider.id,
-                    "data-checked": provider.disabled ? "true" : "false"
-                }
-            },
-            React.createElement(
-                "span",
-                {
-                    className: `inline-flex h-3.5 w-6 shrink-0 items-center rounded-full border transition-colors p-0.5 ${
-                        provider.disabled ? "border-accent/60 bg-accent/15 justify-end" : "border-border-strong bg-surface justify-start"
-                    }`,
-                    "aria-hidden": "true"
-                },
-                toggleDot
-            ),
-            provider.disabled ? "Enable" : "Disable"
-        ),
-        provider.disabled
-            ? React.createElement(
-                  "span",
-                  {
-                      className: "min-w-0 max-w-full break-words text-xs text-warning font-medium"
-                  },
-                  "Provider disabled"
-              )
-            : null
-    );
-}
-
-/**
 The Agent Limits cell for one provider.
 
 Sized and structured to fit the narrow Agent Limits column: each stepper
-keeps its full label above its controls, and the two independent actions
-stack instead of competing for half-width cells.
+keeps its full label above its controls, and each axis shows its own limit.
 */
 export function ProviderLimitsControls({
     provider,
@@ -169,7 +85,7 @@ export function ProviderLimitsControls({
             value: "true",
             isUnlimited,
             ariaLabel: `Set agent limits to Unlimited for ${provider.id}`,
-            title: "Unlimited means no operator-set ceiling. This is not the same as a provider that was never configured.",
+            title: isUnlimited ? "Both limits are already Unlimited" : "Remove the per-session and across-sessions limits",
             dataAttributes: { "data-limit-unlimited": provider.id }
         })
     );
@@ -217,8 +133,6 @@ export function ProviderLimitsControls({
                 const submitName = `set${axis.name.charAt(0).toUpperCase()}${axis.name.slice(1)}`;
                 const axisLabel = axis.label.toLowerCase();
                 const stepperId = `${provider.id}-${axis.name}`;
-                const decreaseValue = String(boundedLimitStep(value, -1, PROVIDER_LIMIT_RANGE));
-                const increaseValue = String(boundedLimitStep(value, 1, PROVIDER_LIMIT_RANGE));
                 return React.createElement(
                     "div",
                     {
@@ -238,28 +152,16 @@ export function ProviderLimitsControls({
                         { className: "flex shrink-0 items-center gap-1" },
                         React.createElement(LimitStepper, {
                             value,
-                            decrease: {
-                                name: submitName,
-                                value: decreaseValue,
-                                ariaLabel: `Decrease ${axisLabel} for ${provider.id}`,
-                                title: `Decrease ${axisLabel}`,
-                                dataAttributes: { "data-step": `${stepperId}-minus` }
-                            },
-                            increase: {
-                                name: submitName,
-                                value: increaseValue,
-                                ariaLabel: `Increase ${axisLabel} for ${provider.id}`,
-                                title: `Increase ${axisLabel}`,
-                                dataAttributes: { "data-step": `${stepperId}-plus` }
-                            },
-                            valueDataAttributes: { "data-limit-value": stepperId },
-                            valueTitle: value === null ? "Unlimited" : undefined
+                            range: PROVIDER_LIMIT_RANGE,
+                            name: submitName,
+                            subject: `${axisLabel} for ${provider.id}`,
+                            stepId: stepperId,
+                            valueDataAttributes: { "data-limit-value": stepperId }
                         })
                     )
                 );
             }),
             unlimitedButton
-        ),
-        React.createElement(ProviderDisabledToggle, { provider, returnTo })
+        )
     );
 }

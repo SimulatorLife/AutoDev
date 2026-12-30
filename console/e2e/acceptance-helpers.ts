@@ -506,7 +506,9 @@ it, and the text is not layout that the page is hiding. A `<select>` and a
 export function clippedContent(page: Page): Promise<readonly ClippedContent[]> {
     return page.evaluate(() => {
         const findings: Array<{ description: string; overflowPx: number }> = [];
-        const elements = document.querySelectorAll("main *");
+        // A pending mark turns, and its turning corners leave its own box. It is
+        // motion rather than content, so it has nothing a reader could lose.
+        const elements = document.querySelectorAll("main *:not([data-loading-spinner], [data-loading-spinner] *)");
         for (const element of elements) {
             const style = getComputedStyle(element);
             if (

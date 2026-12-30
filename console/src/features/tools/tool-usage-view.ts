@@ -4,6 +4,7 @@ import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { FieldBox } from "../../components/panels/DetailGrid.ts";
 import { LoadingSpinner } from "../../components/status/LoadingSpinner.ts";
 import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, NOT_OBSERVED_VALUE, StatusBadge } from "../../components/status/StatusBadge.ts";
+import { formatDurationMs } from "../../components/ui/duration.ts";
 import { ACTION_LINK_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import { type ToolUsageState } from "./tool-usage.ts";
 
@@ -14,11 +15,6 @@ function formatCount(value: number | null, isPartial: boolean): string {
     if (value === null) return NOT_OBSERVED_LABEL;
     const count = new Intl.NumberFormat("en-US").format(value);
     return isPartial ? `≥ ${count}` : count;
-}
-
-function formatDuration(value: number | null): React.ReactNode {
-    if (value === null) return NOT_OBSERVED_VALUE;
-    return `${new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 }).format(value)} ms`;
 }
 
 /**
@@ -103,7 +99,9 @@ export function toolUsageView({ state, usageLink }: { readonly state: ToolUsageS
     const { evidence } = state;
     const callsText = formatCount(evidence.calls, evidence.callsPartial);
     const errorsText = formatCount(evidence.errors, evidence.errorsPartial);
-    const durationText = formatDuration(evidence.p95DurationMs);
+    // The latency is rendered by the shared duration owner, so a p95 duration
+    // reads the same here as it does in a trace span.
+    const durationText = evidence.p95DurationMs === null ? NOT_OBSERVED_VALUE : formatDurationMs(evidence.p95DurationMs);
     const hasPartialCounts = evidence.callsPartial || evidence.errorsPartial;
     return React.createElement(
         "div",

@@ -12,6 +12,7 @@ import { ModelToggle } from "./ModelToggle.ts";
 import { type ProviderCliVersionState, ProviderCliVersionText, providerCliVersionView } from "./provider-cli-version.ts";
 import { type ProviderModelDiscoveryState, type ProviderModelRow } from "./provider-model-discovery.ts";
 import { ProviderStatusBadge } from "./provider-status.ts";
+import { ProviderEnablementControl } from "./ProviderEnablementControl.ts";
 import { ProviderExternalLinks } from "./ProviderExternalLinks.ts";
 import { ProviderLimitsControls } from "./ProviderLimitsControls.ts";
 import { ProviderModelAvailabilityBadge } from "./ProviderModelAvailabilityBadge.ts";
@@ -89,6 +90,7 @@ export function providerColumns(
                         provider: provider.id,
                         wrap: true
                     }),
+                    React.createElement(ProviderEnablementControl, { provider, returnTo }),
                     // The CLI version rides under the provider's name: it is the
                     // provider's own fact, it is small, and the eye asking "which
                     // version is this provider on" is already looking there.
@@ -207,9 +209,9 @@ export function providerColumns(
             cell: ({ row: { original: provider } }) => React.createElement(ProviderLimitsControls, { provider, returnTo }),
             meta: {
                 headerHelp:
-                    "Provider-wide concurrent-agent limits. Unlimited has no ceiling; disabling the provider turns it off entirely while preserving its priorities, models and limits.",
+                    "Provider-wide concurrent-agent limits. Per session caps one session's agents; Across sessions caps every session's agents together. Unlimited has no ceiling.",
                 // Both stepper labels sit above their button groups, so the 184px budget
-                // leaves room for controls and lets the optional disabled caption wrap.
+                // leaves room for controls.
                 //
                 // 151 holds the widest of the two groups -- the button row measures 101px
                 // -- and the header, whose label and help marker together need 149px.

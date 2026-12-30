@@ -12,9 +12,12 @@ Read-only summary of the providers an agent role may route to, with each
 provider's enablement for the role kind the agent runs as. Provider controls
 live on Providers; this summary only links there.
 
-Each provider is one chip carrying a status dot rather than a spelled-out
+Each provider is one chip carrying a status mark rather than a spelled-out
 badge. A role that can reach five providers would otherwise stack five
-"claude Enabled" lines and triple the height of every row in the table.
+"claude Enabled" lines and triple the height of every row in the table. The
+mark carries the state in its shape as well as its colour, so a reader who
+cannot tell the colours apart still reads "disabled" as something other than
+"in use".
 */
 export function AgentProviderSummary({
     agent,
@@ -39,8 +42,7 @@ export function AgentProviderSummary({
             // that means "will not serve this role". An absent record is a different
             // answer from a disabled role, so the two stay distinct.
             const assignment = record?.roles[role];
-            const status: StatusBadgeVariant =
-                assignment === undefined ? "not-observed" : assignment.priority === "disabled" ? "unavailable" : "valid";
+            const status: StatusBadgeVariant = assignment === undefined ? "not-observed" : assignment.priority === "disabled" ? "disabled" : "valid";
             const state = assignment === undefined ? NOT_OBSERVED_LABEL : assignment.priority === "disabled" ? "Disabled" : `P${assignment.priority}`;
             // The model this agent role was given on the provider, when it has one
             // of its own rather than its tier's.

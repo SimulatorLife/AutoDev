@@ -48,21 +48,9 @@ An unlimited value steps from the range's base rather than from zero, so
 stepping away from "no limit" never lands on a limit that forbids the work
 the operator was limiting.
 */
-export function boundedLimitStep(current: number | null, delta: number, range: LimitRange): number {
+function boundedLimitStep(current: number | null, delta: number, range: LimitRange): number {
     const base = current ?? range.unlimitedBase;
     return Math.min(range.max, Math.max(range.min, base + delta));
-}
-
-/**
-One step of the control: the field name it submits under, the value it
-would set, and the words that name it.
-*/
-interface LimitStepButtonProperties {
-    readonly name: string;
-    readonly value: string;
-    readonly ariaLabel: string;
-    readonly title: string;
-    readonly dataAttributes: Readonly<Record<string, string>>;
 }
 
 interface LimitStepperProperties {
@@ -70,16 +58,23 @@ interface LimitStepperProperties {
   The limit in force; `null` is the explicit Unlimited choice.
   */
     readonly value: number | null;
-    readonly decrease: LimitStepButtonProperties;
-    readonly increase: LimitStepButtonProperties;
+    readonly range: LimitRange;
+    /**
+  The field name both steps submit their value under.
+  */
+    readonly name: string;
+    /**
+  What is limited, completing "Decrease ..." and "Increase ...".
+  */
+    readonly subject: string;
+    /**
+  The `data-step` prefix that identifies this stepper's two buttons.
+  */
+    readonly stepId: string;
     /**
   Marks the value element for tests and stable browser assertions.
   */
     readonly valueDataAttributes: Readonly<Record<string, string>>;
-    /**
-  The value element's title, when the limit has a state to name.
-  */
-    readonly valueTitle?: string | undefined;
     /**
   Extra classes on the value element.
   */
@@ -93,56 +88,53 @@ const LIMIT_VALUE_CLASS = "inline-flex h-7 w-8 shrink-0 items-center justify-cen
 The `− n +` control that sets a bounded limit.
 
 The stepper renders only its own controls: the row they sit in, the label
-above them and the form they submit are the feature's own layout.
+above them and the form they submit are the feature's own layout. A step that
+would submit the limit already in force is disabled, and every other step's
+title names the value it sets.
 */
 export function LimitStepper({
     value,
-    decrease,
-    increase,
+    range,
+    name,
+    subject,
+    stepId,
     valueDataAttributes,
-    valueTitle,
     valueClassName
 }: LimitStepperProperties): React.JSX.Element {
-    return React.createElement(
-        React.Fragment,
-        null,
-        React.createElement(
+    const stepButton = (delta: -1 | 1): React.JSX.Element => {
+        const next = boundedLimitStep(value, delta, range);
+        const isBoundary = next === value;
+        const action = `${delta < 0 ? "Decrease" : "Increase"} ${subject}`;
+        return React.createElement(
             Button,
             {
                 type: "submit",
-                name: decrease.name,
-                value: decrease.value,
+                name,
+                value: String(next),
                 size: "icon",
                 className: LIMIT_STEP_BUTTON_CLASS,
-                ariaLabel: decrease.ariaLabel,
-                title: decrease.title,
-                dataAttributes: decrease.dataAttributes
+                disabled: isBoundary,
+                ariaLabel: action,
+                title: isBoundary ? `Already at the ${delta < 0 ? "minimum" : "maximum"} of ${next}` : `Set to ${next}`,
+                dataAttributes: { "data-step": `${stepId}-${delta < 0 ? "minus" : "plus"}` }
             },
-            "−"
-        ),
+            delta < 0 ? "−" : "+"
+        );
+    };
+    return React.createElement(
+        React.Fragment,
+        null,
+        stepButton(-1),
         React.createElement(
             "span",
             {
                 className: valueClassName === undefined ? LIMIT_VALUE_CLASS : `${LIMIT_VALUE_CLASS} ${valueClassName}`,
                 ...valueDataAttributes,
-                ...(valueTitle !== undefined && { title: valueTitle })
+                ...(value === null && { role: "img", "aria-label": "Unlimited", title: "Unlimited" })
             },
             value === null ? "∞" : String(value)
         ),
-        React.createElement(
-            Button,
-            {
-                type: "submit",
-                name: increase.name,
-                value: increase.value,
-                size: "icon",
-                className: LIMIT_STEP_BUTTON_CLASS,
-                ariaLabel: increase.ariaLabel,
-                title: increase.title,
-                dataAttributes: increase.dataAttributes
-            },
-            "+"
-        )
+        stepButton(1)
     );
 }
 
@@ -171,7 +163,9 @@ interface UnlimitedLimitButtonProperties {
 The control that sets a limit to Unlimited.
 
 Unlimited is a choice an operator makes rather than a value that happens to
-be missing, so the button says so and shows the choice it has made.
+be missing, so the button says so and shows the choice it has made. Once it is
+the limit in force there is nothing left to submit, so the button is pressed
+and disabled.
 */
 export function UnlimitedLimitButton({
     name,
@@ -200,12 +194,11 @@ export function UnlimitedLimitButton({
             size: "compact",
             variant: "secondary",
             className: "inline-flex shrink-0 items-center gap-1.5",
+            disabled: isUnlimited,
+            ariaPressed: isUnlimited,
             ariaLabel,
             title,
-            dataAttributes: {
-                ...dataAttributes,
-                "data-checked": isUnlimited ? "true" : "false"
-            }
+            dataAttributes
         },
         indicator,
         "Unlimited"

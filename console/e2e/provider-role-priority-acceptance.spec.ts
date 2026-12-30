@@ -85,7 +85,7 @@ test("A role change made before the page's scripts run is still submitted", asyn
 });
 
 const AGENT_LIMITS_HELP =
-    "Provider-wide concurrent-agent limits. Unlimited has no ceiling; disabling the provider turns it off entirely while preserving its priorities, models and limits.";
+    "Provider-wide concurrent-agent limits. Per session caps one session's agents; Across sessions caps every session's agents together. Unlimited has no ceiling.";
 
 test.describe("provider table column help", () => {
     test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });

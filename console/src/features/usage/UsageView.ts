@@ -50,9 +50,10 @@ import { Chip, chipList } from "../../components/tables/Chips.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { liveSessionColumns, redactedSessionLabel, type UsageActiveSessionIdentity } from "../../components/tables/live-session-columns.ts";
 import { DiffCounts, type DiffTone } from "../../components/ui/DiffCounts.ts";
-import { formatDurationMs, formatSpanDuration } from "../../components/ui/duration.ts";
+import { formatSpanDuration } from "../../components/ui/duration.ts";
 import { FIELD_GROUP_CLASS, TEXT_CONTROL_CLASS } from "../../components/ui/field-classes.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
+import { formatCostUsd, formatLatencyMs } from "../../components/ui/metrics.ts";
 import { ACTION_LINK_CLASS, MONO_ID_LINK_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import { agentDetailHref, mcpDetailHref, mcpToolPath, modelPath, providerPath } from "../../lib/routes.ts";
 import { mcpDefaultState, McpNativeTaskEvidence, mcpNativeTasksSummaryLabel } from "../mcps/runtime-evidence.ts";
@@ -168,18 +169,6 @@ const TOKEN_FORMATTER = new Intl.NumberFormat("en-US", {
     notation: "compact",
     maximumFractionDigits: 1
 });
-const COST_FORMATTER = new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2
-});
-const SUB_DOLLAR_COST_FORMATTER = new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 6
-});
 const CONTEXT_COMPACTION_EMPTY_MESSAGE = "No source-confirmed compactions were observed in this time range.";
 const NOT_APPLICABLE_STATUS = "not-applicable" as const;
 
@@ -193,18 +182,8 @@ export function formatCacheRate(value: number | null): string {
     return `${value.toFixed(1)}%`;
 }
 
-export function formatLatency(value: number | null): string {
-    if (value === null) return NOT_OBSERVED_LABEL;
-    return formatDurationMs(value);
-}
-
 export function formatCount(value: number | null): string {
     return value === null ? NOT_OBSERVED_LABEL : COUNT_FORMATTER.format(value);
-}
-
-export function formatEstimatedCost(value: number | null): string {
-    if (value === null) return NOT_OBSERVED_LABEL;
-    return (value >= 1 ? COST_FORMATTER : SUB_DOLLAR_COST_FORMATTER).format(value);
 }
 
 function formatLifecycle(state: UsageActiveSessions["lifecycle"], changedAt: string | null): string {
@@ -1856,7 +1835,7 @@ function usageRequestSummary(metrics: UsageMetricsData): React.JSX.Element {
     });
     const costCard = React.createElement(StatCard, {
         title: "Estimated Cost",
-        value: formatEstimatedCost(metrics.estimatedCostUsd),
+        value: formatCostUsd(metrics.estimatedCostUsd),
         subtitle: "OpenLIT pricing estimate; not billed cost"
     });
     const cards = React.createElement(StatGrid, { columns: 4 }, requestCard, tokenCard, cacheRateCard, costCard);
@@ -1867,17 +1846,17 @@ function usageAttemptLatencySummary(metrics: UsageMetricsData): React.JSX.Elemen
     const heading = React.createElement("h2", { className: SECTION_HEADING_CLASS }, "Attempt latency");
     const latencyCard = React.createElement(StatCard, {
         title: "P95 Latency",
-        value: formatLatency(metrics.p95LatencyMs),
+        value: formatLatencyMs(metrics.p95LatencyMs),
         subtitle: "Physical attempt duration"
     });
     const queueCard = React.createElement(StatCard, {
         title: "P95 Provider Queue",
-        value: formatLatency(metrics.p95ProviderQueueMs),
+        value: formatLatencyMs(metrics.p95ProviderQueueMs),
         subtitle: "Waiting for the provider, e.g. a free browser tab"
     });
     const providerCard = React.createElement(StatCard, {
         title: "P95 Provider On-site",
-        value: formatLatency(metrics.p95ProviderSiteMs),
+        value: formatLatencyMs(metrics.p95ProviderSiteMs),
         subtitle: "On the provider once it took the attempt"
     });
     const cards = React.createElement(StatGrid, { columns: 3 }, latencyCard, queueCard, providerCard);
@@ -2219,7 +2198,7 @@ function renderMcpToolBreakdown(metrics: UsageMetricsData): React.JSX.Element {
         {
             id: "p95",
             header: "P95 gateway duration",
-            cell: ({ row: { original } }) => formatLatency(original.p95DurationMs),
+            cell: ({ row: { original } }) => formatLatencyMs(original.p95DurationMs),
             meta: { align: "tokens", weight: 135 }
         }
     ];
@@ -2265,7 +2244,7 @@ function renderMcpToolActivity(metrics: UsageMetricsData, mcpInventory: UsageMcp
     });
     const duration = React.createElement(StatCard, {
         title: "P95 Tool-call Duration",
-        value: formatLatency(metrics.p95McpDurationMs)
+        value: formatLatencyMs(metrics.p95McpDurationMs)
     });
     const errors = React.createElement(StatCard, {
         title: "MCP Tool Errors",
