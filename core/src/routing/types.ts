@@ -89,6 +89,7 @@ export const ROUTER_ALLOCATION_REASONS = [
     "provider_ineligible",
     "pinned_session_conflict",
     "safe_rejection",
+    "reasoning_effort_unsupported",
     "candidate_unavailable"
 ] as const;
 

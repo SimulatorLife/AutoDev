@@ -85,6 +85,7 @@ import { CANONICAL_TO_MCODE_TOOL_NAMES } from "@simulatorlife/autodev-runtime/sh
 import { parseDocument } from "yaml";
 
 import { isRecord } from "../shared/core-contract.ts";
+import { type ModelCatalogEntry, providerCatalogModels } from "../shared/model-catalog.ts";
 import { runRulesyncGenerate } from "./runtime-files.ts";
 import { renderUserAgentsMd } from "./user-instructions.ts";
 
@@ -429,41 +430,31 @@ function renderOperatorGatewayMcpServers(repositoryRoot: string): Readonly<Recor
 }
 
 /**
-Read one canonical JSON document from the repository, or null when it is
-absent or unreadable.
-*/
-function readCanonicalJson(repositoryRoot: string, relativePath: string): unknown {
-    const filePath = path.join(repositoryRoot, relativePath);
-    if (!existsSync(filePath)) return null;
-    try {
-        return JSON.parse(readFileSync(filePath, "utf8")) as unknown;
-    } catch {
-        return null;
-    }
-}
-
-/**
 Whether a catalogued model takes a thinking control.
 
 A model-API provider's catalogue lists effort levels only for a model that
-takes one; a model without the control has an empty list.
+takes one; a model without the control has an empty list. An entry whose
+levels the catalogue does not state claims no control either: an unobserved
+list is not an offer.
 */
-function hasReasoningControl(model: Record<string, unknown>): boolean {
-    return Array.isArray(model.supported_reasoning_levels) && model.supported_reasoning_levels.length > 0;
+function hasReasoningControl(entry: ModelCatalogEntry): boolean {
+    return entry.supportedLevels !== null && entry.supportedLevels.length > 0;
 }
 
 /**
 A model-API provider's catalogued models, with the budget each declares.
+
+The catalogue is read through the shared catalogue authority, so the models,
+their names, their effort levels and their served budgets come from one
+observation of one file.
 */
-function renderModelApiCatalog(catalog: unknown, defaults: ModelApiLimits): McodeModelApiModel[] {
-    const catalogModels = isRecord(catalog) && Array.isArray(catalog.models) ? catalog.models : [];
+function renderModelApiCatalog(entries: readonly ModelCatalogEntry[], defaults: ModelApiLimits): McodeModelApiModel[] {
     const models: McodeModelApiModel[] = [];
-    for (const model of catalogModels) {
-        if (!isRecord(model)) continue;
-        const id = typeof model.slug === "string" ? model.slug.trim() : "";
+    for (const entry of entries) {
+        const id = entry.slug.trim();
         if (!id) continue;
-        const displayName = typeof model.display_name === "string" ? model.display_name.trim() : "";
-        models.push({ id, displayName: displayName || id, reasoning: hasReasoningControl(model), limits: modelApiLimitsFor(defaults, model) });
+        const displayName = entry.displayName?.trim() ?? "";
+        models.push({ id, displayName: displayName || id, reasoning: hasReasoningControl(entry), limits: modelApiLimitsFor(defaults, entry.raw) });
     }
     return models;
 }
@@ -497,9 +488,7 @@ export function renderMcodeModelApiProviders(repositoryRoot: string): McodeModel
         const baseUrl = typeof entry.baseUrl === "string" ? entry.baseUrl.trim() : "";
         const apiKeyEnvironment = typeof entry.envKey === "string" ? entry.envKey.trim() : "";
         if (!baseUrl || !apiKeyEnvironment) continue;
-        const catalogPath = path.join("config", "catalogs", `${providerId}-model-catalog.json`);
-        const catalog = existsSync(path.join(repositoryRoot, catalogPath)) ? readCanonicalJson(repositoryRoot, catalogPath) : null;
-        const models = renderModelApiCatalog(catalog, spec.limits);
+        const models = renderModelApiCatalog(providerCatalogModels(providerId, repositoryRoot), spec.limits);
         rendered.push({
             providerId,
             name: providerDisplayName(providerId),

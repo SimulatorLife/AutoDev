@@ -12,6 +12,7 @@ import {
     type ControlApiProviderHealth,
     type ControlApiProviderModelDiscovery,
     type EndpointHost,
+    isManagedTurnDenial,
     isRecord,
     type ListenerPort,
     type ManagedTurnDenial,
@@ -1324,18 +1325,7 @@ export async function initializeWorkerSharedState(): Promise<SharedRouterStateCl
                 pid: process.pid,
                 ...(transport && { transport })
             });
-            if (
-                !isRecord(response) ||
-                ![
-                    null,
-                    "agent_limit_per_session",
-                    "agent_limit_across_sessions",
-                    "session_turn_in_progress",
-                    "candidate_unavailable",
-                    "quota_exhausted",
-                    "rate_limited"
-                ].includes(response.reason as string | null)
-            ) {
+            if (!isRecord(response) || (response.reason !== null && !isManagedTurnDenial(response.reason))) {
                 throw new Error("Invalid shared managed turn admission response.");
             }
             if (response.reason === null) {

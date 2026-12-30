@@ -44,7 +44,8 @@ export interface PinnedSessionRecord {
 
 export function managedTurnAllocationFailure(session: PinnedSessionRecord, error: unknown, isProvisional: boolean): unknown {
     if (isProvisional && error instanceof ManagedTurnAdmissionDenied && error.reason !== "session_turn_in_progress") {
-        const reason = isProviderAllocationLimitReason(error.reason) ? error.reason : "candidate_unavailable";
+        const reason =
+            isProviderAllocationLimitReason(error.reason) || error.reason === "reasoning_effort_unsupported" ? error.reason : "candidate_unavailable";
         return new AllocationAttemptRejected(session, error, reason);
     }
     if (isProvisional) return error;

@@ -621,6 +621,12 @@ test("diagnostics reads use generated Incur paths and defer defaults to the Runt
     assert.equal(scanUrl.pathname, "/control/operations/get-recent-session-scan");
     assert.equal(scanUrl.searchParams.get("limit"), "3");
 
+    const invalidScanFetch = stubbedFetch(incurSuccess({ schema: "incompatible" }));
+    const invalidScan = await fetchFleetSessionScan(3, CONFIG, { fetchImpl: invalidScanFetch.fetchImpl });
+    assert.equal(invalidScan.kind, "invalid-response");
+    assert.equal(invalidScan.code, "autodev_control_api_invalid_fleet_scan_response");
+    assert.match(invalidScan.message, /v2 fleet-scan contract/u);
+
     const hookFetch = stubbedFetch(incurSuccess(hookDenialsResponse()));
     const hooks = await fetchHookDenials(4, CONFIG, { fetchImpl: hookFetch.fetchImpl });
     assert.equal(hooks.kind, "ok");

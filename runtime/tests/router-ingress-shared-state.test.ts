@@ -13,6 +13,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
     CONTROL_API_CONCURRENCY_UPDATE_OPERATION_NAME,
     CONTROL_API_OPERATIONS_PATH,
+    isManagedTurnDenial,
+    type ManagedTurnDenial,
     roleEligibilitySnapshotSchema
 } from "@simulatorlife/autodev-core";
 
@@ -20,7 +22,7 @@ import { COOLDOWN_CONFIG, type CooldownConfig, type CooldownSyncDelta, ProviderC
 import { createCooldownDeltaRequest } from "../src/router/cooldown/shared-delta.ts";
 import { startRouterIngressProcess } from "../src/router/ingress-process.ts";
 import { ManagedTransportReadiness } from "../src/router/managed-transport-readiness.ts";
-import { loadRoutingConfig } from "../src/router/routing.ts";
+import { AllocationAttemptRejected, loadRoutingConfig, ManagedTurnAdmissionDenied, RoutingPolicy } from "../src/router/routing.ts";
 import { SharedRouterStateClient, SharedRouterStateServer } from "../src/router/shared-state-ipc.ts";
 import { didWaitForProbe } from "../src/shared/bounded-wait.ts";
 import { authorizeManagedTurnReceipt, openManagedTurnReceipt, settleManagedTurnReceipt } from "../src/shared/managed-turn-receipt.ts";
@@ -30,6 +32,7 @@ import {
     SHARED_ROUTER_STATE_RPC_ACTIONS
 } from "../src/shared/router-ingress-client.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
+import { managedTurnAllocationFailure } from "../src/xacpx/acp-errors.ts";
 import { publishRouterWorker } from "./support/router-worker-release.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
@@ -1182,8 +1185,8 @@ test("workers reject unversioned shared state before applying a snapshot or admi
     }
 });
 
-test("v12 workers refuse the legacy v11 cooldown delta contract before publishing state", async () => {
-    const directory = await mkdtemp(path.join(tmpdir(), "ad-v11-cooldown-"));
+test("v13 workers refuse the previous v12 shared-state contract before publishing state", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "ad-v12-effort-"));
     const socketPath = path.join(directory, "state.sock");
     const owner = new SharedRouterStateServer({
         socketPath: path.join(directory, "unused.sock"),
@@ -1200,10 +1203,8 @@ test("v12 workers refuse the legacy v11 cooldown delta contract before publishin
                     ok: true,
                     result: {
                         ...snapshot,
-                        sharedStateContractVersion: 11,
-                        sharedStateCapabilities: SHARED_ROUTER_STATE_RPC_ACTIONS.map((action) =>
-                            action === "apply_cooldown_delta" ? "update_cooldown_delta" : action
-                        )
+                        sharedStateContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION - 1,
+                        sharedStateCapabilities: SHARED_ROUTER_STATE_RPC_ACTIONS
                     }
                 }) + "\n"
             );
@@ -1212,7 +1213,7 @@ test("v12 workers refuse the legacy v11 cooldown delta contract before publishin
     let applied = 0;
     const client = new SharedRouterStateClient({
         socketPath,
-        generationId: "v12",
+        generationId: "v13",
         onSync: () => {
             applied += 1;
         }
@@ -1222,7 +1223,10 @@ test("v12 workers refuse the legacy v11 cooldown delta contract before publishin
             server.once("error", reject);
             server.listen(socketPath, resolve);
         });
-        await assert.rejects(client.connectAndSync(), /worker requires 12, ingress provides 11/u);
+        await assert.rejects(
+            client.connectAndSync(),
+            new RegExp(`worker requires ${SHARED_ROUTER_STATE_CONTRACT_VERSION}, ingress provides ${SHARED_ROUTER_STATE_CONTRACT_VERSION - 1}`, "u")
+        );
         assert.equal(applied, 0);
         assert.equal(client.currentSnapshot, null);
     } finally {
@@ -1944,6 +1948,206 @@ test("managed turn admission is atomic across generations and owner-scoped", asy
         turns.close();
         a.close();
         b.close();
+        await server.close();
+        await rm(directory, { recursive: true, force: true });
+    }
+});
+
+test("shared managed turn admission validates reasoningEffort before capacity insertion", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "autodev-shared-effort-"));
+    const socketPath = path.join(directory, "state.sock");
+    let readinessProbes = 0;
+    const managedTransportReadiness = new ManagedTransportReadiness(async () => {
+        readinessProbes += 1;
+        return Response.json({ provider: "opencli", status: "ok" }, { status: 200 });
+    });
+    const server = new SharedRouterStateServer({
+        socketPath,
+        stateFile: () => path.join(directory, "state.json"),
+        managedTransportReadiness,
+        isActiveGeneration: (id) => id === "effort-worker"
+    });
+    const client = new SharedRouterStateClient({
+        socketPath,
+        generationId: "effort-worker",
+        onSync: () => {}
+    });
+    const reserveRaw = async (
+        provider: string,
+        model: string,
+        subject: string,
+        reasoningEffort?: unknown
+    ): Promise<{ reason: string | null; receiptPath?: string; id: string }> => {
+        const id = randomUUID();
+        const result = (await client.call("reserve_managed_turn", {
+            id,
+            subject,
+            sessionId: "effort-parent",
+            provider,
+            model,
+            ...(reasoningEffort !== undefined && { reasoningEffort }),
+            pid: process.pid
+        })) as { reason: string | null; receiptPath?: string };
+        return { ...result, id };
+    };
+    const settleAndRelease = async (id: string, receiptPath: string) => {
+        const fd = openManagedTurnReceipt(receiptPath, id);
+        try {
+            authorizeManagedTurnReceipt(fd);
+            settleManagedTurnReceipt(fd, true);
+        } finally {
+            closeSync(fd);
+        }
+        assert.deepEqual(await client.call("release_managed_turn", { id }), { ok: true });
+    };
+    try {
+        await server.listen();
+        await client.connectAndSync();
+        await client.call("patch_routing_policy", {
+            routingPolicy: {
+                providerLimits: {
+                    minimax: { perSession: 1, acrossSessions: 1 },
+                    codex: { perSession: 1, acrossSessions: 1 },
+                    lattice: { perSession: 1, acrossSessions: 1 }
+                }
+            }
+        });
+        await client.call("report_persisted_sections", {
+            sections: {
+                providerModelDiscovery: {
+                    providers: [
+                        { provider: "minimax", models: [{ id: "MiniMax-M3" }, { id: "MiniMax-M3.1-Flash" }] },
+                        { provider: "codex", models: [{ id: "gpt-6-sol" }, { id: "gpt-6-luna" }] },
+                        { provider: "lattice", models: [{ id: "lattice-auto" }] }
+                    ]
+                }
+            }
+        });
+
+        // Malformed reasoningEffort values fail wire validation before admission.
+        for (const invalid of ["", " high", "high ", 123, true, {}, "x".repeat(65)]) {
+            await assert.rejects(reserveRaw("minimax", "MiniMax-M3", "invalid-effort", invalid), /Invalid managed turn reservation\./u);
+        }
+
+        // Catalog-incompatible efforts are refused before capacity insertion.
+        const refusedM3 = await reserveRaw("minimax", "MiniMax-M3", "m3-low", "low");
+        assert.equal(refusedM3.reason, "reasoning_effort_unsupported");
+        assert.equal(refusedM3.receiptPath, undefined);
+        const refusedSol = await reserveRaw("codex", "gpt-6-sol", "sol-xhigh", "xhigh");
+        assert.equal(refusedSol.reason, "reasoning_effort_unsupported");
+        assert.equal(refusedSol.receiptPath, undefined);
+        const refusedLattice = await reserveRaw("lattice", "lattice-auto", "lattice-none", "none");
+        assert.equal(refusedLattice.reason, "reasoning_effort_unsupported");
+        assert.equal(refusedLattice.receiptPath, undefined);
+        const refusedOpencli = await reserveRaw("opencli-chatgpt", "opencli-chatgpt-balanced", "opencli-fast", "fast");
+        assert.equal(refusedOpencli.reason, "reasoning_effort_unsupported");
+        assert.equal(refusedOpencli.receiptPath, undefined);
+        assert.equal(readinessProbes, 0, "incompatible effort must short-circuit before transport readiness probes");
+
+        // Compatible efforts and absent/null efforts still acquire the single slot.
+        const admittedM3 = await reserveRaw("minimax", "MiniMax-M3", "m3-high", "high");
+        assert.equal(admittedM3.reason, null);
+        assert.ok(admittedM3.receiptPath);
+        await settleAndRelease(admittedM3.id, admittedM3.receiptPath);
+
+        const admittedSol = await reserveRaw("codex", "gpt-6-sol", "sol-high", "high");
+        assert.equal(admittedSol.reason, null);
+        assert.ok(admittedSol.receiptPath);
+        await settleAndRelease(admittedSol.id, admittedSol.receiptPath);
+
+        const admittedLatticeNull = await reserveRaw("lattice", "lattice-auto", "lattice-null", null);
+        assert.equal(admittedLatticeNull.reason, null);
+        assert.ok(admittedLatticeNull.receiptPath);
+        await settleAndRelease(admittedLatticeNull.id, admittedLatticeNull.receiptPath);
+
+        const admittedLatticeOmitted = await reserveRaw("lattice", "lattice-auto", "lattice-omitted");
+        assert.equal(admittedLatticeOmitted.reason, null);
+        assert.ok(admittedLatticeOmitted.receiptPath);
+        await settleAndRelease(admittedLatticeOmitted.id, admittedLatticeOmitted.receiptPath);
+
+        // Worker reserveManagedTurn carries reasoningEffort into shared admission
+        // and preserves reasoning_effort_unsupported through provisional fallback.
+        const loaded = loadRoutingConfig();
+        const workerPolicy = new RoutingPolicy(structuredClone(loaded.config), loaded.file, {
+            environment: {},
+            runtime: { quotaExclusion: () => null, cooldown: () => null }
+        });
+        workerPolicy.setManagedTransportReadiness(managedTransportReadiness);
+        await assert.rejects(
+            workerPolicy.reserveManagedTurn(
+                { provider: "opencli-chatgpt", model: "opencli-chatgpt-balanced", reasoningEffort: "fast" },
+                "worker-opencli-fast",
+                "effort-parent",
+                "opencli"
+            ),
+            (error: unknown) => error instanceof AllocationAttemptRejected && error.reason === "reasoning_effort_unsupported"
+        );
+        assert.equal(readinessProbes, 0, "worker reserveManagedTurn must short-circuit incompatible effort before readiness probes");
+        workerPolicy.setDiscoveredProviderModels(
+            "minimax",
+            [{ id: "MiniMax-M3", displayName: "MiniMax M3", routeability: { status: "supported" } }],
+            { status: "observed" }
+        );
+        const capturedEfforts: Array<string | null | undefined> = [];
+        const activeReceipts = new Map<string, number>();
+        workerPolicy.setManagedTurnAdmission({
+            hasEligibleRoleCapacity: async () => true,
+            inspectRoleEligibility: async () => {
+                throw new Error("unused");
+            },
+            acquire: async (reservation, transport) => {
+                capturedEfforts.push(reservation.reasoningEffort);
+                const response = (await client.call("reserve_managed_turn", {
+                    ...reservation,
+                    pid: process.pid,
+                    ...(transport && { transport })
+                })) as { reason: string | null; receiptPath?: string };
+                assert.ok(response.reason === null || isManagedTurnDenial(response.reason));
+                if (response.reason === null) {
+                    assert.ok(response.receiptPath);
+                    const fd = openManagedTurnReceipt(response.receiptPath, reservation.id);
+                    authorizeManagedTurnReceipt(fd);
+                    activeReceipts.set(reservation.id, fd);
+                }
+                return response.reason as ManagedTurnDenial | null;
+            },
+            bindExecutor: async () => {
+                throw new Error("unused");
+            },
+            release: async (id, isSettled) => {
+                const fd = activeReceipts.get(id);
+                assert.ok(fd !== undefined);
+                settleManagedTurnReceipt(fd, isSettled);
+                closeSync(fd);
+                activeReceipts.delete(id);
+                if (isSettled) await client.call("release_managed_turn", { id });
+            }
+        });
+        const lease = await workerPolicy.reserveManagedTurn(
+            { provider: "minimax", model: "MiniMax-M3", reasoningEffort: "high" },
+            "worker-m3-high",
+            "effort-parent"
+        );
+        assert.deepEqual(capturedEfforts, ["high"]);
+        await lease.release(true, true);
+
+        const denied = new ManagedTurnAdmissionDenied("reasoning_effort_unsupported");
+        const session = {
+            sessionId: "worker-m3-low",
+            role: "worker",
+            provider: "minimax",
+            model: "MiniMax-M3",
+            reasoningEffort: "low",
+            cwd: REPO_ROOT,
+            parentSessionId: "effort-parent",
+            createdAt: new Date().toISOString()
+        };
+        const provisionalFailure = managedTurnAllocationFailure(session, denied, true);
+        assert.ok(provisionalFailure instanceof AllocationAttemptRejected);
+        assert.equal(provisionalFailure.reason, "reasoning_effort_unsupported");
+        assert.equal(managedTurnAllocationFailure(session, denied, false), denied);
+    } finally {
+        client.close();
         await server.close();
         await rm(directory, { recursive: true, force: true });
     }

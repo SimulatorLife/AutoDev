@@ -186,7 +186,7 @@ export function isProviderAllocationLimitReason(reason: string): reason is "quot
 
 interface CandidateAllocationBlocker {
     readonly detail: string;
-    readonly reason: "quota_exhausted" | "rate_limited" | "cooling_down" | "candidate_unavailable";
+    readonly reason: "quota_exhausted" | "rate_limited" | "cooling_down" | "reasoning_effort_unsupported" | "candidate_unavailable";
 }
 
 /**
@@ -195,6 +195,7 @@ Why an excluded candidate was left, in the prose a refusal carries.
 function excludedCandidateDetail(reason: RouterAllocationReason): string {
     if (reason === "quota_exhausted") return "quota exhausted";
     if (reason === "rate_limited") return "rate limited";
+    if (reason === "reasoning_effort_unsupported") return "reasoning effort unsupported";
     return reason === "safe_rejection" ? "the provider refused the request without doing the work" : "already attempted";
 }
 
@@ -519,6 +520,7 @@ export class RoutingPolicy {
   run a different model of the same provider than its siblings.
   */
     private readonly agentModels = new Map<string, Record<string, string>>();
+    private readonly catalogRepositoryRoot: string | undefined;
     readonly config: RoutingConfig;
     readonly routes: readonly ProviderRoute[];
     readonly configFile: string;
@@ -532,6 +534,8 @@ export class RoutingPolicy {
         this.config = config;
         this.routes = buildRoutes(config, environment);
         this.configFile = configFile;
+        this.catalogRepositoryRoot =
+            options.environment && options.environment !== process.env ? options.environment.AUTODEV_REPO_ROOT?.trim() || undefined : undefined;
         const codexHome = environment.CODEX_HOME?.trim() || path.join(environment.HOME?.trim() || homedir(), ".codex");
         this.runtime = runtime;
         this.readGatewayRoles = () => readPublishedGatewayRoles(codexHome);
@@ -1203,6 +1207,10 @@ export class RoutingPolicy {
         sessionId: string,
         transport?: "opencli" | "acp"
     ): Promise<ManagedTurnLease> {
+        const initialBlocker = this.allocationBlocker(candidate);
+        if (initialBlocker?.reason === "reasoning_effort_unsupported") {
+            throw new AllocationAttemptRejected(candidate, new Error(initialBlocker.detail), initialBlocker.reason);
+        }
         await this.refreshManagedTransportReadiness(candidate.provider);
         const admissionBlocker = this.admissionBlocker(candidate);
         if (admissionBlocker) {
@@ -1219,6 +1227,7 @@ export class RoutingPolicy {
             owner: "local",
             provider: candidate.provider,
             model: candidate.model,
+            ...(candidate.reasoningEffort !== undefined && { reasoningEffort: candidate.reasoningEffort }),
             subject,
             sessionId
         };
@@ -2138,8 +2147,8 @@ export class RoutingPolicy {
         now = Date.now(),
         requiresFreshTransport = false
     ): CandidateAllocationBlocker | null {
-        const effortBlocker = catalogEffortBlocker(candidate.provider, candidate.model, candidate.reasoningEffort);
-        if (effortBlocker) return { detail: effortBlocker, reason: "candidate_unavailable" };
+        const effortBlocker = catalogEffortBlocker(candidate.provider, candidate.model, candidate.reasoningEffort, this.catalogRepositoryRoot);
+        if (effortBlocker) return { detail: effortBlocker, reason: "reasoning_effort_unsupported" };
         const quota = this.quotaExclusion(candidate, now);
         if (quota) {
             return {

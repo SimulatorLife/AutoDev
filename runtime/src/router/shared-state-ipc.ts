@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { connect as connectUnixSocket, createServer, type Socket } from "node:net";
 
-import { isRecord, ManagedTurnReservations } from "@simulatorlife/autodev-core";
+import { isRecord, type ManagedTurnReservation, ManagedTurnReservations } from "@simulatorlife/autodev-core";
 import { isOpencliProvider, queryOpencliRoleTurn } from "@simulatorlife/autodev-runtime/providers/opencli-role";
 import { type ConcurrencyDenialRecord, SUBAGENT_SLOT_KIND } from "@simulatorlife/autodev-runtime/router/concurrency";
 import {
@@ -47,6 +47,10 @@ interface ClientRegistration {
 
 function isBoundedRpcString(value: unknown, maxLength = 512): value is string {
     return typeof value === "string" && value.length > 0 && value.length <= maxLength;
+}
+
+function isOptionalReasoningEffort(value: unknown): value is string | null | undefined {
+    return value === undefined || value === null || (isBoundedRpcString(value, 64) && value.trim() === value);
 }
 
 function isPositiveSafeInteger(value: unknown): value is number {
@@ -537,17 +541,7 @@ export class SharedRouterStateServer {
         return { ok: true, snapshot: this.snapshot() };
     }
 
-    private reserveWithRollback(
-        reservation: {
-            readonly id: string;
-            readonly owner: string;
-            readonly provider: string;
-            readonly model: string;
-            readonly subject: string;
-            readonly sessionId: string;
-        },
-        reserveReceipt: () => string
-    ): string {
+    private reserveWithRollback(reservation: ManagedTurnReservation, reserveReceipt: () => string): string {
         try {
             return reserveReceipt();
         } catch (error) {
@@ -583,7 +577,15 @@ export class SharedRouterStateServer {
         const admissionBlocker = policy.admissionBlocker(candidate);
         if (admissionBlocker) throw new Error(`Specialized allocation denied: ${admissionBlocker}.`);
         const id = randomUUID();
-        const reservation = { id, owner, provider: candidate.provider, model: candidate.model, subject, sessionId };
+        const reservation: ManagedTurnReservation = {
+            id,
+            owner,
+            provider: candidate.provider,
+            model: candidate.model,
+            ...(candidate.reasoningEffort !== undefined && { reasoningEffort: candidate.reasoningEffort }),
+            subject,
+            sessionId
+        };
         const reason = this.managedTurns.acquire(reservation, policy.limitsFor(candidate.provider));
         if (reason) throw new Error(`Specialized allocation denied: ${reason}`);
         const receiptPath = this.reserveWithRollback(reservation, () => this.recovery().reserve(reservation));
@@ -621,7 +623,7 @@ export class SharedRouterStateServer {
         client: ClientRegistration | undefined
     ): Promise<unknown> {
         const owner = client?.generationId;
-        const { id, provider, model, subject, sessionId, pid, transport } = payload;
+        const { id, provider, model, reasoningEffort, subject, sessionId, pid, transport } = payload;
         const isOpencliTransport = transport === "opencli";
         if (
             !owner ||
@@ -630,14 +632,19 @@ export class SharedRouterStateServer {
             !isBoundedRpcString(id) ||
             !isBoundedRpcString(provider) ||
             !isBoundedRpcString(model) ||
+            !isOptionalReasoningEffort(reasoningEffort) ||
             !isBoundedRpcString(subject) ||
             !isBoundedRpcString(sessionId) ||
             (transport !== undefined && isOpencliTransport !== isOpencliProvider(provider))
         ) {
             throw new Error("Invalid managed turn reservation.");
         }
-        const candidate = { provider, model };
-        await this.admissionPolicy().refreshManagedTransportReadiness(provider);
+        const candidate = { provider, model, ...(reasoningEffort !== undefined && { reasoningEffort }) };
+        const initialPolicy = this.admissionPolicy();
+        if (initialPolicy.allocationBlocker(candidate)?.reason === "reasoning_effort_unsupported") {
+            return { reason: "reasoning_effort_unsupported" };
+        }
+        await initialPolicy.refreshManagedTransportReadiness(provider);
         if (socket.destroyed || this.clients.get(socket) !== client) throw new Error("Managed turn owner disconnected during readiness check.");
         this.reconcileSpecializedReservations();
         // Reload the authoritative quota, cooldown and reservations after the
@@ -651,7 +658,15 @@ export class SharedRouterStateServer {
         if (policy.admissionBlocker(candidate)) return { reason: "candidate_unavailable" };
         const blocker = policy.allocationBlocker(candidate, Date.now(), true);
         if (blocker) return { reason: blocker.reason === "cooling_down" ? "candidate_unavailable" : blocker.reason };
-        const reservation = { id, owner, provider, model, subject, sessionId };
+        const reservation: ManagedTurnReservation = {
+            id,
+            owner,
+            provider,
+            model,
+            ...(reasoningEffort !== undefined && { reasoningEffort }),
+            subject,
+            sessionId
+        };
         const reason = this.managedTurns.acquire(reservation, policy.limitsFor(candidate.provider), () =>
             this.cooldowns.captureAdmittedSettlement(provider, model)
         );

@@ -23,10 +23,27 @@ export interface ManagedTurnReservation extends LiveProviderAgent {
     readonly owner: string;
     readonly provider: string;
     readonly model: string;
+    readonly reasoningEffort?: string | null | undefined;
     readonly sessionId: string;
 }
 
-export type ManagedTurnDenial = AgentLimitReason | "session_turn_in_progress" | "candidate_unavailable" | "quota_exhausted" | "rate_limited";
+const MANAGED_TURN_DENIALS = [
+    "agent_limit_per_session",
+    "agent_limit_across_sessions",
+    "session_turn_in_progress",
+    "reasoning_effort_unsupported",
+    "candidate_unavailable",
+    "quota_exhausted",
+    "rate_limited"
+] as const;
+
+export type ManagedTurnDenial = (typeof MANAGED_TURN_DENIALS)[number];
+
+const MANAGED_TURN_DENIAL_SET: ReadonlySet<string> = new Set(MANAGED_TURN_DENIALS);
+
+export function isManagedTurnDenial(value: unknown): value is ManagedTurnDenial {
+    return typeof value === "string" && MANAGED_TURN_DENIAL_SET.has(value);
+}
 
 /**
 In-memory reservation authority. The Router ingress owns this registry in

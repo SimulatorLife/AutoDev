@@ -9,14 +9,74 @@ export interface ModelCatalogReasoningInfo {
     readonly supportedLevels: readonly string[];
 }
 
+/**
+One model's entry in a provider's catalogue, as the shared authority read it.
+
+The catalogue's own entry travels with the observation, so metadata the
+authority does not interpret -- a model's served token budget, for one --
+stays available to whoever reads the catalogue.
+*/
+export interface ModelCatalogEntry {
+    /**
+The model's catalogue id, exactly as the catalogue spells it.
+*/
+    readonly slug: string;
+    /**
+The catalogue's own entry, unaltered.
+*/
+    readonly raw: Readonly<Record<string, unknown>>;
+    /**
+The display name the entry declares, or `null` when it declares none.
+*/
+    readonly displayName: string | null;
+    /**
+The reasoning level the entry defaults to, or `null` when it declares
+none.
+*/
+    readonly defaultLevel: string | null;
+    /**
+The levels the entry supports, or `null` when the catalogue states none:
+an absent list and a malformed one are both unobserved, which is not the
+same statement as a model that supports no effort.
+*/
+    readonly supportedLevels: readonly string[] | null;
+}
+
+/**
+The fingerprint of a catalogue file, as the operating system reports it.
+
+A catalogue rewritten within the same millisecond keeps its modification
+time, but its change time and its size still move, so the shared read
+observes the rewrite instead of serving the previous observation.
+*/
+interface ModelCatalogSignature {
+    readonly mtimeNs: bigint;
+    readonly ctimeNs: bigint;
+    readonly size: bigint;
+}
+
 interface CachedModelCatalog {
-    readonly mtimeMs: number;
+    readonly signature: ModelCatalogSignature;
     readonly reasoningLevels: Map<string, ModelCatalogReasoningInfo>;
     readonly displayNames: Map<string, string>;
+    readonly models: readonly ModelCatalogEntry[];
+}
+
+function isSameCatalogSignature(left: ModelCatalogSignature, right: ModelCatalogSignature): boolean {
+    return left.mtimeNs === right.mtimeNs && left.ctimeNs === right.ctimeNs && left.size === right.size;
 }
 
 const MODEL_CATALOG_CACHE = new Map<string, CachedModelCatalog>();
-const DEFAULT_REPO_ROOT = resolveRuntimeSourceRoot(import.meta.dirname, process.env.AUTODEV_REPO_ROOT);
+
+/**
+The repository root the catalogue authority reads, resolved when it is asked
+for rather than when this module is loaded. A process that names
+`AUTODEV_REPO_ROOT` after the module was imported -- the Router does exactly
+that once it learns the tree it runs in -- still reads the root it named.
+*/
+function defaultRepositoryRoot(): string {
+    return resolveRuntimeSourceRoot(import.meta.dirname, process.env.AUTODEV_REPO_ROOT);
+}
 
 /**
 The reasoning level a catalog entry defaults to, or `null` when it declares
@@ -51,11 +111,13 @@ function catalogDisplayName(entry: object): string | null {
 }
 
 function loadModelCatalogData(catalogPath: string): CachedModelCatalog {
-    const stat = statSync(catalogPath);
+    const stat = statSync(catalogPath, { bigint: true });
+    const signature: ModelCatalogSignature = { mtimeNs: stat.mtimeNs, ctimeNs: stat.ctimeNs, size: stat.size };
     const cached = MODEL_CATALOG_CACHE.get(catalogPath);
-    if (cached && cached.mtimeMs === stat.mtimeMs) return cached;
+    if (cached && isSameCatalogSignature(cached.signature, signature)) return cached;
     const levels = new Map<string, ModelCatalogReasoningInfo>();
     const names = new Map<string, string>();
+    const models: ModelCatalogEntry[] = [];
     try {
         const parsed = JSON.parse(readFileSync(catalogPath, "utf8")) as { models?: unknown };
         const entries: unknown[] = Array.isArray(parsed.models) ? parsed.models : [];
@@ -64,14 +126,16 @@ function loadModelCatalogData(catalogPath: string): CachedModelCatalog {
             const slug = (entry as { slug?: unknown }).slug;
             if (typeof slug !== "string") continue;
             const supportedLevels = catalogSupportedReasoningLevels(entry);
-            if (supportedLevels !== null) levels.set(slug, { defaultLevel: catalogDefaultReasoningLevel(entry), supportedLevels });
+            const defaultLevel = catalogDefaultReasoningLevel(entry);
             const displayName = catalogDisplayName(entry);
+            if (supportedLevels !== null) levels.set(slug, { defaultLevel, supportedLevels });
             if (displayName !== null) names.set(slug, displayName);
+            models.push({ slug, raw: entry as Readonly<Record<string, unknown>>, displayName, defaultLevel, supportedLevels });
         }
     } catch {
         // An unreadable catalog leaves reasoning levels and display names unobserved.
     }
-    const result: CachedModelCatalog = { mtimeMs: stat.mtimeMs, reasoningLevels: levels, displayNames: names };
+    const result: CachedModelCatalog = { signature, reasoningLevels: levels, displayNames: names, models };
     MODEL_CATALOG_CACHE.set(catalogPath, result);
     return result;
 }
@@ -94,7 +158,7 @@ function catalogReasoningLevels(catalogPath: string): Map<string, ModelCatalogRe
 The catalog that owns a provider's models:
 `config/catalogs/<provider>-model-catalog.json`.
 */
-function providerCatalogPath(provider: string, repositoryRoot: string = DEFAULT_REPO_ROOT): string {
+function providerCatalogPath(provider: string, repositoryRoot: string = defaultRepositoryRoot()): string {
     return path.join(repositoryRoot, "config", "catalogs", `${provider}-model-catalog.json`);
 }
 
@@ -109,7 +173,7 @@ which efforts it supports.
 */
 export function providerReasoningLevels(
     provider: string,
-    repositoryRoot: string = DEFAULT_REPO_ROOT
+    repositoryRoot: string = defaultRepositoryRoot()
 ): ReadonlyMap<string, ModelCatalogReasoningInfo> {
     return catalogReasoningLevels(providerCatalogPath(provider, repositoryRoot));
 }
@@ -140,13 +204,32 @@ export function modelEffort(model: unknown): string | null {
 /**
 The provider's model display names from the same catalog observation.
 */
-export function providerCatalogDisplayNames(provider: string, repositoryRoot: string): ReadonlyMap<string, string> {
+export function providerCatalogDisplayNames(provider: string, repositoryRoot: string = defaultRepositoryRoot()): ReadonlyMap<string, string> {
     const catalogPath = providerCatalogPath(provider, repositoryRoot);
     if (!existsSync(catalogPath)) return new Map();
     try {
         return loadModelCatalogData(catalogPath).displayNames;
     } catch {
         return new Map();
+    }
+}
+
+/**
+The model entries a provider's catalog declares, from the shared cached
+read.
+
+An absent or unreadable catalog yields no entries at all, which is a
+different statement from a catalog that declares a model without its
+effort levels: the first says nothing about the provider's models, the
+second says what it says about one model.
+*/
+export function providerCatalogModels(provider: string, repositoryRoot: string = defaultRepositoryRoot()): readonly ModelCatalogEntry[] {
+    const catalogPath = providerCatalogPath(provider, repositoryRoot);
+    if (!existsSync(catalogPath)) return [];
+    try {
+        return loadModelCatalogData(catalogPath).models;
+    } catch {
+        return [];
     }
 }
 
@@ -160,9 +243,9 @@ export function isCatalogReasoningEffortSupported(model: ModelCatalogReasoningIn
 
 /** The known configuration refusal for an allocation, without guessing the
 capabilities of a model that is not in the authoritative catalog. */
-export function catalogEffortBlocker(provider: string, model: string, effort: string | null | undefined): string | null {
+export function catalogEffortBlocker(provider: string, model: string, effort: string | null | undefined, repositoryRoot?: string): string | null {
     if (effort == null) return null;
-    const info = catalogReasoning(providerReasoningLevels(provider), provider, model);
+    const info = catalogReasoning(providerReasoningLevels(provider, repositoryRoot), provider, model);
     if (info === undefined || isCatalogReasoningEffortSupported(info, effort)) return null;
     const levels = info.supportedLevels;
     return `the model '${model}' does not support configured reasoning effort '${effort}'${levels.length === 0 ? " (no reasoning-effort control)" : ` (supported: ${levels.join(", ")})`}`;

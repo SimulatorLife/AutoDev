@@ -1836,6 +1836,58 @@ test("models v2 lists each discovered provider and model pair with display names
     }
 });
 
+test("the model catalog read resolves the repository root when it reads, not when it loads", (t) => {
+    const saved = saveEnvironment();
+    const previousRepositoryRoot = process.env.AUTODEV_REPO_ROOT;
+    const root = temporaryDirectory(t, "autodev-control-catalog-root-");
+    const codexCatalog = JSON.parse(readFileSync(new URL("../../config/catalogs/codex-model-catalog.json", import.meta.url), "utf8")) as {
+        models: Array<{ slug: string; display_name: string }>;
+    };
+    const codexSample = codexCatalog.models[0]!;
+    try {
+        configure();
+        const catalogDirectory = join(root, "config", "catalogs");
+        mkdirSync(catalogDirectory, { recursive: true });
+        writeFileSync(
+            join(catalogDirectory, "codex-model-catalog.json"),
+            JSON.stringify({
+                models: [
+                    { slug: codexSample.slug, display_name: "Catalogued Codex Model", default_reasoning_level: null, supported_reasoning_levels: [] }
+                ]
+            })
+        );
+        setControlApiProviderModelDiscoverySource(() => ({
+            schema: "autodev-control-provider-model-discovery-v2",
+            source: "runtime-provider-discovery",
+            providers: [
+                {
+                    provider: "codex",
+                    discovery: {
+                        status: "observed",
+                        source: "fixture",
+                        observedAt: "2026-10-14T12:00:00.000Z",
+                        lastAttemptAt: "2026-10-14T12:00:00.000Z",
+                        models: [{ id: codexSample.slug, displayName: null, routeability: { status: "supported" } }]
+                    }
+                }
+            ]
+        }));
+        ROUTING_POLICY.setDiscoveredProviderModels("codex", [{ id: codexSample.slug, displayName: null, routeability: { status: "supported" } }]);
+        // The root is named after this module was imported, so a root the read
+        // resolved at load time would miss it.
+        process.env.AUTODEV_REPO_ROOT = root;
+        const result = readControlApiModelCatalog();
+        const codexModel = result.models.find((model) => model.id === codexSample.slug);
+        assert.equal(codexModel?.displayName, "Catalogued Codex Model");
+    } finally {
+        setControlApiProviderModelDiscoverySource(null);
+        ROUTING_POLICY.setDiscoveredProviderModels("codex", [], { status: "unavailable" });
+        if (previousRepositoryRoot === undefined) delete process.env.AUTODEV_REPO_ROOT;
+        else process.env.AUTODEV_REPO_ROOT = previousRepositoryRoot;
+        restoreEnvironment(saved);
+    }
+});
+
 test("model enablement becomes mutable only for an observed routeable provider model", async () => {
     const saved = saveEnvironment();
     const entry = { provider: "claude", model: "sonnet" };

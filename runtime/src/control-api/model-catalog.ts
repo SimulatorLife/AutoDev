@@ -12,7 +12,6 @@ import {
 import { auditEnvelopesToHistory, boundReconciliationError } from "@simulatorlife/autodev-data";
 import { providerModelKey } from "@simulatorlife/autodev-runtime/router/routing";
 import { ROUTING_POLICY } from "@simulatorlife/autodev-runtime/router/routing-state";
-import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
 import { providerCatalogDisplayNames } from "../shared/model-catalog.ts";
 import { createSourceSlot } from "../shared/source-slot.ts";
@@ -21,8 +20,6 @@ import { getOperationHistory, latestAuditEvidence } from "./operation-audit.ts";
 const MODEL_CATALOG_COLLATOR = new Intl.Collator();
 export const MODEL_ENABLEMENT_AUDIT_ACTION = "patch_model";
 export const MODEL_ENABLEMENT_AUDIT_RESOURCE = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_MODEL_ENABLEMENT_UPDATE_OPERATION_NAME}`;
-const DEFAULT_REPO_ROOT = resolveRuntimeSourceRoot(import.meta.dirname, process.env.AUTODEV_REPO_ROOT);
-
 const providerModelDiscoverySource = createSourceSlot<() => ControlApiProviderModelsResponse>();
 
 /**
@@ -43,7 +40,7 @@ export function getControlApiProviderModelDiscoverySnapshot(): ControlApiProvide
 /**
 Display names from every provider's catalog; absent names stay null.
 */
-function modelCatalogDisplayNames(repositoryRoot: string): Map<string, string> {
+function modelCatalogDisplayNames(repositoryRoot?: string): Map<string, string> {
     const names = new Map<string, string>();
     for (const provider of ROUTING_POLICY.providerIds()) {
         for (const [slug, name] of providerCatalogDisplayNames(provider, repositoryRoot)) names.set(providerModelKey(provider, slug), name);
@@ -82,7 +79,7 @@ Read the operator model catalog from the current routing policy and the
 Runtime-owned provider discovery snapshot. It only reads existing state and
 does not initiate provider discovery or network requests.
 */
-export function readControlApiModelCatalog(repositoryRoot: string = DEFAULT_REPO_ROOT): ControlApiModelsResponse {
+export function readControlApiModelCatalog(repositoryRoot?: string): ControlApiModelsResponse {
     const displayNames = modelCatalogDisplayNames(repositoryRoot);
     const byModel = new Map<string, { readonly id: string; readonly provider: string; readonly tiers: string[] }>();
     // Keep operator-assigned models visible while discovery is stale or unavailable.

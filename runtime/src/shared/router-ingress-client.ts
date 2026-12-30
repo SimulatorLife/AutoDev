@@ -26,8 +26,9 @@ export const ROUTER_INGRESS_CONTRACT_VERSION = 19;
 
 // Shared-state wire version is independent of the ingress lifecycle version.
 // Both the worker handshake and installer consume this single declaration.
-// Version 12 requires scoped, epoch-bound cooldown mutations and authoritative convergence.
-export const SHARED_ROUTER_STATE_CONTRACT_VERSION = 12;
+// Version 13 requires managed-turn reasoningEffort propagation and
+// reasoning_effort_unsupported admission denial.
+export const SHARED_ROUTER_STATE_CONTRACT_VERSION = 13;
 
 /**
 Single authoritative catalogue of shared-state RPC actions supported by the

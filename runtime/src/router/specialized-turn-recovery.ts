@@ -49,6 +49,7 @@ const recordSchema = z
                 owner: boundedIdentity,
                 provider: boundedIdentity,
                 model: boundedIdentity,
+                reasoningEffort: boundedIdentity.nullable().optional(),
                 subject: boundedIdentity,
                 sessionId: boundedIdentity
             })

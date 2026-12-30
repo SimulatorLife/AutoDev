@@ -2455,7 +2455,7 @@ export async function fetchFleetSessionScan(
     return {
         kind: INVALID_RESPONSE_KIND,
         code: "autodev_control_api_invalid_fleet_scan_response",
-        message: "AutoDev Control API returned an incompatible fleet-scan response; the Console requires the v1 fleet-scan contract."
+        message: "AutoDev Control API returned an incompatible fleet-scan response; the Console requires the v2 fleet-scan contract."
     };
 }
 

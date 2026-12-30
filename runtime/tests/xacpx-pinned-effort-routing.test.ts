@@ -84,8 +84,22 @@ test("XACPX refuses a pinned exact model when its catalog later rejects the inhe
             const blocked = policy
                 .allocationRoleVerdict("worker", { provider: "minimax", model: "MiniMax-M3" })
                 .candidates.find((candidate) => candidate.provider === "minimax");
-            assert.equal(blocked?.reason, "candidate_unavailable");
+            assert.equal(blocked?.reason, "reasoning_effort_unsupported");
             assert.match(blocked?.detail ?? "", /does not support configured reasoning effort 'low'/u);
+
+            // An explicit AUTODEV_REPO_ROOT in options.environment is honored independently of process.env.
+            const explicitRoot = temporaryDirectory(t, "autodev-explicit-effort-catalog-");
+            const explicitPolicy = new RoutingPolicy(structuredClone(ROUTING_POLICY.config), ROUTING_POLICY.configFile, {
+                environment: { AUTODEV_REPO_ROOT: explicitRoot },
+                runtime: { quotaExclusion: () => null, cooldown: () => null }
+            });
+            explicitPolicy.setDiscoveredProviderModels(
+                "minimax",
+                [{ id: "MiniMax-M3", displayName: "MiniMax M3", routeability: { status: "supported" } }],
+                { status: "observed" }
+            );
+            explicitPolicy.setProviderAssignment("minimax", "subagent", { priority: 1, model: "MiniMax-M3", reasoningEffort: "low" });
+            assert.equal(explicitPolicy.allocationBlocker({ provider: "minimax", model: "MiniMax-M3", reasoningEffort: "low" }), null);
         } finally {
             await manager.closeAllSessions();
         }

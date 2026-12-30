@@ -30,6 +30,7 @@ import { extractHookToolCall } from "../src/hooks/hook-payload.ts";
 import {
     isMcodeManagedRegionSignedIn,
     materializeMcodeProfile,
+    renderMcodeModelApiProviders,
     renderMcodeProfileArtifacts,
     toMcodeHookMatcher,
     toMcodePermissionEntry
@@ -505,6 +506,101 @@ test("the rendered MiniMax Code artifacts are stable across renders", () => {
         home: "/Users/example"
     });
     assert.deepEqual(first, second);
+});
+
+// ---------------------------------------------------------------------------
+// Model-API catalogue authority
+// ---------------------------------------------------------------------------
+
+test("the model-API providers read their catalogue through the shared catalogue authority", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-mcode-catalogue-"));
+    try {
+        const catalogDirectory = path.join(root, "config", "catalogs");
+        mkdirSync(catalogDirectory, { recursive: true });
+        const modelApiProvider = (baseUrl: string, environmentKey: string) => ({
+            baseUrl,
+            envKey: environmentKey,
+            modelApi: { api: "openai-chat", limits: { context: 4096, output: 1024 } }
+        });
+        writeFileSync(
+            path.join(root, "config", "providers.jsonc"),
+            JSON.stringify({
+                providers: {
+                    catalogued: modelApiProvider("https://catalogued.example.test/v1", "CATALOGUED_API_KEY"),
+                    uncatalogued: modelApiProvider("https://uncatalogued.example.test/v1", "UNCATALOGUED_API_KEY"),
+                    malformed: modelApiProvider("https://malformed.example.test/v1", "MALFORMED_API_KEY")
+                }
+            })
+        );
+        writeFileSync(
+            path.join(catalogDirectory, "catalogued-model-catalog.json"),
+            JSON.stringify({
+                models: [
+                    {
+                        slug: "with-effort",
+                        display_name: "With Effort",
+                        default_reasoning_level: "high",
+                        supported_reasoning_levels: [{ effort: "high" }]
+                    },
+                    { slug: "without-effort", display_name: "Without Effort", default_reasoning_level: null, supported_reasoning_levels: [] },
+                    { slug: "unobserved", supported_reasoning_levels: [{ effort: "high" }, {}] },
+                    {
+                        slug: "budgeted",
+                        display_name: "Budgeted",
+                        default_reasoning_level: null,
+                        supported_reasoning_levels: [],
+                        context_window: 8192,
+                        max_output_tokens: 2048
+                    }
+                ]
+            })
+        );
+        writeFileSync(path.join(catalogDirectory, "malformed-model-catalog.json"), "{not json");
+
+        const providers = renderMcodeModelApiProviders(root);
+        const catalogued = providers.find((provider) => provider.providerId === "catalogued");
+        assert.ok(catalogued, "the catalogued provider is hosted by MiniMax Code");
+        assert.deepEqual(
+            catalogued.models.map((model) => model.id),
+            ["with-effort", "without-effort", "unobserved", "budgeted"]
+        );
+
+        const withEffort = catalogued.models.find((model) => model.id === "with-effort");
+        assert.ok(withEffort, "the catalogue declares a model with an effort control");
+        assert.equal(withEffort.displayName, "With Effort");
+        assert.equal(withEffort.reasoning, true);
+        // A model the catalogue declares without a budget keeps the provider's.
+        assert.deepEqual(withEffort.limits, { context: 4096, output: 1024 });
+
+        const withoutEffort = catalogued.models.find((model) => model.id === "without-effort");
+        assert.ok(withoutEffort, "the catalogue declares a model without an effort control");
+        assert.equal(withoutEffort.reasoning, false);
+
+        // A model whose levels the catalogue does not state claims no control,
+        // and a model without a display name is shown under its own id.
+        const unobserved = catalogued.models.find((model) => model.id === "unobserved");
+        assert.ok(unobserved, "the catalogue declares a model without stated levels");
+        assert.equal(unobserved.reasoning, false);
+        assert.equal(unobserved.displayName, "unobserved");
+
+        // The catalogue's own budget metadata reaches the host registration.
+        const budgeted = catalogued.models.find((model) => model.id === "budgeted");
+        assert.ok(budgeted, "the catalogue declares a model with its own budget");
+        assert.deepEqual(budgeted.limits, { context: 8192, output: 2048 });
+
+        // A provider without a catalogue is hosted with no models.
+        const uncatalogued = providers.find((provider) => provider.providerId === "uncatalogued");
+        assert.ok(uncatalogued, "the uncatalogued provider is hosted by MiniMax Code");
+        assert.deepEqual(uncatalogued.models, []);
+        assert.deepEqual(uncatalogued.defaultLimits, { context: 4096, output: 1024 });
+
+        // A catalogue that cannot be read leaves its provider with no models.
+        const malformed = providers.find((provider) => provider.providerId === "malformed");
+        assert.ok(malformed, "the provider with an unreadable catalogue is still hosted");
+        assert.deepEqual(malformed.models, []);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
 });
 
 // ---------------------------------------------------------------------------

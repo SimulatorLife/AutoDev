@@ -989,7 +989,7 @@ test("an exact model cannot inherit an incompatible configured reasoning effort"
         const available = policy.allocationRoleVerdict("worker", constraints).candidates.find((candidate) => candidate.provider === provider);
         assert.equal(available?.model, requested);
         assert.equal(available?.status, "excluded");
-        assert.equal(available?.reason, "candidate_unavailable");
+        assert.equal(available?.reason, "reasoning_effort_unsupported");
         assert.match(available.detail ?? "", new RegExp(`reasoning effort '${effort}'`, "u"));
         assert.throws(() => policy.selectSessionCandidate("worker", { constraints }), /reasoning effort/u);
         const assignedModel = policy.selectSessionCandidate("worker", { constraints: { provider, model: assigned } });

@@ -3,7 +3,9 @@ import test from "node:test";
 
 import {
     APPROVAL_POLICIES,
+    isAllocationRefusalReason,
     isApprovalPolicy,
+    isManagedTurnDenial,
     isOpenTelemetrySpanId,
     isOpenTelemetryTraceId,
     isSkillEligibleForRole,
@@ -54,5 +56,24 @@ test("APPROVAL_POLICIES is the one place the approval vocabulary is written", ()
 test("isApprovalPolicy fails fast on anything outside the vocabulary", () => {
     for (const invalid of ["", "always", "on-demand", "Never", "ON_REQUEST", null, undefined, 0, false, {}, ["never"]]) {
         assert.equal(isApprovalPolicy(invalid), false, `${JSON.stringify(invalid) ?? String(invalid)} must be rejected`);
+    }
+});
+
+test("managed turn denial and allocation refusal vocabularies include reasoning_effort_unsupported", () => {
+    assert.equal(isAllocationRefusalReason("reasoning_effort_unsupported"), true);
+    assert.equal(isAllocationRefusalReason("selected"), false);
+    for (const valid of [
+        "agent_limit_per_session",
+        "agent_limit_across_sessions",
+        "session_turn_in_progress",
+        "reasoning_effort_unsupported",
+        "candidate_unavailable",
+        "quota_exhausted",
+        "rate_limited"
+    ]) {
+        assert.equal(isManagedTurnDenial(valid), true, `${valid} must validate`);
+    }
+    for (const invalid of [null, undefined, "", "selected", "cooling_down", "unknown_reason", 123, {}]) {
+        assert.equal(isManagedTurnDenial(invalid), false, `${JSON.stringify(invalid) ?? String(invalid)} must be rejected`);
     }
 });
