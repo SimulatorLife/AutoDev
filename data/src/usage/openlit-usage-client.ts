@@ -27,6 +27,7 @@ import {
     type UsageMcpToolCallCount,
     type UsageMcpToolErrorCount,
     type UsageMetricsData,
+    usageProviderToolActivitySchema,
     type UsageSessionBreakdown,
     type UsageSessionEvidence,
     type UsageSessionQuerySelection,
@@ -54,7 +55,7 @@ const USAGE_API_PATH = "/api/autodev/usage";
 const TRACE_DETAIL_API_PATH = "/api/autodev/usage/span";
 const SESSION_USAGE_API_PATH = "/api/autodev/usage/session";
 const GOAL_USAGE_API_PATH = "/api/autodev/usage/goal";
-const SESSION_USAGE_SCHEMA = "autodev-openlit-session-usage-v6";
+const SESSION_USAGE_SCHEMA = "autodev-openlit-session-usage-v7";
 const GOAL_USAGE_SCHEMA = "autodev-openlit-goal-usage-v1";
 const MAX_SESSION_SPANS = 200;
 const DEFAULT_SESSION_SPAN_LIMIT = 50;
@@ -733,8 +734,11 @@ function parseOpenLITSessionUsage(value: unknown, requestedPage: ReturnType<type
         value.spans.length > MAX_SESSION_SPANS
     )
         return null;
+    const providerToolActivity = usageProviderToolActivitySchema.safeParse(value.providerToolActivity);
+    if (!providerToolActivity.success) return null;
     if (value.status === "unavailable") {
-        return value.spans.length === 0 &&
+        return providerToolActivity.data.status === "unavailable" &&
+            value.spans.length === 0 &&
             !value.partial &&
             !value.hasMore &&
             value.total === null &&
@@ -782,7 +786,8 @@ function parseOpenLITSessionUsage(value: unknown, requestedPage: ReturnType<type
             estimatedCostUsd: sanitizedCost,
             spans,
             toolCalls,
-            skillReads
+            skillReads,
+            providerToolActivity: providerToolActivity.data
         }
     };
 }

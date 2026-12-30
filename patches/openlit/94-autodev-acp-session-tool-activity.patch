@@ -1,0 +1,263 @@
+diff --git a/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts b/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts
+index bd73205..d6716dc 100644
+--- a/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts
++++ b/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts
+@@ -130,7 +130,7 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+ 
+ 		expect(response.status).toBe(200);
+ 		expect(body).toEqual({
+-			schema: "autodev-openlit-session-usage-v6",
++			schema: "autodev-openlit-session-usage-v7",
+ 			status: "observed",
+ 			partial: false,
+ 			total: 1,
+@@ -161,6 +161,7 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+ 			],
+ 			toolCalls: { status: "observed", partial: false, rows: [] },
+ 			skillReads: { status: "observed", partial: false, rows: [] },
++			providerToolActivity: { status: "not-reported" },
+ 		});
+ 		const serialized = JSON.stringify(body);
+ 		for (const privateValue of [
+@@ -322,6 +323,48 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+ 		expect(JSON.stringify(body)).not.toContain("private breakdown failure");
+ 	});
+ 
++	it("counts provider ACP notifications separately over an exact session, independent of page", async () => {
++		mockAggregateSpans.mockImplementation(async (query: { groupBy?: string[] }) => {
++			if (query.groupBy?.[0] === "span:autodev.acp.tool_activity.coverage") return {
++				rows: [
++					{ g0: "reported", g1: "3", g2: "1", g3: "1", g4: "0", g5: "1", g6: "0", attempts: "2" },
++					{ g0: "partial", g1: "2", g2: "0", g3: "0", g4: "1", g5: "1", g6: "1", attempts: "1" },
++					{ g0: "reported", g1: "1", g2: "0", g3: "0", g4: "0", g5: "0", g6: "0", attempts: "1" },
++				], meta: { truncated: false },
++			};
++			return query.groupBy ? { rows: [] } : { rows: [{ total: "400", cost: "0" }] };
++		});
++		const response = await POST(request({ sessionId: SESSION_ID, range: "24H", offset: 200, limit: 1 }));
++		const body = await response.json();
++		expect(body.providerToolActivity).toEqual({ status: "reported", partial: true, reportingAttempts: 3,
++			observedCalls: 8, completedCalls: 2, failedCalls: 2, cancelledCalls: 1, unknownOutcomes: 3, unmatchedCalls: 1 });
++		expect(body.toolCalls).toEqual({ status: "observed", partial: false, rows: [] });
++		const query = mockAggregateSpans.mock.calls.find(([query]) => query.groupBy?.[0] === "span:autodev.acp.tool_activity.coverage")?.[0];
++		expect(query.filters).toEqual([
++			{ target: "attribute", scope: "resource", key: "service.name", op: "eq", value: "autodev-router" },
++			{ target: "spanName", op: "eq", value: "gen_ai.client_operation" },
++			{ target: "attribute", scope: "span", key: "autodev.session.id", op: "eq", value: SESSION_ID },
++			{ target: "attribute", scope: "span", key: "autodev.acp.tool_activity.coverage", op: "exists" },
++		]);
++		expect(query.limit).toBe(501);
++		expect(query.offset).toBeUndefined();
++	});
++
++	it("does not turn missing, malformed, truncated, or overflowing provider reports into zero calls", async () => {
++		for (const [rows, truncated, expected] of [
++			[[], false, "not-reported"],
++			[[], true, "unavailable"],
++			[[{ g0: "reported", g1: "0", g2: "", g3: "0", g4: "0", g5: "0", g6: "0", attempts: "1" }], false, "unavailable"],
++			[[{ g0: "reported", g1: "2", g2: "2", g3: "0", g4: "0", g5: "0", g6: "0", attempts: String(Number.MAX_SAFE_INTEGER) }], false, "unavailable"],
++		] as const) {
++			mockAggregateSpans.mockImplementation(async (query: { groupBy?: string[] }) =>
++				query.groupBy?.[0] === "span:autodev.acp.tool_activity.coverage" ? { rows, meta: { truncated } } :
++				query.groupBy ? { rows: [] } : { rows: [{ total: "1", cost: "0" }] });
++			const body = await (await POST(request({ sessionId: SESSION_ID, range: "24H" }))).json();
++			expect(body.providerToolActivity).toEqual({ status: expected });
++		}
++	});
++
+ 	it("slices the requested page and reports the exact total and the session cost", async () => {
+ 		mockAggregateSpans.mockResolvedValueOnce({
+ 			rows: [{ total: "250", cost: "1.25" }],
+@@ -381,7 +424,7 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+ 		const empty = await POST(request({ sessionId: SESSION_ID, range: "24H" }));
+ 		expect(empty.status).toBe(200);
+ 		expect(await empty.json()).toEqual({
+-			schema: "autodev-openlit-session-usage-v6",
++			schema: "autodev-openlit-session-usage-v7",
+ 			status: "observed",
+ 			partial: false,
+ 			total: 0,
+@@ -392,6 +435,7 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+ 			spans: [],
+ 			toolCalls: { status: "observed", partial: false, rows: [] },
+ 			skillReads: { status: "observed", partial: false, rows: [] },
++			providerToolActivity: { status: "not-reported" },
+ 		});
+ 
+ 		mockListSpans.mockRejectedValueOnce(new Error("private source failure"));
+@@ -399,7 +443,7 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+ 		const failedBody = await failed.json();
+ 		expect(failed.status).toBe(503);
+ 		expect(failedBody).toEqual({
+-			schema: "autodev-openlit-session-usage-v6",
++			schema: "autodev-openlit-session-usage-v7",
+ 			status: "unavailable",
+ 			partial: false,
+ 			total: null,
+@@ -410,6 +454,7 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+ 			spans: [],
+ 			toolCalls: { status: "unavailable" },
+ 			skillReads: { status: "unavailable" },
++			providerToolActivity: { status: "unavailable" },
+ 		});
+ 		const failedText = JSON.stringify(failedBody);
+ 		expect(failedText).not.toContain(SESSION_ID);
+diff --git a/src/client/src/app/api/autodev/usage/session/route.ts b/src/client/src/app/api/autodev/usage/session/route.ts
+index 79f5964..a4cf338 100644
+--- a/src/client/src/app/api/autodev/usage/session/route.ts
++++ b/src/client/src/app/api/autodev/usage/session/route.ts
+@@ -15,7 +15,7 @@ import { runUsageQuery } from "@/lib/autodev/usage-query-scheduler";
+ export const runtime = "nodejs";
+ 
+ const SERVICE_TOKEN = process.env.AUTODEV_OPENLIT_USAGE_TOKEN ?? "";
+-const SESSION_USAGE_SCHEMA = "autodev-openlit-session-usage-v6" as const;
++const SESSION_USAGE_SCHEMA = "autodev-openlit-session-usage-v7" as const;
+ const MAX_SESSION_SPAN_LIMIT = 200;
+ const DEFAULT_SESSION_SPAN_LIMIT = 50;
+ const MAX_SESSION_SPAN_OFFSET = 100_000;
+@@ -89,6 +89,21 @@ type SessionBreakdown<Row> =
+ 	| { readonly status: "unavailable" }
+ 	| { readonly status: "observed"; readonly partial: boolean; readonly rows: readonly Row[] };
+ 
++/** Provider notifications, not gateway-verified MCP calls. Only reporting attempts contribute. */
++type SessionProviderToolActivity =
++	| { readonly status: "unavailable" | "not-reported" }
++	| {
++		readonly status: "reported";
++		readonly partial: boolean;
++		readonly reportingAttempts: number;
++		readonly observedCalls: number;
++		readonly completedCalls: number;
++		readonly failedCalls: number;
++		readonly cancelledCalls: number;
++		readonly unknownOutcomes: number;
++		readonly unmatchedCalls: number;
++	};
++
+ interface SessionUsageResponse {
+ 	readonly schema: typeof SESSION_USAGE_SCHEMA;
+ 	readonly status: "observed" | "unavailable";
+@@ -109,6 +124,7 @@ interface SessionUsageResponse {
+ 	readonly toolCalls: SessionBreakdown<SessionToolCallRow>;
+ 	/** Every skill read the Runtime recorded for the session. */
+ 	readonly skillReads: SessionBreakdown<SessionSkillReadRow>;
++	readonly providerToolActivity: SessionProviderToolActivity;
+ }
+ 
+ const UNAVAILABLE_BREAKDOWN = { status: "unavailable" } as const;
+@@ -141,6 +157,7 @@ function unavailable(limit: number, offset: number): Response {
+ 		spans: [],
+ 		toolCalls: UNAVAILABLE_BREAKDOWN,
+ 		skillReads: UNAVAILABLE_BREAKDOWN,
++		providerToolActivity: UNAVAILABLE_BREAKDOWN,
+ 	});
+ }
+ 
+@@ -346,6 +363,77 @@ async function sessionSkillReads(
+ 	}
+ }
+ 
++const ACP_ACTIVITY_PREFIX = "autodev.acp.tool_activity.";
++const ACP_ACTIVITY_FIELDS = ["observed_calls", "completed_calls", "failed_calls", "cancelled_calls", "unknown_outcomes", "unmatched_calls"] as const;
++
++/**
++ * Group the exact bounded counter tuples, rather than summing coerced missing
++ * attributes into zero. This permits per-receipt validation and keeps the
++ * result independent of the selected span page. A truncated group read is a
++ * lower bound across reporting attempts, never an estimate of silent attempts.
++ */
++async function sessionProviderToolActivity(
++	adapter: TelemetryAdapter,
++	timeRange: ReturnType<typeof usageTimeRange>,
++	sessionId: string,
++): Promise<SessionProviderToolActivity> {
++	if (sessionService(sessionId) !== ROUTER_SERVICE) return { status: "not-reported" };
++	try {
++		const frame = await runUsageQuery(() => adapter.aggregateSpans({
++			signal: "traces",
++			timeRange,
++			filters: [
++				{ target: "attribute", scope: "resource", key: "service.name", op: "eq", value: ROUTER_SERVICE },
++				{ target: "spanName", op: "eq", value: "gen_ai.client_operation" },
++				{ target: "attribute", scope: "span", key: "autodev.session.id", op: "eq", value: sessionId },
++				{ target: "attribute", scope: "span", key: `${ACP_ACTIVITY_PREFIX}coverage`, op: "exists" },
++			],
++			groupBy: ["coverage", ...ACP_ACTIVITY_FIELDS].map((field) => `span:${ACP_ACTIVITY_PREFIX}${field}`),
++			aggregations: [{ fn: "count", as: "attempts" }],
++			limit: MAX_BREAKDOWN_ROWS + 1,
++			aiSelector: false,
++		}));
++		if (!Array.isArray(frame.rows)) return UNAVAILABLE_BREAKDOWN;
++		let partial = Boolean(frame.meta?.truncated) || frame.rows.length > MAX_BREAKDOWN_ROWS;
++		if (frame.rows.length === 0) return partial ? UNAVAILABLE_BREAKDOWN : { status: "not-reported" };
++		let reportingAttempts = 0;
++		let totals = ACP_ACTIVITY_FIELDS.map(() => 0);
++		const seen = new Set<string>();
++		for (const row of frame.rows.slice(0, MAX_BREAKDOWN_ROWS)) {
++			if (!isRecord(row)) { partial = true; continue; }
++			const coverage = row.g0;
++			const attempts = aggregateCount(row.attempts);
++			const counts = ACP_ACTIVITY_FIELDS.map((_, index) => aggregateCount(row[`g${index + 1}`]));
++			if ((coverage !== "reported" && coverage !== "partial") || attempts === null || attempts < 1 || counts.some((count) => count === null)) {
++				partial = true;
++				continue;
++			}
++			const [calls, completed, failed, cancelled, unknown, unmatched] = counts as number[];
++			const key = JSON.stringify([coverage, ...counts]);
++			const nextAttempts = reportingAttempts + attempts;
++			const nextTotals = totals.map((total, index) => total + counts[index]! * attempts);
++			if (seen.has(key) || completed! + failed! + cancelled! + unknown! !== calls ||
++				(coverage === "reported" && unmatched !== 0) || !Number.isSafeInteger(nextAttempts) ||
++				!nextTotals.every(Number.isSafeInteger)) {
++				partial = true;
++				continue;
++			}
++			seen.add(key);
++			partial ||= coverage === "partial";
++			reportingAttempts = nextAttempts;
++			totals = nextTotals;
++		}
++		if (reportingAttempts === 0) return UNAVAILABLE_BREAKDOWN;
++		return {
++			status: "reported", partial, reportingAttempts,
++			observedCalls: totals[0]!, completedCalls: totals[1]!, failedCalls: totals[2]!,
++			cancelledCalls: totals[3]!, unknownOutcomes: totals[4]!, unmatchedCalls: totals[5]!,
++		};
++	} catch {
++		return UNAVAILABLE_BREAKDOWN;
++	}
++}
++
+ function spanSummary(
+ 	span: NormalizedSpan,
+ 	sessionId: string,
+@@ -494,10 +582,11 @@ export async function POST(request: Request): Promise<Response> {
+ 		);
+ 		// The breakdowns are independent of the page, the totals and each
+ 		// other, so they are queued beside the totals rather than after them.
+-		// Neither rejects: a breakdown the source cannot answer is unavailable.
++		// No breakdown rejects: a source failure is unavailable.
+ 		const breakdowns = Promise.all([
+ 			sessionToolCalls(adapter, timeRange, sessionId),
+ 			sessionSkillReads(adapter, timeRange, sessionId),
++			sessionProviderToolActivity(adapter, timeRange, sessionId),
+ 		]);
+ 		try {
+ 			const aggregateFrame = await totals;
+@@ -527,7 +616,7 @@ export async function POST(request: Request): Promise<Response> {
+ 				aiSelector: false,
+ 			}),
+ 		);
+-		const [toolCalls, skillReads] = await breakdowns;
++		const [toolCalls, skillReads, providerToolActivity] = await breakdowns;
+ 		if (!Array.isArray(frame.rows)) return unavailable(limit, offset);
+ 		const rawRows = frame.rows;
+ 		const pageRows = rawRows.slice(0, limit);
+@@ -566,6 +655,7 @@ export async function POST(request: Request): Promise<Response> {
+ 			spans,
+ 			toolCalls,
+ 			skillReads,
++			providerToolActivity,
+ 		});
+ 	} catch {
+ 		return unavailable(limit, offset);

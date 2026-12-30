@@ -158,7 +158,7 @@ test("get-usage returns a schema-valid unavailable envelope for an OpenLIT sourc
     assert.doesNotMatch(JSON.stringify(result), /usage-page-test-token|secret-value/u);
 });
 
-test("get-usage reads v5 session, goal, and trace detail through the Runtime-owned client", async (t) => {
+test("get-usage reads v7 session, goal, and trace detail through the Runtime-owned client", async (t) => {
     const captured: Array<{
         readonly method: string | undefined;
         readonly path: string | undefined;
@@ -188,7 +188,7 @@ test("get-usage reads v5 session, goal, and trace detail through the Runtime-own
                 const limit = typeof payload?.limit === "number" ? payload.limit : 50;
                 const offset = typeof payload?.offset === "number" ? payload.offset : 0;
                 body = {
-                    schema: "autodev-openlit-session-usage-v6",
+                    schema: "autodev-openlit-session-usage-v7",
                     status: "observed",
                     partial: false,
                     total: offset + 2,
@@ -197,6 +197,7 @@ test("get-usage reads v5 session, goal, and trace detail through the Runtime-own
                     hasMore: true,
                     estimatedCostUsd: 0.001,
                     toolCalls: { status: "observed", partial: false, rows: [] },
+                    providerToolActivity: { status: "not-reported" },
                     skillReads: { status: "observed", partial: false, rows: [] },
                     spans: [
                         {

@@ -1342,8 +1342,9 @@ test("OpenLITUsageClient reads a bounded exact-session span view without metric 
             requestUrl = String(input);
             requestInit = init;
             return response({
-                schema: "autodev-openlit-session-usage-v6",
+                schema: "autodev-openlit-session-usage-v7",
                 toolCalls: { status: "observed", partial: false, rows: [] },
+                providerToolActivity: { status: "not-reported" },
                 skillReads: { status: "observed", partial: false, rows: [] },
                 status: "observed",
                 partial: false,
@@ -1419,8 +1420,9 @@ test("OpenLIT session evidence keeps unknown conversation identity distinct", as
         serviceToken: "session-secret",
         fetchImpl: async () =>
             response({
-                schema: "autodev-openlit-session-usage-v6",
+                schema: "autodev-openlit-session-usage-v7",
                 toolCalls: { status: "observed", partial: false, rows: [] },
+                providerToolActivity: { status: "not-reported" },
                 skillReads: { status: "observed", partial: false, rows: [] },
                 status: "observed",
                 partial: false,
@@ -1453,8 +1455,9 @@ test("OpenLITUsageClient asks for the requested page of a session's spans", asyn
         fetchImpl: async (_input, init) => {
             requestInit = init;
             return response({
-                schema: "autodev-openlit-session-usage-v6",
+                schema: "autodev-openlit-session-usage-v7",
                 toolCalls: { status: "observed", partial: false, rows: [] },
+                providerToolActivity: { status: "not-reported" },
                 skillReads: { status: "observed", partial: false, rows: [] },
                 status: "observed",
                 partial: false,
@@ -1489,11 +1492,12 @@ test("OpenLITUsageClient asks for the requested page of a session's spans", asyn
     assert.equal(result.data.spans.at(-1)?.spanId, sessionSpan(249).spanId);
 });
 
-test("OpenLITUsageClient rejects malformed or contradictory v5 session pages", async () => {
+test("OpenLITUsageClient rejects malformed or contradictory v7 session pages", async () => {
     const sessionId = "01a0ba14-d54c-78f2-9367-3f80e9a8f75f";
     const valid = {
-        schema: "autodev-openlit-session-usage-v6",
+        schema: "autodev-openlit-session-usage-v7",
         toolCalls: { status: "observed", partial: false, rows: [] },
+        providerToolActivity: { status: "not-reported" },
         skillReads: { status: "observed", partial: false, rows: [] },
         status: "observed",
         partial: false,
@@ -1531,6 +1535,22 @@ test("OpenLITUsageClient rejects malformed or contradictory v5 session pages", a
         { ...valid, status: "unavailable" },
         { ...valid, status: "unavailable", total: null, spans: [] },
         { ...valid, toolCalls: undefined },
+        { ...valid, providerToolActivity: undefined },
+        {
+            ...valid,
+            providerToolActivity: {
+                status: "reported",
+                partial: false,
+                reportingAttempts: 1,
+                observedCalls: 1,
+                completedCalls: 0,
+                failedCalls: 0,
+                cancelledCalls: 0,
+                unknownOutcomes: 0,
+                unmatchedCalls: 0
+            }
+        },
+        { ...valid, providerToolActivity: { status: "not-reported", observedCalls: 0 } },
         {
             ...valid,
             toolCalls: { status: "observed", partial: false, rows: [{ server: "filesystem", tool: "read_text_file", calls: 2, errors: 3 }] }
@@ -1559,9 +1579,9 @@ test("OpenLITUsageClient rejects malformed or contradictory v5 session pages", a
     }
 });
 
-test("OpenLITUsageClient reads the session-wide tool-call and skill-read breakdowns", async () => {
+test("OpenLITUsageClient reads the separate session-wide MCP, skill, and provider-reported tool activity", async () => {
     const body = {
-        schema: "autodev-openlit-session-usage-v6",
+        schema: "autodev-openlit-session-usage-v7",
         status: "observed",
         partial: false,
         total: 1,
@@ -1578,6 +1598,17 @@ test("OpenLITUsageClient reads the session-wide tool-call and skill-read breakdo
                 { server: null, tool: "echo", calls: 1, errors: 0 }
             ]
         },
+        providerToolActivity: {
+            status: "reported",
+            partial: true,
+            reportingAttempts: 3,
+            observedCalls: 8,
+            completedCalls: 2,
+            failedCalls: 2,
+            cancelledCalls: 1,
+            unknownOutcomes: 3,
+            unmatchedCalls: 1
+        },
         skillReads: { status: "observed", partial: false, rows: [{ skill: "bug-fix", reads: 2, errors: 1 }] }
     };
     const client = new OpenLITUsageClient({
@@ -1590,6 +1621,7 @@ test("OpenLITUsageClient reads the session-wide tool-call and skill-read breakdo
     if (result.kind !== "ok") return;
     assert.deepEqual(result.data.toolCalls, body.toolCalls);
     assert.deepEqual(result.data.skillReads, body.skillReads);
+    assert.deepEqual(result.data.providerToolActivity, body.providerToolActivity);
 });
 
 test("the session page is bounded, so an oversized page is clamped to the endpoint's own bound", () => {
@@ -1640,8 +1672,9 @@ test("OpenLITUsageClient distinguishes an observed empty session from an unavail
         serviceToken: "session-secret",
         fetchImpl: async () =>
             response({
-                schema: "autodev-openlit-session-usage-v6",
+                schema: "autodev-openlit-session-usage-v7",
                 toolCalls: { status: "observed", partial: false, rows: [] },
+                providerToolActivity: { status: "not-reported" },
                 skillReads: { status: "observed", partial: false, rows: [] },
                 status: "observed",
                 partial: false,
@@ -1667,8 +1700,9 @@ test("OpenLITUsageClient distinguishes an observed empty session from an unavail
         fetchImpl: async () =>
             response(
                 {
-                    schema: "autodev-openlit-session-usage-v6",
+                    schema: "autodev-openlit-session-usage-v7",
                     toolCalls: { status: "observed", partial: false, rows: [] },
+                    providerToolActivity: { status: "unavailable" },
                     skillReads: { status: "observed", partial: false, rows: [] },
                     status: "unavailable",
                     partial: false,

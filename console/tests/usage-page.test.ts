@@ -137,6 +137,7 @@ const diagnosticsReport = {
 
 const sessionUsageResponse: UsageOperationSessionPage = {
     toolCalls: { status: "observed", partial: false, rows: [] },
+    providerToolActivity: { status: "not-reported" },
     skillReads: { status: "observed", partial: false, rows: [] },
     partial: false,
     total: 1,
@@ -884,6 +885,7 @@ test("native ChatGPT session renders direct MCP activity, measured child usage, 
                             { server: "filesystem", tool: "list_directory", calls: 5, errors: 0 }
                         ]
                     },
+                    providerToolActivity: { status: "not-reported" },
                     skillReads: { status: "observed", partial: false, rows: [{ skill: "bug-fix", reads: 2, errors: 0 }] },
                     estimatedCostUsd: null,
                     spans: [

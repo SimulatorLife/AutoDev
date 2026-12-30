@@ -267,7 +267,7 @@ function assertRemovedOpenlitAdminSurfaces(directory: string) {
     assert.match(usageSchedulerTests, /toBeLessThanOrEqual\(USAGE_QUERY_CONCURRENCY\)/u);
     assert.match(usageSchedulerTests, /starts\)\.toEqual\(Array\.from/u);
     const usageSessionRoute = readFileSync(join(directory, "src/client/src/app/api/autodev/usage/session/route.ts"), "utf8");
-    assert.match(usageSessionRoute, /SESSION_USAGE_SCHEMA = "autodev-openlit-session-usage-v6"/u);
+    assert.match(usageSessionRoute, /SESSION_USAGE_SCHEMA = "autodev-openlit-session-usage-v7"/u);
     // Patch 88: a session's gateway tool calls and recorded skill reads are
     // session-wide breakdowns, independent of the producer the page reads.
     assert.match(usageSessionRoute, /groupBy: \["span:autodev\.mcp\.server", "span:gen_ai\.tool\.name", "StatusCode"\]/u);
@@ -311,7 +311,7 @@ function assertRemovedOpenlitAdminSurfaces(directory: string) {
     // carries the provider that ran it.
     assert.ok(!usageSessionRoute.includes("autodev.request_kind"), "the session span summary must not carry the retired request-kind attribute");
     const usageSessionTests = readFileSync(join(directory, "src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts"), "utf8");
-    assert.match(usageSessionTests, /autodev-openlit-session-usage-v6/u);
+    assert.match(usageSessionTests, /autodev-openlit-session-usage-v7/u);
     assert.match(usageSessionTests, /autodev\.session\.id/u);
     assert.match(usageSessionTests, /private prompt content/u);
     assert.match(usageSessionTests, /status: "unavailable"/u);

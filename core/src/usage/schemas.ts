@@ -429,6 +429,26 @@ const usageSessionSkillReadBreakdownSchema = z.union([
         rows: z.array(usageSessionSkillReadRowSchema).max(500).readonly()
     })
 ]);
+export const usageProviderToolActivitySchema = z.union([
+    z.strictObject({ status: z.enum(["unavailable", "not-reported"]) }),
+    z
+        .strictObject({
+            status: z.literal("reported"),
+            partial: z.boolean(),
+            reportingAttempts: z.number().int().positive(),
+            observedCalls: z.number().int().nonnegative(),
+            completedCalls: z.number().int().nonnegative(),
+            failedCalls: z.number().int().nonnegative(),
+            cancelledCalls: z.number().int().nonnegative(),
+            unknownOutcomes: z.number().int().nonnegative(),
+            unmatchedCalls: z.number().int().nonnegative()
+        })
+        .refine(
+            (activity) =>
+                activity.completedCalls + activity.failedCalls + activity.cancelledCalls + activity.unknownOutcomes === activity.observedCalls &&
+                (activity.partial || activity.unmatchedCalls === 0)
+        )
+]);
 const usageOperationSessionPageSchema = z
     .strictObject({
         total: z.number().int().nonnegative().nullable(),
@@ -440,7 +460,8 @@ const usageOperationSessionPageSchema = z
         estimatedCostUsd: z.number().nonnegative().nullable(),
         spans: z.array(usageSessionSpanSchema).max(200).readonly(),
         toolCalls: usageSessionToolCallBreakdownSchema,
-        skillReads: usageSessionSkillReadBreakdownSchema
+        skillReads: usageSessionSkillReadBreakdownSchema,
+        providerToolActivity: usageProviderToolActivitySchema
     })
     .superRefine((page, context) => {
         const spanIds = new Set<string>();

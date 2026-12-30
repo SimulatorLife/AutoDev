@@ -19879,6 +19879,27 @@ export interface operations {
                                                               errors: number;
                                                           }[];
                                                       };
+                                                providerToolActivity:
+                                                    | {
+                                                          /**
+                                        @enum {string}
+                                        */
+                                                          status: "unavailable" | "not-reported";
+                                                      }
+                                                    | {
+                                                          /**
+                                        @constant
+                                        */
+                                                          status: "reported";
+                                                          partial: boolean;
+                                                          reportingAttempts: number;
+                                                          observedCalls: number;
+                                                          completedCalls: number;
+                                                          failedCalls: number;
+                                                          cancelledCalls: number;
+                                                          unknownOutcomes: number;
+                                                          unmatchedCalls: number;
+                                                      };
                                             };
                                         };
                               }

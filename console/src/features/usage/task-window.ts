@@ -94,6 +94,7 @@ export function windowedSpanEvidence(evidence: UsageSessionEvidence, window: Tas
         // The breakdowns are the worker session's whole, not the window's:
         // the store answers them per session. The task page says so.
         toolCalls: evidence.toolCalls,
-        skillReads: evidence.skillReads
+        skillReads: evidence.skillReads,
+        providerToolActivity: evidence.providerToolActivity
     };
 }

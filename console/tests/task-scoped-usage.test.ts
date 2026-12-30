@@ -74,6 +74,7 @@ function evidence(spans: readonly UsageSessionSpanSummary[], total: number | nul
         estimatedCostUsd: 0.03,
         spans,
         toolCalls: { status: "observed", partial: false, rows: [{ server: "filesystem", tool: "read_text_file", calls: 3, errors: 1 }] },
+        providerToolActivity: { status: "not-reported" },
         skillReads: { status: "observed", partial: false, rows: [{ skill: "bug-fix", reads: 2, errors: 0 }] }
     };
 }
@@ -219,7 +220,20 @@ test("a shared worker session is stated rather than left to the reader", () => {
             state,
             report: sessionDiagnosticsReport() as never,
             diagnosticsFailure: null,
-            spans: null,
+            spans: {
+                ...evidence([]),
+                providerToolActivity: {
+                    status: "reported",
+                    partial: false,
+                    reportingAttempts: 1,
+                    observedCalls: 3,
+                    completedCalls: 2,
+                    failedCalls: 1,
+                    cancelledCalls: 0,
+                    unknownOutcomes: 0,
+                    unmatchedCalls: 0
+                }
+            },
             spansFailure: null,
             childUsage: null,
             task: { ...TASK, sharedWorker: true },
@@ -227,6 +241,7 @@ test("a shared worker session is stated rather than left to the reader", () => {
         })
     );
     assert.match(markup, /also carried another delegated task/u);
+    assert.match(markup, /Counts cover the entire worker session, including other tasks/u);
     // A single delegated task records no group; that is the record, not a gap.
     assert.match(markup, /None \(single task\)/u);
 });

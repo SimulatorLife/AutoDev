@@ -289,6 +289,17 @@ test("session activity links attributed MCP and skill names to their detail page
                 { server: null, tool: "unknown", calls: 1, errors: 0 }
             ]
         },
+        providerToolActivity: {
+            status: "reported",
+            partial: true,
+            reportingAttempts: 3,
+            observedCalls: 8,
+            completedCalls: 2,
+            failedCalls: 2,
+            cancelledCalls: 1,
+            unknownOutcomes: 3,
+            unmatchedCalls: 1
+        },
         skillReads: {
             status: "observed",
             partial: false,
@@ -300,6 +311,10 @@ test("session activity links attributed MCP and skill names to their detail page
     assert.match(markup, /<a\b[^>]*href="\/skills\/code%20review"[^>]*>code review<\/a>/u);
     assert.ok(markup.includes('href="/tools/mcp__filesystem%20server__read_file"'));
     assert.match(markup, /Unattributed server/u);
+    assert.match(markup, /Provider tool activity/u);
+    assert.match(markup, /Partial lower bound across 3 reporting attempt/u);
+    assert.match(markup, /≥8/u);
+    assert.match(markup, /not added to the gateway MCP total/u);
     assert.doesNotMatch(markup, /<a\b[^>]*>Unattributed server<\/a>/u);
 });
 
@@ -382,6 +397,7 @@ test("a session no Codex rollout measured reads its tokens from the router's spa
         estimatedCostUsd: 0.0197,
         spans: [span] as unknown as UsageSessionEvidence["spans"],
         toolCalls: { status: "unavailable" },
+        providerToolActivity: { status: "not-reported" },
         skillReads: { status: "unavailable" }
     });
     const whole = render("overview", undefined, workerReport, undefined, evidence(1));

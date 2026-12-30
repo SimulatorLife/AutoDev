@@ -516,8 +516,9 @@ function respondSessionUsage(body: string, response: ServerResponse): void {
     const page = ordered.slice(offset, offset + limit);
     response.writeHead(200, { "content-type": "application/json" }).end(
         JSON.stringify({
-            schema: "autodev-openlit-session-usage-v6",
+            schema: "autodev-openlit-session-usage-v7",
             toolCalls: { status: "observed", partial: false, rows: [] },
+            providerToolActivity: { status: "not-reported" },
             skillReads: { status: "observed", partial: false, rows: [] },
             status: "observed",
             partial: false,

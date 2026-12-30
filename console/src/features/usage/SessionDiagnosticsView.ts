@@ -1839,6 +1839,44 @@ function renderMcpActivityPanel(
     );
 }
 
+function renderProviderToolActivityPanel(spans: UsageSessionEvidence | null, scope: UsageDetailScope): React.JSX.Element | null {
+    if (spans === null) return null;
+    const activity = spans.providerToolActivity;
+    if (activity.status !== "reported") {
+        return panel(
+            "Provider tool activity",
+            React.createElement(
+                "p",
+                { className: MUTED_META_CLASS },
+                activity.status === "not-reported" ? "No provider tool activity report was received." : "Provider tool activity could not be read."
+            )
+        );
+    }
+    const prefix = activity.partial ? "≥" : "";
+    const cards = [
+        ["Tool calls", activity.observedCalls],
+        ["Completed", activity.completedCalls],
+        ["Failed", activity.failedCalls],
+        ["Cancelled", activity.cancelledCalls],
+        ["Unknown outcome", activity.unknownOutcomes],
+        ["Unmatched updates", activity.unmatchedCalls]
+    ] as const;
+    const stats = cards.map(([title, value]) => React.createElement(StatCard, { key: title, title, value: `${prefix}${count(value)}` }));
+    const note =
+        `${activity.partial ? "Partial lower bound" : "Reported activity"} across ${count(activity.reportingAttempts)} reporting attempt(s). ` +
+        "Provider notifications may include native tools and MCP calls; they are not added to the gateway MCP total. Unreported attempts are not measured." +
+        (scope.kind === "task" ? " Counts cover the entire worker session, including other tasks." : "");
+    return panel(
+        "Provider tool activity",
+        React.createElement(
+            "div",
+            { className: PANEL_CONTENT_STACK_CLASS },
+            React.createElement(StatGrid, { columns: 3 }, ...stats),
+            React.createElement("p", { className: MUTED_META_CLASS }, note)
+        )
+    );
+}
+
 function renderChildUsagePanel(childUsage: SessionChildUsageSummary | null | undefined): React.JSX.Element | null {
     if (!childUsage || childUsage.totalChildren === 0) return null;
     const scopeNote =
@@ -2516,6 +2554,7 @@ function renderOverview(
             transcript === undefined ? renderNativeUsageAggregatePanel(nativeUsageAggregate) : renderNativeTranscriptPanel(transcript),
             renderNativeInvocationEvidencePanel(report.nativeSession?.invocationEvidence),
             renderMcpActivityPanel(spans, spansFailure, state.scope),
+            renderProviderToolActivityPanel(spans, state.scope),
             renderChildUsagePanel(childUsage),
             delegatedTasksPanel,
             peerRequestsPanel,

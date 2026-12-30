@@ -632,6 +632,23 @@ with `partial` set carries lower bounds.
 export type UsageSessionBreakdown<Row> =
     { readonly status: "unavailable" } | { readonly status: "observed"; readonly partial: boolean; readonly rows: readonly Row[] };
 
+/**
+Deduplicated ACP notification counts across reporting attempts, distinct from MCP calls.
+*/
+export type UsageProviderToolActivity =
+    | { readonly status: "unavailable" | "not-reported" }
+    | {
+          readonly status: "reported";
+          readonly partial: boolean;
+          readonly reportingAttempts: number;
+          readonly observedCalls: number;
+          readonly completedCalls: number;
+          readonly failedCalls: number;
+          readonly cancelledCalls: number;
+          readonly unknownOutcomes: number;
+          readonly unmatchedCalls: number;
+      };
+
 export interface UsageSessionEvidence {
     /**
   The exact number of spans the session has, or null when the source did not report one.
@@ -655,6 +672,7 @@ export interface UsageSessionEvidence {
     Every skill read the Runtime recorded for the session.
     */
     readonly skillReads: UsageSessionBreakdown<UsageSessionSkillReadRow>;
+    readonly providerToolActivity: UsageProviderToolActivity;
 }
 
 /**

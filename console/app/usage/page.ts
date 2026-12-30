@@ -214,7 +214,8 @@ function usageSessionEvidenceForView(page: UsageSessionSpanPage): UsageSessionEv
             ...(goalId !== undefined && { goalId })
         })),
         toolCalls: page.toolCalls,
-        skillReads: page.skillReads
+        skillReads: page.skillReads,
+        providerToolActivity: page.providerToolActivity
     };
 }
 
