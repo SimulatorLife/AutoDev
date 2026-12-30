@@ -27,7 +27,8 @@ export const commandsServiceRecoveryRequestSchema = z.discriminatedUnion("operat
         .strictObject({ operation: z.literal("register"), submissionId, requestId })
         .refine((value) => value.requestId === hostedNativeRequestId(value.submissionId)),
     z.strictObject({ operation: z.literal("forget"), requestId }),
-    z.strictObject({ operation: z.literal("recover"), submissionId, commandId })
+    z.strictObject({ operation: z.literal("recover"), submissionId, commandId }),
+    z.strictObject({ operation: z.literal("acknowledge"), submissionId, commandId })
 ]);
 export type CommandsServiceRecoveryRequest = z.infer<typeof commandsServiceRecoveryRequestSchema>;
 
@@ -50,7 +51,7 @@ const recoveryReceiptSchema = z
     .nullable();
 
 export const commandsServiceRecoveryResponseSchema = z.discriminatedUnion("operation", [
-    z.strictObject({ operation: z.enum(["prepare", "reject", "register", "forget"]) }),
+    z.strictObject({ operation: z.enum(["prepare", "reject", "register", "forget", "acknowledge"]) }),
     z.strictObject({ operation: z.literal("recover"), receipt: recoveryReceiptSchema })
 ]);
 export type CommandsServiceRecoveryResponse = z.infer<typeof commandsServiceRecoveryResponseSchema>;
@@ -86,6 +87,10 @@ export function executeCommandsServiceRecovery(
         }
         case "recover": {
             return { operation: request.operation, receipt: store.recoverHostedTask(request.submissionId, request.commandId) };
+        }
+        case "acknowledge": {
+            store.acknowledgeHostedSettlement(request.submissionId, request.commandId);
+            break;
         }
     }
     return { operation: request.operation };

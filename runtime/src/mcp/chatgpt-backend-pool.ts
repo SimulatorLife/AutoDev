@@ -144,7 +144,7 @@ import type { CodeGraphService } from "./code-graph-service.ts";
 import type { CommandScheduler } from "./command-scheduler.ts";
 import { hostedNativeRequestId } from "./command-task-store.ts";
 import { commandResultSchema, HOSTED_COMMAND_SUBMISSION_KEY, hostedCommandSubmissionKeySchema, isGoalEvidenceCommand } from "./commands-catalogue.ts";
-import type { CommandsServer } from "./commands-server.ts";
+import type { CommandsServer, HostedCommandAdmissionDecision } from "./commands-server.ts";
 import type { CommandsServiceOrigin } from "./commands-service-origin.ts";
 import {
     collectNativeTaskEvidence,
@@ -158,9 +158,10 @@ import {
 } from "./gateway-observations.ts";
 import {
     type DurableHostedCommandEntry,
-    HOSTED_SUBMISSION_RETENTION_MS,
     HOSTED_TERMINAL_RETENTION_MS,
     HostedCommandIndex,
+    hostedSubmissionBindingExpiresAt,
+    hostedSubmissionDeadlineMs,
     isVerifiedHostedCommandSettlement,
     type NativeHostedRecovery
 } from "./hosted-command-index.ts";
@@ -772,6 +773,11 @@ interface LiveBackend {
   Only the trusted Commands frontend can supply an approved deadline.
   */
     commandTimeoutMs?(tool: string, arguments_?: unknown): number | undefined;
+    /**
+    Whether a fresh submission of one tool may be admitted against the
+    workspace's current declarations.
+    */
+    readonly hostedCommandAdmission?: (tool: string, arguments_?: unknown) => HostedCommandAdmissionDecision;
     readonly hostedRecovery?: CommandsServer["hostedRecovery"];
     send(message: JsonRecord): void;
     setProtocolVersion?(version: string): void;
@@ -2159,13 +2165,50 @@ class PooledBackendController {
                         request,
                         recovered.taskId,
                         recovered.createdAt,
-                        outcome.task.statusMessage?.slice(0, MAX_TASK_STATUS_MESSAGE)
+                        outcome.task.statusMessage?.slice(0, MAX_TASK_STATUS_MESSAGE),
+                        hostedSubmissionDeadlineMs(recovered)
                     )
                 };
             }
         }
         if (recovered.status !== "settled") return { response: errorResponse(id, "Prior command recovery state is unavailable.", -32_603) };
         return { entry: recovered };
+    }
+
+    /**
+    The receipt of a submission this process already admitted: its exact
+    settled receipt, or the phase it is still running in.
+    */
+    private admittedTaskReceipt(
+        index: HostedCommandIndex,
+        persisted: DurableHostedCommandEntry | undefined,
+        request: HostedCommandRequest,
+        taskId: string,
+        pin: TaskPin
+    ): Promise<JsonRecord> {
+        const { id, toolName, submissionKey } = request;
+        if (pin.status === "terminal_unknown" || isTerminal(pin.status)) {
+            if (persisted) return this.recoverHostedSubmissionReceipt(index, persisted, request);
+            const elapsedMs = Math.max(0, Date.now() - pin.createdAt);
+            const result = hostedCommandSettledReceiptResult(
+                toolName,
+                submissionKey,
+                { status: "settled", taskId, createdAt: pin.createdAt },
+                elapsedMs
+            );
+            return Promise.resolve({ jsonrpc: "2.0", id, result });
+        }
+        return Promise.resolve(this.hostedPendingResponse(request, taskId, pin.createdAt, pin.statusMessage, hostedSubmissionDeadlineMs(persisted)));
+    }
+
+    /**
+    Whether a fresh submission may be admitted against the workspace's current
+    declarations. An already admitted submission is recovered by its durable
+    identity and never reaches this decision.
+    */
+    private freshAdmissionRefusal(backend: LiveBackend, toolName: string, arguments_: unknown): string | undefined {
+        const admission = backend.hostedCommandAdmission ? backend.hostedCommandAdmission(toolName, arguments_) : undefined;
+        return admission && admission.admitted === false ? admission.message : undefined;
     }
 
     private async recoverHostedSubmissionReceipt(
@@ -2221,7 +2264,7 @@ class PooledBackendController {
             taskId: "",
             submissionId,
             createdAt,
-            expiresAt: createdAt + deadlineMs + HOSTED_SUBMISSION_RETENTION_MS,
+            expiresAt: hostedSubmissionBindingExpiresAt(createdAt, deadlineMs),
             status: "preparing",
             preparationOwner: { pid: process.pid, start: observeCurrentOwnerStart() },
             ...(goalCommand?.isGoalWorkspaceRoot &&
@@ -2244,7 +2287,7 @@ class PooledBackendController {
             await recovery.rejectHostedSubmission(submissionId);
             const retained = index.read().get(key);
             if (retained?.status === "preparing") {
-                index.settlePreparation(preparation);
+                await index.acknowledgeSettlement(index.settlePreparation(preparation), recovery);
             }
             throw error;
         }
@@ -2298,7 +2341,7 @@ class PooledBackendController {
                 ...intent,
                 taskId,
                 createdAt: pin.createdAt,
-                expiresAt: pin.createdAt + deadlineMs + HOSTED_SUBMISSION_RETENTION_MS,
+                expiresAt: hostedSubmissionBindingExpiresAt(pin.createdAt, deadlineMs),
                 status: "working"
             });
             this.hostedCommandTasks.set(key, taskId);
@@ -2323,9 +2366,14 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
         return this.name.startsWith("local.") ? this.localResponseBudgetMs : this.hostedResponseBudgetMs;
     }
 
-    private hostedPendingResponse(request: HostedCommandRequest, taskId: string, createdAt: number, phase?: string): JsonRecord {
-        const { backend, toolName, id, parameters } = request;
-        const deadlineMs = backend.commandTimeoutMs?.(toolName, parameters.arguments);
+    private hostedPendingResponse(
+        request: HostedCommandRequest,
+        taskId: string,
+        createdAt: number,
+        phase: string | undefined,
+        deadlineMs: number | undefined
+    ): JsonRecord {
+        const { toolName, id } = request;
         return {
             jsonrpc: "2.0",
             id,
@@ -2365,18 +2413,7 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
         const pin = taskId === undefined ? undefined : this.taskPins.get(taskId);
         if (taskId && pin?.backend === backend && pin.owner === owner && pin.status !== "cancelled") {
             discardRejoinCapture();
-            if (pin.status === "terminal_unknown" || isTerminal(pin.status)) {
-                if (persisted) return this.recoverHostedSubmissionReceipt(index, persisted, request);
-                const elapsedMs = Math.max(0, Date.now() - pin.createdAt);
-                const result = hostedCommandSettledReceiptResult(
-                    toolName,
-                    submissionKey,
-                    { status: "settled", taskId, createdAt: pin.createdAt },
-                    elapsedMs
-                );
-                return Promise.resolve({ jsonrpc: "2.0", id, result });
-            }
-            return Promise.resolve(this.hostedPendingResponse(request, taskId, pin.createdAt, pin.statusMessage));
+            return this.admittedTaskReceipt(index, persisted, request, taskId, pin);
         }
         this.hostedCommandTasks.delete(key);
         // Concurrent callers join creation even while its write-ahead record exists.
@@ -2393,7 +2430,8 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
                         request,
                         persisted.submissionId.replaceAll("-", ""),
                         persisted.createdAt,
-                        "Native admission acknowledgement pending; command start is not yet confirmed."
+                        "Native admission acknowledgement pending; command start is not yet confirmed.",
+                        hostedSubmissionDeadlineMs(persisted)
                     )
                 );
             }
@@ -2401,6 +2439,16 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
             if (persisted) {
                 discardRejoinCapture();
                 return this.recoverHostedSubmissionReceipt(index, persisted, request);
+            }
+            // A fresh submission is admitted against the workspace's current
+            // declarations. An undeclared script is refused here, before any
+            // durable reservation exists, so it never consumes native
+            // admission capacity. An already admitted submission never reaches
+            // this check: its exact receipt is recovered above.
+            const refusal = this.freshAdmissionRefusal(backend, toolName, request.parameters.arguments);
+            if (refusal !== undefined) {
+                discardRejoinCapture();
+                return Promise.resolve(errorResponse(id, refusal, -32_602));
             }
             creation = this.createHostedCommandTask(index, key, request);
             this.hostedCommandCreations.set(key, { owner, promise: creation });
@@ -2437,7 +2485,8 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
                 request,
                 retained.submissionId.replaceAll("-", ""),
                 retained.createdAt,
-                "Native admission acknowledgement pending; command start is not yet confirmed."
+                "Native admission acknowledgement pending; command start is not yet confirmed.",
+                hostedSubmissionDeadlineMs(retained)
             );
         }
         const outcome = await creation;
@@ -2456,7 +2505,7 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
             readonly startedAt: number;
         }
     ): Promise<JsonRecord> {
-        const { backend, toolName, id, sessionId, owner, signal, parameters } = request;
+        const { backend, id, sessionId, owner, signal } = request;
         const { taskId, pin, startedAt } = run;
         if (request.isAdmissionCurrent?.() === false) return errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT, -32_603);
         const retained = index.read().get(key);
@@ -2472,14 +2521,14 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
                 { taskId },
                 id,
                 sessionId,
-                commandRequestTimeout(this.toolCallTimeoutMs, backend.commandTimeoutMs?.(toolName, parameters.arguments)),
+                commandRequestTimeout(this.toolCallTimeoutMs, hostedSubmissionDeadlineMs(retained)),
                 owner,
                 waitSignal,
                 pin
             );
             if (request.isAdmissionCurrent?.() === false) return errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT, -32_603);
             if (budget.signal.aborted && !signal?.aborted) {
-                return this.hostedPendingResponse(request, taskId, pin.createdAt, pin.statusMessage);
+                return this.hostedPendingResponse(request, taskId, pin.createdAt, pin.statusMessage, hostedSubmissionDeadlineMs(retained));
             }
             if (signal?.aborted) return reply;
             if (!isRecord(reply.result)) {
@@ -2491,7 +2540,13 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
             if (pin.changeCaptureSettlement && !(await didSettleWithin(pin.changeCaptureSettlement, this.hostedWaitRemaining(startedAt), signal))) {
                 if (signal?.aborted) return errorResponse(id, EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE);
                 if (request.isAdmissionCurrent?.() === false) return errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT, -32_603);
-                return this.hostedPendingResponse(request, taskId, pin.createdAt, "Command result retained; final attribution settlement pending.");
+                return this.hostedPendingResponse(
+                    request,
+                    taskId,
+                    pin.createdAt,
+                    "Command result retained; final attribution settlement pending.",
+                    hostedSubmissionDeadlineMs(retained)
+                );
             }
             await pin.changeCaptureSettlement;
             if (signal?.aborted) return reply;

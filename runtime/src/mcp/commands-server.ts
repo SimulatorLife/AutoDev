@@ -410,6 +410,34 @@ export function commandsScopeTimeoutMs(
 }
 
 /**
+The current admission decision for one fresh submission.
+
+An already admitted submission is recovered by its durable identity, never by
+the current manifest. A fresh submission is admitted only while the workspace
+still declares what it names.
+*/
+export type HostedCommandAdmissionDecision = { readonly admitted: true } | { readonly admitted: false; readonly message: string };
+
+/**
+Resolve whether a fresh submission of one tool may be admitted now.
+
+Only the workspace's declared scripts change while a scope stays warm, so only
+`run_script` carries a manifest-dependent admission decision. Every other
+granted command keeps the decision its own declaration already made.
+*/
+export function commandsScopeHostedAdmission(
+    grant: Pick<CommandsServerGrant, "role" | "workspaceId" | "commandProfile" | "catalogue" | "currentScripts">
+): (tool: string, toolArguments?: unknown) => HostedCommandAdmissionDecision {
+    const scriptRunner = effectiveScriptRunner(grant);
+    return (tool, toolArguments) => {
+        const script = tool === RUN_SCRIPT_COMMAND_ID && isRecord(toolArguments) ? toolArguments.script : undefined;
+        if (!scriptRunner || typeof script !== "string") return { admitted: true };
+        const declared = grant.currentScripts?.().get(script);
+        return declared ? { admitted: true } : { admitted: false, message: "The workspace declares no such script." };
+    };
+}
+
+/**
 A command that did not succeed is a tool-level error: the native task that
 ran it is `failed`, and its result says so too, so a client that reads only
 the result and a client that reads only the task status agree. It is still a

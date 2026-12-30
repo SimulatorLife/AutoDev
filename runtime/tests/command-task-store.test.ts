@@ -837,3 +837,77 @@ test("cancelTask returns the observed terminal task without rerunning cleanup or
 
     assert.deepEqual(cancelCalls, [racingCompleted.taskId, racingInterrupted.taskId]);
 });
+
+/**
+A hosted settlement is released only once the hosted index durably holds its
+outcome. Until then the native record is the only proof of non-admission and
+must survive capacity pressure.
+*/
+test("a settled hosted record is released only after the hosted index acknowledges it", () => {
+    const directory = directoryFixture();
+    try {
+        const store = new DurableCommandTaskStore({
+            directory,
+            maxTasks: 2,
+            hostedRecoverySessionId: "a".repeat(64),
+            authorize: () => {}
+        });
+        const submissionId = randomUUID();
+        store.prepareHostedSubmission(submissionId, "run_script");
+        store.rejectHostedSubmission(submissionId);
+        assert.equal(store.recoverHostedTask(submissionId, "run_script")?.notAdmitted, true);
+        store.prepareHostedSubmission(randomUUID(), "run_script");
+
+        // Capacity pressure cannot evict the only proof of non-admission.
+        assert.throws(() => store.prepareHostedSubmission(randomUUID(), "run_script"), /retention limit/u);
+        assert.equal(store.recoverHostedTask(submissionId, "run_script")?.notAdmitted, true);
+
+        // The acknowledgement releases it exactly once.
+        store.acknowledgeHostedSettlement(submissionId, "run_script");
+        store.prepareHostedSubmission(randomUUID(), "run_script");
+        assert.equal(store.recoverHostedTask(submissionId, "run_script"), null);
+        // A repeated acknowledgement of a released record changes nothing.
+        store.acknowledgeHostedSettlement(submissionId, "run_script");
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+    }
+});
+
+/**
+Only the owner of a settled hosted record may release it, and only for the
+exact command it was admitted with.
+*/
+test("a hosted settlement acknowledgement is refused for a foreign owner or a wrong command", () => {
+    const directory = directoryFixture();
+    try {
+        const store = new DurableCommandTaskStore({
+            directory,
+            hostedRecoverySessionId: "a".repeat(64),
+            authorize: () => {}
+        });
+        const foreign = new DurableCommandTaskStore({
+            directory,
+            hostedRecoverySessionId: "b".repeat(64),
+            authorize: () => {}
+        });
+        const submissionId = randomUUID();
+        store.prepareHostedSubmission(submissionId, "run_script");
+        store.rejectHostedSubmission(submissionId);
+
+        // A foreign owner may not release another owner's record.
+        assert.throws(() => foreign.acknowledgeHostedSettlement(submissionId, "run_script"), /another owner/u);
+        // The wrong command may not release this record.
+        assert.throws(() => store.acknowledgeHostedSettlement(submissionId, "other"), /identity mismatch/u);
+        // An unknown submission releases nothing.
+        store.acknowledgeHostedSettlement(randomUUID(), "run_script");
+        // A record that never settled cannot be released.
+        const pendingId = randomUUID();
+        store.prepareHostedSubmission(pendingId, "run_script");
+        assert.throws(() => store.acknowledgeHostedSettlement(pendingId, "run_script"), /settled native record/u);
+        // The owner releases its own settled record.
+        store.acknowledgeHostedSettlement(submissionId, "run_script");
+        assert.equal(store.recoverHostedTask(submissionId, "run_script")?.notAdmitted, true);
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+    }
+});

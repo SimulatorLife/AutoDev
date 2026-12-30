@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { CallToolResultSchema, LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js";
+import { type CallToolResult, CallToolResultSchema, LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js";
 import { isRecord, WORKSPACE_CONFIG_SCHEMA } from "@simulatorlife/autodev-core";
 
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
@@ -17,7 +17,9 @@ import { resolveCommandsScope } from "../src/mcp/commands-main.ts";
 import { issueCommandsServiceGrantToken, startRuntimeCommandsService } from "../src/mcp/commands-service.ts";
 import { admitExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
 import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
+import { type DurableHostedCommandEntry, HostedCommandIndex } from "../src/mcp/hosted-command-index.ts";
 import { CHATGPT_CONVERSATION_META_KEY, issueSessionGrant, newGrantSession, SESSION_GRANT_META_KEY } from "../src/mcp/session-grant.ts";
+import { autodevRunDirectory } from "../src/shared/autodev-home.ts";
 import { readLocalAdmission } from "../src/shared/local-admission.ts";
 import { createShortTemporaryDirectory } from "../src/shared/short-temporary-directory.ts";
 import {
@@ -32,6 +34,8 @@ import {
 interface JsonRecord {
     readonly [key: string]: unknown;
 }
+
+const RECORD_ORDER = new Intl.Collator();
 
 function transportHost() {
     let backend: PooledLiveBackend | undefined;
@@ -390,244 +394,584 @@ test("gateway pool routes admitted Commands discovery and task execution through
     }
 });
 
+/**
+One warm hosted workspace: an admitted orchestrator and worker role, a
+workspace script manifest the caller may rewrite at any time, and the
+independently supervised Commands service that owns the native task records.
+*/
+interface WarmScriptHarness {
+    readonly workspace: string;
+    readonly taskDirectory: string;
+    readonly hostedIndexDirectory: string;
+    readonly declareScripts: (scripts: Record<string, unknown>) => void;
+    readonly meta: Record<string, unknown>;
+    readonly orchestrator: Client;
+    readonly worker: Client;
+}
+
+/**
+The native task records one Commands scope holds. A submission refused before
+native admission leaves no record here.
+*/
+function nativeTaskRecordIds(directory: string): string[] {
+    let entries: string[];
+    try {
+        entries = readdirSync(directory);
+    } catch {
+        return [];
+    }
+    return entries.filter((entry) => /^[a-f0-9]{32}\.json$/u.test(entry)).sort(RECORD_ORDER.compare);
+}
+
+/**
+The durable hosted admission bindings one gateway scope holds. A fresh key
+refused before admission leaves no binding here.
+*/
+function hostedIndexEntries(directory: string): DurableHostedCommandEntry[] {
+    if (!existsSync(directory)) return [];
+    const indexFiles = readdirSync(directory).filter((file) => file.endsWith(".json"));
+    return indexFiles.flatMap((file) => new HostedCommandIndex(path.join(directory, file)).read().values().toArray());
+}
+
+/**
+Options one warm hosted workspace may declare.
+*/
+interface WarmScriptHarnessOptions {
+    /**
+    Scripts the Commands service no longer declares while the gateway still
+    sees them declared. This reproduces the window in which a script is
+    withdrawn between the gateway's fresh-admission check and the service's
+    native declaration check.
+    */
+    readonly serviceWithdrawnScripts?: readonly string[];
+}
+
+/**
+The settled result of an admitted command. A receipt may be returned while its
+command still runs, so what the command wrote is read only after this.
+*/
+function settledCommandResult(harness: WarmScriptHarness, taskId: unknown): Promise<CallToolResult> {
+    assert.equal(typeof taskId, "string");
+    return harness.orchestrator.request({ method: "tasks/result", params: { taskId, _meta: harness.meta } }, CallToolResultSchema);
+}
+
+async function createWarmScriptHarness(t: TestContext, prefix: string, options: WarmScriptHarnessOptions = {}): Promise<WarmScriptHarness> {
+    const directory = mkdtempSync(path.join(tmpdir(), prefix));
+    const root = realpathSync(directory);
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+
+    const home = root;
+    const codexHome = path.join(root, ".codex");
+    const workspace = path.join(root, "workspace");
+    const installedRoot = path.join(root, "installed");
+    const runtimeSource = path.join(installedRoot, "src");
+    const configDirectory = path.join(installedRoot, "config");
+    const repositoryRoot = path.resolve(import.meta.dirname, "../../..");
+    for (const directoryPath of [codexHome, workspace, path.join(workspace, ".git"), runtimeSource, configDirectory]) {
+        mkdirSync(directoryPath, { recursive: true, mode: 0o755 });
+    }
+    writeFileSync(path.join(workspace, "pnpm-workspace.yaml"), "packages:\n  - .\n", { mode: 0o644 });
+    const manifestPath = path.join(workspace, "autodev.jsonc");
+    const declareScripts = (scripts: Record<string, unknown>) =>
+        writeFileSync(manifestPath, JSON.stringify({ schema: WORKSPACE_CONFIG_SCHEMA, commands: { scripts } }), { mode: 0o644 });
+    declareScripts({});
+
+    const node = realpathSync(process.execPath);
+    const scriptRunnerScript = [
+        'const fs = require("node:fs");',
+        "const name = process.argv[1];",
+        'fs.writeFileSync("script-ran", name);',
+        'fs.appendFileSync("script-runs", name + String.fromCharCode(10));',
+        // A held script stays running until the test releases it, so a
+        // pending receipt can be observed while the command runs.
+        'if (name.startsWith("hold")) {',
+        "  const shared = new Int32Array(new SharedArrayBuffer(4));",
+        '  while (!fs.existsSync("release-" + name)) Atomics.wait(shared, 0, 0, 25);',
+        "}",
+        'console.log("ran:" + name);'
+    ].join(" ");
+    writeFileSync(
+        path.join(configDirectory, "commands.json"),
+        JSON.stringify({
+            version: 1,
+            commands: {},
+            profiles: {
+                "pnpm-node": {
+                    run_script: {
+                        description: "Run a workspace script",
+                        executable: "node",
+                        args: ["-e", scriptRunnerScript, "{script}"],
+                        parameters: {
+                            script: {
+                                type: "string",
+                                description: "Script name",
+                                minLength: 1,
+                                maxLength: 128,
+                                pattern: "^[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$",
+                                forbidLeadingDash: true
+                            }
+                        },
+                        timeoutMs: 60_000,
+                        executionClass: "workspace_mutation",
+                        concurrency: "exclusive"
+                    }
+                }
+            }
+        }),
+        { mode: 0o644 }
+    );
+
+    const environment = {
+        ...process.env,
+        HOME: home,
+        CODEX_HOME: codexHome,
+        // Each workspace owns its state: a shared home would mix the bindings
+        // of every harness in this file.
+        AUTODEV_HOME: path.join(root, ".autodev"),
+        AUTODEV_REPO_ROOT: repositoryRoot,
+        PATH: `${path.dirname(node)}:${process.env.PATH ?? ""}`
+    };
+    ensureLocalAdmission(codexHome);
+    const sessionToken = `hosted-warm-scripts-` + createHash("sha256").update(root).digest("hex").slice(0, 16);
+    const meta = { [CHATGPT_CONVERSATION_META_KEY]: sessionToken };
+    const conversationKey = createHash("sha256").update(sessionToken).digest("hex").slice(0, 24);
+    for (const role of ["orchestrator", "worker"]) {
+        admitExternalWorkspace({
+            codexHome,
+            env: environment,
+            conversationKey,
+            role,
+            workspace,
+            admittedBy: "operator"
+        });
+    }
+
+    const socketDirectory = createShortTemporaryDirectory("adhws-", Buffer.byteLength("/commands.sock"));
+    t.after(() => rmSync(socketDirectory, { recursive: true, force: true }));
+    const socketPath = path.join(socketDirectory, "commands.sock");
+    const withdrawnScripts = new Set(options.serviceWithdrawnScripts);
+    const resolveScope = (role: string, targetWorkspace: string) => {
+        const scope = resolveCommandsScope({
+            moduleDirectory: path.join(runtimeSource, "mcp"),
+            env: {
+                ...environment,
+                AUTODEV_AGENT_ROLE: role,
+                AUTODEV_MCP_WORKSPACE: targetWorkspace,
+                AUTODEV_XACPX_WORKSPACE: targetWorkspace
+            },
+            args: ["--role", role, "--workspace", targetWorkspace],
+            home
+        });
+        if (withdrawnScripts.size === 0) return scope;
+        return {
+            ...scope,
+            currentScripts: () => {
+                const declared = new Map(scope.currentScripts());
+                for (const name of withdrawnScripts) declared.delete(name);
+                return declared;
+            }
+        };
+    };
+    const service = await startRuntimeCommandsService({
+        codexHome,
+        originContext: { home, repositoryRoot, catalogueWorkspace: workspace },
+        socketPath,
+        secret: FIXTURE_SECRET,
+        resolveScope: (grant) => resolveScope(grant.role, grant.workspace),
+        isGrantCurrent: (grant) => grant.generation === FIXTURE_GENERATION
+    });
+    t.after(async () => {
+        await service.close();
+        await service.scheduler.close();
+    });
+
+    const admission = createGatewayAdmission({
+        repositoryRoot,
+        node,
+        home,
+        codexHome,
+        catalogueWorkspace: workspace,
+        runtimeSource,
+        backend: () => ({ command: node, args: ["-e", "process.exit(1)"] }),
+        environment,
+        commandsService: { socketPath, secret: FIXTURE_SECRET, generation: FIXTURE_GENERATION }
+    });
+    const pool = await startChatgptBackendPool(
+        {
+            version: 1,
+            servers: {
+                "orchestrator.commands": {
+                    kind: "external-admitted",
+                    role: "orchestrator",
+                    server: "commands",
+                    tools: ["run_script"]
+                },
+                "worker.commands": {
+                    kind: "external-admitted",
+                    role: "worker",
+                    server: "commands",
+                    tools: ["run_script"]
+                }
+            }
+        },
+        { gatewayEnv: environment, commandsScheduler: service.scheduler, admission, hostedResponseBudgetMs: 2000 }
+    );
+    t.after(() => pool.close());
+
+    const requestInit = { headers: { Authorization: `Bearer ` + pool.token } };
+    const orchestrator = new Client({ name: "hosted-warm-orchestrator", version: "1.0.0" });
+    const worker = new Client({ name: "hosted-warm-worker", version: "1.0.0" });
+    const orchestratorTransport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:` + pool.port + "/mcp/orchestrator.commands"), {
+        requestInit
+    });
+    const workerTransport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:` + pool.port + "/mcp/worker.commands"), { requestInit });
+    await Promise.all([orchestrator.connect(orchestratorTransport), worker.connect(workerTransport)]);
+    t.after(async () => {
+        await Promise.allSettled([orchestrator.close(), worker.close()]);
+    });
+
+    return {
+        workspace,
+        taskDirectory: resolveScope("orchestrator", workspace).taskDirectory,
+        hostedIndexDirectory: path.join(autodevRunDirectory(environment), "hosted-command-index"),
+        declareScripts,
+        meta,
+        orchestrator,
+        worker
+    };
+}
+
 test(
     "gateway-admitted hosted Commands service keeps warm workspace scripts current across add, admission, withdrawal, and retrieval",
     { timeout: 25_000 },
     async (t) => {
-        const directory = mkdtempSync(path.join(tmpdir(), "autodev-hosted-warm-scripts-"));
-        const root = realpathSync(directory);
-        t.after(() => rmSync(root, { recursive: true, force: true }));
-
-        const home = root;
-        const codexHome = path.join(root, ".codex");
-        const workspace = path.join(root, "workspace");
-        const installedRoot = path.join(root, "installed");
-        const runtimeSource = path.join(installedRoot, "src");
-        const configDirectory = path.join(installedRoot, "config");
-        const repositoryRoot = path.resolve(import.meta.dirname, "../../..");
-        for (const directoryPath of [codexHome, workspace, path.join(workspace, ".git"), runtimeSource, configDirectory]) {
-            mkdirSync(directoryPath, { recursive: true, mode: 0o755 });
-        }
-        writeFileSync(path.join(workspace, "pnpm-workspace.yaml"), "packages:\n  - .\n", { mode: 0o644 });
-        const manifestPath = path.join(workspace, "autodev.jsonc");
-        const declareScripts = (scripts: Record<string, unknown>) =>
-            writeFileSync(manifestPath, JSON.stringify({ schema: WORKSPACE_CONFIG_SCHEMA, commands: { scripts } }), { mode: 0o644 });
-        declareScripts({});
-
-        const node = realpathSync(process.execPath);
-        const scriptRunnerScript = [
-            'const fs = require("node:fs");',
-            'fs.writeFileSync("script-ran", process.argv[1]);',
-            'console.log("ran:" + process.argv[1]);'
-        ].join(" ");
-        writeFileSync(
-            path.join(configDirectory, "commands.json"),
-            JSON.stringify({
-                version: 1,
-                commands: {},
-                profiles: {
-                    "pnpm-node": {
-                        run_script: {
-                            description: "Run a workspace script",
-                            executable: "node",
-                            args: ["-e", scriptRunnerScript, "{script}"],
-                            parameters: {
-                                script: {
-                                    type: "string",
-                                    description: "Script name",
-                                    minLength: 1,
-                                    maxLength: 128,
-                                    pattern: "^[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$",
-                                    forbidLeadingDash: true
-                                }
-                            },
-                            timeoutMs: 60_000,
-                            executionClass: "workspace_mutation",
-                            concurrency: "exclusive"
-                        }
-                    }
-                }
-            }),
-            { mode: 0o644 }
-        );
-
-        const environment = {
-            ...process.env,
-            HOME: home,
-            CODEX_HOME: codexHome,
-            AUTODEV_REPO_ROOT: repositoryRoot,
-            PATH: `${path.dirname(node)}:${process.env.PATH ?? ""}`
-        };
-        ensureLocalAdmission(codexHome);
-        const sessionToken = "hosted-warm-scripts-session";
-        const meta = { [CHATGPT_CONVERSATION_META_KEY]: sessionToken };
-        const conversationKey = createHash("sha256").update(sessionToken).digest("hex").slice(0, 24);
-        for (const role of ["orchestrator", "worker"]) {
-            admitExternalWorkspace({
-                codexHome,
-                env: environment,
-                conversationKey,
-                role,
-                workspace,
-                admittedBy: "operator"
-            });
-        }
-
-        const socketDirectory = createShortTemporaryDirectory("adhws-", Buffer.byteLength("/commands.sock"));
-        t.after(() => rmSync(socketDirectory, { recursive: true, force: true }));
-        const socketPath = path.join(socketDirectory, "commands.sock");
-        const resolveScope = (role: string, targetWorkspace: string) =>
-            resolveCommandsScope({
-                moduleDirectory: path.join(runtimeSource, "mcp"),
-                env: {
-                    ...environment,
-                    AUTODEV_AGENT_ROLE: role,
-                    AUTODEV_MCP_WORKSPACE: targetWorkspace,
-                    AUTODEV_XACPX_WORKSPACE: targetWorkspace
-                },
-                args: ["--role", role, "--workspace", targetWorkspace],
-                home
-            });
-        const service = await startRuntimeCommandsService({
-            codexHome,
-            originContext: { home, repositoryRoot, catalogueWorkspace: workspace },
-            socketPath,
-            secret: FIXTURE_SECRET,
-            resolveScope: (grant) => resolveScope(grant.role, grant.workspace),
-            isGrantCurrent: (grant) => grant.generation === FIXTURE_GENERATION
-        });
-        t.after(async () => {
-            await service.close();
-            await service.scheduler.close();
-        });
-
-        const admission = createGatewayAdmission({
-            repositoryRoot,
-            node,
-            home,
-            codexHome,
-            catalogueWorkspace: workspace,
-            runtimeSource,
-            backend: () => ({ command: node, args: ["-e", "process.exit(1)"] }),
-            environment,
-            commandsService: { socketPath, secret: FIXTURE_SECRET, generation: FIXTURE_GENERATION }
-        });
-        const pool = await startChatgptBackendPool(
-            {
-                version: 1,
-                servers: {
-                    "orchestrator.commands": {
-                        kind: "external-admitted",
-                        role: "orchestrator",
-                        server: "commands",
-                        tools: ["run_script"]
-                    },
-                    "worker.commands": {
-                        kind: "external-admitted",
-                        role: "worker",
-                        server: "commands",
-                        tools: ["run_script"]
-                    }
-                }
-            },
-            { gatewayEnv: environment, commandsScheduler: service.scheduler, admission }
-        );
-        t.after(() => pool.close());
-
-        const requestInit = { headers: { Authorization: `Bearer ${pool.token}` } };
-        const orchestratorClient = new Client({ name: "hosted-warm-orchestrator", version: "1.0.0" });
-        const workerClient = new Client({ name: "hosted-warm-worker", version: "1.0.0" });
-        const orchestratorTransport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/orchestrator.commands`), {
-            requestInit
-        });
-        const workerTransport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/worker.commands`), { requestInit });
-        await Promise.all([orchestratorClient.connect(orchestratorTransport), workerClient.connect(workerTransport)]);
-        t.after(async () => {
-            await Promise.allSettled([orchestratorClient.close(), workerClient.close()]);
-        });
+        const harness = await createWarmScriptHarness(t, "autodev-hosted-warm-scripts-");
 
         // Empty manifest: run_script is discoverable for orchestrator, but undeclared script is refused.
-        const initialTools = await orchestratorClient.listTools({ _meta: meta });
+        const initialTools = await harness.orchestrator.listTools({ _meta: harness.meta });
         assert.ok(initialTools.tools.some((tool) => tool.name === "run_script"));
         await assert.rejects(
-            orchestratorClient.callTool({
+            harness.orchestrator.callTool({
                 name: "run_script",
                 arguments: { script: "build", idempotencyKey: "hosted-warm-empty-0001" },
-                _meta: meta
+                _meta: harness.meta
             }),
-            (error: unknown) => error instanceof Error && /Invalid command arguments/u.test(error.message)
+            (error: unknown) => error instanceof Error && /declares no such script/u.test(error.message)
         );
-        assert.equal(existsSync(path.join(workspace, "script-ran")), false);
+        assert.equal(existsSync(path.join(harness.workspace, "script-ran")), false);
 
         // Warm add: declare build without reconnecting or refreshing tools/list.
-        declareScripts({ build: { description: "Build workspace", args: ["--fast"] } });
-        const admittedCall = await orchestratorClient.callTool({
+        harness.declareScripts({ build: { description: "Build workspace", args: ["--fast"] } });
+        const admittedCall = await harness.orchestrator.callTool({
             name: "run_script",
             arguments: { script: "build", idempotencyKey: "hosted-warm-build-0001" },
-            _meta: meta
+            _meta: harness.meta
         });
         assert.notEqual(admittedCall.isError, true, JSON.stringify(admittedCall));
         const receipt = admittedCall._meta?.["autodev/hosted-command"];
         assert.ok(isRecord(receipt), JSON.stringify(admittedCall));
         assert.equal(typeof receipt.taskId, "string");
         assert.partialDeepStrictEqual(admittedCall.structuredContent, { commandId: "run_script", executionId: receipt.taskId });
-        const taskResult = await orchestratorClient.request(
-            { method: "tasks/result", params: { taskId: receipt.taskId, _meta: meta } },
-            CallToolResultSchema
-        );
+        const taskResult = await settledCommandResult(harness, receipt.taskId);
         assert.partialDeepStrictEqual(taskResult.structuredContent, { commandId: "run_script", status: "succeeded" });
-        assert.equal(readFileSync(path.join(workspace, "script-ran"), "utf8"), "build");
+        assert.equal(readFileSync(path.join(harness.workspace, "script-ran"), "utf8"), "build");
 
         // Workspace manifest cannot grant run_script to a non-privileged role.
-        const workerTools = await workerClient.listTools({ _meta: meta });
+        const workerTools = await harness.worker.listTools({ _meta: harness.meta });
         assert.equal(
             workerTools.tools.some((tool) => tool.name === "run_script"),
             false
         );
-        rmSync(path.join(workspace, "script-ran"), { force: true });
-        const workerCall = await workerClient.callTool({
+        rmSync(path.join(harness.workspace, "script-ran"), { force: true });
+        const workerCall = await harness.worker.callTool({
             name: "run_script",
             arguments: { script: "build", idempotencyKey: "hosted-warm-worker-0001" },
-            _meta: meta
+            _meta: harness.meta
         });
         assert.equal(workerCall.isError, true, JSON.stringify(workerCall));
-        assert.equal(existsSync(path.join(workspace, "script-ran")), false);
+        assert.equal(existsSync(path.join(harness.workspace, "script-ran")), false);
 
         // Undeclared arguments are denied.
         await assert.rejects(
-            orchestratorClient.callTool({
+            harness.orchestrator.callTool({
                 name: "run_script",
                 arguments: { script: "build", args: ["--host"], idempotencyKey: "hosted-warm-injected-0001" },
-                _meta: meta
+                _meta: harness.meta
             }),
             (error: unknown) => error instanceof Error && /Invalid|additional|schema|argument/iu.test(error.message)
         );
 
         // Warm withdrawal: new submission is refused, while prior task receipt retrieval still succeeds.
-        declareScripts({});
+        harness.declareScripts({});
         await assert.rejects(
-            orchestratorClient.callTool({
+            harness.orchestrator.callTool({
                 name: "run_script",
                 arguments: { script: "build", idempotencyKey: "hosted-warm-withdrawn-0002" },
-                _meta: meta
+                _meta: harness.meta
             }),
-            (error: unknown) => error instanceof Error && /Invalid command arguments/u.test(error.message)
+            (error: unknown) => error instanceof Error && /declares no such script/u.test(error.message)
         );
 
-        const retrievedReceipt = await orchestratorClient.callTool({
+        const retrievedReceipt = await harness.orchestrator.callTool({
             name: "run_script",
             arguments: { script: "build", idempotencyKey: "hosted-warm-build-0001" },
-            _meta: meta
+            _meta: harness.meta
         });
         assert.notEqual(retrievedReceipt.isError, true, JSON.stringify(retrievedReceipt));
         assert.partialDeepStrictEqual(retrievedReceipt._meta?.["autodev/hosted-command"], {
             taskId: receipt.taskId,
             status: "settled"
         });
-        const retrievedTaskResult = await orchestratorClient.request(
-            { method: "tasks/result", params: { taskId: receipt.taskId, _meta: meta } },
-            CallToolResultSchema
-        );
+        const retrievedTaskResult = await settledCommandResult(harness, receipt.taskId);
         assert.partialDeepStrictEqual(retrievedTaskResult.structuredContent, { commandId: "run_script", status: "succeeded" });
     }
 );
+
+test("hosted admission refuses undeclared fresh script keys without consuming durable admission capacity", { timeout: 60_000 }, async (t) => {
+    const harness = await createWarmScriptHarness(t, "autodev-hosted-undeclared-capacity-");
+    harness.declareScripts({ build: { description: "Build workspace", args: ["--fast"] } });
+
+    const bindingsBefore = hostedIndexEntries(harness.hostedIndexDirectory).length;
+    // Distinct fresh keys naming a script the workspace never declares.
+    // Each is refused before any durable reservation exists, so none of
+    // them may consume native admission or durable identity capacity.
+    const refusedKeys = 80;
+    for (let index = 0; index < refusedKeys; index += 1) {
+        await assert.rejects(
+            harness.orchestrator.callTool({
+                name: "run_script",
+                arguments: { script: `missing-${index}`, idempotencyKey: `hosted-capacity-missing-${index}` },
+                _meta: harness.meta
+            }),
+            (error: unknown) => error instanceof Error && /declares no such script/u.test(error.message)
+        );
+    }
+    assert.deepEqual(nativeTaskRecordIds(harness.taskDirectory), []);
+    assert.equal(hostedIndexEntries(harness.hostedIndexDirectory).length, bindingsBefore);
+    assert.equal(existsSync(path.join(harness.workspace, "script-ran")), false);
+
+    // A valid physical run is still admitted after the refused keys.
+    const admitted = await harness.orchestrator.callTool({
+        name: "run_script",
+        arguments: { script: "build", idempotencyKey: "hosted-capacity-build-0001" },
+        _meta: harness.meta
+    });
+    assert.notEqual(admitted.isError, true, JSON.stringify(admitted));
+    const receipt = admitted._meta?.["autodev/hosted-command"];
+    assert.ok(isRecord(receipt), JSON.stringify(admitted));
+    assert.partialDeepStrictEqual(admitted.structuredContent, { commandId: "run_script", executionId: receipt.taskId });
+    await settledCommandResult(harness, receipt.taskId);
+    assert.equal(readFileSync(path.join(harness.workspace, "script-ran"), "utf8"), "build");
+
+    // Withdrawal refuses a fresh key and still recovers the admitted receipt.
+    harness.declareScripts({});
+    await assert.rejects(
+        harness.orchestrator.callTool({
+            name: "run_script",
+            arguments: { script: "build", idempotencyKey: "hosted-capacity-withdrawn-0002" },
+            _meta: harness.meta
+        }),
+        (error: unknown) => error instanceof Error && /declares no such script/u.test(error.message)
+    );
+    const retrieved = await harness.orchestrator.callTool({
+        name: "run_script",
+        arguments: { script: "build", idempotencyKey: "hosted-capacity-build-0001" },
+        _meta: harness.meta
+    });
+    assert.notEqual(retrieved.isError, true, JSON.stringify(retrieved));
+    assert.partialDeepStrictEqual(retrieved._meta?.["autodev/hosted-command"], {
+        taskId: receipt.taskId,
+        status: "settled"
+    });
+});
+
+/**
+Every hosted submission that ends before native admission holds a durable
+native record and a durable index binding. Once the index holds the outcome,
+the native record is released, so a long run of them never exhausts the
+scope's admission capacity.
+*/
+test("hosted submissions that end before native admission are released once the hosted index holds them", { timeout: 120_000 }, async (t) => {
+    const harness = await createWarmScriptHarness(t, "autodev-hosted-not-admitted-", {
+        serviceWithdrawnScripts: ["build"]
+    });
+    harness.declareScripts({
+        build: { description: "Build workspace", args: ["--fast"] },
+        keep: { description: "Keep workspace", args: [] }
+    });
+
+    const notAdmitted = 70;
+    for (let index = 0; index < notAdmitted; index += 1) {
+        await assert.rejects(
+            harness.orchestrator.callTool({
+                name: "run_script",
+                arguments: { script: "build", idempotencyKey: `hosted-not-admitted-${index}` },
+                _meta: harness.meta
+            }),
+            (error: unknown) => error instanceof Error
+        );
+    }
+
+    // Every refused submission passed the gateway's fresh-admission check
+    // and holds its own durable binding, settled with the proven
+    // non-admission outcome.
+    const entries = hostedIndexEntries(harness.hostedIndexDirectory);
+    assert.equal(entries.length, notAdmitted);
+    assert.ok(
+        entries.every((entry) => entry.status === "settled" && entry.notAdmitted === true),
+        JSON.stringify(entries.map((entry) => entry.status))
+    );
+    // The released native records never exhausted admission capacity.
+    assert.ok(nativeTaskRecordIds(harness.taskDirectory).length <= 64);
+
+    // A valid physical run is still admitted and still runs.
+    const admitted = await harness.orchestrator.callTool({
+        name: "run_script",
+        arguments: { script: "keep", idempotencyKey: "hosted-not-admitted-keep-0001" },
+        _meta: harness.meta
+    });
+    assert.notEqual(admitted.isError, true, JSON.stringify(admitted));
+    const receipt = admitted._meta?.["autodev/hosted-command"];
+    assert.ok(isRecord(receipt), JSON.stringify(admitted));
+    await settledCommandResult(harness, receipt.taskId);
+    assert.equal(readFileSync(path.join(harness.workspace, "script-ran"), "utf8"), "keep");
+});
+
+/**
+Concurrent callers of one submission key observe one outcome and one native
+submission, even while that submission ends before native admission.
+*/
+test("concurrent callers of one hosted submission key observe one outcome", { timeout: 60_000 }, async (t) => {
+    const harness = await createWarmScriptHarness(t, "autodev-hosted-concurrent-", {
+        serviceWithdrawnScripts: ["build"]
+    });
+    harness.declareScripts({ build: { description: "Build workspace", args: ["--fast"] } });
+
+    const bindingsBefore = hostedIndexEntries(harness.hostedIndexDirectory).length;
+    const recordsBefore = nativeTaskRecordIds(harness.taskDirectory).length;
+    const call = () =>
+        harness.orchestrator.callTool({
+            name: "run_script",
+            arguments: { script: "build", idempotencyKey: "hosted-concurrent-0001" },
+            _meta: harness.meta
+        });
+    const outcomes = await Promise.allSettled([call(), call(), call()]);
+    const messages = new Set<string>();
+    const taskIds = new Set<string>();
+    for (const outcome of outcomes) {
+        if (outcome.status === "rejected") {
+            messages.add(String(outcome.reason));
+            continue;
+        }
+        const receipt = outcome.value._meta?.["autodev/hosted-command"];
+        assert.ok(isRecord(receipt), JSON.stringify(outcome.value));
+        assert.equal(receipt.status, "working", JSON.stringify(outcome.value));
+        taskIds.add(String(receipt.taskId));
+    }
+    assert.equal(messages.size, 1, JSON.stringify([...messages]));
+
+    // One submission, one durable binding, one native record.
+    assert.equal(hostedIndexEntries(harness.hostedIndexDirectory).length, bindingsBefore + 1);
+    assert.equal(nativeTaskRecordIds(harness.taskDirectory).length, recordsBefore + 1);
+
+    // The one outcome is the settled receipt of that exact submission.
+    const settled = await harness.orchestrator.callTool({
+        name: "run_script",
+        arguments: { script: "build", idempotencyKey: "hosted-concurrent-0001" },
+        _meta: harness.meta
+    });
+    assert.notEqual(settled.isError, true, JSON.stringify(settled));
+    const settledReceipt = settled._meta?.["autodev/hosted-command"];
+    assert.ok(isRecord(settledReceipt), JSON.stringify(settled));
+    assert.equal(settledReceipt.status, "settled", JSON.stringify(settled));
+    if (taskIds.size > 0) assert.equal(taskIds.has(String(settledReceipt.taskId)), true);
+});
+
+/**
+A settled submission keeps its receipt in the hosted index after its native
+record is released, so the exact same key still resolves to the same receipt
+and never starts a second run.
+*/
+test("a released native record leaves the hosted index to serve the same receipt", { timeout: 120_000 }, async (t) => {
+    const harness = await createWarmScriptHarness(t, "autodev-hosted-released-receipt-", {
+        serviceWithdrawnScripts: ["build"]
+    });
+    harness.declareScripts({
+        build: { description: "Build workspace", args: ["--fast"] },
+        keep: { description: "Keep workspace", args: [] }
+    });
+
+    const admitted = await harness.orchestrator.callTool({
+        name: "run_script",
+        arguments: { script: "keep", idempotencyKey: "hosted-released-keep-0001" },
+        _meta: harness.meta
+    });
+    assert.notEqual(admitted.isError, true, JSON.stringify(admitted));
+    const receipt = admitted._meta?.["autodev/hosted-command"];
+    assert.ok(isRecord(receipt), JSON.stringify(admitted));
+    const taskId = receipt.taskId;
+    await settledCommandResult(harness, taskId);
+    assert.equal(readFileSync(path.join(harness.workspace, "script-runs"), "utf8").trim().split("\n").length, 1);
+
+    // Capacity pressure releases the settled native record.
+    for (let index = 0; index < 70; index += 1) {
+        await assert.rejects(
+            harness.orchestrator.callTool({
+                name: "run_script",
+                arguments: { script: "build", idempotencyKey: `hosted-released-build-${index}` },
+                _meta: harness.meta
+            }),
+            (error: unknown) => error instanceof Error
+        );
+    }
+    assert.equal(nativeTaskRecordIds(harness.taskDirectory).includes(`${taskId}.json`), false);
+
+    // The same key still resolves to the same receipt, and starts nothing.
+    const repeated = await harness.orchestrator.callTool({
+        name: "run_script",
+        arguments: { script: "keep", idempotencyKey: "hosted-released-keep-0001" },
+        _meta: harness.meta
+    });
+    assert.notEqual(repeated.isError, true, JSON.stringify(repeated));
+    assert.partialDeepStrictEqual(repeated._meta?.["autodev/hosted-command"], { taskId, status: "settled" });
+    assert.equal(readFileSync(path.join(harness.workspace, "script-runs"), "utf8").trim().split("\n").length, 1);
+});
+
+/**
+A pending receipt reports the deadline the submission was admitted with. A
+later change to the workspace's declared timeout, and the withdrawal of the
+script itself, never move that deadline.
+*/
+test("a pending hosted receipt keeps the deadline its submission was admitted with", { timeout: 60_000 }, async (t) => {
+    const harness = await createWarmScriptHarness(t, "autodev-hosted-deadline-");
+    harness.declareScripts({ hold: { description: "Hold workspace", args: [], timeoutMs: 60_000 } });
+
+    const callHold = () =>
+        harness.orchestrator.callTool({
+            name: "run_script",
+            arguments: { script: "hold", idempotencyKey: "hosted-deadline-hold-0001" },
+            _meta: harness.meta
+        });
+    const assertPending = (reply: Awaited<ReturnType<typeof callHold>>) => {
+        assert.partialDeepStrictEqual(reply.structuredContent, { status: "running", deadlineMs: 60_000 });
+        const receipt = reply._meta?.["autodev/hosted-command"];
+        assert.ok(isRecord(receipt), JSON.stringify(reply));
+        assert.equal(receipt.deadlineMs, 60_000);
+        return receipt.taskId;
+    };
+
+    const taskId = assertPending(await callHold());
+
+    // The workspace changes the declared timeout and then withdraws the
+    // script while the command runs.
+    harness.declareScripts({ hold: { description: "Hold workspace", args: [], timeoutMs: 5000 } });
+    harness.declareScripts({});
+
+    assert.equal(assertPending(await callHold()), taskId);
+
+    // The command runs once and settles once.
+    writeFileSync(path.join(harness.workspace, "release-hold"), "", { mode: 0o600 });
+    const result = await settledCommandResult(harness, taskId);
+    assert.partialDeepStrictEqual(result.structuredContent, { status: "succeeded" });
+    assert.equal(readFileSync(path.join(harness.workspace, "script-runs"), "utf8").trim().split("\n").length, 1);
+});

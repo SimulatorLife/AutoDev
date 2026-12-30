@@ -27,7 +27,7 @@ import { observeCommandWorkspaceRevision } from "./command-input-revision.ts";
 import type { CommandScheduler } from "./command-scheduler.ts";
 import { type HostedRecovery, isHostedNativeRequestId } from "./command-task-store.ts";
 import type { CommandInputCoverage } from "./commands-catalogue.ts";
-import type { CommandsServer } from "./commands-server.ts";
+import type { CommandsServer, HostedCommandAdmissionDecision } from "./commands-server.ts";
 import { type CommandsServiceRecoveryRequest, type CommandsServiceRecoveryResponse } from "./commands-service-recovery.ts";
 import { CommandsServiceClientTransport } from "./commands-service-transport.ts";
 import type * as McpTelemetry from "./mcp-telemetry.ts";
@@ -42,6 +42,11 @@ const PROCESS_KILL_GRACE_MS = 5000;
 
 export interface PooledLiveBackend {
     commandTimeoutMs?(tool: string, arguments_?: unknown): number | undefined;
+    /**
+    Whether a fresh submission of one tool may be admitted against the
+    workspace's current declarations.
+    */
+    readonly hostedCommandAdmission?: (tool: string, arguments_?: unknown) => HostedCommandAdmissionDecision;
     readonly hostedRecovery?: CommandsServer["hostedRecovery"];
     send(message: JsonRecord): void;
     setProtocolVersion?(version: string): void;
@@ -119,7 +124,8 @@ async function connectSdkTransportBackend(
     closeServer: () => Promise<void>,
     failureMessage: string,
     commandTimeoutMs?: (tool: string, arguments_?: unknown) => number | undefined,
-    hostedRecovery?: CommandsServer["hostedRecovery"]
+    hostedRecovery?: CommandsServer["hostedRecovery"],
+    hostedCommandAdmission?: (tool: string, arguments_?: unknown) => HostedCommandAdmissionDecision
 ): Promise<PooledLiveBackend> {
     let closing: Promise<void> | undefined;
     const close = (): Promise<void> => {
@@ -147,6 +153,7 @@ async function connectSdkTransportBackend(
     const live: PooledLiveBackend = {
         ...(commandTimeoutMs && { commandTimeoutMs }),
         ...(hostedRecovery && { hostedRecovery }),
+        ...(hostedCommandAdmission && { hostedCommandAdmission }),
         send: (message) => {
             if (closing) return;
             void sendToClient(message);
@@ -351,6 +358,9 @@ function commandsServiceHostedRecovery(transport: CommandsServiceClientTransport
                 "forget"
             );
         },
+        async acknowledgeHostedSettlement(submissionId, commandId) {
+            recoveryResponseFor(await transport.requestHostedRecovery({ operation: "acknowledge", submissionId, commandId }), "acknowledge");
+        },
         async recoverHostedTask(submissionId, commandId) {
             const receipt = recoveryResponseFor(
                 await transport.requestHostedRecovery({ operation: "recover", submissionId, commandId }),
@@ -373,6 +383,11 @@ export interface CommandsServiceBackendOptions {
     readonly socketPath: string;
     readonly token: string;
     readonly commandTimeoutMs?: (tool: string, arguments_?: unknown) => number | undefined;
+    /**
+    The current admission decision for a fresh submission, resolved from the
+    workspace's current script declarations.
+    */
+    readonly hostedCommandAdmission?: (tool: string, arguments_?: unknown) => HostedCommandAdmissionDecision;
 }
 
 /**
@@ -390,7 +405,8 @@ export function connectCommandsServiceBackend(
         async () => {},
         "Runtime Commands service connection closed",
         options.commandTimeoutMs,
-        commandsServiceHostedRecovery(transport)
+        commandsServiceHostedRecovery(transport),
+        options.hostedCommandAdmission
     );
 }
 
@@ -405,7 +421,7 @@ export async function connectCommandsInMemoryBackend(
     commandsScheduler: CommandScheduler,
     goals: WorkspaceControl["goals"] | undefined
 ): Promise<PooledLiveBackend> {
-    const [{ resolveCommandsScope, startCommandsServer }, { commandsScopeTimeoutMs }] = await Promise.all([
+    const [{ resolveCommandsScope, startCommandsServer }, { commandsScopeHostedAdmission, commandsScopeTimeoutMs }] = await Promise.all([
         import("./commands-main.ts"),
         import("./commands-server.ts")
     ]);
@@ -426,7 +442,8 @@ export async function connectCommandsInMemoryBackend(
         () => running.close(),
         "Commands transport closed",
         commandsScopeTimeoutMs(resolved),
-        running.server.hostedRecovery
+        running.server.hostedRecovery,
+        commandsScopeHostedAdmission(resolved)
     );
 }
 

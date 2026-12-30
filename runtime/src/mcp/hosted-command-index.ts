@@ -128,6 +128,30 @@ const hostedCommandEntriesSchema = z.array(persistedHostedCommandEntrySchema).ma
 export type DurableHostedCommandEntry = Readonly<z.infer<typeof hostedCommandEntrySchema>>;
 
 /**
+The binding expiry one pending hosted submission carries.
+
+A pending submission's binding expiry encodes the deadline it was admitted
+with plus the submission retention window that keeps its key bound to this
+exact request. A settled submission's expiry is a retention window alone.
+*/
+export function hostedSubmissionBindingExpiresAt(createdAt: number, deadlineMs: number): number {
+    return createdAt + deadlineMs + HOSTED_SUBMISSION_RETENTION_MS;
+}
+
+/**
+The deadline one pending hosted submission was admitted with.
+
+A preparing, creating or working entry still carries its admitted deadline in
+its binding expiry. A settled entry no longer does: its expiry is the
+submission retention window. The admitted deadline never changes while the
+submission runs, even when the workspace's current declarations change.
+*/
+export function hostedSubmissionDeadlineMs(entry: DurableHostedCommandEntry | undefined): number | undefined {
+    const isPending = entry !== undefined && entry.status !== "settled" && entry.status !== "cancelled";
+    return isPending ? entry.expiresAt - hostedSubmissionBindingExpiresAt(entry.createdAt, 0) : undefined;
+}
+
+/**
 A proven settled submission is no longer active work, even after its result
 body expires. It remains a no-replay binding for its documented retention.
 A working/uncertain submission never gains settlement authority from expiry.
@@ -136,7 +160,7 @@ export function isVerifiedHostedCommandSettlement(entry: DurableHostedCommandEnt
     return entry.status === "settled" && entry.uncertain !== true;
 }
 
-export type NativeHostedRecovery = Pick<HostedRecovery, "recoverHostedTask">;
+export type NativeHostedRecovery = Pick<HostedRecovery, "recoverHostedTask" | "acknowledgeHostedSettlement">;
 export type HostedNativeRecoveryOutcome =
     | { readonly status: "unavailable" }
     | { readonly status: "working"; readonly entry: DurableHostedCommandEntry; readonly task: Task }
@@ -453,6 +477,7 @@ export class HostedCommandIndex {
             entry,
             typeof native?.expiresAt === "number" ? { result, resultExpiresAt: native.expiresAt } : { result }
         );
+        await this.acknowledgeSettlement(settled, recovery);
         return {
             status: "settled",
             entry: settled,
@@ -506,6 +531,7 @@ export class HostedCommandIndex {
             result: nativeResult.data,
             ...(native.expiresAt !== undefined && { resultExpiresAt: native.expiresAt })
         });
+        await this.acknowledgeSettlement(settled, recovery);
         return {
             status: "settled",
             entry: settled,
@@ -518,11 +544,12 @@ export class HostedCommandIndex {
     Settle a registered native task and retain its exact terminal payload in
     the previous-release wire format through the native owner's expiry.
     */
-    private reconcileRegisteredTask(
+    private async reconcileRegisteredTask(
         entry: DurableHostedCommandEntry,
         task: Task,
-        native: NonNullable<Awaited<ReturnType<NativeHostedRecovery["recoverHostedTask"]>>>
-    ): HostedNativeRecoveryOutcome {
+        native: NonNullable<Awaited<ReturnType<NativeHostedRecovery["recoverHostedTask"]>>>,
+        recovery: NativeHostedRecovery
+    ): Promise<HostedNativeRecoveryOutcome> {
         if (!isTerminal(task.status)) return { status: "working", entry, task };
         if (native.expired) {
             const expiresAt = native.expiresAt;
@@ -546,6 +573,7 @@ export class HostedCommandIndex {
             result,
             ...(native.expiresAt !== undefined && { resultExpiresAt: native.expiresAt })
         });
+        await this.acknowledgeSettlement(settled, recovery);
         return { status: "settled", entry: settled, task, result };
     }
 
@@ -699,6 +727,23 @@ export class HostedCommandIndex {
     }
 
     /**
+    Release the native record of a settlement this index now holds.
+
+    Only an outcome whose exact result the index retained may release its
+    native record: an uncertain settlement keeps its native proof. A failed
+    acknowledgement never changes the receipt; the next reconciliation
+    retries it.
+    */
+    async acknowledgeSettlement(entry: DurableHostedCommandEntry, recovery: NativeHostedRecovery): Promise<void> {
+        if (!entry.submissionId || !isVerifiedHostedCommandSettlement(entry) || cachedSettledResult(entry) === undefined) return;
+        try {
+            await recovery.acknowledgeHostedSettlement(entry.submissionId, entry.toolName);
+        } catch {
+            // The acknowledgement is retried by the next reconciliation.
+        }
+    }
+
+    /**
     Reconcile a submission binding against its authoritative native task store
     record and retain a prior-release-compatible copy through the native expiry.
     */
@@ -732,12 +777,12 @@ export class HostedCommandIndex {
         if (current.status === "creating") {
             const registered = this.upsert({ ...current, taskId: task.taskId, createdAt, status: "working" });
             if (registered.status === "settled") return this.reconcileSettled(registered, recovery);
-            return this.reconcileRegisteredTask(registered, task, native);
+            return this.reconcileRegisteredTask(registered, task, native, recovery);
         }
         if (current.taskId !== task.taskId || current.createdAt !== createdAt) {
             throw new Error("Hosted native recovery receipt changed.");
         }
-        return this.reconcileRegisteredTask(current, task, native);
+        return this.reconcileRegisteredTask(current, task, native, recovery);
     }
     settle(expected: DurableHostedCommandEntry, flags: HostedSettlementFlags = {}): DurableHostedCommandEntry {
         const isUncertaintyRequested = flags.uncertain === true;

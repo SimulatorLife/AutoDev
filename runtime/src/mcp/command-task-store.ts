@@ -730,6 +730,42 @@ export class DurableCommandTaskStore implements TaskStore {
     }
 
     /**
+    Release a settled native record once the hosted index durably holds its
+    outcome.
+
+    A native record stays on disk until this scope's retention capacity is
+    reached. Only a delivered result is evictable, and a hosted settlement
+    proves its outcome without delivering it to a client. Once the hosted
+    index holds the exact terminal result, the native copy is redundant:
+    acknowledging it makes the record evictable without losing the only
+    proof of the settlement.
+
+    A missing or expired record is a no-op, because there is nothing left to
+    release. A mismatched submission, command or owner is refused: it would
+    release a record this caller does not own. The operation is idempotent.
+    */
+    acknowledgeHostedSettlement(submissionId: string, commandId: string): void {
+        this.authorize();
+        if (!SUBMISSION_ID.test(submissionId) || !COMMAND_ID_PATTERN.test(commandId)) {
+            throw new Error("Invalid hosted settlement acknowledgement.");
+        }
+        const record = this.read(this.recordPath(submissionId.replaceAll("-", "")));
+        if (!record) return;
+        if (record.hostedSubmissionId !== submissionId || record.commandId !== commandId) {
+            throw new Error("Hosted settlement acknowledgement identity mismatch.");
+        }
+        if (record.hostedRecoveryOwner !== this.hostedRecoveryOwner) {
+            throw new Error("Hosted settlement acknowledgement belongs to another owner.");
+        }
+        if (isExpired(record)) return;
+        if (record.admissionPending || !isTerminal(record.task.status) || record.result === undefined) {
+            throw new Error("Hosted settlement acknowledgement requires a settled native record.");
+        }
+        if (record.resultDeliveredAt !== undefined) return;
+        this.write({ ...record, resultDeliveredAt: Date.now() });
+    }
+
+    /**
     Whether this session still holds active hosted admission or execution work
     that only a connected owner may settle. Terminal native receipts stay
     durable on disk for their retention window without pinning an idle session.
@@ -1001,6 +1037,10 @@ export interface HostedRecovery {
     registerHostedSubmission(requestId: RequestId, submissionId: string): Promise<void>;
     forgetHostedSubmission(requestId: RequestId): Promise<void>;
     recoverHostedTask(submissionId: string, commandId: string): Promise<ReturnType<DurableCommandTaskStore["recoverHostedTask"]>>;
+    /**
+    Release the native record of a settlement the hosted index now holds.
+    */
+    acknowledgeHostedSettlement(submissionId: string, commandId: string): Promise<void>;
 }
 
 export function createLocalHostedRecovery(store: DurableCommandTaskStore): HostedRecovery {
@@ -1009,6 +1049,7 @@ export function createLocalHostedRecovery(store: DurableCommandTaskStore): Hoste
         rejectHostedSubmission: (submissionId) => asPromise(() => store.rejectHostedSubmission(submissionId)),
         registerHostedSubmission: (requestId, submissionId) => asPromise(() => store.registerHostedSubmission(requestId, submissionId)),
         forgetHostedSubmission: (requestId) => asPromise(() => store.forgetHostedSubmission(requestId)),
-        recoverHostedTask: (submissionId, commandId) => asPromise(() => store.recoverHostedTask(submissionId, commandId))
+        recoverHostedTask: (submissionId, commandId) => asPromise(() => store.recoverHostedTask(submissionId, commandId)),
+        acknowledgeHostedSettlement: (submissionId, commandId) => asPromise(() => store.acknowledgeHostedSettlement(submissionId, commandId))
     };
 }

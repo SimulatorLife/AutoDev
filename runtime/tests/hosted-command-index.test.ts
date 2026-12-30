@@ -222,6 +222,7 @@ test("a prior-release digest-keyed receipt is atomically adopted and remains rec
     );
 
     const recovered = await new HostedCommandIndex(file).reconcileNative(adopted, {
+        acknowledgeHostedSettlement: async () => {},
         recoverHostedTask: async () => null
     });
     assert.equal(recovered.status, "settled");
@@ -238,6 +239,7 @@ test("prior-release settled receipts without a native submission ID retain their
 
     const index = new HostedCommandIndex(file);
     const outcome = await index.reconcileNative(index.read().get(key)!, {
+        acknowledgeHostedSettlement: async () => {},
         recoverHostedTask: async () => assert.fail("a legacy receipt without a native submission ID cannot be rejoined")
     });
 
@@ -290,6 +292,7 @@ test("prior-release expired results stop serving while uncertain results retain 
     writeFileSync(expiredFile, JSON.stringify(previousHostedCommandEntriesSchema.parse([expiredEntry])), { mode: 0o600 });
     const expiredIndex = new HostedCommandIndex(expiredFile);
     const expired = await expiredIndex.reconcileNative(expiredIndex.read().get(requestDigest)!, {
+        acknowledgeHostedSettlement: async () => {},
         recoverHostedTask: async () => assert.fail("published expiry must be sufficient")
     });
     assert.equal(expired.status, "expired");
@@ -396,6 +399,7 @@ test("an expired stale observer cannot reconcile a newer submission using the sa
     index.upsert(replacement);
     assert.deepEqual(
         await index.reconcileNative(original, {
+            acknowledgeHostedSettlement: async () => {},
             recoverHostedTask: async () => assert.fail("stale observer cannot access a replacement")
         }),
         { status: "unavailable" }
@@ -451,6 +455,7 @@ test("expired uncertain fences retain exact no-replay keys without exhausting th
         assert.equal(retained.uncertain, true);
         assert.throws(() => reloaded.upsert(intent(fence.key)), /already has a durable recovery record|request identity changed/u);
         const expired = await reloaded.reconcileNative(retained, {
+            acknowledgeHostedSettlement: async () => {},
             recoverHostedTask: async () => assert.fail("an expired result must not be replayed")
         });
         assert.equal(expired.status, "expired");
@@ -586,6 +591,7 @@ test("native result expiry settles the same key and prevents a second admission"
     assert.throws(() => index.upsert(intent(original.key)), /already has a durable recovery record/u);
 
     const repeated = await new HostedCommandIndex(file).reconcileNative(expired.entry, {
+        acknowledgeHostedSettlement: async () => {},
         recoverHostedTask: async () => {
             throw new Error("The persisted exact expiry should not need another native read.");
         }
@@ -610,8 +616,12 @@ test("missing or unreadable native receipts preserve settlement without claiming
     const resultExpiresAt = Date.now() + 60_000;
     const settled = index.settle(working, { result, resultExpiresAt });
 
-    const missing = await index.reconcileNative(settled, { recoverHostedTask: async () => null });
+    const missing = await index.reconcileNative(settled, {
+        acknowledgeHostedSettlement: async () => {},
+        recoverHostedTask: async () => null
+    });
     const unreadable = await index.reconcileNative(settled, {
+        acknowledgeHostedSettlement: async () => {},
         recoverHostedTask: async () => {
             throw new Error("recovery unavailable");
         }
@@ -863,6 +873,7 @@ test("trusted no-process terminal receipts do not become permanent uncertain fen
         const entry = intent(index_.toString(16).padStart(64, "0"));
         index.upsert(entry);
         const receipt = await index.reconcileNative(entry, {
+            acknowledgeHostedSettlement: async () => {},
             recoverHostedTask: async () => ({
                 task: {
                     taskId: entry.submissionId!.replaceAll("-", ""),
@@ -907,6 +918,7 @@ test("a delayed native observation cannot roll back a concurrent exact settlemen
     assert.ok(working);
     const paused = Promise.withResolvers<typeof working>();
     const old = index.reconcileNative(original, {
+        acknowledgeHostedSettlement: async () => {},
         recoverHostedTask: () => paused.promise
     });
     const result = {
@@ -1043,6 +1055,7 @@ test("unadopted legacy digest-keyed receipts preserve wire omission across unrel
     assert.equal(wireAfterAdoption.find((entry) => entry.key === key)?.requestDigest, requestDigest);
 
     const recovered = await new HostedCommandIndex(file).reconcileNative(adopted, {
+        acknowledgeHostedSettlement: async () => {},
         recoverHostedTask: async () => null
     });
     assert.equal(recovered.status, "settled");
@@ -1117,6 +1130,7 @@ test("pre-admission settlement without explicit result survives restart, reconci
     await assert.rejects(
         () =>
             secondRestart.reconcileNative(secondRestart.read().get(preparation.key)!, {
+                acknowledgeHostedSettlement: async () => {},
                 recoverHostedTask: async () => ({
                     task: nativeReceipt.task,
                     result: previousTerminalResult()
@@ -1138,6 +1152,7 @@ test("pre-admission settlement without explicit result survives restart, reconci
     await assert.rejects(
         () =>
             secondRestart.reconcileNative(admittedSettled, {
+                acknowledgeHostedSettlement: async () => {},
                 recoverHostedTask: async () => ({
                     task: {
                         taskId: admittedTaskId,
@@ -1151,4 +1166,51 @@ test("pre-admission settlement without explicit result survives restart, reconci
             }),
         /Hosted native recovery receipt changed/u
     );
+});
+
+test("a settlement is acknowledged until the native owner has it, and an uncertain one never is", async () => {
+    using directory = mkdtempDisposableSync(path.join(tmpdir(), "hosted-acknowledgement-"));
+    const file = path.join(directory.path, "index.json");
+    const now = new Date();
+    const expiresAt = now.getTime() + 60_000;
+    const results = new Map(
+        [true, false].map((isVerified) => [isVerified, CallToolResultSchema.parse(previousTerminalResult("succeeded", isVerified))])
+    );
+    const settle = async (entry: DurableHostedCommandEntry, isCleanupVerified: boolean, acknowledge: () => Promise<void>) => {
+        const acknowledged: string[] = [];
+        const outcome = await new HostedCommandIndex(file).reconcileNative(entry, {
+            acknowledgeHostedSettlement: async (submissionId) => {
+                await acknowledge();
+                acknowledged.push(submissionId);
+            },
+            recoverHostedTask: async () => ({
+                task: {
+                    taskId: entry.submissionId!.replaceAll("-", ""),
+                    status: "completed",
+                    createdAt: new Date(entry.createdAt).toISOString(),
+                    lastUpdatedAt: now.toISOString(),
+                    ttl: 60_000
+                },
+                result: results.get(isCleanupVerified)!,
+                expiresAt
+            })
+        });
+        return { outcome, acknowledged };
+    };
+
+    const verified = intent("1".repeat(64));
+    new HostedCommandIndex(file).upsert(verified);
+    const lost = await settle(verified, true, () => Promise.reject(new Error("connection lost")));
+    assert.equal(lost.outcome.status, "settled", "a lost acknowledgement never changes the receipt");
+    assert.deepEqual(lost.acknowledged, []);
+    // A later process reads the same durable settlement and releases the record.
+    const settled = new HostedCommandIndex(file).read().get(verified.key)!;
+    const retried = await settle(settled, true, () => Promise.resolve());
+    assert.deepEqual(retried.acknowledged, [verified.submissionId]);
+
+    const uncertain = intent("2".repeat(64));
+    new HostedCommandIndex(file).upsert(uncertain);
+    const kept = await settle(uncertain, false, () => Promise.resolve());
+    assert.equal(new HostedCommandIndex(file).read().get(uncertain.key)?.uncertain, true);
+    assert.deepEqual(kept.acknowledged, []);
 });
