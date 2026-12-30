@@ -50,6 +50,12 @@ import {
     type OpencliBrowserBridgeReadiness
 } from "../shared/opencli-bridge-readiness.ts";
 import {
+    OPENCLI_MAINTENANCE_LEASE_MS,
+    OPENCLI_MAINTENANCE_PREFIX,
+    opencliMaintenanceRequestSchema,
+    type OpencliMaintenanceStatus
+} from "../shared/opencli-maintenance.ts";
+import {
     OPENCLI_SETTLEMENT_REASONS,
     type OpencliExecutionRecord,
     OpencliExecutionStore,
@@ -76,7 +82,7 @@ type OpencliRoleTurnTask = z.infer<typeof opencliRoleTurnSchema>;
 /**
 The body of a role turn, or null when it is not a readable JSON body.
 */
-async function readRoleTurnBody(request: IncomingMessage, response: ServerResponse): Promise<unknown> {
+async function readJsonBody(request: IncomingMessage, response: ServerResponse): Promise<unknown> {
     try {
         const body = await readHttpRequestBody(request, response, { maxBytes: MAX_ROLE_TURN_BYTES });
         return JSON.parse(body.toString("utf8")) as unknown;
@@ -514,6 +520,11 @@ export interface OpencliHealthServerOptions {
   turn that needs a binding.
   */
     readonly roleBindings?: OpencliRoleBindings;
+    /**
+  Browser commands whose process has not been observed gone. A turn can end
+  before its command does, so maintenance counts both.
+  */
+    readonly liveCommands?: () => number;
     readonly browserHealth?: () =>
         Promise<{ readonly ready: boolean; readonly error: string | null }> | { readonly ready: boolean; readonly error: string | null };
 }
@@ -525,6 +536,8 @@ interface ActiveExecution {
 }
 
 const uuidSchema = z.string().uuid();
+const SERVICE_DRAINING = "SERVICE_DRAINING";
+const DRAINING_MESSAGE = "The OpenCLI browser service is being replaced and accepts no new work.";
 
 export function createOpencliHealthServer(options: OpencliHealthServerOptions): {
     handle(request: IncomingMessage, response: ServerResponse): Promise<void>;
@@ -537,6 +550,7 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
     const modelLists = new Map<OpencliSite, { at: number; models: readonly string[] | null }>();
     const modelRefreshes = new Map<OpencliSite, Promise<SiteObservation>>();
     const discoveryShutdown = new AbortController();
+    let drain: { readonly nonce: string; readonly expiry: NodeJS.Timeout } | null = null;
 
     function isAuthorizedRoleRequest(request: IncomingMessage): boolean {
         return (
@@ -605,6 +619,10 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
             await handleExecutionRoute(request, response, url);
             return;
         }
+        if (url.pathname.startsWith(OPENCLI_MAINTENANCE_PREFIX) && request.method === "POST") {
+            await handleMaintenance(request, response, url.pathname.slice(OPENCLI_MAINTENANCE_PREFIX.length));
+            return;
+        }
         if (url.pathname === OPENCLI_ROLE_TURN_PATH && request.method === "POST") {
             await handleRoleTurn(request, response);
             return;
@@ -619,12 +637,55 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
                 sendJson(response, 401, { error: { message: "Model refresh is not authorized." } });
                 return;
             }
+            if (isOperatorRequested && drain) {
+                sendJson(response, 503, { error: { code: SERVICE_DRAINING, message: DRAINING_MESSAGE } });
+                return;
+            }
             await sendModelList(response, url, isOperatorRequested);
             return;
         }
         sendJson(response, 404, {
             error: { message: "not found", type: "invalid_request_error" }
         });
+    }
+
+    function reopen(): void {
+        if (drain) clearTimeout(drain.expiry);
+        drain = null;
+    }
+
+    function maintenanceStatus(): OpencliMaintenanceStatus {
+        return {
+            pid: process.pid,
+            drainedFor: drain?.nonce ?? null,
+            activeWork: Math.max(activeExecutions.size + modelRefreshes.size, options.liveCommands?.() ?? 0)
+        };
+    }
+
+    /**
+  Close admission only when nothing is running. The count and the closure are
+  one synchronous step, so no turn can start between them.
+  */
+    async function handleMaintenance(request: IncomingMessage, response: ServerResponse, action: string): Promise<void> {
+        if (!isAuthorizedRoleRequest(request)) {
+            sendJson(response, 401, { error: { message: "OpenCLI maintenance is not authorized." } });
+            return;
+        }
+        const parsed = opencliMaintenanceRequestSchema.safeParse(await readJsonBody(request, response));
+        if (response.destroyed) return;
+        if (!parsed.success || (action !== "drain" && action !== "release")) {
+            sendJson(response, 400, { error: { message: "Invalid OpenCLI maintenance request." } });
+            return;
+        }
+        const { nonce } = parsed.data;
+        const isHolder = drain?.nonce === nonce;
+        if (action === "release") {
+            if (isHolder) reopen();
+        } else if (isHolder || (!drain && maintenanceStatus().activeWork === 0)) {
+            reopen();
+            drain = { nonce, expiry: setTimeout(reopen, OPENCLI_MAINTENANCE_LEASE_MS).unref() };
+        }
+        sendJson(response, 200, maintenanceStatus());
     }
 
     /**
@@ -759,7 +820,7 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
             });
             return;
         }
-        const body = await readRoleTurnBody(request, response);
+        const body = await readJsonBody(request, response);
         const parsed = opencliRoleTurnSchema.safeParse(body);
         if (!parsed.success) {
             sendRoleTurnFailure(response, {
@@ -787,6 +848,17 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
             return;
         }
         const executionId = task.executionId ?? randomUUID();
+        // An execution this service already admitted is still answered.
+        if (drain && !executionStore.get(executionId)) {
+            sendRoleTurnFailure(response, {
+                status: 503,
+                message: DRAINING_MESSAGE,
+                code: SERVICE_DRAINING,
+                exitCode: null,
+                meta: { executionId, settled: true, settlementReason: "rejected_before_start" }
+            });
+            return;
+        }
         const admission = executionStore.admit({
             executionId,
             role: task.role,
@@ -1103,6 +1175,7 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
     }
 
     async function close(): Promise<void> {
+        if (drain) clearTimeout(drain.expiry);
         discoveryShutdown.abort();
         const pending: Promise<void>[] = Array.from(modelRefreshes.values(), async (refresh) => {
             try {
@@ -1162,6 +1235,7 @@ if (IS_MAIN) {
         executionStore,
         ...(roleTurnToken && { roleTurnToken }),
         roleBindings: createChatgptConversationRoleStore(operatorCodexHome()),
+        liveCommands: () => live.size,
         browserHealth: runner.health
     });
     const server = createServer((request, response) => {

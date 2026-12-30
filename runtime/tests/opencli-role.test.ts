@@ -7,6 +7,7 @@ import type { AddressInfo } from "node:net";
 import { PassThrough } from "node:stream";
 import test, { type TestContext } from "node:test";
 
+import { drainOpencliProxy } from "../src/platform/opencli-maintenance.ts";
 import { createOpencliHealthServer, processRunner } from "../src/providers/opencli.ts";
 import {
     buildOpencliRoleTaskSpec,
@@ -25,6 +26,7 @@ import {
 import { isOpencliModelSelectionRefusal, OpencliCommandError, parseOpencliOutput } from "../src/providers/opencli-turn.ts";
 import { type ChatgptConversationRoleBinding, roleBindingPrompt } from "../src/shared/chatgpt-conversation-roles.ts";
 import type { OpencliBrowserBridgeReadiness } from "../src/shared/opencli-bridge-readiness.ts";
+import { requestOpencliMaintenance } from "../src/shared/opencli-maintenance.ts";
 import { providerPhasesFromResponse } from "../src/telemetry/provider-phases.ts";
 import { installControlApiCredential } from "./support/control-api-harness.ts";
 
@@ -900,4 +902,74 @@ test("resolveOpencliServiceEndpoint rejects whitespace in configured endpoint va
             (error: unknown) => error instanceof OpencliRoleTurnRejected && error.code === "COMMAND_EXEC"
         );
     }
+});
+
+test("maintenance closes admission only while no browser work runs, and reopens on release", async (t) => {
+    const token = "fixture-token";
+    const answer = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    let liveCommands = 0;
+    const service = createOpencliHealthServer({
+        roleTurnToken: token,
+        liveCommands: () => liveCommands,
+        run: async () => {
+            started.resolve();
+            await answer.promise;
+            return [{ response: "PONG", conversationId: "test-conversation" }];
+        }
+    });
+    const server = createServer((request, response) => {
+        void service.handle(request, response);
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(async () => {
+        await service.close();
+        server.close();
+    });
+    const { port } = server.address() as AddressInfo;
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const maintain = (action: "drain" | "release", nonce: string) => requestOpencliMaintenance(baseUrl, token, action, nonce);
+    const { site: _site, repository: _repository, ...wireTask } = task;
+    const runTurn = async (executionId: string): Promise<{ status: number; body: Record<string, unknown> }> => {
+        const response = await fetch(`${baseUrl}${OPENCLI_ROLE_TURN_PATH}`, {
+            method: "POST",
+            headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+            body: JSON.stringify({ ...wireTask, roleBinding: null, conversationId: "test-conversation", executionId })
+        });
+        return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+    };
+    const nonce = randomUUID();
+
+    assert.equal(await requestOpencliMaintenance(baseUrl, "wrong", "drain", nonce), null, "an unauthenticated caller learns and changes nothing");
+
+    const finishedId = randomUUID();
+    const running = runTurn(finishedId);
+    await started.promise;
+    const busy = await maintain("drain", nonce);
+    assert.deepEqual([busy?.drainedFor, busy?.activeWork], [null, 1]);
+    assert.match(JSON.stringify(await drainOpencliProxy(maintain)), /1 browser operation\(s\) are running/u);
+    answer.resolve();
+    assert.equal((await running).status, 200, "a refused drain leaves the running turn alone");
+
+    liveCommands = 1;
+    assert.equal((await maintain("drain", nonce))?.drainedFor, null, "a command that outlived its turn still counts");
+    liveCommands = 0;
+
+    const outcome = await drainOpencliProxy(maintain);
+    assert.ok("lease" in outcome);
+    assert.equal(outcome.lease.pid, process.pid);
+    assert.equal(await outcome.lease.confirm(), true);
+    assert.match(JSON.stringify(await drainOpencliProxy(maintain)), /another maintenance drain is in progress/u);
+    await maintain("release", nonce);
+    assert.equal(await outcome.lease.confirm(), true, "only the holder can release");
+
+    const refusedId = randomUUID();
+    const refused = await runTurn(refusedId);
+    assert.equal(refused.status, 503);
+    assert.equal(refused.body.settlementReason, "rejected_before_start");
+    assert.equal((await runTurn(finishedId)).status, 200, "a recorded result stays readable");
+
+    await outcome.lease.release();
+    assert.equal((await runTurn(refusedId)).status, 200, "the refused turn was never admitted, so it can still run");
 });

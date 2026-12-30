@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test, { mock } from "node:test";
 
 import { resolveDurationMs } from "@simulatorlife/autodev-core";
@@ -10,14 +13,17 @@ import {
     resolveOpencliEnsureOptions
 } from "@simulatorlife/autodev-runtime/platform/opencli-ensure";
 
+import { observed, unavailable as unobserved } from "../../runtime/src/shared/os-observation.ts";
+
 function dependencies(overrides: Partial<OpencliEnsureDependencies> = {}): OpencliEnsureDependencies {
     return {
         launchd: {
             isLoaded: () => false,
-            kickstart: () => {},
+            start: () => {},
             bootstrap: () => {}
         },
         probe: async () => false,
+        observeListeners: () => observed([]),
         sleep: async () => {},
         startFallback: () => {},
         ...overrides
@@ -98,7 +104,7 @@ test("an explicit OPENCLI_BIN that is not executable makes opencli unavailable",
     assert.equal(options.available, false);
 });
 
-test("missing opencli is an optional no-op and a loaded agent is kickstarted", async () => {
+test("missing opencli is an optional no-op and a loaded agent is started without replacing it", async () => {
     const unavailable = resolveOpencliEnsureOptions({
         HOME: "/home/test",
         OPENCLI_BIN: "/nonexistent/opencli"
@@ -112,8 +118,8 @@ test("missing opencli is an optional no-op and a loaded agent is kickstarted", a
         dependencies({
             launchd: {
                 isLoaded: () => true,
-                kickstart: (label) => {
-                    calls.push(`kickstart ${label}`);
+                start: (label) => {
+                    calls.push(`start ${label}`);
                 },
                 bootstrap: () => {
                     calls.push("bootstrap");
@@ -123,5 +129,61 @@ test("missing opencli is an optional no-op and a loaded agent is kickstarted", a
         })
     );
     assert.equal(ready, true);
-    assert.deepEqual(calls, [`kickstart ${OPENCLI_PROXY_LABEL}`]);
+    assert.deepEqual(calls, [`start ${OPENCLI_PROXY_LABEL}`]);
+});
+
+test("an unhealthy service is never replaced or joined by a second copy", async (t) => {
+    const directory = mkdtempSync(path.join(tmpdir(), "opencli-ensure-"));
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    const plist = path.join(directory, "service.plist");
+    const launcher = path.join(directory, "launcher.sh");
+    for (const file of [plist, launcher]) writeFileSync(file, "");
+    const ensureOptions = {
+        ...resolveOpencliEnsureOptions({ HOME: directory, CODEX_OPENCLI_READY_TIMEOUT_MS: "0" }),
+        available: true,
+        plist,
+        launcher
+    };
+    const attempt = async (overrides: {
+        isLoaded?: () => boolean;
+        bootstrap?: () => void;
+        observeListeners?: OpencliEnsureDependencies["observeListeners"];
+    }): Promise<string[]> => {
+        const calls: string[] = [];
+        const isReady = await didEnsureOpencliProxy(
+            ensureOptions,
+            dependencies({
+                launchd: {
+                    isLoaded: overrides.isLoaded ?? (() => false),
+                    start: () => {
+                        calls.push("start");
+                    },
+                    bootstrap: () => {
+                        calls.push("bootstrap");
+                        overrides.bootstrap?.();
+                    }
+                },
+                ...(overrides.observeListeners && { observeListeners: overrides.observeListeners }),
+                startFallback: () => {
+                    calls.push("fallback");
+                }
+            })
+        );
+        assert.equal(isReady, false);
+        return calls;
+    };
+    const refuse = (): never => {
+        throw new Error("launchd refused");
+    };
+
+    assert.deepEqual(await attempt({ observeListeners: () => observed([42]) }), []);
+    assert.deepEqual(await attempt({ observeListeners: () => unobserved("timeout", "fixture") }), []);
+    assert.deepEqual(await attempt({}), ["bootstrap"], "a slow bootstrap is not followed by a second copy");
+    assert.deepEqual(await attempt({ bootstrap: refuse }), ["bootstrap", "fallback"]);
+    let isLoaded = false;
+    const refuseAfterLoading = (): never => {
+        isLoaded = true;
+        return refuse();
+    };
+    assert.deepEqual(await attempt({ isLoaded: () => isLoaded, bootstrap: refuseAfterLoading }), ["bootstrap"]);
 });

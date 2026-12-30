@@ -13,6 +13,7 @@ import { readEnvironmentFileValue } from "@simulatorlife/autodev-runtime/shared/
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
 import { readControlApiConfig, verifyControlApiCompatibility } from "../control-api/preflight.ts";
+import { ROUTER_ONLY_FLAG } from "./service-restart.ts";
 
 export const IS_MAIN = isEntryPoint(import.meta.url);
 
@@ -195,85 +196,74 @@ export interface DevelopmentRouterDependencies {
     readonly runCommand: (command: string, arguments_: readonly string[], options: DevelopmentCommandOptions) => DevelopmentCommandResult;
     readonly sleep: (ms: number) => Promise<void>;
     readonly writeLine: (message: string) => void;
-    readonly platform: NodeJS.Platform;
-    readonly forceRestart?: boolean;
 }
 
-export async function didEnsureModelRouter(overrides: Partial<DevelopmentRouterDependencies> = {}): Promise<boolean> {
-    const dependencies: DevelopmentRouterDependencies = {
+function routerDependencies(overrides: Partial<DevelopmentRouterDependencies>): DevelopmentRouterDependencies {
+    return {
         repoRoot: repositoryRoot,
         isPortListening: (port) => isPortListening(port),
         runCommand: runDevelopmentCommand,
         sleep,
         writeLine,
-        platform: process.platform,
         ...overrides
     };
+}
 
-    if (dependencies.forceRestart) {
-        dependencies.writeLine("[dev] Reconciling AutoDev Model Router integration and restarting...");
-    } else {
-        const isListening = (await dependencies.isPortListening(4100)) && (await dependencies.isPortListening(4101));
-        if (isListening) {
-            dependencies.writeLine("[dev] ✔ AutoDev Model Router is active (ports 4100, 4101).");
-            return true;
-        }
+async function isRouterListening(dependencies: DevelopmentRouterDependencies): Promise<boolean> {
+    const [p4100, p4101] = await Promise.all([dependencies.isPortListening(4100), dependencies.isPortListening(4101)]);
+    return p4100 && p4101;
+}
 
-        dependencies.writeLine("[dev] AutoDev Model Router is not listening; preparing runtime integration...");
-    }
-
-    const materializeScript = path.join(dependencies.repoRoot, "runtime", "src", "cli", "install.ts");
-    dependencies.runCommand("node", [materializeScript, "--materialize-only"], {
+function runRequiredStep(dependencies: DevelopmentRouterDependencies, step: string, command: string, arguments_: readonly string[]): void {
+    const result = dependencies.runCommand(command, arguments_, {
         cwd: dependencies.repoRoot,
-        stdio: "inherit"
+        stdio: "inherit",
+        env: { ...process.env, AUTODEV_REPO_ROOT: dependencies.repoRoot }
     });
+    if (result.error) throw new Error(`${step} could not start: ${errorMessage(result.error)}`, { cause: result.error });
+    if (result.status !== 0) throw new Error(`${step} failed with exit status ${String(result.status)}.`);
+}
 
-    if (dependencies.platform === "darwin") {
-        const uid = typeof process.getuid === "function" ? process.getuid() : 0;
-        const printResult = dependencies.runCommand("launchctl", ["print", `gui/${uid}/com.codex.model-router`], {
-            cwd: dependencies.repoRoot,
-            stdio: "ignore"
-        });
-        if (printResult.status === 0) {
-            dependencies.writeLine("[dev] Restarting com.codex.model-router via launchctl kickstart...");
-            dependencies.runCommand("launchctl", ["kickstart", "-k", `gui/${uid}/com.codex.model-router`], {
-                cwd: dependencies.repoRoot,
-                stdio: "ignore"
-            });
-        } else {
-            dependencies.writeLine("[dev] Starting AutoDev Model Router via router-ensure...");
-            const ensureScript = path.join(dependencies.repoRoot, "runtime", "src", "platform", "router-ensure.ts");
-            dependencies.runCommand("node", [ensureScript], {
-                cwd: dependencies.repoRoot,
-                stdio: "inherit"
-            });
-        }
-    } else {
-        dependencies.writeLine("[dev] Starting AutoDev Model Router via router-ensure...");
-        const ensureScript = path.join(dependencies.repoRoot, "runtime", "src", "platform", "router-ensure.ts");
-        dependencies.runCommand("node", [ensureScript], {
-            cwd: dependencies.repoRoot,
-            stdio: "inherit"
-        });
+async function requireRouterReady(dependencies: DevelopmentRouterDependencies): Promise<void> {
+    const isReady = await didWaitForProbe({ probe: () => isRouterListening(dependencies), sleep: dependencies.sleep }, 15_000);
+    if (!isReady) throw new Error("AutoDev Model Router did not answer on ports 4100/4101 within 15 seconds.");
+    dependencies.writeLine("[dev] ✔ AutoDev Model Router is ready (ports 4100, 4101).");
+}
+
+/**
+Start the installed Model Router when it is not serving. This never replaces a
+running one: delegated work can outlast an unanswered port.
+*/
+export async function ensureModelRouter(overrides: Partial<DevelopmentRouterDependencies> = {}): Promise<void> {
+    const dependencies = routerDependencies(overrides);
+    if (await isRouterListening(dependencies)) {
+        dependencies.writeLine("[dev] ✔ AutoDev Model Router is active (ports 4100, 4101).");
+        return;
     }
+    dependencies.writeLine("[dev] AutoDev Model Router is not listening; starting the installed Router...");
+    runRequiredStep(dependencies, "Starting the AutoDev Model Router", "node", [
+        path.join(dependencies.repoRoot, "runtime", "src", "platform", "router-ensure.ts")
+    ]);
+    await requireRouterReady(dependencies);
+}
 
-    const ready = await didWaitForProbe(
-        {
-            probe: async () => {
-                const [p4100, p4101] = await Promise.all([dependencies.isPortListening(4100), dependencies.isPortListening(4101)]);
-                return p4100 && p4101;
-            },
-            sleep: dependencies.sleep
-        },
-        15_000
-    );
-    if (ready) {
-        dependencies.writeLine("[dev] ✔ AutoDev Model Router is ready (ports 4100, 4101).");
-        return true;
-    }
-
-    dependencies.writeLine("[dev] ⚠️ AutoDev Model Router did not answer on ports 4100/4101 within 15 seconds.");
-    return false;
+/**
+Publish this checkout's Runtime and put it into service on the Router, through
+the installer and the drained activation it uses. A Router that still owns
+work keeps running, and startup stops with that reason.
+*/
+export async function refreshModelRouter(overrides: Partial<DevelopmentRouterDependencies> = {}): Promise<void> {
+    const dependencies = routerDependencies(overrides);
+    dependencies.writeLine("[dev] Publishing this checkout's Runtime and activating it on the Model Router...");
+    runRequiredStep(dependencies, "Publishing the Runtime", "bash", [
+        path.join(dependencies.repoRoot, "scripts", "install.sh"),
+        "--materialize-only"
+    ]);
+    runRequiredStep(dependencies, "Activating the published Runtime on the Model Router", "node", [
+        path.join(dependencies.repoRoot, "runtime", "src", "cli", "service-restart.ts"),
+        ROUTER_ONLY_FLAG
+    ]);
+    await requireRouterReady(dependencies);
 }
 
 export interface DevelopmentConsolePortDependencies {
@@ -475,7 +465,7 @@ export async function startDevelopment(): Promise<void> {
     try {
         ensureConsoleSecrets();
         await ensureBackends();
-        await didEnsureModelRouter();
+        await ensureModelRouter();
         try {
             await verifyControlApiCompatibility(readControlApiConfig(repositoryRoot), undefined, {
                 timeoutMs: 15_000,
@@ -487,8 +477,8 @@ export async function startDevelopment(): Promise<void> {
                 probeMessage.includes("is not compatible with this Console checkout") ||
                 probeMessage.includes("Control API contract revision is missing or stale")
             ) {
-                writeLine("[dev] Incompatible Control API contract detected; refreshing runtime integration and restarting router...");
-                await didEnsureModelRouter({ forceRestart: true });
+                writeLine("[dev] Incompatible Control API contract detected.");
+                await refreshModelRouter();
                 await verifyControlApiCompatibility(readControlApiConfig(repositoryRoot), undefined, {
                     timeoutMs: 15_000,
                     retryDelayMs: 250

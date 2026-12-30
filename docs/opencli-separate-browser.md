@@ -305,8 +305,7 @@ through the direct CDP transport.
   `dedicated_browser_unavailable`, distinct from a site's signed-out state; a
   successful target lease clears it.
 - Chromium runs in its own process group and outlives the bridge. A
-  restarted bridge (reinstall, `kickstart -k` from the optional-bridge
-  ensure, a crash) adopts the running browser and its tabs instead of
+  restarted bridge (a reinstall that drained it, a crash) adopts the running browser and its tabs instead of
   launching another: it reads the profile's `DevToolsActivePort` and accepts
   the browser on that port only when `/json/version` reports the same
   browser WebSocket path, so a stale file or an unrelated listener is never

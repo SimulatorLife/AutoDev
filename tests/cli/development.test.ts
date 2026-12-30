@@ -25,12 +25,13 @@ import {
     type DevelopmentCommandOptions,
     type DevelopmentCommandResult,
     type DevelopmentConsoleRunner,
-    didEnsureModelRouter,
     ensureBackends,
     ensureConsolePortAvailable,
     ensureConsoleSecrets,
+    ensureModelRouter,
     launchDevelopmentConsole,
     readDevelopmentOpenLITUsageConfig,
+    refreshModelRouter,
     repositoryRoot,
     resolveDevelopmentConsolePort
 } from "@simulatorlife/autodev-runtime/cli/development";
@@ -786,97 +787,62 @@ test("successful startup waits for ClickHouse and HTTP readiness", async () => {
     assert.ok(commands.some((command) => command.command === "bash" && command.args.some((argument) => argument.includes("up.sh"))));
 });
 
-test("didEnsureModelRouter recognizes already-active router without restarting", async () => {
-    const commands: RecordedCommand[] = [];
-    const loggedMessages: string[] = [];
-    const ready = await didEnsureModelRouter({
-        repoRoot: "/mock/repo",
-        isPortListening: async (port) => port === 4100 || port === 4101,
-        runCommand: (command, arguments_, options) => {
-            commands.push({ command, args: arguments_, options });
-            return { status: 0 };
-        },
-        sleep: async () => {},
-        writeLine: (message) => {
-            loggedMessages.push(message);
-        },
-        platform: "darwin"
-    });
+function routerFixture(isListening: (polls: number) => boolean, statusOf: (script: string) => number = () => 0) {
+    const commands: string[][] = [];
+    let polls = 0;
+    return {
+        commands,
+        overrides: {
+            repoRoot: "/mock/repo",
+            isPortListening: async () => isListening(polls),
+            runCommand: (command: string, arguments_: readonly string[]): DevelopmentCommandResult => {
+                commands.push([command, ...arguments_]);
+                return { status: statusOf(arguments_[0] ?? "") };
+            },
+            sleep: async () => {
+                polls += 1;
+            },
+            writeLine: () => {}
+        }
+    };
+}
+const ROUTER_ENSURE = ["node", "/mock/repo/runtime/src/platform/router-ensure.ts"];
+const ROUTER_PUBLISH = ["bash", "/mock/repo/scripts/install.sh", "--materialize-only"];
+const ROUTER_ACTIVATE = ["node", "/mock/repo/runtime/src/cli/service-restart.ts", "--router-only"];
 
-    assert.equal(ready, true);
-    assert.equal(commands.length, 0, "Must not execute commands if already active");
-    assert.ok(loggedMessages.some((message) => message.includes("AutoDev Model Router is active (ports 4100, 4101)")));
+test("ensureModelRouter leaves a listening Router alone and only starts an absent one", async () => {
+    const active = routerFixture(() => true);
+    await ensureModelRouter(active.overrides);
+    assert.deepEqual(active.commands, []);
+
+    const absent = routerFixture((polls) => polls >= 2);
+    await ensureModelRouter(absent.overrides);
+    assert.deepEqual(absent.commands, [ROUTER_ENSURE]);
+
+    const failing = routerFixture(
+        () => false,
+        () => 1
+    );
+    await assert.rejects(ensureModelRouter(failing.overrides), /Starting the AutoDev Model Router failed with exit status 1/u);
 });
 
-test("didEnsureModelRouter materializes runtime and kickstarts launchd service when ports are closed", async () => {
-    const commands: RecordedCommand[] = [];
-    const loggedMessages: string[] = [];
-    let pollCount = 0;
+test("refreshModelRouter publishes through the installer, then activates, and stops at the first failure", async () => {
+    const refreshed = routerFixture(() => true);
+    await refreshModelRouter(refreshed.overrides);
+    assert.deepEqual(refreshed.commands, [ROUTER_PUBLISH, ROUTER_ACTIVATE]);
 
-    const ready = await didEnsureModelRouter({
-        repoRoot: "/mock/repo",
-        isPortListening: async (port) => {
-            return pollCount >= 2 && (port === 4100 || port === 4101);
-        },
-        runCommand: (command, arguments_, options) => {
-            commands.push({ command, args: arguments_, options });
-            // When launchctl print is called, return 0 (indicating loaded in launchd)
-            if (command === "launchctl" && arguments_[0] === "print") {
-                return { status: 0 };
-            }
-            return { status: 0 };
-        },
-        sleep: async () => {
-            pollCount += 1;
-        },
-        writeLine: (message) => {
-            loggedMessages.push(message);
-        },
-        platform: "darwin"
-    });
+    const unpublished = routerFixture(
+        () => true,
+        (script) => (script.endsWith("install.sh") ? 1 : 0)
+    );
+    await assert.rejects(refreshModelRouter(unpublished.overrides), /Publishing the Runtime failed/u);
+    assert.deepEqual(unpublished.commands, [ROUTER_PUBLISH]);
 
-    assert.equal(ready, true);
-    assert.ok(commands.length >= 3, "Must materialize, check launchctl, and kickstart");
-    assert.equal(commands[0]?.command, "node");
-    assert.ok(commands[0]?.args.some((argument) => argument.includes("--materialize-only")));
-    assert.equal(commands[1]?.command, "launchctl");
-    assert.equal(commands[1]?.args[0], "print");
-    assert.equal(commands[2]?.command, "launchctl");
-    assert.equal(commands[2]?.args[0], "kickstart");
-    assert.ok(loggedMessages.some((message) => message.includes("AutoDev Model Router is ready (ports 4100, 4101)")));
-});
-
-test("didEnsureModelRouter restarts router when forceRestart is true even if ports are listening", async () => {
-    const commands: RecordedCommand[] = [];
-    const loggedMessages: string[] = [];
-
-    const ready = await didEnsureModelRouter({
-        repoRoot: "/mock/repo",
-        forceRestart: true,
-        isPortListening: async (port) => port === 4100 || port === 4101,
-        runCommand: (command, arguments_, options) => {
-            commands.push({ command, args: arguments_, options });
-            if (command === "launchctl" && arguments_[0] === "print") {
-                return { status: 0 };
-            }
-            return { status: 0 };
-        },
-        sleep: async () => {},
-        writeLine: (message) => {
-            loggedMessages.push(message);
-        },
-        platform: "darwin"
-    });
-
-    assert.equal(ready, true);
-    assert.ok(commands.length >= 3, "Must materialize and kickstart despite ports listening");
-    assert.equal(commands[0]?.command, "node");
-    assert.ok(commands[0]?.args.some((argument) => argument.includes("--materialize-only")));
-    assert.equal(commands[1]?.command, "launchctl");
-    assert.equal(commands[1]?.args[0], "print");
-    assert.equal(commands[2]?.command, "launchctl");
-    assert.equal(commands[2]?.args[0], "kickstart");
-    assert.ok(loggedMessages.some((message) => message.includes("Reconciling AutoDev Model Router integration and restarting...")));
+    const busy = routerFixture(
+        () => true,
+        (script) => (script.endsWith("service-restart.ts") ? 1 : 0)
+    );
+    await assert.rejects(refreshModelRouter(busy.overrides), /Activating the published Runtime on the Model Router failed/u);
 });
 
 test("ensureConsolePortAvailable does nothing when port is free", async () => {

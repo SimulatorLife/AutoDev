@@ -27,16 +27,16 @@ export interface RouterMaintenanceControl {
 }
 
 /**
-A proof the ingress is holding. `confirm` asks that same process again, right
+A proof the running service is holding. `confirm` asks that same process again, right
 before the effect; `release` reopens it when the effect did not happen.
 */
-export interface RouterMaintenanceLease {
+export interface ServiceDrainLease {
     readonly pid: number;
     readonly confirm: () => Promise<boolean>;
     readonly release: () => Promise<void>;
 }
 
-export type RouterMaintenanceOutcome = { readonly lease: RouterMaintenanceLease } | { readonly refusal: string };
+export type ServiceDrainOutcome = { readonly lease: ServiceDrainLease } | { readonly refusal: string };
 
 function describeBlockers(status: IngressMaintenanceStatus): string {
     return status.blockers.map(({ kind, count, detail }) => `${count} ${kind}${detail ? ` (${detail})` : ""}`).join(", ");
@@ -48,7 +48,7 @@ Drain the ingress and return its committed lease, or say why it was refused.
 Owned work that never settles by itself refuses before admission is touched,
 so an install that cannot succeed does not turn new work away while it waits.
 */
-export async function drainRouterIngress(control: RouterMaintenanceControl): Promise<RouterMaintenanceOutcome> {
+export async function drainRouterIngress(control: RouterMaintenanceControl): Promise<ServiceDrainOutcome> {
     const now = control.now ?? (() => performance.now());
     const observed = await control.query();
     if (!observed) return { refusal: "the running ingress offers no verifiable maintenance drain" };
@@ -66,7 +66,7 @@ export async function drainRouterIngress(control: RouterMaintenanceControl): Pro
             writeErrorLine(`Router ingress maintenance release was not acknowledged; it reopens when its lease expires: ${errorMessage(error)}`);
         }
     };
-    const lease: RouterMaintenanceLease = {
+    const lease: ServiceDrainLease = {
         pid: observed.incarnation.pid,
         confirm: async () => {
             try {
@@ -79,7 +79,7 @@ export async function drainRouterIngress(control: RouterMaintenanceControl): Pro
     };
     const deadline = now() + DRAIN_WAIT_MS;
     // Each attempt acts on what the previous one left, so they are sequential.
-    const attempt = async (): Promise<RouterMaintenanceOutcome> => {
+    const attempt = async (): Promise<ServiceDrainOutcome> => {
         const status = await control.request("commit", request);
         if (isCommitted(status)) return { lease };
         if (now() >= deadline || status.blockers.some((blocker) => !blocker.isSettling)) {

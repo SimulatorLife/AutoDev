@@ -6,6 +6,7 @@ import test from "node:test";
 
 import { resolveDurationMs, resolveServicePort } from "@simulatorlife/autodev-core";
 import { LABEL_AUTODEV_CONSOLE } from "@simulatorlife/autodev-runtime/platform/console-ensure";
+import type { ServiceDrainOutcome } from "@simulatorlife/autodev-runtime/platform/router-maintenance";
 import {
     assessRouterIngress,
     createDefaultServiceRestartDependencies,
@@ -16,6 +17,7 @@ import {
     MANAGED_SERVICE_LABELS,
     type ManagedServiceLabel,
     resolveServiceRestartOptions,
+    restartModelRouter,
     restartServices,
     type ServiceRestartDependencies,
     type ServiceRestartOptions
@@ -90,6 +92,21 @@ function options(overrides: Partial<ServiceRestartOptions> = {}): ServiceRestart
         readyAttempts: 3,
         readyDelayMs: resolveDurationMs(0, { name: "test readiness delay", fallback: 0, maximum: 1000 }),
         ...overrides
+    };
+}
+
+function drainedBy(pid: number, events: string[] = [], isConfirmed = true): ServiceDrainOutcome {
+    return {
+        lease: {
+            pid,
+            confirm: async () => {
+                events.push("confirm");
+                return isConfirmed;
+            },
+            release: async () => {
+                events.push("release");
+            }
+        }
     };
 }
 
@@ -189,6 +206,7 @@ function dependencies(overrides: Partial<ServiceRestartDependencies>, initial: P
         },
         verifyControlApi: async () => ({ kind: "ready" }),
         drainRouterIngress: async () => ({ refusal: "fixture owns unsettled work" }),
+        drainOpencliProxy: async () => drainedBy(state.strays.get(4004) ?? JOB_PIDS[LABEL_OPENCLI_PROXY]),
         run: (_command, arguments_, input, environment) => {
             runs.push({
                 args: arguments_,
@@ -204,7 +222,10 @@ function dependencies(overrides: Partial<ServiceRestartDependencies>, initial: P
             return observed(label && state.loaded.has(label) ? [JOB_PIDS[label]] : []);
         },
         commandLine: () => observed(null),
-        processStart: () => observed("start"),
+        processStart: (pid) => {
+            const label = MANAGED_SERVICE_LABELS.find((name) => JOB_PIDS[name] === pid);
+            return observed(label && !state.loaded.has(label) ? null : "start");
+        },
         workingDirectory: () => observed(null),
         kill: (pid, signal) => {
             kills.push({ pid, signal });
@@ -862,22 +883,50 @@ test("an unmanaged listener that ignores SIGTERM is killed before its label is b
     ]);
 });
 
-test("a port held by a process this installer does not own is left alone and falls back to the ensure hooks", async () => {
-    const fake = dependencies({}, { strays: new Map([[4004, 42]]) });
-    const [status, stderr] = await captureStderr(() =>
-        restartServices(options(), {
-            ...fake,
-            commandLine: () => observed("/usr/bin/some-other-server")
-        })
-    );
-    assert.equal(status, 0);
-    assert.deepEqual(fake.kills, []);
-    assert.match(stderr, /port 4004 held by a process this installer does not own or cannot verify \(pid 42\)/u);
-    assert.match(stderr, /launchd could not load com\.codex\.opencli-proxy/u);
-    assert.deepEqual(
-        fake.runs.map((run) => run.args.at(-1)),
-        ["/repo/scripts/ensure-autodev-opencli-proxy.sh"]
-    );
+test("an OpenCLI service that is busy, foreign or unverifiable keeps serving through an install", async () => {
+    const plist = `bootstrap:/home/Library/LaunchAgents/${LABEL_OPENCLI_PROXY}.plist`;
+    const cases: readonly [string, Partial<FakeState>, Partial<ServiceRestartDependencies>][] = [
+        [
+            "a turn is running",
+            { loaded: new Set([LABEL_OPENCLI_PROXY]) },
+            { drainOpencliProxy: async () => ({ refusal: "1 browser operation(s) are running" }) }
+        ],
+        ["another process holds the drain", { loaded: new Set([LABEL_OPENCLI_PROXY]) }, { drainOpencliProxy: async () => drainedBy(42) }],
+        ["the drain lapsed", { loaded: new Set([LABEL_OPENCLI_PROXY]) }, { drainOpencliProxy: async () => drainedBy(700, [], false) }],
+        [
+            "a foreign process holds the port",
+            { strays: new Map([[4004, 42]]) },
+            { drainOpencliProxy: async () => ({ refusal: "the running service offers no verifiable maintenance drain" }) }
+        ]
+    ];
+    for (const [name, state, overrides] of cases) {
+        const fake = dependencies(overrides, state);
+
+        const [status, stderr] = await captureStderr(() => restartServices(options(), fake));
+        assert.equal(status, 0, name);
+        assert.deepEqual(fake.kills, [], name);
+        assert.equal(fake.calls.includes(`bootout:${LABEL_OPENCLI_PROXY}`), false, name);
+        assert.equal(fake.calls.includes(plist), false, name);
+        assert.deepEqual(fake.runs, [], name);
+        assert.match(stderr, /preserving/u, name);
+    }
+});
+
+test("a Router-only refresh touches no other service and reports a Router it could not replace", async () => {
+    const cold = dependencies({ tryActivateRouterGeneration: async () => "activated" });
+    const [coldStatus] = await captureStderr(() => restartModelRouter(options(), cold));
+    assert.equal(coldStatus, 0);
+    assert.deepEqual(cold.calls, [`enable:${LABEL_MODEL_ROUTER}`, `bootstrap:/home/Library/LaunchAgents/${LABEL_MODEL_ROUTER}.plist`]);
+
+    const busy = dependencies({ tryActivateRouterGeneration: async () => "restart-required" }, { loaded: new Set([LABEL_MODEL_ROUTER]) });
+    const [busyStatus, stderr] = await captureStderr(() => restartModelRouter(options(), busy));
+    assert.equal(busyStatus, 1);
+    assert.deepEqual(busy.calls, []);
+    assert.match(stderr, /fixture owns unsettled work/u);
+
+    const foreign = dependencies({ readFile: () => "<key>CODEX_HOME</key><string>/other/.codex</string>" });
+    assert.equal((await captureStderr(() => restartModelRouter(options(), foreign)))[0], 1);
+    assert.deepEqual(foreign.calls, []);
 });
 
 test("a label launchd refuses to load is reported and falls back to the ensure hooks", async () => {
@@ -940,9 +989,9 @@ test("a job that will not unload is reported instead of being bootstrapped over"
         })
     );
     assert.equal(status, 0);
-    assert.match(stderr, /could not unload com\.codex\.opencli-proxy: .*still loaded/u);
+    assert.match(stderr, /could not unload com\.codex\.opencli-proxy after its drain: .*still loaded/u);
     assert.equal(fake.calls.includes(`bootstrap:/home/Library/LaunchAgents/${LABEL_OPENCLI_PROXY}.plist`), false);
-    assert.match(stderr, /launchd could not load com\.codex\.opencli-proxy/u);
+    assert.deepEqual(fake.runs, []);
 });
 
 test("a loaded service owned by another runtime leaves every service untouched", async () => {
@@ -971,7 +1020,7 @@ test("a bridge loaded from an earlier install path under the same CODEX_HOME is 
                 ...fake.launchd,
                 print: (label) =>
                     label === LABEL_OPENCLI_PROXY
-                        ? "program = /bin/bash\narguments = { /home/.codex/hooks/codex/run-codex-opencli-proxy.sh }\nCODEX_HOME => /home/.codex"
+                        ? "program = /bin/bash\narguments = { /home/.codex/hooks/codex/run-codex-opencli-proxy.sh }\nCODEX_HOME => /home/.codex\n\tpid = 700"
                         : fake.launchd.print(label)
             }
         }),
@@ -1303,7 +1352,7 @@ test("an existing managed Router is preserved when its admission and drain canno
         assert.ok(fake.calls.every((call) => !call.startsWith("bootout:") && !call.startsWith("bootstrap:")));
         assert.deepEqual(fake.kills, []);
         assert.deepEqual(fake.runs, [], "an unverified live ingress must not fall back to direct ensure");
-        assert.match(stderr, /preserving the running Router ingress/u);
+        assert.match(stderr, /preserving the running (?:service|Router ingress)/u);
     }
 });
 
@@ -1327,18 +1376,7 @@ function drainedRouter(overrides: { leasePid?: number; isConfirmed?: boolean; pr
                 },
                 processStart: overrides.processStart ?? (() => observed(events.includes("bootout") ? null : "start")),
                 tryActivateRouterGeneration: async () => (events.includes("bootout") ? "activated" : "restart-required"),
-                drainRouterIngress: async () => ({
-                    lease: {
-                        pid: overrides.leasePid ?? pid,
-                        confirm: async () => {
-                            events.push("confirm");
-                            return overrides.isConfirmed ?? true;
-                        },
-                        release: async () => {
-                            events.push("release");
-                        }
-                    }
-                })
+                drainRouterIngress: async () => drainedBy(overrides.leasePid ?? pid, events, overrides.isConfirmed)
             })
         );
     return { events, fake, restart };
@@ -1351,7 +1389,7 @@ test("a Router needing a new ingress is replaced once its own drain is committed
     assert.deepEqual(events, ["confirm", "bootout"], "the proof is asked for again right before the only stop");
     assert.equal(fake.calls.filter((call) => call.startsWith("bootstrap:") && call.includes(LABEL_MODEL_ROUTER)).length, 1);
     assert.deepEqual(fake.kills, []);
-    assert.match(stderr, /retired after a verified maintenance drain/u);
+    assert.match(stderr, /retired after a verified drain/u);
 });
 
 test("a drain that is not provably held by launchd's exact Router process stops nothing", async () => {
@@ -1367,7 +1405,7 @@ test("a drain that is not provably held by launchd's exact Router process stops 
         assert.equal(events.at(-1), "release", name);
         assert.ok(fake.calls.every((call) => !call.startsWith("bootstrap:")));
         assert.deepEqual(fake.runs, [], name);
-        assert.match(stderr, /preserving the running Router ingress/u);
+        assert.match(stderr, /preserving the running service/u);
     }
 });
 

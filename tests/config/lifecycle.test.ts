@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createMacosServiceLifecycle } from "@simulatorlife/autodev-runtime/hooks";
 import { type CommandResult, LaunchdClient, LaunchdError } from "@simulatorlife/autodev-runtime/platform/launchd";
 
-test("macOS lifecycle uses typed launchd operations without shell interpolation", () => {
+test("launchd operations are typed argv, and bootout waits for the unload before a bootstrap", () => {
     const calls: string[][] = [];
     // launchd's bootout is asynchronous: the label stays printable for one more
     // poll after the command returns.
@@ -38,21 +37,18 @@ test("macOS lifecycle uses typed launchd operations without shell interpolation"
             sleeps.push(ms);
         }
     });
-    const lifecycle = createMacosServiceLifecycle(client);
-    const service = { label: "com.autodev.router", plist: "/tmp/router.plist" };
-    lifecycle.bootstrap(service);
-    lifecycle.restart(service);
-    assert.equal(lifecycle.isHealthy(service), true);
+    client.bootout("com.autodev.router");
+    client.bootstrap("/tmp/router.plist");
+    client.start("com.autodev.router");
+    client.kickstart("com.autodev.router");
     assert.deepEqual(calls, [
         ["print", "gui/501/com.autodev.router"],
         ["bootout", "gui/501/com.autodev.router"],
         ["print", "gui/501/com.autodev.router"],
         ["print", "gui/501/com.autodev.router"],
         ["bootstrap", "gui/501", "/tmp/router.plist"],
-        ["print", "gui/501/com.autodev.router"],
-        ["kickstart", "-k", "gui/501/com.autodev.router"],
-        ["print", "gui/501/com.autodev.router"],
-        ["print", "gui/501/com.autodev.router"]
+        ["kickstart", "gui/501/com.autodev.router"],
+        ["kickstart", "-k", "gui/501/com.autodev.router"]
     ]);
     assert.deepEqual(sleeps, [100]);
 });

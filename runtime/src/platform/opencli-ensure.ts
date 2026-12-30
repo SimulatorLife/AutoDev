@@ -17,6 +17,7 @@ import { findOpencliCommand } from "@simulatorlife/autodev-runtime/shared/execut
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 
 import { didWaitForProbe } from "../shared/bounded-wait.ts";
+import { type Observation, observeTcpListeners } from "../shared/os-observation.ts";
 import { httpHealthProbe } from "./health-probe.ts";
 import { LaunchdClient } from "./macos/launchd.ts";
 import { startServiceFallback } from "./service-fallback.ts";
@@ -40,8 +41,9 @@ export interface OpencliEnsureOptions {
 }
 
 export interface OpencliEnsureDependencies {
-    readonly launchd: Pick<LaunchdClient, "isLoaded" | "kickstart" | "bootstrap">;
+    readonly launchd: Pick<LaunchdClient, "isLoaded" | "start" | "bootstrap">;
     readonly probe: () => Promise<boolean>;
+    readonly observeListeners: (port: number) => Observation<readonly number[]>;
     readonly sleep: (ms: number) => Promise<void>;
     readonly startFallback: (launcher: string, logPath: string) => void;
 }
@@ -79,6 +81,7 @@ export function defaultOpencliEnsureDependencies(options: Pick<OpencliEnsureOpti
     return {
         launchd: new LaunchdClient(),
         probe: httpHealthProbe(endpoint),
+        observeListeners: observeTcpListeners,
         sleep,
         startFallback: startServiceFallback
     };
@@ -86,40 +89,46 @@ export function defaultOpencliEnsureDependencies(options: Pick<OpencliEnsureOpti
 
 /**
 Best-effort: opencli serves `github-worker` web automation tasks.
+
+This only ever starts a service that is not running. An unhealthy answer does
+not prove the running one holds no browser turn, so a live or unobservable
+listener is left alone rather than replaced or joined by a second copy.
 */
 export async function didEnsureOpencliProxy(
     options: OpencliEnsureOptions = resolveOpencliEnsureOptions(),
     dependencies: OpencliEnsureDependencies = defaultOpencliEnsureDependencies(options)
 ): Promise<boolean> {
-    if ((await dependencies.probe()) || !options.available) return true;
+    if (!options.available || (await dependencies.probe())) return true;
 
-    if (dependencies.launchd.isLoaded(options.label)) {
+    const { launchd } = dependencies;
+    if (launchd.isLoaded(options.label)) {
         try {
-            dependencies.launchd.kickstart(options.label);
+            launchd.start(options.label);
         } catch {
-            /*
-      best effort
-      */
+            return false;
         }
         return didWaitForProbe(dependencies, options.readyTimeoutMs);
     }
 
+    const isPortFree = (): boolean => {
+        const listeners = dependencies.observeListeners(options.port);
+        return listeners.status === "observed" && listeners.value.length === 0;
+    };
+    if (!isPortFree()) return false;
     if (existsSync(options.plist)) {
         try {
-            dependencies.launchd.bootstrap(options.plist);
-            if (await didWaitForProbe(dependencies, options.readyTimeoutMs)) return true;
+            launchd.bootstrap(options.plist);
+            return await didWaitForProbe(dependencies, options.readyTimeoutMs);
         } catch {
-            /*
-      fall through to the sandbox fallback
-      */
+            // A sandbox may refuse launchd. Fall through only when the refused
+            // bootstrap left no job and no listener behind.
+            if (launchd.isLoaded(options.label) || !isPortFree()) return false;
         }
     }
 
-    if (existsSync(options.launcher)) {
-        dependencies.startFallback(options.launcher, options.logPath);
-        return didWaitForProbe(dependencies, options.readyTimeoutMs);
-    }
-    return false;
+    if (!existsSync(options.launcher)) return false;
+    dependencies.startFallback(options.launcher, options.logPath);
+    return didWaitForProbe(dependencies, options.readyTimeoutMs);
 }
 
 function reportOpencliEnsureOutcome(isReady: boolean): void {

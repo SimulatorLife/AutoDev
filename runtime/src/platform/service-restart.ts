@@ -29,6 +29,7 @@ import {
 } from "@simulatorlife/autodev-runtime/shared/router-ingress-client";
 import { SERVICE_TEMPORARY_FAILURE_EXIT_CODE } from "@simulatorlife/autodev-runtime/shared/service-lifecycle";
 
+import { requestOpencliMaintenance } from "../shared/opencli-maintenance.ts";
 import {
     type Observation,
     observeProcessCommandLine,
@@ -36,6 +37,7 @@ import {
     observeTcpListeners,
     observeWorkingDirectory
 } from "../shared/os-observation.ts";
+import { readEnvironmentFileValue } from "../shared/runtime-secrets.ts";
 import {
     isRuntimeSourceGenerationName,
     readVerifiedRuntimeRelease,
@@ -48,9 +50,10 @@ import { isIpcEndpointListening } from "../shared/unix-socket-ownership.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 import { buildConsole } from "./console-build.ts";
 import { LABEL_AUTODEV_CONSOLE as CONSOLE_SERVICE_LABEL } from "./console-ensure.ts";
-import { ingressControlSocketPath, readIngressControlSecret } from "./install-state.ts";
+import { BRIDGE_ROUTER_AUTH_VARIABLES, ingressControlSocketPath, readIngressControlSecret } from "./install-state.ts";
 import { LaunchdClient } from "./macos/launchd.ts";
-import { drainRouterIngress, type RouterMaintenanceOutcome } from "./router-maintenance.ts";
+import { drainOpencliProxy } from "./opencli-maintenance.ts";
+import { drainRouterIngress, type ServiceDrainOutcome } from "./router-maintenance.ts";
 import { ingressRuntimeFingerprint } from "./runtime-module-closure.ts";
 import { RUNTIME_SOURCE_LINK } from "./runtime-source-generation.ts";
 import { sleep } from "./sleep.ts";
@@ -159,7 +162,12 @@ export interface ServiceRestartDependencies {
   Ask the running Router ingress to prove, and hold the proof, that replacing
   it would lose no owned work.
   */
-    readonly drainRouterIngress: (options: ServiceRestartOptions) => Promise<RouterMaintenanceOutcome>;
+    readonly drainRouterIngress: (options: ServiceRestartOptions) => Promise<ServiceDrainOutcome>;
+    /**
+  Ask the running OpenCLI browser service to close itself to new turns, which
+  it does only while none is running.
+  */
+    readonly drainOpencliProxy: (options: ServiceRestartOptions) => Promise<ServiceDrainOutcome>;
 }
 
 /**
@@ -368,6 +376,12 @@ export function createDefaultServiceRestartDependencies(
                 request: (action, request) => requestIngressMaintenance(controlSocket, token, action, request),
                 sleep
             });
+        },
+        drainOpencliProxy: (restartOptions) => {
+            const token = readEnvironmentFileValue(path.join(restartOptions.codexHome, ".env"), BRIDGE_ROUTER_AUTH_VARIABLES.opencli);
+            if (!token) return Promise.resolve({ refusal: "the OpenCLI service credential is unavailable" });
+            const baseUrl = `http://127.0.0.1:${SERVICE_PORTS[LABEL_OPENCLI_PROXY]}`;
+            return drainOpencliProxy((action, nonce) => requestOpencliMaintenance(baseUrl, token, action, nonce));
         },
         tryActivateRouterGeneration: async (restartOptions) => {
             const controlSocket = ingressControlSocketPath(restartOptions.codexHome);
@@ -947,7 +961,7 @@ function readLaunchdJobDump(dependencies: ServiceRestartDependencies, label: Man
 
 const ACTIVATION_FAILED = "activation-failed";
 
-type ReloadResult = "ok" | "no-plist" | "failed" | typeof ACTIVATION_FAILED | "blocked" | "build-failed";
+type ReloadResult = "ok" | "preserved" | "no-plist" | "failed" | typeof ACTIVATION_FAILED | "blocked" | "build-failed";
 
 function foreignLabels(dependencies: ServiceRestartDependencies, options: ServiceRestartOptions): ManagedServiceLabel[] {
     return MANAGED_SERVICE_LABELS.filter(
@@ -1030,40 +1044,79 @@ async function didProcessExit(dependencies: ServiceRestartDependencies, pid: num
 }
 
 /**
-Unload the Router job only while its ingress holds a committed maintenance
-lease, and only when launchd's job is that same process. The proof and the
-identity are both checked again immediately before the unload; anything
-unobserved or changed releases the lease and leaves the job running.
+Unload a job only while its process holds a drain it confirms again right
+before the unload, and only when launchd's job is that same process. Anything
+unobserved or changed releases the drain and leaves the job running.
 */
-async function didRetireRouterIngress(dependencies: ServiceRestartDependencies, options: ServiceRestartOptions): Promise<boolean> {
-    const outcome = await dependencies.drainRouterIngress(options);
+async function didRetireDrainedJob(
+    dependencies: ServiceRestartDependencies,
+    label: ManagedServiceLabel,
+    outcome: ServiceDrainOutcome
+): Promise<boolean> {
     if ("refusal" in outcome) {
-        writeErrorLine(`Router ingress maintenance was not committed; preserving the running Router ingress: ${outcome.refusal}.`);
+        writeErrorLine(`${label} was not drained; preserving the running service: ${outcome.refusal}.`);
         return false;
     }
     const { lease } = outcome;
     const start = dependencies.processStart(lease.pid);
     const isConfirmed = start.status === "observed" && start.value !== null && (await lease.confirm());
-    const job = parseJobState(readLaunchdJobDump(dependencies, LABEL_MODEL_ROUTER));
+    const job = parseJobState(readLaunchdJobDump(dependencies, label));
     if (!isConfirmed || job.pid !== lease.pid) {
         await lease.release();
-        writeErrorLine("The drained ingress is not verifiably the process launchd runs; preserving the running Router ingress.");
+        writeErrorLine(`The drained ${label} is not verifiably the process launchd runs; preserving the running service.`);
         return false;
     }
     try {
-        dependencies.launchd.bootout(LABEL_MODEL_ROUTER);
+        dependencies.launchd.bootout(label);
     } catch (error) {
-        // A failed unload may still be under way; only the lease can say
+        // A failed unload may still be under way; only the drain can say
         // whether that process goes on serving.
         await lease.release();
-        writeErrorLine(`could not unload ${LABEL_MODEL_ROUTER} after its drain: ${errorText(error)}`);
+        writeErrorLine(`could not unload ${label} after its drain: ${errorText(error)}`);
         return false;
     }
     if (await didProcessExit(dependencies, lease.pid, start.value, REAP_TERM_ATTEMPTS)) {
-        writeErrorLine("Router ingress retired after a verified maintenance drain.");
+        writeErrorLine(`${label} retired after a verified drain.`);
         return true;
     }
-    writeErrorLine("The drained Router ingress was unloaded but has not exited; not starting a replacement beside it.");
+    writeErrorLine(`The drained ${label} was unloaded but has not exited; not starting a replacement beside it.`);
+    return false;
+}
+
+function didUnloadJob(dependencies: ServiceRestartDependencies, label: ManagedServiceLabel): boolean {
+    try {
+        dependencies.launchd.bootout(label);
+        return true;
+    } catch (error) {
+        writeErrorLine(`could not unload ${label}: ${errorText(error)}`);
+        return false;
+    }
+}
+
+/**
+Clear the way for a new OpenCLI browser service. A process that may hold
+browser turns, launchd's or a detached fallback, is stopped only while it
+holds its own drain; otherwise it goes on serving and the install continues.
+*/
+async function didClearOpencliProxy(dependencies: ServiceRestartDependencies, options: ServiceRestartOptions): Promise<boolean> {
+    const label = LABEL_OPENCLI_PROXY;
+    const job = parseJobState(dependencies.launchd.isLoaded(label) ? readLaunchdJobDump(dependencies, label) : "");
+    const listeners = observedListeners(dependencies, servicePort(options, label));
+    if (job.pid === null && listeners?.length === 0) return didUnloadJob(dependencies, label);
+    const outcome = await dependencies.drainOpencliProxy(options);
+    if (job.pid !== null || "refusal" in outcome) return didRetireDrainedJob(dependencies, label, outcome);
+    const { lease } = outcome;
+    // A loaded job with no process would start beside the one being stopped.
+    if (
+        listeners?.length === 1 &&
+        listeners[0] === lease.pid &&
+        (await lease.confirm()) &&
+        didUnloadJob(dependencies, label) &&
+        (await didReapUnmanaged(options, label, dependencies, [lease.pid]))
+    )
+        return true;
+    await lease.release();
+    writeErrorLine(`The drained ${label} is not verifiably the only process on its port; preserving it.`);
     return false;
 }
 
@@ -1082,7 +1135,9 @@ async function prepareRouterReload(dependencies: ServiceRestartDependencies, opt
         }
         // Neither a failed activation nor an unreachable ingress is permission
         // to stop it: delegated work can outlast every observed HTTP request.
-        if (activationOutcome !== RESTART_REQUIRED || !(await didRetireRouterIngress(dependencies, options))) return ACTIVATION_FAILED;
+        if (activationOutcome !== RESTART_REQUIRED) return ACTIVATION_FAILED;
+        const drain = await dependencies.drainRouterIngress(options);
+        if (!(await didRetireDrainedJob(dependencies, LABEL_MODEL_ROUTER, drain))) return ACTIVATION_FAILED;
     }
     // A cold bootstrap needs no bootout or reclaim. Even an owned listener
     // outside launchd may be a live ingress with active child executions.
@@ -1095,10 +1150,10 @@ async function prepareRouterReload(dependencies: ServiceRestartDependencies, opt
 }
 
 /**
-For the Router use protected activation or a cold bootstrap. For other
-labels unload the old job and clear owned stray listeners. Every managed
-plist sets RunAtLoad, so bootstrap starts the
-service; a following `kickstart -k` would kill that fresh instance
+For the Router use protected activation or a cold bootstrap, and replace the
+OpenCLI service only once it is drained. The Console owns no work, so its old
+job and owned stray listeners are simply cleared. Every managed plist sets
+RunAtLoad, so bootstrap starts the service; a following `kickstart -k` would kill that fresh instance
 mid-startup and stall for launchd's ThrottleInterval before respawning it.
 */
 async function reloadOneLabel(
@@ -1112,14 +1167,10 @@ async function reloadOneLabel(
     if (label === LABEL_MODEL_ROUTER) {
         const outcome = await prepareRouterReload(dependencies, options);
         if (outcome !== null) return outcome;
+    } else if (label === LABEL_OPENCLI_PROXY) {
+        if (!(await didClearOpencliProxy(dependencies, options))) return "preserved";
     } else {
-        try {
-            dependencies.launchd.bootout(label);
-        } catch (error) {
-            writeErrorLine(`could not unload ${label}: ${errorText(error)}`);
-            return "failed";
-        }
-        if (!(await didReapUnmanaged(options, label, dependencies))) return "failed";
+        if (!didUnloadJob(dependencies, label) || !(await didReapUnmanaged(options, label, dependencies))) return "failed";
     }
     if (logOffsets && dependencies.fileSize) {
         const stderrPath = readPlistStderrPath(dependencies, plist);
@@ -1230,6 +1281,24 @@ function reloadLabels(
         return reloadNext(currentIndex + 1, currentResults, currentLogOffsets, activeUsageStackPromise);
     };
     return reloadNext(index, results, logOffsets, usageStackPromise);
+}
+
+/**
+Put the published release into service on the Router alone, by activation or a
+drained replacement. No other service is touched.
+*/
+export async function restartModelRouter(options: ServiceRestartOptions, dependencies: ServiceRestartDependencies): Promise<number> {
+    const label = LABEL_MODEL_ROUTER;
+    if (!dependencies.commandAvailable("launchctl")) return runDirectEnsures(options, dependencies, [label]);
+    const owner = plistOwner(options, dependencies);
+    if (foreignOwnedHookResult(options, owner) !== null || foreignLabels(dependencies, options).includes(label)) {
+        writeErrorLine(`${label} belongs to another runtime; it was not refreshed.`);
+        return 1;
+    }
+    const result = await reloadOneLabel(dependencies, options, label);
+    if (result === "ok") return 0;
+    writeErrorLine(`${label} was not refreshed (${result}).`);
+    return 1;
 }
 
 export async function restartServices(options: ServiceRestartOptions, dependencies: ServiceRestartDependencies): Promise<number> {
