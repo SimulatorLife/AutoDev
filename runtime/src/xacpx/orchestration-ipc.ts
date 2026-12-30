@@ -161,6 +161,10 @@ export interface XacpxOrchestrationIpcOptions {
   */
     readonly onActiveOperationsChanged?: (count: number) => void;
     /**
+    The managed worker's authoritative shared-state readiness, not process liveness.
+    */
+    readonly isAuthorityReady?: () => boolean;
+    /**
   The gateway admission secret delegation execution contexts are verified
   with; defaults to the installation's local admission secret, read per
   delegation so a gateway installed after the Router started is honoured.
@@ -1714,12 +1718,22 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         return manager.providerInventory(requestedRole);
     }
 
+    function assertAuthorityReady(): void {
+        if (options.isAuthorityReady?.() === false) {
+            throw new OrchestrationRpcError("ORCHESTRATION_UNAVAILABLE", "Router shared-state authority is unavailable.");
+        }
+    }
+
     /**
     Bounded read-only verdict for an admitted delegation coordinator. The
     gateway grants the XACPX coordinator surface only to orchestrators; a
     worker's pinned session or unbound registration cannot use this lookup.
     */
-    function handleProviderEligibility(method: string, parameters: Record<string, unknown>, coordinatorSession: string | null): unknown {
+    async function handleProviderEligibility(
+        method: string,
+        parameters: Record<string, unknown>,
+        coordinatorSession: string | null
+    ): Promise<unknown> {
         const coordinator = coordinatorSession ? coordinators.get(coordinatorSession) : undefined;
         const pinned = coordinatorSession ? manager.getPinnedSession(coordinatorSession) : null;
         if (!coordinatorSession || !coordinator?.workspaceRoot || (pinned && pinned.role !== "orchestrator")) {
@@ -1734,7 +1748,15 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         } catch (error) {
             throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", errorMessage(error));
         }
-        return manager.delegatedProviderEligibility(requestedRole, coordinatorSession);
+        assertAuthorityReady();
+        try {
+            return await manager.delegatedProviderEligibility(requestedRole, coordinatorSession);
+        } catch (error) {
+            // A disconnect during the bounded read is also an unavailable
+            // authority, not an invalid request or an invented verdict.
+            assertAuthorityReady();
+            throw error;
+        }
     }
 
     /**

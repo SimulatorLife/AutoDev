@@ -108,6 +108,25 @@ test("the real Router worker reuses its compile cache on cold and warm launches"
         assert.deepEqual(stages.slice(0, 3), ["module_load_started", "module_loaded", "listener_start"]);
         const response = await fetch(`http://127.0.0.1:${port}/health/readiness`, { signal: AbortSignal.timeout(3000) });
         assert.equal(response.status, 200);
+        if (generationId === "warm") {
+            // Losing the authoritative shared-state connection must fence new
+            // admission without making a healthy process look crashed or
+            // cancelling its already-admitted work. No live install is touched.
+            await sharedState.close();
+            const deadline = Date.now() + 3000;
+            let unavailable = await fetch(`http://127.0.0.1:${port}/health/readiness`, { signal: AbortSignal.timeout(3000) });
+            while (unavailable.status === 200 && Date.now() < deadline) {
+                await unavailable.arrayBuffer();
+                await new Promise<void>((resolve) => setTimeout(resolve, 30));
+                unavailable = await fetch(`http://127.0.0.1:${port}/health/readiness`, { signal: AbortSignal.timeout(3000) });
+            }
+            assert.equal(unavailable.status, 503, "disconnected worker cannot honestly advertise readiness");
+            const payload: unknown = await unavailable.json();
+            assert.ok(isRecord(payload) && isRecord(payload.error));
+            assert.equal(payload.error.code, "router_shared_state_unavailable");
+            const live = await fetch(`http://127.0.0.1:${port}/health/liveliness`, { signal: AbortSignal.timeout(3000) });
+            assert.equal(live.status, 200, "a disconnected authority is not a dead process");
+        }
 
         child.kill("SIGTERM");
         await exited;

@@ -1295,6 +1295,13 @@ export class SharedRouterStateClient {
         }
     }
 
+    /**
+    Only a negotiated, still-connected authoritative owner can admit new work.
+    */
+    get isReady(): boolean {
+        return !this.isClosed && this.socket !== null && !this.socket.destroyed && this.latestSnapshot !== null && !this.disconnected.signal.aborted;
+    }
+
     get disconnectSignal(): AbortSignal {
         return this.disconnected.signal;
     }

@@ -100,6 +100,7 @@ export type RouterIngressEvent =
 interface Generation {
     endpoint: RouterGenerationEndpoint;
     state: "active" | "retiring" | "retired";
+    isReady: boolean;
     requests: Set<AbortController>;
     sessions: Set<string>;
     /**
@@ -706,7 +707,7 @@ export class RouterIngress {
         }>;
     } {
         return {
-            ready: this.active !== null,
+            ready: this.active?.isReady === true,
             activeGenerationId: this.active?.endpoint.id ?? null,
             generations: Array.from(this.generations.values(), (generation) => ({
                 id: generation.endpoint.id,
@@ -741,6 +742,7 @@ export class RouterIngress {
             const generation: Generation = {
                 endpoint: { ...endpoint },
                 state: "active",
+                isReady: true,
                 requests: new Set(),
                 sessions: new Set(),
                 activeExecutions: 0,
@@ -817,10 +819,14 @@ export class RouterIngress {
         }
     }
 
-    probeGenerationReadiness(generationId: string, timeoutMs?: number): Promise<boolean> {
+    async probeGenerationReadiness(generationId: string, timeoutMs?: number): Promise<boolean> {
         const generation = this.generations.get(generationId);
-        if (!generation || generation.state !== "active") return Promise.resolve(false);
-        return this.probeReadiness(generation.endpoint, timeoutMs ?? this.healthProbeTimeoutMs);
+        if (!generation || generation.state !== "active") return false;
+        const isReady = await this.probeReadiness(generation.endpoint, timeoutMs ?? this.healthProbeTimeoutMs);
+        // A superseded probe cannot publish readiness on behalf of its successor.
+        // Retain the old worker's request/session ownership until real retirement.
+        if (this.active === generation) generation.isReady = isReady;
+        return isReady;
     }
 
     /**

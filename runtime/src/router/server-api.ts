@@ -180,7 +180,7 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
         didLoadRouterState();
     }
     const server = createServer((request, response) => {
-        void handle(request, response);
+        void handle(request, response, isAuthorityReady());
     });
     let quotaPollInterval: ReturnType<typeof setInterval> | null = null;
     let backgroundWarmupTimer: ReturnType<typeof setTimeout> | null = null;
@@ -191,6 +191,7 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
     let controlServer: Server | null = null;
     let xacpxIpcServer: XacpxOrchestrationIpcHandle | null = null;
     let sharedStateClient: SharedRouterStateClient | null = null;
+    const isAuthorityReady = (): boolean => !isManagedWorker || sharedStateClient?.isReady === true;
     let isCleanedUp = false;
     let playtestingShutdown: Promise<void> | null = null;
     let xacpxIpcShutdown: Promise<void> | null = null;
@@ -424,6 +425,7 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
                         const ipcHandle = await startXacpxOrchestrationIpcServer({
                             socketPath: workerXacpxSocket,
                             manager: SHARED_XACPX_SESSION_MANAGER,
+                            isAuthorityReady,
                             readProviderCatalogSnapshot: readControlApiProviderCatalogSnapshot,
                             readModelCatalog: readControlApiModelCatalog,
                             readRoutingView: () => readControlApiRoutingView(Date.now()),

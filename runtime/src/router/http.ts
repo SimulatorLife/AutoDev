@@ -1165,10 +1165,10 @@ export function addWorkspaceIdToTurnMetadata(payload: Record<string, unknown> | 
     return JSON.stringify({ ...parsed, workspace_id: context.workspace_id });
 }
 
-export async function handleRequest(request: IncomingMessage, response: ServerResponse): Promise<void> {
+export async function handleRequest(request: IncomingMessage, response: ServerResponse, isAuthorityReady = true): Promise<void> {
     const pathname = new URL(request.url ?? "/", serviceEndpointUrl(HOST, PORT, "/")).pathname;
     if (
-        (await didHandlePreflightRoutes(pathname, request, response)) ||
+        (await didHandlePreflightRoutes(pathname, request, response, isAuthorityReady)) ||
         (await didHandleObservationRoute(pathname, request, response, {
             codexHome: CODEX_HOME,
             readRequestBody: readRouterRequestBody,
@@ -1181,7 +1181,12 @@ export async function handleRequest(request: IncomingMessage, response: ServerRe
     sendJson(response, 404, errorBody("not found", "invalid_request_error"));
 }
 
-async function didHandlePreflightRoutes(pathname: string, request: IncomingMessage, response: ServerResponse): Promise<boolean> {
+async function didHandlePreflightRoutes(
+    pathname: string,
+    request: IncomingMessage,
+    response: ServerResponse,
+    isAuthorityReady: boolean
+): Promise<boolean> {
     if (pathname === "/health" || pathname === "/health/liveliness") {
         sendJson(response, 200, { status: "ok", router: "codex-model-router" });
         return true;
@@ -1193,6 +1198,17 @@ async function didHandlePreflightRoutes(pathname: string, request: IncomingMessa
                 503,
                 errorBody("Router is draining for shutdown.", "router_draining", {
                     code: "router_draining",
+                    retryable: true
+                })
+            );
+            return true;
+        }
+        if (!isAuthorityReady) {
+            sendJson(
+                response,
+                503,
+                errorBody("Router shared-state authority is unavailable.", "router_shared_state_unavailable", {
+                    code: "router_shared_state_unavailable",
                     retryable: true
                 })
             );
@@ -1212,9 +1228,9 @@ async function didHandlePreflightRoutes(pathname: string, request: IncomingMessa
     return Boolean(await didHandleControlApiRequest(request, response, pathname));
 }
 
-export async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
+export async function handle(request: IncomingMessage, response: ServerResponse, isAuthorityReady = true): Promise<void> {
     try {
-        await withExtractedTraceContext(request.headers, () => handleRequest(request, response));
+        await withExtractedTraceContext(request.headers, () => handleRequest(request, response, isAuthorityReady));
     } catch (error) {
         const info = transportErrorInfo(error);
         writeErrorLine(

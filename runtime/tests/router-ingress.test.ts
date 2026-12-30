@@ -252,6 +252,31 @@ test("only proven empty XACPX coordinators re-register after generation or ingre
     }
 });
 
+test("ingress readiness reflects its last active worker health observation without dropping affinity", async () => {
+    const ingress = new RouterIngress();
+    const health = { ready: true };
+    const current = await worker("current", health);
+    try {
+        await ingress.listen(0, "127.0.0.1");
+        const address = ingress.server.address();
+        assert.ok(address && typeof address !== "string");
+        const base = "http://127.0.0.1:" + address.port;
+        await ingress.activateGeneration(current.endpoint);
+        assert.equal((await fetch(base + "/_autodev/ingress/readiness")).status, 200);
+        health.ready = false;
+        assert.equal(await ingress.probeGenerationReadiness("current"), false);
+        assert.equal(ingress.getStatus().activeGenerationId, "current");
+        assert.equal(ingress.getStatus().ready, false);
+        assert.equal((await fetch(base + "/_autodev/ingress/readiness")).status, 503);
+        assert.equal(await (await fetch(base + "/")).text(), "current", "unready does not unpin or kill a worker");
+        health.ready = true;
+        assert.equal(await ingress.probeGenerationReadiness("current"), true);
+        assert.equal((await fetch(base + "/_autodev/ingress/readiness")).status, 200);
+    } finally {
+        await Promise.all([close(ingress.server), close(current.server)]);
+    }
+});
+
 test("failed successor never replaces the active generation", async () => {
     const ingress = new RouterIngress();
     const current = await worker("current");

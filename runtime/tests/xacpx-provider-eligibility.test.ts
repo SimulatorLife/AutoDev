@@ -44,9 +44,11 @@ test(
         policy.setProviderAssignment("claude", "subagent", { priority: "disabled", model: null });
         const manager = new XacpxSessionManager({ policy });
         const before = structuredClone(policy.config);
+        let isAuthorityReady = true;
         const ipc = await startXacpxOrchestrationIpcServer({
             socketPath,
             manager,
+            isAuthorityReady: () => isAuthorityReady,
             authorizedWorkspaceRoot: workspace,
             repositoryRoot: REPO_ROOT,
             coordinatorJournalDirectory: path.join(root, "journal")
@@ -108,6 +110,32 @@ test(
                         policy.allocationRoleVerdict(role).candidates.find((candidate) => candidate.provider === "claude")?.status,
                         "excluded"
                     );
+
+                    isAuthorityReady = false;
+                    const unavailable = await sendIpc(socketPath, "provider.eligibility", request);
+                    assert.equal(unavailable.ok, false);
+                    assert.equal(unavailable.error?.code, "ORCHESTRATION_UNAVAILABLE");
+                    const nativeUnavailable = await client.callTool({ name: "provider_eligibility", arguments: { role } });
+                    assert.equal(nativeUnavailable.isError, true);
+                    assert.equal(
+                        (nativeUnavailable.structuredContent as { error?: { code?: string } } | undefined)?.error?.code,
+                        "ORCHESTRATION_UNAVAILABLE"
+                    );
+                    assert.equal(roleEligibilitySnapshotSchema.safeParse(nativeUnavailable.structuredContent).success, false);
+                    isAuthorityReady = true;
+                    const inspectRoleEligibility = policy.inspectRoleEligibility.bind(policy);
+                    try {
+                        policy.inspectRoleEligibility = async () => {
+                            isAuthorityReady = false;
+                            throw new Error("Shared state IPC socket closed");
+                        };
+                        const interrupted = await sendIpc(socketPath, "provider.eligibility", request);
+                        assert.equal(interrupted.error?.code, "ORCHESTRATION_UNAVAILABLE");
+                        assert.equal(interrupted.ok, false);
+                    } finally {
+                        policy.inspectRoleEligibility = inspectRoleEligibility;
+                        isAuthorityReady = true;
+                    }
 
                     // Neither a root-only role nor a foreign coordinator/workspace
                     // can be nominated from the native tool's strict call schema.
