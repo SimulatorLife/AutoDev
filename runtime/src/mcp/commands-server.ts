@@ -35,6 +35,7 @@ import { RUN_SCRIPT_COMMAND_ID, runScriptAdvertisedDefinition, workspaceValidati
 import type { SupervisedCommandProgress } from "./command-supervisor.ts";
 import { createLocalHostedRecovery, DurableCommandTaskStore, type HostedRecovery } from "./command-task-store.ts";
 import {
+    COMMAND_NO_PROCESS_LAUNCH_META,
     type CommandCatalogue,
     type CommandDefinition,
     commandInputSchema,
@@ -415,11 +416,12 @@ the result and a client that reads only the task status agree. It is still a
 result -- the observed exit status and bounded output -- not a protocol
 error.
 */
-function resultPayload(result: CommandResult) {
+function resultPayload(result: CommandResult, hasNoProcessLaunchProof: boolean) {
     return {
         isError: result.status !== "succeeded",
         content: commandResultContent(result),
-        structuredContent: result
+        structuredContent: result,
+        ...(hasNoProcessLaunchProof && { _meta: { [COMMAND_NO_PROCESS_LAUNCH_META]: true } })
     };
 }
 
@@ -438,6 +440,7 @@ interface CommandTaskExecutionObservers {
     readonly invocation: CommandOperationInvocation;
     readonly observeProgress?: (progress: SupervisedCommandProgress) => void;
     readonly observeScheduling?: (event: CommandSchedulingEvent, elapsedMs: number) => void;
+    readonly observeNoProcessLaunch?: () => void;
 }
 
 type IncurCommandMcpMetadata = Exclude<NonNullable<IncurCommandOperationDefinition["mcp"]>, false>;
@@ -751,15 +754,14 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                                   status: grant.startPostSettle?.(definition.postSettle) ?? "failed"
                               }
                             : undefined;
+                    if (outcome.noProcessLaunched) taskContext?.observeNoProcessLaunch?.();
                     return {
                         ...outcome.result,
                         ...(invocation.selection && { selection: invocation.selection }),
                         cleanupVerified: outcome.cleanupVerified,
-                        workspaceMayHaveChanged: isWorkspaceChangePossible(
-                            outcome.result,
-                            definition.concurrency === "read_only",
-                            outcome.cleanupVerified
-                        ),
+                        workspaceMayHaveChanged:
+                            !outcome.noProcessLaunched &&
+                            isWorkspaceChangePossible(outcome.result, definition.concurrency === "read_only", outcome.cleanupVerified),
                         ...(outcome.cleanupVerified && { settledAt: outcome.settledAt ?? new Date().toISOString() }),
                         ...(postSettle && { postSettle })
                     };
@@ -837,6 +839,7 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                         }
                         execution.done = (async () => {
                             let isCleanupVerified = false;
+                            let hasNoProcessLaunchProof = false;
                             let lastUpdateAt = 0;
                             let lastReportedProgress = -1;
                             const notifyProgress = (progress: number, message: string): void => {
@@ -862,6 +865,9 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                                     },
                                     {
                                         invocation,
+                                        observeNoProcessLaunch: () => {
+                                            hasNoProcessLaunchProof = true;
+                                        },
                                         observeProgress: (progress) => {
                                             if (execution.controller.signal.aborted || !isAuthorized()) return;
                                             const now = performance.now();
@@ -894,7 +900,7 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                                     await extra.taskStore.storeTaskResult(
                                         task.taskId,
                                         result.status === "succeeded" ? "completed" : "failed",
-                                        resultPayload(result)
+                                        resultPayload(result, hasNoProcessLaunchProof)
                                     );
                                 } else {
                                     store.interrupt(task.taskId, "The command was aborted when the execution grant ended.");

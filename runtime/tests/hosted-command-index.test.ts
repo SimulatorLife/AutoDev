@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { tryAcquireDirectoryLease } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
@@ -16,6 +17,7 @@ import {
     DurableCommandTaskStore,
     observeCurrentOwnerStart
 } from "../src/mcp/command-task-store.ts";
+import { COMMAND_NO_PROCESS_LAUNCH_META } from "../src/mcp/commands-catalogue.ts";
 import { type DurableHostedCommandEntry, HostedCommandIndex, isVerifiedHostedCommandSettlement } from "../src/mcp/hosted-command-index.ts";
 
 /**
@@ -422,6 +424,69 @@ test("retention capacity cannot evict an older unresolved hosted submission", ()
     assert.deepEqual(index.read().get(entries[0]!.key), entries[0]);
 });
 
+test("expired uncertain fences retain exact no-replay keys without exhausting the active admission budget", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-hosted-archive-"));
+    const file = path.join(root.path, "index.json");
+    const now = Date.now();
+    const fences = Array.from({ length: 64 }, (_, index_) =>
+        previousEntry({
+            key: index_.toString(16).padStart(64, "0"),
+            status: "working",
+            taskId: `native-historical-${index_}`,
+            expiresAt: now - 60_000,
+            resultExpiresAt: now - 30_000,
+            settledResult: undefined
+        })
+    );
+    writeFileSync(file, JSON.stringify(previousHostedCommandEntriesSchema.parse(fences)), { mode: 0o600 });
+    const index = new HostedCommandIndex(file);
+    assert.equal(index.read().size, 64);
+    const fresh = intent("f".repeat(64));
+    index.upsert(fresh);
+    const reloaded = new HostedCommandIndex(file);
+    assert.equal(reloaded.read().size, 65);
+    for (const fence of fences) {
+        const retained = reloaded.lookupSubmission(fence.key, fence.key, fence.owner, fence.toolName);
+        assert.ok(retained);
+        assert.equal(retained.uncertain, true);
+        assert.throws(() => reloaded.upsert(intent(fence.key)), /already has a durable recovery record|request identity changed/u);
+        const expired = await reloaded.reconcileNative(retained, {
+            recoverHostedTask: async () => assert.fail("an expired result must not be replayed")
+        });
+        assert.equal(expired.status, "expired");
+    }
+    assert.equal(reloaded.read().get(fresh.key)?.status, "creating");
+    // Older Runtime readers fail closed on an expanded index, instead of
+    // reading a truncated set of keys and admitting a replay on rollback.
+    const expandedWire = JSON.parse(readFileSync(file, "utf8"));
+    assert.equal(previousHostedCommandEntriesSchema.safeParse(expandedWire).success, false);
+    for (let index_ = 1; index_ < 64; index_ += 1) reloaded.upsert(intent((100 + index_).toString(16).padStart(64, "0")));
+    assert.throws(() => reloaded.upsert(intent("e".repeat(64))), /retention capacity reached/u);
+    assert.equal(reloaded.read().size, 128);
+});
+
+test("durable history capacity reserves binding slots before launch without deleting old fences", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-hosted-history-bound-"));
+    const file = path.join(root.path, "index.json");
+    const now = Date.now();
+    const fences = Array.from({ length: 4096 }, (_, index_) =>
+        previousEntry({
+            key: index_.toString(16).padStart(64, "0"),
+            status: "working",
+            taskId: `native-historical-${index_}`,
+            expiresAt: now - 60_000,
+            resultExpiresAt: now - 30_000,
+            settledResult: undefined
+        })
+    );
+    const original = JSON.stringify(fences);
+    writeFileSync(file, original, { mode: 0o600 });
+    const index = new HostedCommandIndex(file);
+    assert.equal(index.read().size, 4096);
+    assert.throws(() => index.upsert(intent("f".repeat(64))), /durable binding capacity reached/u);
+    assert.equal(readFileSync(file, "utf8"), original);
+});
+
 test("native recovery reconciles a lost creation acknowledgement and writes a prior-release-compatible bounded result cache", async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-hosted-native-"));
     const file = path.join(root.path, "index.json");
@@ -730,7 +795,7 @@ test("lost cancellation acknowledgement recovers the original verified terminal 
     assert.equal(cancellations, 1);
 });
 
-test("retention capacity yields a proven settled binding before an unresolved or uncertain submission", () => {
+test("active capacity retains a proven settled binding alongside unresolved and uncertain submissions", () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-hosted-capacity-"));
     const file = path.join(root.path, "index.json");
     const index = new HostedCommandIndex(file);
@@ -757,15 +822,74 @@ test("retention capacity yields a proven settled binding before an unresolved or
     const unresolved = Array.from({ length: 62 }, (_, number) => intent(number.toString(16).padStart(64, "0")));
     for (const entry of unresolved) index.upsert(entry);
     assert.equal(index.read().size, 64);
-    // The index is full: the proven settled binding yields its place, while
-    // unresolved and uncertain submissions are never evicted.
+    // A proven settled binding does not count against the active budget,
+    // and its still-live idempotency binding must not be evicted to admit a new key.
     index.upsert(intent("f".repeat(64)));
     const retained = index.read();
-    assert.equal(retained.size, 64);
-    assert.equal(retained.has(proven.key), false);
+    assert.equal(retained.size, 65);
+    assert.equal(retained.has(proven.key), true);
     assert.equal(retained.get(uncertain.key)?.status, "working");
     assert.equal(retained.has("f".repeat(64)), true);
     for (const entry of unresolved) assert.equal(retained.has(entry.key), true);
+});
+
+test("trusted no-process terminal receipts do not become permanent uncertain fences", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-hosted-no-launch-"));
+    const file = path.join(root.path, "index.json");
+    const index = new HostedCommandIndex(file);
+    const now = Date.now();
+    const known = {
+        ...previousTerminalResult("infrastructure_error", true),
+        isError: true,
+        _meta: { [COMMAND_NO_PROCESS_LAUNCH_META]: true },
+        structuredContent: {
+            ...(previousTerminalResult("infrastructure_error", true).structuredContent as Record<string, unknown>),
+            workspaceMayHaveChanged: false
+        }
+    };
+    const ambiguous = { ...known, _meta: undefined };
+    const unverified = { ...known, structuredContent: { ...known.structuredContent, cleanupVerified: false } };
+    const ambiguousEffect = { ...known, structuredContent: { ...known.structuredContent, workspaceMayHaveChanged: true } };
+    const retained = [ambiguous, unverified, ambiguousEffect].map((result, index_) => ({
+        ...intent((100 + index_).toString(16).padStart(64, "0")),
+        taskId: `native-uncertain-${index_}`,
+        status: "settled" as const,
+        expiresAt: now + 60_000,
+        nativeResultExpiresAt: now + 60_000,
+        settledResult: result
+    }));
+    for (const entry of retained) index.upsert(entry);
+    for (let index_ = 0; index_ < 70; index_ += 1) {
+        const entry = intent(index_.toString(16).padStart(64, "0"));
+        index.upsert(entry);
+        const receipt = await index.reconcileNative(entry, {
+            recoverHostedTask: async () => ({
+                task: {
+                    taskId: entry.submissionId!.replaceAll("-", ""),
+                    status: "failed",
+                    createdAt: new Date(entry.createdAt).toISOString(),
+                    lastUpdatedAt: new Date().toISOString(),
+                    ttl: 60_000
+                },
+                result: CallToolResultSchema.parse(known),
+                expiresAt: now + 60_000
+            })
+        });
+        assert.equal(receipt.status, "settled");
+        const recovered = new HostedCommandIndex(file).lookupSubmission(entry.key, entry.requestDigest, entry.owner, entry.toolName);
+        assert.ok(recovered);
+        assert.equal(isVerifiedHostedCommandSettlement(recovered), true);
+        assert.equal(recovered.notAdmitted, undefined, "native task admission is distinct from physical launch");
+        assert.throws(() => index.upsert(intent(entry.key)), /already has a durable recovery record/u);
+    }
+    const current = new HostedCommandIndex(file).read();
+    for (const entry of retained) assert.equal(current.get(entry.key)?.uncertain, true);
+    assert.equal(current.size, 73);
+    for (let index_ = 0; index_ < 70; index_ += 1) {
+        const entry = current.get(index_.toString(16).padStart(64, "0"));
+        assert.ok(entry && isVerifiedHostedCommandSettlement(entry));
+        assert.throws(() => index.upsert(intent(entry.key)), /already has a durable recovery record/u);
+    }
 });
 
 test("a delayed native observation cannot roll back a concurrent exact settlement", async () => {

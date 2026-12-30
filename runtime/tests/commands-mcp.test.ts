@@ -37,6 +37,7 @@ import { type CommandSelection, resolveCommandInvocation } from "../src/mcp/comm
 import { CommandScheduler, type ScheduledCommand } from "../src/mcp/command-scheduler.ts";
 import { DurableCommandTaskStore } from "../src/mcp/command-task-store.ts";
 import {
+    COMMAND_NO_PROCESS_LAUNCH_META,
     CommandCatalogueError,
     type CommandDefinition,
     commandInputSchema,
@@ -1345,6 +1346,48 @@ test(
             // The result agrees with the failed task: a tool-level error carrying
             // the observed exit status, not a protocol error.
             assert.equal(result.isError, true);
+        } finally {
+            await created.close();
+            await client.close();
+            rmSync(root, { recursive: true, force: true });
+        }
+    }
+);
+
+test(
+    "[host] native command guard refusal publishes a verified no-process terminal receipt",
+    {
+        skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec"),
+        timeout: 10_000
+    },
+    async (t) => {
+        const directory = path.join(tmpdir(), "autodev-no-launch-receipt-");
+        const root = realpathSync(mkdtempSync(directory));
+        const scheduler = new CommandScheduler();
+        const created = createCommandsMcpServer({
+            role: "worker",
+            workspaceId: null,
+            catalogue: parseCommandCatalogue({ version: 1, commands: { test: fixture } }),
+            scope: scopeFixture(root),
+            taskDirectory: taskDirectoryFixture(t),
+            scheduler,
+            isAuthorized: () => true,
+            tryAcquireWorkspace: () => null
+        });
+        const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+        const client = new Client({ name: "no-launch-receipt-test", version: "1" });
+        try {
+            await created.server.connect(serverTransport);
+            await client.connect(clientTransport);
+            const response = await client.callTool({ name: "test", arguments: {} });
+            assert.equal(response.isError, true);
+            assert.equal(response._meta?.[COMMAND_NO_PROCESS_LAUNCH_META], true);
+            assert.partialDeepStrictEqual(response.structuredContent, {
+                status: "infrastructure_error",
+                cleanupVerified: true,
+                workspaceMayHaveChanged: false,
+                exitCode: null
+            });
         } finally {
             await created.close();
             await client.close();

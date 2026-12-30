@@ -6,8 +6,11 @@ directory lease. The native Tasks store owns live terminal results. This index
 keeps an exact prior-release result copy through the native owner's published
 expiry (or through binding expiry when no native deadline exists), allowing
 rollback and early native eviction to preserve receipts. After a result expires,
-uncertain submissions keep a working-state no-replay fence. Persisted entries
-use the prior release's strict wire shape so rollback remains readable.
+uncertain submissions keep a working-state no-replay fence. The prior
+64-entry wire records stay readable by either generation. An expanded index
+uses the same entry shape; earlier 64-entry readers reject it in full rather
+than truncate it or permit a replay on rollback. Do not roll back such an
+index by discarding retained bindings.
 */
 import { closeSync, lstatSync } from "node:fs";
 import path from "node:path";
@@ -20,7 +23,7 @@ import { z } from "zod";
 import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
 import { isRecordedProcessAlive } from "./command-process-tree.ts";
 import { commandNotAdmittedResult, type HostedRecovery } from "./command-task-store.ts";
-import { commandResultSchema } from "./commands-catalogue.ts";
+import { COMMAND_NO_PROCESS_LAUNCH_META, commandResultSchema } from "./commands-catalogue.ts";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -34,7 +37,12 @@ what makes a repeated submission key resolve to the original submission
 instead of starting a new run.
 */
 export const HOSTED_SUBMISSION_RETENTION_MS = 24 * 60 * 60_000;
-const HOSTED_INDEX_MAX_ENTRIES = 64;
+// Unresolved submissions and durable retained bindings have separate capacity
+// budgets. Neither a verified settlement nor an expired no-replay fence may
+// crowd out current execution or be evicted early to make space.
+const HOSTED_INDEX_MAX_ACTIVE_ENTRIES = 64;
+// Each newly admitted submission reserves its eventual durable binding slot.
+const HOSTED_INDEX_MAX_BINDINGS = 4096;
 const HOSTED_INDEX_MAX_BYTES = 128 * 1024 * 1024;
 
 const hostedGoalAdmissionSchema = z.strictObject({
@@ -115,7 +123,7 @@ const persistedHostedCommandEntrySchema = z
             entry.nativeResultExpiresAt !== undefined,
         "Missing previous-release settlement evidence."
     );
-const hostedCommandEntriesSchema = z.array(persistedHostedCommandEntrySchema).max(HOSTED_INDEX_MAX_ENTRIES);
+const hostedCommandEntriesSchema = z.array(persistedHostedCommandEntrySchema).max(HOSTED_INDEX_MAX_BINDINGS);
 
 export type DurableHostedCommandEntry = Readonly<z.infer<typeof hostedCommandEntrySchema>>;
 
@@ -243,14 +251,22 @@ uncertain settlement keeps its no-replay fence indefinitely.
 function isUncertainCommandResult(toolName: string, value: unknown): boolean {
     const envelope = CallToolResultSchema.safeParse(value);
     const result = commandResultSchema.safeParse(envelope.success ? envelope.data.structuredContent : undefined);
-    return (
+    if (
         !result.success ||
         result.data.commandId !== toolName ||
         result.data.cleanupVerified !== true ||
         result.data.status === "running" ||
-        result.data.status === "settled" ||
-        result.data.status === "infrastructure_error"
-    );
+        result.data.status === "settled"
+    )
+        return true;
+    const hasNoProcessLaunchProof =
+        envelope.success &&
+        envelope.data.isError === true &&
+        envelope.data._meta?.[COMMAND_NO_PROCESS_LAUNCH_META] === true &&
+        result.data.exitCode === null &&
+        result.data.workspaceMayHaveChanged === false &&
+        result.data.settledAt !== undefined;
+    return result.data.status === "infrastructure_error" && !hasNoProcessLaunchProof;
 }
 
 function normalizeHostedCommandEntry(entry: z.infer<typeof persistedHostedCommandEntrySchema>): DurableHostedCommandEntry {
@@ -328,6 +344,18 @@ function isRetained(entry: DurableHostedCommandEntry, now: number): boolean {
     return entry.uncertain === true;
 }
 
+/**
+Archived fences are not a claim of successful execution or safe cleanup. They
+have an expired native result deadline and expired submission binding, so no
+live response is still retained. Keep their exact identity indefinitely, but
+count them separately from new admissions. The native Commands workspace
+recovery guard independently refuses any physical execution with uncertain
+cleanup. A missing native deadline cannot qualify an archive record.
+*/
+function isArchivedUncertainFence(entry: DurableHostedCommandEntry, now: number): boolean {
+    return entry.uncertain === true && entry.expiresAt <= now && entry.nativeResultExpiresAt !== undefined && entry.nativeResultExpiresAt <= now;
+}
+
 export class HostedCommandIndex {
     private readonly file: string;
 
@@ -342,16 +370,13 @@ export class HostedCommandIndex {
             .values()
             .filter((entry) => isRetained(entry, now))
             .toArray();
-        if (live.length > HOSTED_INDEX_MAX_ENTRIES) {
-            // Active submissions and uncertain fences must not be lost.
-            // Evict the oldest proven settled bindings first.
-            const evictable = live.filter(isVerifiedHostedCommandSettlement).sort((left, right) => left.createdAt - right.createdAt);
-            for (const entry of evictable) {
-                if (live.length <= HOSTED_INDEX_MAX_ENTRIES) break;
-                live.splice(live.indexOf(entry), 1);
-            }
+        const retainedCount = live.filter((entry) => isVerifiedHostedCommandSettlement(entry) || isArchivedUncertainFence(entry, now)).length;
+        if (live.length > HOSTED_INDEX_MAX_BINDINGS) {
+            throw new Error("Hosted command recovery durable binding capacity reached; operator reconciliation is required. No binding was removed.");
         }
-        if (live.length > HOSTED_INDEX_MAX_ENTRIES) throw new Error("Hosted command recovery retention capacity reached.");
+        if (live.length - retainedCount > HOSTED_INDEX_MAX_ACTIVE_ENTRIES) {
+            throw new Error("Hosted command recovery retention capacity reached.");
+        }
         const content = JSON.stringify(hostedCommandEntriesSchema.parse(live.map((entry) => persistedHostedCommandEntry(entry, now))));
         if (Buffer.byteLength(content, "utf8") > HOSTED_INDEX_MAX_BYTES) throw new Error("Hosted command recovery index capacity reached.");
         privateWrite(this.file, content);

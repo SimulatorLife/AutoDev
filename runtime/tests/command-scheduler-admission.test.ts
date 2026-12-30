@@ -194,9 +194,39 @@ test("uncertain execution cleanup prevents conflicting launches, not disjoint wo
     finish.resolve(result("build", "failed"));
     assert.equal((await first).cleanupVerified, false);
     assert.deepEqual(releases, [false]);
-    assert.equal((await conflicting).result.status, "infrastructure_error");
+    const conflict = await conflicting;
+    assert.equal(conflict.result.status, "infrastructure_error");
+    assert.equal(conflict.noProcessLaunched, true);
     assert.equal(conflictLaunches, 0);
     assert.equal((await scheduler.submit(request("/workspace/b", "other"))).result.status, "succeeded");
+});
+
+test("only a verified prelaunch rejection carries no-process proof", async () => {
+    const scheduler = new CommandScheduler();
+    let launches = 0;
+    const denied = await scheduler.submit(
+        request("/workspace/a", "test", {
+            acquire: () => null,
+            run: async () => {
+                launches += 1;
+                return result("test");
+            }
+        })
+    );
+    assert.equal(denied.result.status, "infrastructure_error");
+    assert.equal(denied.cleanupVerified, true);
+    assert.equal(denied.noProcessLaunched, true);
+    const ambiguous = await scheduler.submit(
+        request("/workspace/b", "test", {
+            run: async () => {
+                launches += 1;
+                return result("test", "infrastructure_error");
+            }
+        })
+    );
+    assert.equal(ambiguous.result.status, "infrastructure_error");
+    assert.equal(ambiguous.noProcessLaunched, undefined);
+    assert.equal(launches, 1);
 });
 
 test("read-only inspection does not wait for or acquire a mutation guard", async () => {

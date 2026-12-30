@@ -84,6 +84,10 @@ export interface ScheduledCommandOutcome {
   */
     readonly cleanupVerified: boolean;
     readonly settledAt?: string;
+    /**
+    Positive scheduler proof that this submission never launched or joined a subprocess.
+    */
+    readonly noProcessLaunched?: true;
 }
 
 interface PendingCommand {
@@ -167,6 +171,14 @@ function failure(request: ScheduledCommand, status: CommandResult["status"], std
             outputTruncated: false
         }
     };
+}
+
+/**
+A queued or prelaunch settlement may carry positive nonlaunch proof only
+while cleanup remains verified; an ambiguous launched result cannot acquire it.
+*/
+function noProcessLaunch(outcome: ScheduledCommandOutcome): ScheduledCommandOutcome {
+    return outcome.cleanupVerified ? { ...outcome, noProcessLaunched: true } : outcome;
 }
 
 /**
@@ -259,7 +271,7 @@ export class CommandScheduler {
         pending.detach();
         this.pendingCount--;
         observe(pending.request, "settle", pending.started);
-        pending.resolve(outcome);
+        pending.resolve(pending.execution === undefined ? noProcessLaunch(outcome) : outcome);
         this.resolveClose();
     }
 
@@ -675,7 +687,8 @@ export class CommandScheduler {
     */
     private settleMembers(execution: RunningCommand, state: ExecutionState, outcome: ScheduledCommandOutcome): void {
         for (const pending of execution.members) {
-            this.finish(pending, { ...this.memberOutcome(pending, state, outcome), cleanupVerified: state.isCleanupVerified });
+            const member = { ...this.memberOutcome(pending, state, outcome), cleanupVerified: state.isCleanupVerified };
+            this.finish(pending, state.isCommandStarted ? member : noProcessLaunch(member));
         }
     }
 
@@ -807,21 +820,23 @@ export class CommandScheduler {
         const started = performance.now();
         if (this.closing) {
             observe(request, "reject", started);
-            return Promise.resolve(failure(request, "cancelled", "Command scheduler is shutting down.", started));
+            return Promise.resolve(noProcessLaunch(failure(request, "cancelled", "Command scheduler is shutting down.", started)));
         }
         if (request.signal.aborted || !canAuthorize(request) || this.pendingCount >= MAX_PENDING) {
             observe(request, "reject", started);
             const cancelled = request.signal.aborted;
             return Promise.resolve(
-                failure(
-                    request,
-                    cancelled ? "cancelled" : "infrastructure_error",
-                    cancelled
-                        ? "Command cancelled before admission."
-                        : this.pendingCount >= MAX_PENDING
-                          ? "Command admission capacity reached."
-                          : "Command authorization is unavailable.",
-                    started
+                noProcessLaunch(
+                    failure(
+                        request,
+                        cancelled ? "cancelled" : "infrastructure_error",
+                        cancelled
+                            ? "Command cancelled before admission."
+                            : this.pendingCount >= MAX_PENDING
+                              ? "Command admission capacity reached."
+                              : "Command authorization is unavailable.",
+                        started
+                    )
                 )
             );
         }

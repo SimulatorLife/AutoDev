@@ -29,6 +29,10 @@ An option's name, and the placeholder that refers to it in an argument.
 */
 const parameterName = z.string().regex(/^[a-z][a-zA-Z0-9_]{0,31}$/u);
 export const HOSTED_COMMAND_SUBMISSION_KEY = "idempotencyKey";
+/**
+Native terminal receipt metadata: the scheduler proved no subprocess was launched.
+*/
+export const COMMAND_NO_PROCESS_LAUNCH_META = "autodev/command-no-process-launch";
 export const hostedCommandSubmissionKeySchema = z
     .string()
     .min(1)
