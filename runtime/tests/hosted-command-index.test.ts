@@ -18,7 +18,13 @@ import {
     observeCurrentOwnerStart
 } from "../src/mcp/command-task-store.ts";
 import { COMMAND_NO_PROCESS_LAUNCH_META } from "../src/mcp/commands-catalogue.ts";
-import { type DurableHostedCommandEntry, HostedCommandIndex, isVerifiedHostedCommandSettlement } from "../src/mcp/hosted-command-index.ts";
+import {
+    type DurableHostedCommandEntry,
+    HostedCommandIndex,
+    hostedSubmissionBindingExpiresAt,
+    hostedSubmissionDeadlineMs,
+    isVerifiedHostedCommandSettlement
+} from "../src/mcp/hosted-command-index.ts";
 
 /**
 Previous release's strict persisted shape. Keep this fixture schema independent
@@ -539,6 +545,35 @@ test("native recovery reconciles a lost creation acknowledgement and writes a pr
     assert.equal("nativeResultExpiresAt" in (rollbackEntry ?? {}), false);
     assert.equal("uncertain" in (rollbackEntry ?? {}), false);
     assert.equal("notAdmitted" in (rollbackEntry ?? {}), false);
+});
+
+test("recovered native admission preserves the originally admitted command deadline", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-hosted-admitted-deadline-"));
+    const file = path.join(root.path, "index.json");
+    const taskDirectory = path.join(root.path, "tasks");
+    const admittedAt = Date.now() - 20_000;
+    const deadlineMs = 60_000;
+    const original = {
+        ...intent(),
+        createdAt: admittedAt,
+        expiresAt: hostedSubmissionBindingExpiresAt(admittedAt, deadlineMs)
+    };
+    const index = new HostedCommandIndex(file);
+    index.upsert(original);
+
+    const owner = new DurableCommandTaskStore({ directory: taskDirectory, authorize: () => {} });
+    const recovery = createLocalHostedRecovery(owner);
+    owner.prepareHostedSubmission(original.submissionId!, "test");
+    owner.registerHostedSubmission("pool:1", original.submissionId!);
+    const native = await owner.createTask({ ttl: 600_000 }, "pool:1", { method: "tools/call", params: { name: "test" } });
+
+    const working = await new HostedCommandIndex(file).reconcileNative(original, recovery);
+    assert.equal(working.status, "working");
+    if (working.status !== "working") throw new Error("Expected a recoverable native task.");
+    assert.equal(working.entry.createdAt, Date.parse(native.createdAt));
+    assert.ok(working.entry.createdAt - admittedAt >= 20_000);
+    assert.equal(hostedSubmissionDeadlineMs(working.entry), deadlineMs);
+    assert.equal(hostedSubmissionDeadlineMs(new HostedCommandIndex(file).read().get(original.key)), deadlineMs);
 });
 
 test("native result expiry settles the same key and prevents a second admission", async () => {

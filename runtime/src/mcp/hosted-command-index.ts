@@ -775,7 +775,10 @@ export class HostedCommandIndex {
             throw new Error("Hosted native recovery identity mismatch.");
         }
         if (current.status === "creating") {
-            const registered = this.upsert({ ...current, taskId: task.taskId, createdAt, status: "working" });
+            // Match normal native registration: preserve the admitted deadline
+            // while expressing its binding expiry relative to the native task clock.
+            const expiresAt = current.expiresAt - current.createdAt + createdAt;
+            const registered = this.upsert({ ...current, taskId: task.taskId, createdAt, expiresAt, status: "working" });
             if (registered.status === "settled") return this.reconcileSettled(registered, recovery);
             return this.reconcileRegisteredTask(registered, task, native, recovery);
         }
