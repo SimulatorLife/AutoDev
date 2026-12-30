@@ -12,7 +12,7 @@ This module finds the files. It reads only the head of each rollout -- the
 head is all the join needs.
 */
 
-import { closeSync, openSync, readdirSync, readSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, type Stats, statSync } from "node:fs";
 import path from "node:path";
 
 import {
@@ -44,7 +44,6 @@ export interface SessionMetaPayload {
     originator?: string;
     cwd?: string;
     timestamp?: string;
-    [key: string]: unknown;
 }
 
 const COLLATOR = new Intl.Collator();
@@ -60,7 +59,7 @@ narrowed before it is kept.
 */
 export function parseSessionMetaPayload(raw: unknown): SessionMetaPayload {
     if (!isRecord(raw)) return {};
-    const meta: SessionMetaPayload = { ...raw };
+    const meta: SessionMetaPayload = {};
     if (typeof raw.id === "string") meta.id = raw.id;
     if (typeof raw.session_id === "string") meta.session_id = raw.session_id;
     if (typeof raw.parent_thread_id === "string") meta.parent_thread_id = raw.parent_thread_id;
@@ -130,7 +129,7 @@ function listDirectory(directory: string): DirectoryListing {
     for (const entry of entries) {
         const entryPath = path.join(directory, entry.name);
         if (entry.isDirectory()) directories.push(entryPath);
-        else if (entry.name.startsWith("rollout-") && entry.name.endsWith(".jsonl")) rollouts.push(entryPath);
+        else if (entry.isFile() && entry.name.startsWith("rollout-") && entry.name.endsWith(".jsonl")) rollouts.push(entryPath);
     }
     const listing: DirectoryListing = { modifiedNs: stats.mtimeNs, inode: stats.ino, rollouts, directories };
     directoryListings.delete(directory);
@@ -169,24 +168,37 @@ rollout reaches tens of megabytes.
 */
 export function readHeadMeta(file: string): SessionMetaPayload | null {
     let fd: number;
+    let before: Stats;
     try {
-        fd = openSync(file, "r");
+        before = lstatSync(file);
+        if (!before.isFile()) return null;
+        fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
     } catch {
         return null;
     }
     try {
+        const opened = fstatSync(fd);
+        if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino) return null;
         const chunks: Buffer[] = [];
         const buffer = Buffer.alloc(HEAD_CHUNK_BYTES);
+        let isComplete = false;
         for (let total = 0; total < HEAD_READ_LIMIT;) {
-            const read = readSync(fd, buffer, 0, buffer.length, total);
-            if (read === 0) break;
+            const read = readSync(fd, buffer, 0, Math.min(buffer.length, HEAD_READ_LIMIT - total), total);
+            if (read === 0) {
+                isComplete = true;
+                break;
+            }
             const newline = buffer.subarray(0, read).indexOf(10);
             chunks.push(Buffer.from(buffer.subarray(0, newline === -1 ? read : newline)));
-            if (newline !== -1) break;
+            if (newline !== -1) {
+                isComplete = true;
+                break;
+            }
             total += read;
         }
+        if (!isComplete) return null;
         const parsed: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-        if (!isRecord(parsed)) return null;
+        if (!isRecord(parsed) || parsed.type !== "session_meta") return null;
         const payload = isRecord(parsed.payload) ? parseSessionMetaPayload(parsed.payload) : undefined;
         return payload === undefined ? null : payload;
     } catch {
@@ -213,27 +225,28 @@ export function findSessionRollouts(sessionsRoot: string | readonly string[], id
         const valid = safeAutoDevelopmentSessionId(extra);
         if (valid) seedIds.add(valid);
     }
-    const direct = files.filter((file) => {
-        for (const candidate of seedIds) {
-            if (file.includes(candidate)) return true;
-        }
-        return false;
-    });
+    // A filename is a discovery hint, never evidence that its contents belong to an exact session.
+    const candidates = files
+        .map((file) => {
+            const meta = readHeadMeta(file);
+            return meta === null ? null : { file, meta };
+        })
+        .filter((candidate) => candidate !== null);
     const sessionIds = new Set<string>(seedIds);
-    for (const file of direct) {
-        const meta = readHeadMeta(file);
-        if (typeof meta?.session_id === "string") sessionIds.add(meta.session_id);
+    for (const { meta } of candidates) {
+        if (typeof meta.id !== "string" || !seedIds.has(meta.id)) continue;
+        const session = typeof meta.session_id === "string" ? safeAutoDevelopmentSessionId(meta.session_id) : null;
+        if (session) sessionIds.add(session);
     }
-    const matched = new Set(direct);
-    for (const file of files) {
-        if (matched.has(file)) continue;
-        const meta = readHeadMeta(file);
+    const matched = new Set<string>();
+    for (const { file, meta } of candidates) {
         if (
-            meta &&
-            ((typeof meta.session_id === "string" && sessionIds.has(meta.session_id)) ||
-                (typeof meta.parent_thread_id === "string" && sessionIds.has(meta.parent_thread_id)))
-        )
+            (typeof meta.id === "string" && sessionIds.has(meta.id)) ||
+            (typeof meta.session_id === "string" && sessionIds.has(meta.session_id)) ||
+            (typeof meta.parent_thread_id === "string" && sessionIds.has(meta.parent_thread_id))
+        ) {
             matched.add(file);
+        }
     }
     return [...matched].sort(compareStrings);
 }
