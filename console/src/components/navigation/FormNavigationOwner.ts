@@ -12,6 +12,7 @@ import {
     registerFormNavigation,
     scheduleFeedbackDismissal
 } from "./form-navigation.ts";
+import { registerFragmentFocus } from "./fragment-focus.ts";
 import { registerRouteRefresh, shouldRefreshRoute } from "./route-refresh.ts";
 
 export interface FormNavigationOwnerProperties {
@@ -112,81 +113,7 @@ export function FormNavigationOwner({ router: routerProperty, initialFeedback }:
     // `usePathname()` and the table link in place, so watch fragment navigation
     // commits directly and move focus to the requested target element once it
     // settles in the DOM.
-    React.useEffect(() => {
-        // Effects run only after the browser mounts this client component.
-        let pending: { readonly url: string; readonly fragmentId: string } | null = null;
-        let observer: MutationObserver | null = null;
-
-        const clearPending = (): void => {
-            pending = null;
-            observer?.disconnect();
-            observer = null;
-        };
-
-        const tryFocusPending = (): void => {
-            if (!pending) return;
-            const { pathname, search, hash } = globalThis.location;
-            const current = `${pathname}${search}${hash}`;
-            if (current !== pending.url) return;
-            const element = document.querySelector<HTMLElement>(`#${CSS.escape(pending.fragmentId)}`);
-            if (!element || typeof element.focus !== "function") return;
-            clearPending();
-            element.focus({ preventScroll: true });
-        };
-
-        const handleAnchorClick = (event: MouseEvent): void => {
-            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
-                return;
-            }
-            const target = event.target;
-            if (!(target instanceof Element)) return;
-            const anchor = target.closest<HTMLAnchorElement>("a[href]");
-            if (!anchor) return;
-            const anchorTarget = anchor.getAttribute("target");
-            if (anchorTarget !== null && anchorTarget !== "_self") return;
-            let parsed: URL;
-            try {
-                parsed = new URL(anchor.href, globalThis.location.href);
-            } catch {
-                return;
-            }
-            if (parsed.origin !== globalThis.location.origin || parsed.hash.length < 2) {
-                return;
-            }
-            let fragmentId: string;
-            try {
-                fragmentId = decodeURIComponent(parsed.hash.slice(1));
-            } catch {
-                return;
-            }
-            if (fragmentId.length === 0) return;
-
-            clearPending();
-            pending = {
-                url: `${parsed.pathname}${parsed.search}${parsed.hash}`,
-                fragmentId
-            };
-            observer = new MutationObserver(() => {
-                tryFocusPending();
-            });
-            observer.observe(document.body, { childList: true, subtree: true });
-            globalThis.requestAnimationFrame(tryFocusPending);
-        };
-
-        const handleHashChange = (): void => {
-            tryFocusPending();
-        };
-
-        document.addEventListener("click", handleAnchorClick, { capture: true });
-        globalThis.addEventListener("hashchange", handleHashChange);
-        return () => {
-            clearPending();
-            document.removeEventListener("click", handleAnchorClick, {
-                capture: true
-            });
-            globalThis.removeEventListener("hashchange", handleHashChange);
-        };
-    }, []);
+    React.useEffect(() => registerFragmentFocus(globalThis.window), []);
 
     const publishFeedback = React.useCallback((status: FormNavigationStatus, message: string) => {
         const nextFeedback = {

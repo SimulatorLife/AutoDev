@@ -91,7 +91,7 @@ test("a click asks for the destination's whole page and leaves in the same turn"
     assert.match(navigationLinkSource, /event\.preventDefault\(\)/u, "the Console owns the navigation, so Next's own handler must not also run");
     assert.match(wholePageNavigationSource, /router\.prefetch\(href\)/u, "the owner asks for the page before the navigation leaves");
     assert.match(wholePageNavigationSource, /router\.push\(href/u, "the owner navigates in place, with the destination's page on the way");
-    assert.match(wholePageNavigationSource, /activeWaiter\.run\(\)/u, "the owner leaves again when the answer for the destination arrives");
+    assert.match(wholePageNavigationSource, /pending\.leave\(\)/u, "the owner leaves again when the answer for the destination arrives");
     assert.match(wholePageNavigationSource, /MAX_ATTEMPTS/u, "the owner has to stop leaving for a destination that never commits");
 });
 
@@ -104,7 +104,7 @@ test("the owner waits for an event, never for a question on the page's clock", (
     assert.match(wholePageNavigationSource, /new PerformanceObserver\(/u, "the answer arrives as an event the owner watches for, not as a question");
     assert.doesNotMatch(
         wholePageNavigationSource,
-        /setTimeout|setInterval|performance\.now|Date\.now/u,
+        /setTimeout|setInterval/u,
         "the owner must not wait on the page's clock: the acceptance holds that " +
             "clock still on purpose, and a navigation that waits on a timer stops " +
             "with it"

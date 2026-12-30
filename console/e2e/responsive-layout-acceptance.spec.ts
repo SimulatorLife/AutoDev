@@ -1,6 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 
 import { clippedContent, documentStructure, expectRouteHeading, headingClipping, SWEEP_SURFACES, waitForPageContent } from "./acceptance-helpers.ts";
+import { measureInPageBatches } from "./page-batches.ts";
 
 /**
 The widths the Console is read at.
@@ -84,17 +85,6 @@ browser, and the default of four is right for the multi-process one.
 */
 const ROUTES_PER_BATCH = Math.max(1, Number(process.env.AUTODEV_ACCEPTANCE_ROUTES_PER_BATCH ?? "4") || 4);
 
-/**
-Split a list into batches of a given size.
-*/
-function batches<T>(items: readonly T[], size: number): readonly (readonly T[])[] {
-    const result: T[][] = [];
-    for (let index = 0; index < items.length; index += size) {
-        result.push(items.slice(index, index + size));
-    }
-    return result;
-}
-
 for (const width of WIDTHS) {
     test.describe(`at ${width}px`, () => {
         test.use({ viewport: { width, height: 844 } });
@@ -116,21 +106,16 @@ for (const width of WIDTHS) {
         // single-process headless shell goes down with its last page, and a
         // title shared by three tests cannot be told apart to run it on its own.
         test(`every canonical route fits ${width}px`, async ({ context }) => {
-            const problems = await Promise.all(
-                batches(SURFACES, ROUTES_PER_BATCH).map(async (batch) => {
-                    const pages = await Promise.all(batch.map(() => context.newPage()));
-                    const batchProblems = await Promise.all(
-                        batch.map(async (route, index) => {
-                            const page = pages[index]!;
-                            await page.goto(route.path);
-                            await expectRouteHeading(page, route);
-                            await waitForPageContent(page);
-                            return findProblems(page, route.path, width);
-                        })
-                    );
-                    await Promise.all(pages.map((page) => page.close()));
-                    return batchProblems.flat();
-                })
+            const problems = await measureInPageBatches(
+                SURFACES,
+                ROUTES_PER_BATCH,
+                () => context.newPage(),
+                async (page, route) => {
+                    await page.goto(route.path);
+                    await expectRouteHeading(page, route);
+                    await waitForPageContent(page);
+                    return findProblems(page, route.path, width);
+                }
             );
 
             expect(problems.flat()).toEqual([]);

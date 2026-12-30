@@ -1162,6 +1162,8 @@ test("scroll and focus: preserves window scroll position and restores element fo
     const mockWindow = {
         scrollX: 120,
         scrollY: 340,
+        location: { href: "http://console.test/usage" },
+        addEventListener: () => {},
         scrollTo: (x: number, y: number) => {
             scrolledX = x;
             scrolledY = y;

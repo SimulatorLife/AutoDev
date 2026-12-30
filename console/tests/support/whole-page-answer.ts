@@ -46,7 +46,9 @@ class AnswerObserver implements FakeObserver {
 /**
 Where the address bar says the browser is, when a test has put it somewhere.
 */
-const addressState: { current: { readonly href: string; readonly pathname: string; readonly search: string } | null } = { current: null };
+const addressState: { current: { readonly href: string } | null } = { current: null };
+
+const browserEvents = new EventTarget();
 
 /**
 Give the owner a browser to watch.
@@ -65,7 +67,7 @@ export function installWholePageBrowserForTests(): void {
     if (descriptor === undefined || descriptor.configurable) {
         Object.defineProperty(globalThis, "window", {
             configurable: true,
-            get: () => (addressState.current === null ? undefined : { location: addressState.current })
+            get: () => (addressState.current === null ? undefined : Object.assign(browserEvents, { location: addressState.current }))
         });
     }
 }
@@ -110,11 +112,15 @@ able to say so.
 */
 export function setBrowserAddress(href: string): void {
     const url = new URL(href, "http://console.test");
-    addressState.current = {
-        href: url.href,
-        pathname: url.pathname,
-        search: url.search
-    };
+    addressState.current = { href: url.href };
+}
+
+/**
+Move through the browser's history, the way Back and Forward do.
+*/
+export function traverseBrowserHistory(href: string): void {
+    setBrowserAddress(href);
+    browserEvents.dispatchEvent(new Event("popstate"));
 }
 
 /**

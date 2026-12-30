@@ -34,7 +34,7 @@ by then, is what commits it. The owner stops as soon as the address bar has
 moved, so the ordinary navigation leaves once and the hard one leaves a few
 times.
 
-Nothing here waits on the page's clock. The browser acceptance holds that
+No navigation here waits on the page's clock. The browser acceptance holds that
 clock still on purpose -- a feedback that dismisses itself after five
 seconds has to be told apart from one the operator closed, and the way to
 tell them apart is to stop the clock -- so a wait on a timer would stop
@@ -62,11 +62,8 @@ export interface WholePageRouter {
     readonly replace: (href: string, options?: { readonly scroll?: boolean }) => void;
 }
 
-function browserAddress(): { readonly href: string; readonly pathname: string; readonly search: string } | null {
-    const view = globalThis.window;
-    if (view === undefined) return null;
-    const current = view.location;
-    return { href: current.href, pathname: current.pathname, search: current.search };
+function browserHref(): string | null {
+    return globalThis.window?.location.href ?? null;
 }
 
 function observeBrowserAnswers(callback: PerformanceObserverCallback): PerformanceObserver | null {
@@ -107,16 +104,11 @@ function destinationKeyOf(requestUrl: string): string | null {
 }
 
 /**
-Whether the browser is already at the destination.
-
-The address bar is the only place a committed navigation shows itself, and
-it is the one thing the owner can read without a clock.
+Whether the browser is already at the destination, its fragment included.
 */
 function isAtDestination(href: string): boolean {
-    const current = browserAddress();
-    if (current === null) return false;
-    const url = new URL(href, current.href);
-    return current.pathname === url.pathname && current.search === url.search;
+    const current = browserHref();
+    return current !== null && new URL(href, current).href === current;
 }
 
 /**
@@ -128,19 +120,52 @@ answer again, and the owner stops as soon as the address bar has moved.
 const MAX_ATTEMPTS = 3;
 
 /**
-The navigation the owner is on; a newer one replaces it.
+How long a navigation may hold back the live refresh.
+
+A navigation that is aborted, or whose page never answers, never moves the
+address bar. The age is read when the refresh asks, so no timer runs.
+*/
+const PENDING_LIMIT_MS = 30_000;
+
+interface ActiveNavigation {
+    readonly key: string;
+    readonly href: string;
+    // Where the browser was when the owner left; any other address ends the navigation.
+    readonly departure: string | null;
+    readonly startedAt: number;
+    readonly leave: () => void;
+}
+
+/**
+The navigation the owner is on; a newer one replaces it, and settling
+releases it.
 */
 const navigationState: {
-    pendingNavigation: number;
-    activeWaiter: { readonly key: string; readonly run: () => void } | null;
-    activeDestination: string | null;
+    active: ActiveNavigation | null;
     answerObserver: PerformanceObserver | null;
 } = {
-    pendingNavigation: 0,
-    activeWaiter: null,
-    activeDestination: null,
+    active: null,
     answerObserver: null
 };
+
+function settleNavigation(): void {
+    navigationState.active = null;
+}
+
+/**
+The navigation still in flight, releasing one that has finished.
+
+An address bar that left the departure address finished the navigation
+wherever it landed: at the destination, at a redirect's target, or at a
+later history entry.
+*/
+function pendingNavigation(): ActiveNavigation | null {
+    const { active } = navigationState;
+    if (active === null) return null;
+    const isFinished = browserHref() !== active.departure || isAtDestination(active.href) || performance.now() - active.startedAt >= PENDING_LIMIT_MS;
+    if (isFinished) settleNavigation();
+    return navigationState.active;
+}
 
 /**
 Watch the requests that carry the answers.
@@ -155,8 +180,9 @@ function installAnswerObserver(): void {
     const observer = observeBrowserAnswers((list) => {
         for (const entry of list.getEntries()) {
             const key = destinationKeyOf(entry.name);
-            if (key === null || navigationState.activeWaiter === null || navigationState.activeWaiter.key !== key) continue;
-            navigationState.activeWaiter.run();
+            if (key === null) continue;
+            const pending = pendingNavigation();
+            if (pending?.key === key) pending.leave();
         }
     });
     if (observer === null) return;
@@ -198,41 +224,26 @@ destination produces, so a destination the router had to fetch commits too.
 export function navigateToWholePage(router: WholePageRouter, href: string, options: WholePageNavigationOptions = {}): void {
     if (!router || !isLocalWholePageDestination(href)) return;
     const mode = options.mode ?? "push";
-    const token = ++navigationState.pendingNavigation;
-    const key = destinationKey(href);
     let attempts = 0;
 
     // Ask for the destination's whole page, so that the router holds it by the
     // time the navigation leaves.
     warmUpWholePage(router, href);
 
-    /**
-  Leave for the destination.
-  
-  The first leave carries the destination's page on its way, which is what
-  commits a destination the router already holds. The leaves after that are
-  for a destination the router had to fetch: that navigation answers for
-  itself, and the router does not always commit it. Leaving again, with the
-  page in the router's cache by then, is what commits it.
-  */
-    const leave = (isFirst: boolean): void => {
-        if (navigationState.pendingNavigation !== token || attempts >= MAX_ATTEMPTS) return;
-        if (!isFirst && isAtDestination(href)) return;
+    // The first leave commits a destination the router already holds. The leaves
+    // after that are for a destination the router had to fetch, with the page in
+    // its cache by then.
+    const leave = (): void => {
+        if (attempts >= MAX_ATTEMPTS) return;
         attempts += 1;
         dispatch(router, href, mode, { scroll: options.scroll ?? false });
     };
 
-    navigationState.activeDestination = href;
-    leave(true);
-
-    // A newer navigation replaces the one that was waiting.
-    navigationState.activeWaiter = {
-        key,
-        run: (): void => {
-            if (navigationState.pendingNavigation !== token) return;
-            leave(false);
-        }
-    };
+    // Back and Forward abandon the navigation, and can return to the address it
+    // departed from.
+    globalThis.window?.addEventListener("popstate", settleNavigation);
+    navigationState.active = { key: destinationKey(href), href, departure: browserHref(), startedAt: performance.now(), leave };
+    leave();
 }
 
 /**
@@ -261,6 +272,5 @@ a committed navigation shows itself, and it is the one thing the owner can
 read without a clock.
 */
 export function isWholePageNavigationPending(): boolean {
-    if (navigationState.activeDestination === null) return false;
-    return !isAtDestination(navigationState.activeDestination);
+    return pendingNavigation() !== null;
 }

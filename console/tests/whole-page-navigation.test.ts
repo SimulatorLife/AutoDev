@@ -7,7 +7,13 @@ import {
     navigateToWholePage,
     warmUpWholePage
 } from "../src/components/navigation/whole-page-navigation.ts";
-import { clearBrowserAddress, deliverWholePageAnswer, installWholePageBrowserForTests, setBrowserAddress } from "./support/whole-page-answer.ts";
+import {
+    clearBrowserAddress,
+    deliverWholePageAnswer,
+    installWholePageBrowserForTests,
+    setBrowserAddress,
+    traverseBrowserHistory
+} from "./support/whole-page-answer.ts";
 
 installWholePageBrowserForTests();
 
@@ -264,4 +270,59 @@ test("the navigation does not run on the page's clock", async (t) => {
         Date.now = realClock.dateNow;
         performance.now = realClock.performanceNow;
     }
+});
+
+test("a fragment on the current page is a navigation until the fragment is in the address", () => {
+    setBrowserAddress("/evaluations");
+    const { router } = createRouter();
+    navigateToWholePage(router, "/evaluations#evaluation-detail-drawer");
+    assert.equal(isWholePageNavigationPending(), true);
+    setBrowserAddress("/evaluations#evaluation-detail-drawer");
+    assert.equal(isWholePageNavigationPending(), false);
+});
+
+test("a committed navigation stays settled after Back returns to where it left", () => {
+    setBrowserAddress("/agents");
+    const { router, pushes } = createRouter();
+    navigateToWholePage(router, "/providers/claude");
+    setBrowserAddress("/providers/claude");
+    traverseBrowserHistory("/agents");
+    assert.equal(isWholePageNavigationPending(), false);
+    deliverWholePageAnswer("/providers/claude");
+    assert.equal(pushes.length, 1, "a late answer must not undo Back");
+});
+
+test("a redirected navigation is settled where it landed", () => {
+    setBrowserAddress("/usage");
+    const { router, pushes } = createRouter();
+    navigateToWholePage(router, "/usage?q=session-1");
+    setBrowserAddress("/usage/sessions/session-1");
+    deliverWholePageAnswer("/usage?q=session-1");
+    assert.equal(isWholePageNavigationPending(), false);
+    assert.equal(pushes.length, 1);
+});
+
+test("a navigation that never commits releases the live refresh", (t) => {
+    setBrowserAddress("/agents");
+    const { router, pushes } = createRouter();
+    let now = 1000;
+    t.mock.method(performance, "now", () => now);
+    navigateToWholePage(router, "/providers/claude");
+    now += 29_999;
+    assert.equal(isWholePageNavigationPending(), true);
+    now += 1;
+    assert.equal(isWholePageNavigationPending(), false);
+    deliverWholePageAnswer("/providers/claude");
+    assert.equal(pushes.length, 1, "an abandoned navigation must not leave again");
+});
+
+test("a superseding navigation holds the refresh until its own destination commits", () => {
+    setBrowserAddress("/agents");
+    const { router } = createRouter();
+    navigateToWholePage(router, "/providers/claude");
+    navigateToWholePage(router, "/tools");
+    deliverWholePageAnswer("/providers/claude");
+    assert.equal(isWholePageNavigationPending(), true);
+    setBrowserAddress("/tools");
+    assert.equal(isWholePageNavigationPending(), false);
 });
