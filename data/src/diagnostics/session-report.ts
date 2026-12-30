@@ -10,11 +10,16 @@ Console, the CLI and the skill wrapper all read.
 import {
     type AcpPinRecord,
     classifyToolFailure,
+    clientVersionFromReportedBuild,
     compareStrings,
     extractCoordinatorThreadId,
+    isClientOwnBuild,
+    type NativeInvocationEvidence,
     type NativeObservedTurn,
     nativeSessionHostId,
     type NativeTranscriptEvidence,
+    type ObservedClientVersion,
+    persistedClientVersionForSurface,
     SESSION_DIAGNOSTICS_SCHEMA,
     type SessionDiagnosticsAggregates,
     type SessionDiagnosticsReport,
@@ -27,7 +32,8 @@ import {
     type SessionThreadEfficiency,
     type SessionThreadItem,
     type SessionThreadPromptOverhead,
-    type SessionThreadTrace
+    type SessionThreadTrace,
+    summarizeNativeTranscriptUsageAggregate
 } from "@simulatorlife/autodev-core";
 
 import { isExactThreadAcpPin, linkedAcpPinsForSession, matchThreadAcpPin, readAcpPinLedger } from "./acp-pins.ts";
@@ -46,7 +52,16 @@ import { coordinatorDelegationRecords, observedDelegationIds, summarizeDelegatio
 import { buildEfficiencySummary, collectLiveDiagnostics, readLogSummaries } from "./live-context.ts";
 import { type ObservedNativeSession, readNativeSessionEvidence } from "./native-session-evidence.ts";
 import { findSessionRollouts, readHeadMeta, rolloutRoots } from "./rollout-discovery.ts";
-import { readRouterEvents, routerEventsForPin, routerEventsForThread, shift, summarizeRouter, summarizeRouterForPin } from "./router-events.ts";
+import {
+    observedClientSurface,
+    observedClientVersion,
+    readRouterEvents,
+    routerEventsForPin,
+    routerEventsForThread,
+    shift,
+    summarizeRouter,
+    summarizeRouterForPin
+} from "./router-events.ts";
 import { type ResolvedLineageSeeds, resolveLineageSeeds } from "./session-lineage.ts";
 import { traceThread } from "./thread-tracer.ts";
 import { createCoordinatorEvidenceReader, readLinkedChatgptGoals, readObservedChatgptTurns, type SessionXacpxEvidence } from "./xacpx-evidence.ts";
@@ -321,8 +336,15 @@ function routerTotals(router: readonly SessionRouterSummary[]): RouterTotals {
 
 /**
 The session-wide rollups every surface shows first.
+When a session has observed native context, `nativeTranscript` (which may be
+null when no transcript was read) populates the coverage-aware `nativeUsage`
+aggregate without mixing into Codex rollout thread totals or Router accounting.
 */
-export function computeAggregates(threads: readonly SessionThreadTrace[], router: readonly SessionRouterSummary[]): SessionDiagnosticsAggregates {
+export function computeAggregates(
+    threads: readonly SessionThreadTrace[],
+    router: readonly SessionRouterSummary[],
+    nativeTranscript?: NativeTranscriptEvidence | null
+): SessionDiagnosticsAggregates {
     const efficiencies = threads.flatMap((thread) => (thread.efficiency ? [thread.efficiency] : []));
     const tokens = tokenAndCompactionTotals(efficiencies);
     return {
@@ -332,7 +354,8 @@ export function computeAggregates(threads: readonly SessionThreadTrace[], router
         reasoningPct: tokens.outputTokens > 0 ? round1((tokens.reasoningOutputTokens / tokens.outputTokens) * 100) : null,
         ...promptTotals(efficiencies.map((efficiency) => efficiency.prompt)),
         ...threadActivityTotals(threads),
-        ...routerTotals(router)
+        ...routerTotals(router),
+        ...(nativeTranscript !== undefined && { nativeUsage: summarizeNativeTranscriptUsageAggregate(nativeTranscript) })
     };
 }
 
@@ -564,6 +587,30 @@ function resolveNativeContext(input: {
     };
 }
 
+/**
+The session identities the report is about.
+
+The requested id names the session the operator asked for, and a pin
+without a parent names the root of its own lineage: a delegated child's pin
+names the session that delegated it, so only a parentless pin speaks for
+the session it belongs to.
+*/
+function ownSessionIdentities(input: {
+    readonly requestedId: string;
+    readonly threads: readonly SessionThreadTrace[];
+    readonly acpPins: readonly AcpPinRecord[];
+}): Set<string> {
+    const ids = new Set<string>([input.requestedId]);
+    const requestedThread = input.threads.find((thread) => thread.id === input.requestedId);
+    if (requestedThread?.sessionId) ids.add(requestedThread.sessionId);
+    for (const pin of input.acpPins) {
+        if (pin.parentSessionId !== null) continue;
+        ids.add(pin.sessionId);
+        if (pin.acpSessionId !== null) ids.add(pin.acpSessionId);
+    }
+    return ids;
+}
+
 function resolveRootIdentity(input: {
     readonly native: ResolvedNativeContext["native"];
     readonly hasNativeChatgptEvidence: boolean;
@@ -571,9 +618,33 @@ function resolveRootIdentity(input: {
     readonly threads: readonly SessionThreadTrace[];
     readonly acpPins: readonly AcpPinRecord[];
     readonly chatgptBindings: readonly ChatgptWorkspaceBindingEvidence[];
+    readonly rows: readonly SessionRouterEventRow[];
+    readonly requestedId: string;
+    readonly delegatedWorkerSessionIds: readonly string[];
 }): {
     readonly rootSessionId: string | null;
     readonly clientSurface: SessionDiagnosticsReport["clientSurface"];
+    /**
+  The root thread that is the originating client's own session: no
+  managed worker pin, parent or native host record stands in for it.
+  */
+    readonly originatingThreadId: string | null;
+    /**
+  The origin the canonical pin ledger kept for this session, with the
+  source the peer reported it from.
+  */
+    readonly clientVersionOrigin: ObservedClientVersion | undefined;
+    /**
+  The identities whose router requests are the session's own: the client
+  version is only read from a request made on one of them.
+  */
+    readonly ownThreadIds: readonly string[];
+    /**
+  True when the canonical pin ledger holds this session's own origin, so
+  the session is managed: its rollout was written by the executor that ran
+  the turn, and the build it recorded is the executor's.
+  */
+    readonly isManaged: boolean;
 } {
     const confirmedNativeParentId = input.hasNativeChatgptEvidence ? input.resolvedNativeParentId : null;
     const pinRootId =
@@ -581,22 +652,316 @@ function resolveRootIdentity(input: {
         input.acpPins.map((pin) => extractCoordinatorThreadId(pin.parentSessionId)).find((id): id is string => id !== null) ??
         input.acpPins[0]?.sessionId ??
         null;
+    const ownSessionIds = ownSessionIdentities(input);
     const childPinThreadIds = new Set(
         input.acpPins
             .filter(
                 (pin) =>
+                    (pin.parentSessionId !== null && ownSessionIds.has(pin.parentSessionId)) ||
                     extractCoordinatorThreadId(pin.parentSessionId) !== null ||
                     nativeChatgptSessionForCoordinator(pin.parentSessionId, input.chatgptBindings) !== null
             )
             .flatMap((pin) => (pin.acpSessionId ? [pin.sessionId, pin.acpSessionId] : [pin.sessionId]))
     );
-    const rootThread =
-        input.threads.find((thread) => thread.parentId === null && !childPinThreadIds.has(thread.id)) ??
-        input.threads.find((thread) => thread.parentId === null);
+    // A delegated task runs in a worker session of its own, so the worker's
+    // rollout is the root thread of that session. It is never the
+    // originating thread of the session that delegated it: the build the
+    // worker's rollout recorded is the worker's engine's, not the
+    // delegating client's.
+    const delegatedWorkerSessions = new Set(input.delegatedWorkerSessionIds);
+    const isOwnRootThread = (thread: SessionThreadTrace): boolean => {
+        const sessionId = thread.sessionId ?? thread.id;
+        if (ownSessionIds.has(thread.id) || ownSessionIds.has(sessionId)) return true;
+        return !delegatedWorkerSessions.has(sessionId);
+    };
+    const originatingThread = input.threads.find(
+        (thread) => thread.parentId === null && !childPinThreadIds.has(thread.id) && isOwnRootThread(thread)
+    );
+    const rootThread = originatingThread ?? input.threads.find((thread) => thread.parentId === null);
     const rootSessionId =
         input.native?.id ?? confirmedNativeParentId ?? rootThread?.sessionId ?? rootThread?.id ?? input.threads[0]?.sessionId ?? pinRootId;
-    const clientSurface = input.native?.clientSurface ?? (input.hasNativeChatgptEvidence ? "chatgpt" : (rootThread?.clientSurface ?? null));
-    return { rootSessionId, clientSurface };
+    // The canonical pin ledger keeps the origin the peer reported, with the
+    // source it came from, so it outlives a restart of the Runtime and the
+    // rotation of the router's own events. The origin belongs to the
+    // session's own thread: a delegated child's pin is the child's. Only a
+    // qualifying own root thread is an originating rollout -- a fallback
+    // root thread can be a delegated worker's, and that describes the
+    // child, never the client that opened this session.
+    const originThread = originatingThread;
+    const threadPin = originThread === undefined ? null : matchThreadAcpPin(originThread, input.acpPins);
+    // A managed session may have no rollout at all: its own parentless pin
+    // is then the only record of the client that opened it.
+    const rootPin =
+        input.acpPins.find(
+            (pin) =>
+                pin.parentSessionId === null &&
+                (ownSessionIds.has(pin.sessionId) || (pin.acpSessionId !== null && ownSessionIds.has(pin.acpSessionId)))
+        ) ?? null;
+    const originPin = threadPin ?? rootPin;
+    // A managed session's rollout was written by the executor that ran the
+    // turn, so the build it recorded is the executor's. The client's own
+    // build is the one the request reported or the pin kept.
+    const isManaged = originPin !== null;
+    // A managed session has no rollout to name its client: the peer host
+    // reported the surface with the request that opened the session. Only
+    // the session's own requests are evidence for it.
+    const ownThreadIds = [...new Set([...ownSessionIds, originThread?.id, originThread?.sessionId].filter((id): id is string => id !== undefined))];
+    const requestSurface = observedClientSurface(input.rows, ownThreadIds);
+    const clientSurface =
+        input.native?.clientSurface ??
+        (input.hasNativeChatgptEvidence
+            ? "chatgpt"
+            : isManaged
+              ? (originPin?.clientSurface ?? requestSurface ?? null)
+              : (originatingThread?.clientSurface ?? requestSurface ?? null));
+    // The origin belongs to the surface it was reported beside: a pin that
+    // named another client never lends its build, and the build it kept
+    // belongs to the surface that reported it.
+    const clientVersionOrigin =
+        originPin !== null && originPin.clientSurface === clientSurface
+            ? persistedClientVersionForSurface(originPin.clientVersion, clientSurface)
+            : undefined;
+    return {
+        rootSessionId,
+        clientSurface,
+        originatingThreadId: input.native === undefined && !input.hasNativeChatgptEvidence ? (originatingThread?.id ?? null) : null,
+        clientVersionOrigin,
+        ownThreadIds,
+        isManaged
+    };
+}
+
+/**
+The version the originating client reported about itself.
+
+Two production sources carry it. A Codex client records the build it ran in
+the session metadata it wrote itself; a peer host reports the build it runs
+in the request that opens a managed session. Either is the client's own
+version only when the reporting program is the client: an app or an
+extension that embeds the Codex core reports the core's build, which stays
+engine evidence and is never presented as the app's version.
+*/
+function resolveClientVersion(input: {
+    readonly clientSurface: SessionDiagnosticsReport["clientSurface"];
+    readonly originatingThread: SessionThreadTrace | null;
+    readonly threadIds: readonly (string | null | undefined)[];
+    readonly rows: readonly SessionRouterEventRow[];
+    readonly persisted: ObservedClientVersion | undefined;
+    readonly isManaged: boolean;
+}): ObservedClientVersion | undefined {
+    const fromSessionMeta =
+        clientVersionFromReportedBuild(input.clientSurface, input.originatingThread?.cliVersion ?? null, "codex_session_meta") ?? undefined;
+    const fromRows = observedClientVersion(input.rows, input.threadIds, input.clientSurface);
+    // The canonical pin ledger kept the origin the peer reported, with its
+    // source, so a session that outlives the router's own events still
+    // carries the build its client reported.
+    const persisted = input.persisted !== undefined && isClientOwnBuild(input.clientSurface, input.persisted.source) ? input.persisted : undefined;
+    // The client's own report comes first: the exact root request's
+    // version, then the origin the canonical pin kept. The build a rollout
+    // recorded is the client's own only when the client wrote that rollout:
+    // a managed session's rollout was written by the executor that ran the
+    // turn, so its build is the executor's and never the client's.
+    if (input.isManaged) return fromRows ?? persisted;
+    return fromRows ?? persisted ?? fromSessionMeta;
+}
+
+/**
+The evidence one session's report is composed from.
+
+The same evidence answers the client identity, so the identity of the
+session that delegated a task is read from that session's own evidence and
+never from the task's.
+*/
+interface ResolvedSessionEvidence {
+    readonly ledgerPins: readonly AcpPinRecord[];
+    readonly chatgptBindings: readonly ChatgptWorkspaceBindingEvidence[];
+    readonly resolvedNativeParentId: string | null;
+    readonly xacpxEvidence: SessionXacpxEvidence;
+    readonly threads: readonly SessionThreadTrace[];
+    readonly acpPins: readonly AcpPinRecord[];
+    readonly standalonePins: readonly AcpPinRecord[];
+    readonly delegatedTasks: SessionXacpxEvidence["delegatedTasks"];
+    readonly peerRequests: SessionXacpxEvidence["peerRequests"];
+    readonly rows: readonly SessionRouterEventRow[];
+    readonly native: ResolvedNativeContext["native"];
+    readonly linkedGoals: readonly SessionLinkedGoalEvidence[];
+    readonly linkedGoalsStatus?: SessionLinkedGoalsStatus;
+    readonly hasNativeChatgptEvidence: boolean;
+    readonly rootSessionId: string | null;
+    readonly clientSurface: SessionDiagnosticsReport["clientSurface"];
+    readonly originatingThreadId: string | null;
+    readonly clientVersion: ObservedClientVersion | undefined;
+}
+
+/**
+Read the evidence of one session.
+
+The scope decides what the evidence covers: a session's own work, or the
+window of one delegated task inside it.
+*/
+function resolveSessionEvidence(options: SessionDiagnosticsOptions): ResolvedSessionEvidence {
+    const ledgerPins = readAcpPinLedger(options.codexHome);
+    const chatgptBindings = readChatgptWorkspaceBindings(options.codexHome);
+    const { resolvedNativeParentId, xacpxEvidence, threads, acpPins, standalonePins } = resolveSessionLineage(options, ledgerPins, chatgptBindings);
+    const taskScope = options.taskScope;
+    const { delegatedTasks, peerRequests } = resolveDelegationScope(xacpxEvidence, taskScope);
+
+    const stamps = [
+        ...threads.flatMap((thread) => [thread.start, thread.end]),
+        ...acpPins.flatMap((pin) => [pin.createdAt, pin.updatedAt, pin.closedAt]),
+        ...delegatedTasks.flatMap((task) => [task.createdAt, task.updatedAt])
+    ]
+        .filter((value): value is string => typeof value === "string" && Number.isFinite(Date.parse(value)))
+        .sort(compareStrings);
+    const routerRange = resolveRouterRange(stamps, taskScope);
+    const rows = routerRange === null ? [] : readRouterEvents(options.routerLog, routerRange.start, routerRange.end);
+    const { native, linkedGoals, linkedGoalsStatus, hasNativeChatgptEvidence } = resolveNativeContext({
+        codexHome: options.codexHome,
+        routerLog: options.routerLog,
+        requestedId: options.id,
+        resolvedNativeParentId,
+        chatgptBindings,
+        threads,
+        acpPins,
+        xacpxEvidence
+    });
+    const { rootSessionId, clientSurface, originatingThreadId, clientVersionOrigin, ownThreadIds, isManaged } = resolveRootIdentity({
+        native,
+        hasNativeChatgptEvidence,
+        resolvedNativeParentId,
+        threads,
+        acpPins,
+        chatgptBindings,
+        rows,
+        requestedId: options.id,
+        // A task's worker runs in a session of its own, so the worker's
+        // rollout is a root thread of that session and never the
+        // delegating session's own root thread.
+        delegatedWorkerSessionIds: xacpxEvidence.delegatedTasks.flatMap((task) => (task.workerSession ? [task.workerSession] : []))
+    });
+    return {
+        ledgerPins,
+        chatgptBindings,
+        resolvedNativeParentId,
+        xacpxEvidence,
+        threads,
+        acpPins,
+        standalonePins,
+        delegatedTasks,
+        peerRequests,
+        rows,
+        native,
+        linkedGoals,
+        ...(linkedGoalsStatus && { linkedGoalsStatus }),
+        hasNativeChatgptEvidence,
+        rootSessionId,
+        clientSurface,
+        originatingThreadId,
+        // A delegated task's own evidence is the worker's, so it speaks for
+        // the worker and never for the client that started the delegation.
+        clientVersion:
+            taskScope === undefined
+                ? resolveClientVersion({
+                      clientSurface,
+                      originatingThread: threads.find((thread) => thread.id === originatingThreadId) ?? null,
+                      threadIds: ownThreadIds,
+                      rows,
+                      persisted: clientVersionOrigin,
+                      isManaged
+                  })
+                : undefined
+    };
+}
+
+/**
+The originating client's identity for a delegated task.
+
+A task runs in a worker session, and the client that started the delegation
+is the session that delegated it. Only that session's own evidence speaks
+for that client: the worker's metadata and rows describe the worker, never
+the client that asked for the work. The coordinator journal named the
+delegating session, so the task's client evidence is that session's.
+
+The delegating session is resolved by its exact identity: the coordinator
+session the journal named, and the thread id extracted from it. A worker
+rollout is the root thread of the worker's own session, so it never lends
+the client the build its own engine recorded.
+*/
+function resolveTaskParentIdentity(
+    options: SessionDiagnosticsOptions,
+    taskScope: TaskReportScope
+): {
+    readonly clientSurface: SessionDiagnosticsReport["clientSurface"];
+    readonly clientVersion: ObservedClientVersion | undefined;
+} {
+    const coordinatorThreadId = extractCoordinatorThreadId(taskScope.parentSessionId);
+    const parentIds = [taskScope.parentSessionId, coordinatorThreadId].filter((id): id is string => id !== null);
+    const parent = resolveSessionEvidence({
+        ...options,
+        // A coordinator handle names the session inside it: the delegating
+        // session's own evidence is that session's.
+        id: coordinatorThreadId ?? taskScope.parentSessionId,
+        taskScope: undefined,
+        threadId: undefined,
+        includeItems: false
+    });
+    const parentThread =
+        parent.threads.find((thread) => parentIds.includes(thread.id)) ??
+        parent.threads.find((thread) => thread.sessionId !== null && parentIds.includes(thread.sessionId) && thread.parentId === null);
+    const parentPin =
+        parent.acpPins.find((pin) => pin.sessionId === taskScope.parentSessionId) ??
+        parent.acpPins.find((pin) => parentIds.includes(pin.sessionId)) ??
+        parent.acpPins.find((pin) => pin.acpSessionId !== null && parentIds.includes(pin.acpSessionId)) ??
+        null;
+    const parentThreadIds = [...parentIds, parentThread?.id, parentThread?.sessionId].filter((id): id is string => id !== null && id !== undefined);
+    // A managed delegating session's rollout was written by the executor
+    // that ran the turn, so the build it recorded is the executor's. The
+    // client's own build is the one the request reported or the pin kept.
+    const isManaged = parentPin !== null;
+    const requestSurface = observedClientSurface(parent.rows, parentThreadIds);
+    const clientSurface =
+        parent.native?.clientSurface ??
+        (parent.hasNativeChatgptEvidence
+            ? "chatgpt"
+            : isManaged
+              ? (parentPin?.clientSurface ?? parentThread?.clientSurface ?? requestSurface ?? null)
+              : (parentThread?.clientSurface ?? requestSurface ?? null));
+    // The delegating client's own build: the build its own session
+    // recorded, else the build the peer host reported beside its own
+    // identifier, else the origin the canonical pin ledger kept.
+    const fromSessionMeta = clientVersionFromReportedBuild(clientSurface, parentThread?.cliVersion ?? null, "codex_session_meta") ?? undefined;
+    const fromRows = observedClientVersion(parent.rows, parentThreadIds, clientSurface);
+    // The origin the canonical pin ledger kept belongs to the surface that
+    // reported it: a pin that named another client never lends its build.
+    const persistedOrigin =
+        parentPin !== null && parentPin.clientSurface === clientSurface
+            ? persistedClientVersionForSurface(parentPin.clientVersion, clientSurface)
+            : undefined;
+    const persisted = persistedOrigin !== undefined && isClientOwnBuild(clientSurface, persistedOrigin.source) ? persistedOrigin : undefined;
+    return { clientVersion: isManaged ? (fromRows ?? persisted) : (fromRows ?? persisted ?? fromSessionMeta), clientSurface };
+}
+
+/**
+Expose Antigravity invocation hooks only for the exact whole native session.
+A task, thread, managed pin alias or ambiguous rollout identity cannot borrow
+the native root's evidence.
+*/
+function readNativeInvocationEvidence(
+    options: SessionDiagnosticsOptions,
+    native: ResolvedNativeContext["native"],
+    ledgerPins: readonly AcpPinRecord[],
+    threads: readonly SessionThreadTrace[]
+): NativeInvocationEvidence | null {
+    if (options.taskScope !== undefined || options.threadId !== undefined || native?.clientSurface !== "antigravity_ide") return null;
+    const hostId = nativeSessionHostId(native.id);
+    if (hostId === null || (options.id !== native.id && options.id !== hostId)) return null;
+    const isMatch = (id: string | null) => id === hostId || id === native.id;
+    if (
+        ledgerPins.some((pin) => isMatch(pin.sessionId) || isMatch(pin.acpSessionId)) ||
+        threads.some((thread) => isMatch(thread.id) || isMatch(thread.sessionId))
+    )
+        return null;
+    return native.invocationEvidence ?? null;
 }
 
 /**
@@ -630,7 +995,8 @@ function readNativeTranscript(
 
 function serializeNativeSession(
     native: ResolvedNativeContext["native"],
-    transcript: NativeTranscriptEvidence | null
+    transcript: NativeTranscriptEvidence | null,
+    invocationEvidence: NativeInvocationEvidence | null
 ): SessionDiagnosticsReport["nativeSession"] | null {
     if (!native) return null;
     return {
@@ -646,7 +1012,8 @@ function serializeNativeSession(
         ...(native.workspaceHistory && native.workspaceHistory.length > 0 && { workspaceHistory: native.workspaceHistory }),
         ...(native.observedTurnsStatus !== undefined && { observedTurnsStatus: native.observedTurnsStatus }),
         ...(native.observedTurns !== undefined && { observedTurns: native.observedTurns }),
-        ...(transcript !== null && { transcript })
+        ...(transcript !== null && { transcript }),
+        ...(invocationEvidence !== null && { invocationEvidence })
     };
 }
 
@@ -886,21 +1253,9 @@ function resolveSessionLineage(
 }
 
 export async function buildSessionDiagnosticsReport(options: SessionDiagnosticsOptions): Promise<SessionDiagnosticsReport> {
-    const ledgerPins = readAcpPinLedger(options.codexHome);
-    const chatgptBindings = readChatgptWorkspaceBindings(options.codexHome);
-    const { resolvedNativeParentId, xacpxEvidence, threads, acpPins, standalonePins } = resolveSessionLineage(options, ledgerPins, chatgptBindings);
     const taskScope = options.taskScope;
-    const { delegatedTasks, peerRequests } = resolveDelegationScope(xacpxEvidence, taskScope);
-
-    const stamps = [
-        ...threads.flatMap((thread) => [thread.start, thread.end]),
-        ...acpPins.flatMap((pin) => [pin.createdAt, pin.updatedAt, pin.closedAt]),
-        ...delegatedTasks.flatMap((task) => [task.createdAt, task.updatedAt])
-    ]
-        .filter((value): value is string => typeof value === "string" && Number.isFinite(Date.parse(value)))
-        .sort(compareStrings);
-    const routerRange = resolveRouterRange(stamps, taskScope);
-    const rows = routerRange === null ? [] : readRouterEvents(options.routerLog, routerRange.start, routerRange.end);
+    const evidence = resolveSessionEvidence(options);
+    const { ledgerPins, resolvedNativeParentId, xacpxEvidence, threads, acpPins, standalonePins, delegatedTasks, peerRequests, rows } = evidence;
     const claimedRouterPins = new Set<string>();
     const router = [
         ...threads.map((thread) => {
@@ -913,25 +1268,16 @@ export async function buildSessionDiagnosticsReport(options: SessionDiagnosticsO
         ...standalonePins.map((pin) => summarizeRouterForPin(pin, rows, options.includeEvents))
     ];
     const { liveResult, efficiency } = await resolveMachineContext(options, taskScope);
-    const { native, linkedGoals, linkedGoalsStatus, hasNativeChatgptEvidence } = resolveNativeContext({
-        codexHome: options.codexHome,
-        routerLog: options.routerLog,
-        requestedId: options.id,
-        resolvedNativeParentId,
-        chatgptBindings,
-        threads,
-        acpPins,
-        xacpxEvidence
-    });
-    const { rootSessionId, clientSurface } = resolveRootIdentity({
-        native,
-        hasNativeChatgptEvidence,
-        resolvedNativeParentId,
-        threads,
-        acpPins,
-        chatgptBindings
-    });
-    const nativeSession = serializeNativeSession(native, readNativeTranscript(options, native, ledgerPins, threads));
+    const { native, linkedGoals, linkedGoalsStatus, hasNativeChatgptEvidence, rootSessionId } = evidence;
+    // A delegated task ran in a worker session, so its own evidence speaks
+    // for the worker and never for the client that started the delegation.
+    // The client of a task is the session that delegated it.
+    const parentIdentity = taskScope === undefined ? null : resolveTaskParentIdentity(options, taskScope);
+    const clientSurface = parentIdentity === null ? evidence.clientSurface : parentIdentity.clientSurface;
+    const clientVersion = parentIdentity === null ? evidence.clientVersion : parentIdentity.clientVersion;
+    const nativeTranscript = readNativeTranscript(options, native, ledgerPins, threads);
+    const invocationEvidence = readNativeInvocationEvidence(options, native, ledgerPins, threads);
+    const nativeSession = serializeNativeSession(native, nativeTranscript, invocationEvidence);
 
     const allEvents = sessionRouterEvents(threads, standalonePins, acpPins, rows);
     const events = options.threadId ? allEvents.filter((event) => event.thread === options.threadId) : allEvents;
@@ -977,6 +1323,7 @@ export async function buildSessionDiagnosticsReport(options: SessionDiagnosticsO
         requestedId: options.id,
         rootSessionId,
         clientSurface,
+        ...(clientVersion && { clientVersion }),
         scope: resolveReportScope(options, taskScope),
         ...(nativeSession && { nativeSession }),
         ...(acpPins.length > 0 && { acpPins }),
@@ -991,7 +1338,7 @@ export async function buildSessionDiagnosticsReport(options: SessionDiagnosticsO
         logs: taskScope === undefined ? readLogSummaries(options.codexHome) : [],
         live: liveResult.live,
         efficiency,
-        aggregates: computeAggregates(threads, router),
+        aggregates: computeAggregates(threads, router, native === undefined ? undefined : nativeTranscript),
         eventsPage: options.includeEvents
             ? paginate(events, options.eventsLimit, options.eventsOffset)
             : {

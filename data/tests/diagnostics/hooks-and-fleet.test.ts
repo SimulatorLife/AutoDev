@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
-import { appendFileSync, closeSync, fstatSync, openSync, readSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, closeSync, fstatSync, mkdirSync, openSync, readSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
+
+import { isSessionFleetScanResponse } from "@simulatorlife/autodev-core";
 
 import { scanRecentSessions } from "../../src/diagnostics/fleet-scan.ts";
 import { hookDenialsResponse, summarizeHookDenials } from "../../src/diagnostics/hook-denials.ts";
@@ -350,3 +352,154 @@ test("native lifecycle sessions displace stale rollouts in one bounded, ordered 
         cleanup();
     }
 });
+
+test(
+    "fleet scan aggregates observed native usage without double counting Codex rollouts or conflating partial with zero",
+    { skip: process.platform === "win32" },
+    () => {
+        const { home, routerLog, cleanup } = fixture();
+        try {
+            const projects = path.join(home, ".claude", "projects");
+            const project = path.join(projects, "-fleet-workspace");
+            mkdirSync(projects, { recursive: true, mode: 0o700 });
+            mkdirSync(project, { mode: 0o755 });
+
+            const observedUuid = "11111111-2222-4333-8444-555555555555";
+            const zeroUuid = "22222222-2222-4333-8444-555555555555";
+            const partialUuid = "33333333-2222-4333-8444-555555555555";
+            const managedUuid = "44444444-2222-4333-8444-555555555555";
+            const observedId = `native:claude_code:${observedUuid}`;
+            const zeroId = `native:claude_code:${zeroUuid}`;
+            const partialId = `native:claude_code:${partialUuid}`;
+            const managedId = `native:claude_code:${managedUuid}`;
+
+            const nativeEvent = (thread: string, timestamp: string) =>
+                JSON.stringify({
+                    schema: "autodev-router-event-v1",
+                    phase: "native_session",
+                    origin: "native_session",
+                    timestamp,
+                    thread,
+                    outcome: "start",
+                    clientSurface: "claude_code"
+                });
+            const assistantRow = (
+                sessionId: string,
+                requestId: string,
+                usage: { input_tokens: number; cache_read_input_tokens: number; cache_creation_input_tokens: number; output_tokens: number }
+            ) =>
+                JSON.stringify({
+                    type: "assistant",
+                    sessionId,
+                    entrypoint: "claude-desktop",
+                    isSidechain: false,
+                    timestamp: "2026-09-20T12:00:00.000Z",
+                    version: "2.1.358",
+                    requestId,
+                    message: { id: `msg-${requestId}`, stop_reason: "end_turn", usage }
+                }) + "\n";
+
+            writeFileSync(
+                path.join(project, `${observedUuid}.jsonl`),
+                assistantRow(observedUuid, "req-obs", {
+                    input_tokens: 10,
+                    cache_read_input_tokens: 20,
+                    cache_creation_input_tokens: 5,
+                    output_tokens: 15
+                }),
+                { mode: 0o644 }
+            );
+            writeFileSync(
+                path.join(project, `${zeroUuid}.jsonl`),
+                assistantRow(zeroUuid, "req-zero", {
+                    input_tokens: 0,
+                    cache_read_input_tokens: 0,
+                    cache_creation_input_tokens: 0,
+                    output_tokens: 0
+                }),
+                { mode: 0o644 }
+            );
+            writeFileSync(
+                path.join(project, `${managedUuid}.jsonl`),
+                assistantRow(managedUuid, "req-managed", {
+                    input_tokens: 999,
+                    cache_read_input_tokens: 0,
+                    cache_creation_input_tokens: 0,
+                    output_tokens: 1
+                }),
+                { mode: 0o644 }
+            );
+            mkdirSync(path.join(home, "run"), { recursive: true, mode: 0o700 });
+            chmodSync(path.join(home, "run"), 0o700);
+            writeFileSync(
+                path.join(home, "run", "acp-pins.json"),
+                JSON.stringify({
+                    schema: "autodev-acp-pins-v1",
+                    pid: process.pid,
+                    updatedAt: "2026-09-20T12:00:00.000Z",
+                    pins: [
+                        {
+                            sessionId: "managed-child-session",
+                            parentSessionId: null,
+                            acpSessionId: managedUuid,
+                            role: "worker",
+                            provider: "anthropic",
+                            model: "fixture-model",
+                            reasoningEffort: null,
+                            transport: "acp",
+                            cwd: home,
+                            createdAt: "2026-09-20T12:00:00.000Z",
+                            updatedAt: "2026-09-20T12:00:00.000Z",
+                            closedAt: null
+                        }
+                    ]
+                }),
+                { mode: 0o600 }
+            );
+
+            appendFileSync(
+                routerLog,
+                `\n${nativeEvent(observedId, "2026-09-20T12:00:00.000Z")}\n${nativeEvent(zeroId, "2026-09-20T12:01:00.000Z")}\n${nativeEvent(managedId, "2026-09-20T12:02:00.000Z")}\n`
+            );
+
+            const baseline = scanRecentSessions({ codexHome: home, routerLog, limit: 10 });
+            const scan = scanRecentSessions({ codexHome: home, routerLog, limit: 10, claudeProjectsRoot: projects });
+            assert.equal(isSessionFleetScanResponse(scan), true);
+            // Existing rollout token and Router accounting are preserved without double counting.
+            assert.equal(scan.totals.totalTokens, baseline.totals.totalTokens);
+            assert.equal(scan.totals.routerSessionsObserved, baseline.totals.routerSessionsObserved);
+            assert.equal(scan.totals.nativeUsage?.coverage, "observed");
+            assert.equal(scan.totals.nativeUsage?.sessionsObserved, 2);
+            assert.equal(scan.totals.nativeUsage?.sessionsPartial, 0);
+            assert.equal(scan.totals.nativeUsage?.usage.totalTokens, 50);
+            assert.equal(scan.sessions.find((row) => row.id === observedId)?.nativeUsage?.usage.totalTokens, 50);
+            assert.equal(scan.sessions.find((row) => row.id === zeroId)?.nativeUsage?.usage.totalTokens, 0);
+            assert.equal(scan.sessions.find((row) => row.id === managedId)?.nativeUsage, undefined);
+            assert.equal(scan.sessions.find((row) => row.rolloutCoverage === "observed")?.nativeUsage, undefined);
+
+            // Adding a partial native transcript degrades fleet native totalTokens to null rather than treating unknown as zero.
+            writeFileSync(
+                path.join(project, `${partialUuid}.jsonl`),
+                assistantRow(partialUuid, "req-partial", {
+                    input_tokens: 7,
+                    cache_read_input_tokens: 0,
+                    cache_creation_input_tokens: 0,
+                    output_tokens: 3
+                }) + '{"incomplete":',
+                { mode: 0o644 }
+            );
+            appendFileSync(routerLog, `${nativeEvent(partialId, "2026-09-20T12:03:00.000Z")}\n`);
+            const partialScan = scanRecentSessions({ codexHome: home, routerLog, limit: 10, claudeProjectsRoot: projects });
+            assert.equal(isSessionFleetScanResponse(partialScan), true);
+            assert.equal(partialScan.totals.nativeUsage?.coverage, "partial");
+            assert.equal(partialScan.totals.nativeUsage?.sessionsObserved, 2);
+            assert.equal(partialScan.totals.nativeUsage?.sessionsPartial, 1);
+            assert.equal(partialScan.totals.nativeUsage?.usage.totalTokens, null);
+            assert.equal(partialScan.totals.nativeUsage?.usage.input.tokens, 17);
+            assert.equal(partialScan.sessions.find((row) => row.id === partialId)?.nativeUsage?.coverage, "partial");
+            assert.equal(partialScan.sessions.find((row) => row.id === partialId)?.nativeUsage?.usage.totalTokens, null);
+        } finally {
+            cleanup();
+        }
+    }
+);

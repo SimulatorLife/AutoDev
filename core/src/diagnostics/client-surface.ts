@@ -43,6 +43,85 @@ A bounded, metric-safe client surface.
 export type ClientSurface = (typeof CLIENT_SURFACES)[number];
 
 /**
+Where a client version came from.
+
+Every source is a host's own report of itself. A provider CLI, an ACP
+adapter, an executor or a locally installed build is never a source: those
+name a different program than the client that opened the session.
+*/
+export const CLIENT_VERSION_SOURCES = ["codex_session_meta", "http_user_agent"] as const;
+export type ClientVersionSource = (typeof CLIENT_VERSION_SOURCES)[number];
+
+/**
+The exact version a client reported about itself, with the evidence it came
+from. Distinct from the engine build a rollout or transcript records: that
+is the agent engine's build, not the app, IDE or terminal client that
+originated the session.
+*/
+export interface ObservedClientVersion {
+    readonly version: string;
+    readonly source: ClientVersionSource;
+}
+
+/**
+A client version as it is persisted in an origin record.
+
+The `surface` is the client surface that reported the build. A record
+written before a pin carried the surface that reported its version has
+none, and a version with no surface is evidence for no surface at all.
+*/
+export interface PersistedClientVersion extends ObservedClientVersion {
+    readonly surface?: ClientSurface | undefined;
+}
+
+/**
+A client version published with the surface that reported it.
+*/
+export interface PublishedClientVersion extends ObservedClientVersion {
+    readonly surface: ClientSurface;
+}
+
+/**
+The persisted client version an origin record carries, when the surface that
+reported it is the session's own effective client surface.
+
+A pin's own surface and the surface that reported the build it keeps are two
+different facts: a pin can pair one client's build with another client's
+surface, and the pair only speaks for a client when both name the same one.
+A persisted version is therefore evidence for a session only when the
+surface recorded beside it is that session's effective surface.
+*/
+export function persistedClientVersionForSurface(
+    version: PersistedClientVersion | undefined | null,
+    surface: ClientSurface | null
+): ObservedClientVersion | undefined {
+    return version && surface !== null && version.surface === surface ? { version: version.version, source: version.source } : undefined;
+}
+
+const VERSION_NUMBER_PATTERN = /^[0-9]{1,9}$/u;
+const VERSION_IDENTIFIER_PATTERN = /^[0-9A-Za-z.-]{1,32}$/u;
+const VERSION_DELIMITER_PATTERN = /[\t (]/u;
+
+/**
+A bounded product version that is safe to carry in session diagnostics.
+*/
+export function isClientVersion(value: unknown): value is string {
+    if (typeof value !== "string" || value.length > 64) return false;
+    const buildAt = value.indexOf("+");
+    const build = buildAt === -1 ? null : value.slice(buildAt + 1);
+    const withoutBuild = buildAt === -1 ? value : value.slice(0, buildAt);
+    const prereleaseAt = withoutBuild.indexOf("-");
+    const prerelease = prereleaseAt === -1 ? null : withoutBuild.slice(prereleaseAt + 1);
+    const numbers = (prereleaseAt === -1 ? withoutBuild : withoutBuild.slice(0, prereleaseAt)).split(".");
+    return (
+        numbers.length <= 4 &&
+        numbers.every((part) => VERSION_NUMBER_PATTERN.test(part)) &&
+        (prerelease === null || VERSION_IDENTIFIER_PATTERN.test(prerelease)) &&
+        (build === null || VERSION_IDENTIFIER_PATTERN.test(build))
+    );
+}
+
+/**
 The host-native clients whose lifecycle hooks or authenticated gateway
 observations report sessions outside managed Runtime turns. Shared by the
 Runtime's intake schema and Data's evidence reader.
@@ -278,6 +357,186 @@ export function clientSurfaceFromUserAgent(userAgent: string | null | undefined)
     if (!userAgent) return null;
     const versionSeparator = userAgent.indexOf("/");
     return clientSurfaceFromOriginator(versionSeparator === -1 ? userAgent : userAgent.slice(0, versionSeparator));
+}
+
+/**
+The label a client version carries for the surface it belongs to. A terminal
+client's version is its CLI version; an app's or an extension's is its app
+or IDE version; a client AutoDev cannot place reads as a client version.
+*/
+export type ClientVersionLabel = "CLI version" | "App version" | "IDE version" | "Client version";
+
+const CLI_VERSION_LABEL = "CLI version";
+const APP_VERSION_LABEL = "App version";
+const IDE_VERSION_LABEL = "IDE version";
+const CLIENT_VERSION_LABEL = "Client version";
+
+const CLIENT_VERSION_LABELS: Readonly<Record<ClientSurface, ClientVersionLabel>> = {
+    codex_desktop: APP_VERSION_LABEL,
+    codex_cli: CLI_VERSION_LABEL,
+    codex_exec: CLI_VERSION_LABEL,
+    codex_vscode: IDE_VERSION_LABEL,
+    claude_code: CLIENT_VERSION_LABEL,
+    copilot_cli: CLI_VERSION_LABEL,
+    minimax_code: CLIENT_VERSION_LABEL,
+    antigravity_ide: IDE_VERSION_LABEL,
+    chatgpt: CLIENT_VERSION_LABEL,
+    other: CLIENT_VERSION_LABEL
+};
+
+/**
+The label a client version carries for the surface it belongs to.
+*/
+export function clientVersionLabel(surface: ClientSurface | null): ClientVersionLabel {
+    return surface === null ? CLIENT_VERSION_LABEL : CLIENT_VERSION_LABELS[surface];
+}
+
+/**
+The label the evidence a client version came from carries.
+
+A version is only readable beside the evidence it came from: a build the
+Codex core recorded in the session metadata it wrote itself, or a build the
+peer host reported in the request that opened the session.
+*/
+export function clientVersionSourceLabel(source: ClientVersionSource): string {
+    return source === "codex_session_meta" ? "Codex session metadata" : "client request User-Agent";
+}
+
+/**
+The clients whose own contract carries a build of themselves.
+
+A Codex-shaped client reports one. The CLI process writes the build it ran
+into the session metadata it wrote itself, and the Codex app and its VS Code
+extension drive `codex app-server`, whose `initialize` contract carries the
+client's `clientInfo.version`, which the app-server presents beside the
+client's own identifier. No other client reports a build of itself to
+AutoDev.
+*/
+const CLIENT_VERSION_CHANNEL_SURFACES: ReadonlySet<ClientSurface> = new Set<ClientSurface>([
+    "codex_cli",
+    "codex_exec",
+    "codex_desktop",
+    "codex_vscode"
+]);
+
+/**
+The clients that are the very process that reported the build.
+
+The Codex core writes its own build into the session metadata it writes, so
+for the terminal CLI and `codex exec` that build is the client's own. The
+Codex app and its VS Code extension embed that core, so the build their
+session metadata records is the core's.
+*/
+const CODEX_PROCESS_CLIENTS: ReadonlySet<ClientSurface> = new Set<ClientSurface>(["codex_cli", "codex_exec"]);
+
+/**
+Whether the client reports a build of itself in the evidence AutoDev reads.
+*/
+export function hasClientVersionChannel(surface: ClientSurface | null): boolean {
+    return surface !== null && CLIENT_VERSION_CHANNEL_SURFACES.has(surface);
+}
+
+/**
+Whether a build a host reported identifies the client itself.
+
+A peer that names itself in its own request reports its own version: the
+Codex app-server `initialize` contract carries the client's
+`clientInfo.version`, and the app-server presents that build beside the
+identifier it was given, so the build beside `Codex Desktop` or
+`codex_vscode` is that client's own build.
+
+A build a host recorded about the engine it runs -- the Codex core's
+`cli_version` in a rollout -- is the engine's build. It is the client's own
+version only when the client is that process.
+*/
+export function isClientOwnBuild(surface: ClientSurface | null, source: ClientVersionSource): boolean {
+    if (surface === null) return false;
+    if (source === "http_user_agent") return CLIENT_VERSION_CHANNEL_SURFACES.has(surface);
+    return CODEX_PROCESS_CLIENTS.has(surface);
+}
+
+/**
+The client version a host reported about itself, when the reported build is
+the client's own. A build that only identifies an embedded engine, an
+adapter or an installed program is not a client version.
+*/
+export function clientVersionFromReportedBuild(
+    surface: ClientSurface | null,
+    version: string | null | undefined,
+    source: ClientVersionSource
+): ObservedClientVersion | null {
+    if (!isClientOwnBuild(surface, source) || !isClientVersion(version)) return null;
+    return { version, source };
+}
+
+/**
+The build a client reported beside its own identifier.
+
+A client that drives the Codex core -- the Codex app and its VS Code
+extension -- initializes the app-server with its own identity and version.
+The app-server's `initialize` handler formats the `clientInfo` it was
+given as `user_agent_suffix = format!("{name}; {version}")`, and the
+core's `User-Agent` builder appends that suffix as its final
+`(<name>; <version>)` group
+(`codex-rs/app-server/src/request_processors/initialize_processor.rs`
+and `codex-rs/login/src/auth/default_client.rs`). The client's own build
+is therefore in that final group, while the build in the leading product
+version is the core's own: `Codex Desktop/0.178.0 (Ubuntu 24.4.0; x86_64)
+unknown (Codex Desktop; 26.1212.42035)` carries the bundled Codex build
+first and the Codex app's own build last.
+
+Only the final group is read, and only when its name is the originator that
+produced the product token and resolves to the same client surface: a
+matching-looking group elsewhere in the `User-Agent` is not the client's
+report.
+*/
+function reportedClientBuild(userAgent: string, product: string, surface: ClientSurface): string | null {
+    const suffixStart = userAgent.lastIndexOf(" (");
+    if (suffixStart === -1 || !userAgent.endsWith(")")) return null;
+    const suffix = userAgent.slice(suffixStart + 2, -1);
+    const nameSeparator = suffix.indexOf("; ");
+    if (nameSeparator < 1) return null;
+    const reportedProduct = suffix.slice(0, nameSeparator);
+    if (reportedProduct !== product || clientSurfaceFromOriginator(reportedProduct) !== surface) return null;
+    const version = suffix.slice(nameSeparator + 2);
+    return isClientVersion(version) ? version : null;
+}
+
+/**
+Read the client's own build only when the User-Agent product token
+independently names the same recognized client surface the caller resolved.
+
+The product token may be longer than a conventional HTTP product token
+("Codex Desktop/…"). The core builds its `User-Agent` as
+`<originator>/<core build> …` and appends the final `(<name>; <version>)`
+group the app-server's `initialize` contract produces
+(`codex-rs/login/src/auth/default_client.rs`,
+`codex-rs/app-server/src/request_processors/initialize_processor.rs`), so a
+Codex `User-Agent` carries two builds: the one after the product token is
+the Codex core's own build, and the one beside the client's identifier is
+the build the client reported. A terminal client is the core process, so the
+build it names is its own. The Codex app and its VS Code extension drive the
+core, so only the build beside their identifier is theirs. The leading
+product version is the core's build and engine evidence, so it is never
+validated as a client version before the client's own report is read; only a
+terminal client, which is that very core process, reads that slot as its
+own. The version itself is a strict, bounded dotted numeric version with
+optional prerelease/build identifiers. Other providers and browser
+User-Agents do not contribute a client version.
+*/
+export function clientVersionFromUserAgent(userAgent: string | null | undefined, surface: ClientSurface | null): string | null {
+    if (surface === null || !userAgent || userAgent.length > 1024 || !isClientOwnBuild(surface, "http_user_agent")) return null;
+    const versionSeparator = userAgent.indexOf("/");
+    if (versionSeparator < 1) return null;
+    const product = userAgent.slice(0, versionSeparator);
+    if (clientSurfaceFromOriginator(product) !== surface) return null;
+    if (CODEX_PROCESS_CLIENTS.has(surface)) {
+        const productVersion = userAgent.slice(versionSeparator + 1);
+        const delimiter = productVersion.search(VERSION_DELIMITER_PATTERN);
+        const version = delimiter === -1 ? productVersion : productVersion.slice(0, delimiter);
+        return isClientVersion(version) ? version : null;
+    }
+    return reportedClientBuild(userAgent, product, surface);
 }
 
 /**

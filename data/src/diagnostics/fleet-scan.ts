@@ -14,18 +14,24 @@ import {
     type FleetDelegationTotals,
     type FleetScanTotals,
     type FleetSessionRow,
+    nativeSessionHostId,
     type RecentSessionSummary,
     SESSION_FLEET_SCAN_SCHEMA,
     type SessionDelegationSummary,
     type SessionDelegationTask,
     type SessionFleetScanResponse,
+    type SessionNativeUsageAggregate,
     type SessionRouterSummary,
     type SessionThreadTrace,
+    summarizeFleetNativeUsageTotals,
+    summarizeNativeTranscriptUsageAggregate,
     type ToolFailureCategory
 } from "@simulatorlife/autodev-core";
 
 import { isExactThreadAcpPin, matchThreadAcpPin, readAcpPinLedger } from "./acp-pins.ts";
 import { readChatgptWorkspaceBindings } from "./chatgpt-bindings.ts";
+import { isClaudeTranscriptSessionId } from "./claude-native-transcript.ts";
+import { readClaudeNativeTranscript } from "./claude-native-transcript-file.ts";
 import { coordinatorDelegationRecords, observedDelegationIds, summarizeDelegation } from "./delegation.ts";
 import type { MutableFleetRow } from "./mutable-session-types.ts";
 import { listRecentSessionsResponse, readHeadMeta, rolloutFiles, rolloutRoots } from "./rollout-discovery.ts";
@@ -98,6 +104,7 @@ interface SessionFleetAccumulator {
     failureCounts: Map<ToolFailureCategory, number>;
     hasTokenEvidence: boolean;
     hasRouterEvidence: boolean;
+    nativeUsage?: SessionNativeUsageAggregate | undefined;
 }
 
 /**
@@ -223,7 +230,7 @@ function publishDelegationTotals(totals: MutableDelegationCounts, knownTasks: Re
     };
 }
 
-function publishSessionRow({ row, failureCounts, hasTokenEvidence, hasRouterEvidence }: SessionFleetAccumulator): FleetSessionRow {
+function publishSessionRow({ row, failureCounts, hasTokenEvidence, hasRouterEvidence, nativeUsage }: SessionFleetAccumulator): FleetSessionRow {
     const hasRollout = row.rolloutCoverage === "observed";
     const topFailure = failureCounts
         .entries()
@@ -245,7 +252,8 @@ function publishSessionRow({ row, failureCounts, hasTokenEvidence, hasRouterEvid
         routerRequests: hasRouterEvidence ? row.routerRequests : null,
         routerFailures: hasRouterEvidence ? row.routerFailures : null,
         routerSkipped: hasRouterEvidence ? row.routerSkipped : null,
-        providers: hasRouterEvidence ? row.providers : null
+        providers: hasRouterEvidence ? row.providers : null,
+        ...(nativeUsage !== undefined && { nativeUsage })
     };
 }
 
@@ -256,6 +264,10 @@ export interface FleetScanOptions {
     readonly codexHome: string;
     readonly routerLog: string;
     readonly limit: number;
+    /**
+    Trusted Runtime-derived standard Claude project root; never query-controlled.
+    */
+    readonly claudeProjectsRoot?: string | undefined;
 }
 
 function lineageStamps(lineage: ReturnType<typeof resolveLineageSeeds>): string[] {
@@ -276,6 +288,7 @@ function prepareFleetEvidence(options: FleetScanOptions) {
     const chatgptBindings = readChatgptWorkspaceBindings(options.codexHome);
     const bySession = rolloutsForSelectedSessions(options.codexHome, new Set(recent.map((session) => session.id)));
     const tracedBySession = new Map<string, SessionThreadTrace[]>();
+    const tracedThreadIds = new Set<string>();
     const nativeLineages = new Map<string, ReturnType<typeof resolveLineageSeeds>>();
     const matchedPinIds = new Set<string>();
     const claimedRouterPins = new Set<string>();
@@ -287,6 +300,8 @@ function prepareFleetEvidence(options: FleetScanOptions) {
         tracedBySession.set(session.id, traces);
         totalThreads += traces.length;
         for (const trace of traces) {
+            tracedThreadIds.add(trace.id);
+            if (trace.sessionId) tracedThreadIds.add(trace.sessionId);
             if (trace.start) stamps.push(trace.start);
             if (trace.end) stamps.push(trace.end);
             const matched = matchThreadAcpPin(trace, ledgerPins);
@@ -302,7 +317,19 @@ function prepareFleetEvidence(options: FleetScanOptions) {
     const instants = stamps.filter((stamp) => Number.isFinite(Date.parse(stamp))).sort(compareStrings);
     const rows = instants.length > 0 ? readRouterEvents(options.routerLog, shift(instants[0]!, -5), shift(instants.at(-1)!, 60)) : [];
 
-    return { recent, ledgerPins, coordinatorEvidence, tracedBySession, nativeLineages, matchedPinIds, claimedRouterPins, rows, totalThreads };
+    return {
+        recent,
+        ledgerPins,
+        coordinatorEvidence,
+        tracedBySession,
+        tracedThreadIds,
+        nativeLineages,
+        matchedPinIds,
+        claimedRouterPins,
+        rows,
+        totalThreads,
+        claudeProjectsRoot: options.claudeProjectsRoot
+    };
 }
 
 type FleetEvidence = ReturnType<typeof prepareFleetEvidence>;
@@ -313,6 +340,7 @@ interface FleetAggregation {
     readonly skippedReasons: Map<string, number>;
     readonly delegationTotals: MutableDelegationCounts;
     readonly knownTasks: Map<string, SessionDelegationTask>;
+    readonly nativeUsageRows: SessionNativeUsageAggregate[];
 }
 
 function createFleetAggregation({ recent, totalThreads }: FleetEvidence): FleetAggregation {
@@ -340,14 +368,35 @@ function createFleetAggregation({ recent, totalThreads }: FleetEvidence): FleetA
         inlineMcpCalls: 0
     };
     const knownTasks = new Map<string, SessionDelegationTask>();
-    return { totals, preToolReasons, skippedReasons, delegationTotals, knownTasks };
+    return { totals, preToolReasons, skippedReasons, delegationTotals, knownTasks, nativeUsageRows: [] };
+}
+
+function readFleetNativeUsage(
+    session: RecentSessionSummary,
+    traces: readonly SessionThreadTrace[],
+    { ledgerPins, tracedThreadIds, claudeProjectsRoot }: FleetEvidence
+): SessionNativeUsageAggregate | null {
+    if (claudeProjectsRoot === undefined || traces.length > 0 || session.clientSurface !== "claude_code") return null;
+    const hostId = nativeSessionHostId(session.id);
+    if (hostId === null || !isClaudeTranscriptSessionId(hostId)) return null;
+    const isMatch = (id: string | null) => id === hostId || id === session.id;
+    if (
+        tracedThreadIds.has(hostId) ||
+        tracedThreadIds.has(session.id) ||
+        ledgerPins.some((pin) => isMatch(pin.sessionId) || isMatch(pin.acpSessionId))
+    ) {
+        return null;
+    }
+    const aggregate = summarizeNativeTranscriptUsageAggregate(readClaudeNativeTranscript(claudeProjectsRoot, hostId));
+    return aggregate.coverage === "unavailable" ? null : aggregate;
 }
 
 function scanFleetSession(
     session: RecentSessionSummary,
-    { ledgerPins, coordinatorEvidence, tracedBySession, nativeLineages, matchedPinIds, claimedRouterPins, rows }: FleetEvidence,
-    { totals, preToolReasons, skippedReasons, delegationTotals, knownTasks }: FleetAggregation
+    evidence: FleetEvidence,
+    { totals, preToolReasons, skippedReasons, delegationTotals, knownTasks, nativeUsageRows }: FleetAggregation
 ): FleetSessionRow {
+    const { ledgerPins, coordinatorEvidence, tracedBySession, nativeLineages, matchedPinIds, claimedRouterPins, rows } = evidence;
     const traces = tracedBySession.get(session.id) ?? [];
     const rootTrace = traces.find((trace) => trace.parentId === null);
     const lineage = nativeLineages.get(session.id);
@@ -400,15 +449,28 @@ function scanFleetSession(
         claimedRouterPins.add(pin.sessionId);
         accumulateFleetRouter(summarizeRouterForPin(pin, rows, true), accumulator, skippedReasons);
     }
+    const nativeUsage = readFleetNativeUsage(session, traces, evidence);
+    if (nativeUsage !== null) {
+        accumulator.nativeUsage = nativeUsage;
+        nativeUsageRows.push(nativeUsage);
+    }
     if (traces.length > 0) totals.rolloutSessionsObserved += 1;
     if (accumulator.hasTokenEvidence) totals.tokenSessionsObserved += 1;
     if (accumulator.hasRouterEvidence) totals.routerSessionsObserved += 1;
     return publishSessionRow(accumulator);
 }
 
-function publishFleetTotals({ totals, preToolReasons, skippedReasons, delegationTotals, knownTasks }: FleetAggregation): FleetScanTotals {
+function publishFleetTotals({
+    totals,
+    preToolReasons,
+    skippedReasons,
+    delegationTotals,
+    knownTasks,
+    nativeUsageRows
+}: FleetAggregation): FleetScanTotals {
     const hasRollouts = totals.rolloutSessionsObserved > 0;
     const hasTokens = totals.tokenSessionsObserved > 0;
+    const nativeUsage = nativeUsageRows.length > 0 ? summarizeFleetNativeUsageTotals(nativeUsageRows) : undefined;
     return {
         sessions: totals.sessions,
         rolloutSessionsObserved: totals.rolloutSessionsObserved,
@@ -435,7 +497,8 @@ function publishFleetTotals({ totals, preToolReasons, skippedReasons, delegation
                       .slice(0, REASON_LIMIT)
                       .map(([key, count]) => ({ key, count }))
                 : null,
-        delegation: publishDelegationTotals(delegationTotals, knownTasks)
+        delegation: publishDelegationTotals(delegationTotals, knownTasks),
+        ...(nativeUsage !== undefined && (nativeUsage.sessionsObserved > 0 || nativeUsage.sessionsPartial > 0) && { nativeUsage })
     };
 }
 

@@ -68,6 +68,7 @@ const ARGUMENT_KEYS = ["tool_input", "toolInput", "tool_args", "toolArgs", "argu
 const SESSION_ID_KEYS = ["session_id", "sessionId", "conversation_id", "conversationId"] as const;
 const TURN_ID_KEYS = ["turn_id", "turnId"] as const;
 const ROLE_KEYS = ["agent_type", "agentType", "agentName", "role"] as const;
+const MODEL_KEYS = ["model", "modelName"] as const;
 const CWD_KEYS = ["cwd", "working_directory", "workingDirectory", "workspace_cwd", "repository_cwd"] as const;
 
 export function stringOrNull(value: unknown): string | null {
@@ -204,7 +205,8 @@ export function extractHookContext(
         pickHookString(record, TURN_ID_KEYS) ??
         (metadata ? pickHookString(metadata, TURN_ID_KEYS) : null);
     const reportedRole = pickHookString(record, ROLE_KEYS) ?? (metadata ? pickHookString(metadata, ROLE_KEYS) : null);
-    const model = stringOrNull(environment.AUTODEV_MODEL) ?? stringOrNull(record.model) ?? (metadata ? stringOrNull(metadata.model) : null);
+    const model =
+        stringOrNull(environment.AUTODEV_MODEL) ?? pickHookString(record, MODEL_KEYS) ?? (metadata ? pickHookString(metadata, MODEL_KEYS) : null);
     const provider =
         stringOrNull(environment.AUTODEV_PROVIDER) ?? stringOrNull(record.provider) ?? (metadata ? stringOrNull(metadata.provider) : null);
     const cwd = pickHookString(record, CWD_KEYS) ?? (metadata ? pickHookString(metadata, CWD_KEYS) : null);

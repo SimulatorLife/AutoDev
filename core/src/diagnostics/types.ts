@@ -20,11 +20,17 @@ import { z } from "zod";
 import type { AllocationCandidateVerdict } from "../routing/types.ts";
 import { type AcpPinRecord, acpPinRecordSchema } from "./acp-pins.ts";
 import { type SessionChangeAttributionReport, sessionChangeAttributionReportSchema } from "./change-attribution.ts";
-import { CLIENT_SURFACES, type ClientSurface } from "./client-surface.ts";
+import { CLIENT_SURFACES, CLIENT_VERSION_SOURCES, type ClientSurface, isClientVersion, type ObservedClientVersion } from "./client-surface.ts";
 import {
+    type FleetNativeUsageTotals,
+    fleetNativeUsageTotalsSchema,
+    type NativeInvocationEvidence,
+    nativeInvocationEvidenceSchema,
     type NativeTranscriptEvidence,
     nativeTranscriptEvidenceSchema,
     type NativeTranscriptTurnsEvidence,
+    type SessionNativeUsageAggregate,
+    sessionNativeUsageAggregateSchema,
     standaloneNativeTranscriptTurnsEvidenceSchema
 } from "./native-transcript.ts";
 import { TASK_FAILURE_KINDS, type TaskFailureKind } from "./task-diagnostics.ts";
@@ -358,6 +364,15 @@ export interface SessionRouterEventRow {
     readonly errorName?: string | null;
     readonly errorCode?: string | null;
     /**
+  The client surface the router observed on the request, when it did.
+  */
+    readonly clientSurface?: ClientSurface;
+    /**
+  The exact client product version the request's `User-Agent` reported for
+  the observed client surface, when it named one.
+  */
+    readonly clientVersion?: string;
+    /**
   The candidates the routing policy walked for this request: every provider
   it refused before the one it chose, each with the reason it was refused.
 
@@ -625,6 +640,11 @@ export interface SessionDiagnosticsAggregates {
     readonly transportErrors: number;
     readonly providerHops: number;
     readonly byProvider: Readonly<Record<string, SessionRouterProviderStats>>;
+    /**
+    Coverage-aware observed native token usage (e.g. Claude Desktop project transcript),
+    kept separate from Codex rollout thread totals and managed Router accounting.
+    */
+    readonly nativeUsage?: SessionNativeUsageAggregate;
 }
 
 /**
@@ -668,6 +688,11 @@ export interface NativeSessionEvidence {
     readonly observedTurnsStatus?: NativeObservedTurnsStatus;
     readonly observedTurns?: readonly NativeObservedTurn[];
     readonly transcript?: NativeTranscriptEvidence;
+    /**
+    Host model invocations and session-level operation categories when the
+    native hook contract cannot safely join operations to invocations.
+    */
+    readonly invocationEvidence?: NativeInvocationEvidence;
 }
 
 /**
@@ -841,6 +866,12 @@ export interface SessionDiagnosticsReport {
   */
     readonly clientSurface: ClientSurface | null;
     /**
+  The exact version the originating client reported, present only when the
+  session's own request evidence named it. Absent means not observed; it is
+  never filled from the engine's `cliVersion` or a locally installed build.
+  */
+    readonly clientVersion?: ObservedClientVersion;
+    /**
   What the report answers for. Absent when the report was read for a session
   with no narrower scope.
   */
@@ -913,6 +944,11 @@ export interface FleetSessionRow {
     readonly routerSkipped: Readonly<Record<string, number>> | null;
     readonly providers: Readonly<Record<string, number>> | null;
     readonly delegation: SessionDelegationSummary;
+    /**
+    Coverage-aware observed native token usage for unmanaged native roots.
+    Kept separate from rollout token counters and managed Router accounting.
+    */
+    readonly nativeUsage?: SessionNativeUsageAggregate;
 }
 
 /**
@@ -964,6 +1000,11 @@ export interface FleetScanTotals {
           }[]
         | null;
     readonly delegation: FleetDelegationTotals;
+    /**
+    Coverage-aware observed native token usage across selected cohort sessions.
+    Kept separate from rollout token counters and managed Router accounting.
+    */
+    readonly nativeUsage?: FleetNativeUsageTotals;
 }
 
 /**
@@ -1088,6 +1129,8 @@ const nullableCountMapSchema = countMapSchema.nullable();
 const stringListSchema = z.array(z.string());
 export const stringRecordSchema = z.record(z.string(), z.string());
 const nullableClientSurfaceSchema = z.enum(CLIENT_SURFACES).nullable();
+const clientVersionSchema = z.string().refine(isClientVersion);
+const observedClientVersionSchema = z.object({ version: clientVersionSchema, source: z.enum(CLIENT_VERSION_SOURCES) });
 const toolFailureCategorySchema = z.enum(TOOL_FAILURE_CATEGORIES);
 
 const sessionToolFailureSchema = z.object({
@@ -1295,7 +1338,9 @@ const sessionRouterEventRowSchema = z.object({
     toolCalls: nullableFiniteNumberSchema,
     selection: nullableStringSchema,
     errorName: nullableStringSchema.optional(),
-    errorCode: nullableStringSchema.optional()
+    errorCode: nullableStringSchema.optional(),
+    clientSurface: z.enum(CLIENT_SURFACES).optional(),
+    clientVersion: clientVersionSchema.optional()
 });
 
 const sessionRouterProviderStatsSchema = z.object({
@@ -1449,7 +1494,8 @@ const sessionDiagnosticsAggregatesSchema = z
         exhaustionWaits: finiteNumberSchema,
         transportErrors: finiteNumberSchema,
         providerHops: finiteNumberSchema,
-        byProvider: providerStatsMapSchema
+        byProvider: providerStatsMapSchema,
+        nativeUsage: sessionNativeUsageAggregateSchema.optional()
     })
     .superRefine((aggregates, context) => {
         if ((aggregates.toolCallsTotal === null) !== (aggregates.toolCallsCoverage === "not_covered")) {
@@ -1497,7 +1543,8 @@ const nativeSessionEvidenceSchema = z.object({
     workspaceHistory: stringListSchema.optional(),
     observedTurnsStatus: z.enum(["observed", "partial", "unavailable"]).optional(),
     observedTurns: z.array(nativeObservedTurnSchema).optional(),
-    transcript: nativeTranscriptEvidenceSchema.optional()
+    transcript: nativeTranscriptEvidenceSchema.optional(),
+    invocationEvidence: nativeInvocationEvidenceSchema.optional()
 });
 
 const sessionDelegatedTaskEvidenceSchema = z.object({
@@ -1609,6 +1656,7 @@ export const sessionDiagnosticsReportSchema = z.object({
     requestedId: z.string(),
     rootSessionId: nullableStringSchema,
     clientSurface: nullableClientSurfaceSchema,
+    clientVersion: observedClientVersionSchema.optional(),
     scope: sessionDiagnosticsScopeSchema.optional(),
     nativeSession: nativeSessionEvidenceSchema.optional(),
     acpPins: z.array(acpPinRecordSchema).optional(),
@@ -1693,7 +1741,8 @@ const fleetSessionRowSchema = z
         routerFailures: nullableFiniteNumberSchema,
         routerSkipped: countMapSchema.nullable(),
         providers: countMapSchema.nullable(),
-        delegation: sessionDelegationSummarySchema
+        delegation: sessionDelegationSummarySchema,
+        nativeUsage: sessionNativeUsageAggregateSchema.optional()
     })
     .superRefine((row, context) => {
         const hasRollout = row.rolloutCoverage === "observed";
@@ -1753,7 +1802,8 @@ const fleetScanTotalsSchema = z
         toolFailuresByCategory: countMapSchema.nullable(),
         preToolUseReasons: z.array(reasonCountSchema).nullable(),
         routerSkippedByReason: z.array(keyCountSchema).nullable(),
-        delegation: fleetDelegationTotalsSchema
+        delegation: fleetDelegationTotalsSchema,
+        nativeUsage: fleetNativeUsageTotalsSchema.optional()
     })
     .superRefine((totals, context) => {
         const hasRollout = totals.rolloutSessionsObserved > 0;
@@ -1762,7 +1812,8 @@ const fleetScanTotalsSchema = z
             totals.rolloutSessionsObserved > totals.sessions ||
             totals.tokenSessionsObserved > totals.rolloutSessionsObserved ||
             totals.routerSessionsObserved > totals.sessions ||
-            totals.delegation.sessionsObserved > totals.rolloutSessionsObserved
+            totals.delegation.sessionsObserved > totals.rolloutSessionsObserved ||
+            (totals.nativeUsage !== undefined && totals.nativeUsage.sessionsObserved + totals.nativeUsage.sessionsPartial > totals.sessions)
         ) {
             context.addIssue({ code: "custom", message: "observed counts must belong to the selected session cohort" });
         }
@@ -1790,7 +1841,14 @@ export const sessionFleetScanResponseSchema = z
     })
     .strict()
     .superRefine(({ limit, sessions, totals }, context) => {
+        const nativeObserved = sessions.filter((row) => row.nativeUsage?.coverage === "observed").length;
+        const nativePartial = sessions.filter((row) => row.nativeUsage?.coverage === "partial").length;
+        const hasNativeMismatch =
+            totals.nativeUsage === undefined
+                ? nativeObserved !== 0 || nativePartial !== 0
+                : totals.nativeUsage.sessionsObserved !== nativeObserved || totals.nativeUsage.sessionsPartial !== nativePartial;
         if (
+            hasNativeMismatch ||
             sessions.length !== totals.sessions ||
             sessions.length > limit ||
             new Set(sessions.map((row) => row.id)).size !== sessions.length ||

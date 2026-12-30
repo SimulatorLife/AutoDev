@@ -16,11 +16,16 @@ read server-side to be read at all.
 
 import {
     type AcpPinRecord,
+    clientVersionLabel,
+    clientVersionSourceLabel,
     CODEX_ROUTER_MODEL_PROVIDER,
     compareStrings,
     type DelegatedTaskEvidence,
     formatClientSurface,
+    hasClientVersionChannel,
+    isClientOwnBuild,
     isNativeToolCallInFlight,
+    type NativeInvocationEvidence,
     type NativeObservedTurn,
     type NativeObservedTurnsStatus,
     type NativeTranscriptEvidence,
@@ -31,6 +36,7 @@ import {
     type SessionDelegatedTaskEvidence,
     type SessionDiagnosticsReport,
     type SessionLinkedGoalEvidence,
+    type SessionNativeUsageAggregate,
     type SessionPeerRequestEvidence,
     type SessionRouterEventRow,
     type SessionRouterSummary,
@@ -448,6 +454,12 @@ function scopedSessionPin(report: SessionDiagnosticsReport): AcpPinRecord | unde
 const NOT_APPLICABLE_LABEL = "Not applicable";
 
 /**
+The host reports no build of itself: its own contract carries none, so the
+version is absent rather than merely unread.
+*/
+const NOT_REPORTED_LABEL = "Not reported";
+
+/**
 The OpenCLI transport drives the operator's own ChatGPT conversation: the
 site confirms no model and reports no token usage, so those fields are
 facts of the transport, not readings that failed to arrive.
@@ -516,6 +528,12 @@ function scopedNativeTranscript(report: SessionDiagnosticsReport, state: Session
         : undefined;
 }
 
+function scopedNativeUsageAggregate(report: SessionDiagnosticsReport, state: SessionDiagnosticsViewState): SessionNativeUsageAggregate | undefined {
+    return state.scope.kind === "session" && state.threadId === undefined && report.scope?.kind !== "task" && !scopedSessionPin(report)
+        ? report.aggregates.nativeUsage
+        : undefined;
+}
+
 function renderHostVersionFields(
     report: SessionDiagnosticsReport,
     transcript: NativeTranscriptEvidence | undefined,
@@ -523,7 +541,9 @@ function renderHostVersionFields(
 ): React.JSX.Element[] {
     if (transcript?.host?.entrypoint === "claude-desktop") {
         return [
-            React.createElement(DetailValue, { key: "desktop-version", label: "Desktop app version" }, NOT_OBSERVED_VALUE),
+            // The Claude desktop app reports no build of its own. The
+            // transcript's runtime version is the engine's, never the app's.
+            React.createElement(DetailValue, { key: "app-version", label: "App version" }, NOT_REPORTED_LABEL),
             React.createElement(
                 DetailValue,
                 { key: "transcript-version", label: "Transcript runtime versions" },
@@ -532,15 +552,40 @@ function renderHostVersionFields(
         ];
     }
     if (report.nativeSession && !scopedSessionPin(report) && report.clientSurface !== "chatgpt") {
-        return [React.createElement(DetailValue, { key: "host-version", label: "Host version" }, NOT_OBSERVED_VALUE)];
+        // A native host's own hook contract carries no build of the host.
+        return [React.createElement(DetailValue, { key: "host-version", label: clientVersionLabel(report.clientSurface) }, NOT_REPORTED_LABEL)];
     }
     return [
-        React.createElement(
-            DetailValue,
-            { key: "cli-version", label: "CLI version" },
-            cliVersion ?? (report.clientSurface === "chatgpt" ? NOT_APPLICABLE_LABEL : NOT_OBSERVED_VALUE)
-        )
+        React.createElement(DetailValue, { key: "client-version", label: clientVersionLabel(report.clientSurface) }, clientVersionValue(report)),
+        // The engine build a rollout records is its own fact, never the
+        // originating client's version.
+        ...(cliVersion && cliVersion !== report.clientVersion?.version
+            ? [React.createElement(DetailValue, { key: "engine-version", label: "Codex engine version" }, cliVersion)]
+            : [])
     ];
+}
+
+/**
+The exact version the originating client reported, with the evidence it came
+from. A delegated task is read against the client that delegated it, so that
+client's own evidence speaks for it. A browser chat is not a client program
+with a build of its own, and a managed worker session is not the
+originating client's own session.
+*/
+function clientVersionValue(report: SessionDiagnosticsReport): React.ReactNode {
+    // A version beside a surface that does not identify the client is not the
+    // client's own version, whoever reported it.
+    if (report.clientVersion && isClientOwnBuild(report.clientSurface, report.clientVersion.source)) {
+        return `${report.clientVersion.version} (${clientVersionSourceLabel(report.clientVersion.source)})`;
+    }
+    if (report.clientSurface === "chatgpt") return NOT_APPLICABLE_LABEL;
+    // A task is read against the client that delegated it, so the worker's own
+    // pin is no reason to read the client's version as not applicable.
+    if (report.scope?.kind !== "task" && scopedSessionPin(report)) return NOT_APPLICABLE_LABEL;
+    // A host that never reports a build of itself is reported as such; a
+    // client that could report one but whose record carries none, and a
+    // session with no observed client at all, is not observed.
+    return report.clientSurface === null || hasClientVersionChannel(report.clientSurface) ? NOT_OBSERVED_VALUE : NOT_REPORTED_LABEL;
 }
 
 function renderContextHeader(report: SessionDiagnosticsReport, now: number, state: SessionDiagnosticsViewState): React.JSX.Element {
@@ -1113,6 +1158,148 @@ function renderNativeTokenField(field: NativeRequestEvidence["usage"]["input"], 
             "span",
             { className: MUTED_META_CLASS },
             `${count(field.observedRequests)} of ${count(requests.requests)} recorded requests`
+        )
+    );
+}
+
+function renderNativeUsageAggregateField(
+    field: SessionNativeUsageAggregate["usage"]["input"],
+    requestCount: number,
+    aggregateCoverage: SessionNativeUsageAggregate["coverage"]
+): React.JSX.Element {
+    const isPartial = aggregateCoverage !== "observed" || field.observedRequests !== requestCount;
+    const value = field.tokens === null ? NOT_OBSERVED_VALUE : recordedCount(field.tokens, isPartial ? "partial" : "observed");
+    return React.createElement(
+        "span",
+        { className: FLEX_COLUMN_GAP_CLASS },
+        React.createElement("span", null, value),
+        React.createElement("span", { className: MUTED_META_CLASS }, `${count(field.observedRequests)} of ${count(requestCount)} recorded requests`)
+    );
+}
+
+function renderNativeUsageAggregateGrid(nativeUsage: SessionNativeUsageAggregate): React.JSX.Element {
+    const { usage } = nativeUsage;
+    const totalValue = count(usage.totalTokens);
+    const coverageSummary = `${usage.coverage}: ${count(usage.completeRequests)} of ${count(nativeUsage.requests)} requests complete`;
+    const inputField = renderNativeUsageAggregateField(usage.input, nativeUsage.requests, nativeUsage.coverage);
+    const outputField = renderNativeUsageAggregateField(usage.output, nativeUsage.requests, nativeUsage.coverage);
+    const cacheReadField = renderNativeUsageAggregateField(usage.cacheReadInput, nativeUsage.requests, nativeUsage.coverage);
+    const cacheCreationField = renderNativeUsageAggregateField(usage.cacheCreationInput, nativeUsage.requests, nativeUsage.coverage);
+    return React.createElement(
+        DetailGrid,
+        { columns: 4 },
+        React.createElement(DetailValue, { label: "Native total tokens" }, totalValue),
+        React.createElement(DetailValue, { label: "Token coverage" }, coverageSummary),
+        React.createElement(DetailValue, { label: "Reported input tokens" }, inputField),
+        React.createElement(DetailValue, { label: "Output tokens" }, outputField),
+        React.createElement(DetailValue, { label: "Cache-read input tokens" }, cacheReadField),
+        React.createElement(DetailValue, { label: "Cache-creation input tokens" }, cacheCreationField)
+    );
+}
+
+const INVOCATION_BOUNDARY_LABELS: Readonly<Record<NativeInvocationEvidence["segments"][number]["boundary"], string>> = {
+    ended_by_post_invocation: "PostInvocation observed",
+    ended_by_next_invocation: "Next invocation observed",
+    open: "Still open",
+    unknown: NOT_OBSERVED_LABEL
+};
+
+function invocationBoundaryLabel(boundary: NativeInvocationEvidence["segments"][number]["boundary"]): string {
+    return INVOCATION_BOUNDARY_LABELS[boundary];
+}
+
+const INVOCATION_COVERAGE_COPY: Readonly<Record<NativeInvocationEvidence["coverage"], string>> = {
+    observed:
+        "Observed Antigravity model invocation boundaries. Tool counts are session-level because the hook contract does not link tool events to a model invocation.",
+    partial: "Partial hook evidence. Missing, unmatched, duplicate or bounded rows may hide invocations or tool events.",
+    unavailable: "No complete Antigravity invocation snapshot is available."
+};
+
+const INVOCATION_OPERATION_COVERAGE_LABELS: Readonly<Record<NativeInvocationEvidence["operations"]["coverage"], string>> = {
+    unavailable: "Tool operation coverage unavailable",
+    partial: "Partial tool operation coverage",
+    observed: "Observed tool operation starts"
+};
+
+function renderNativeInvocationMetricGrid(evidence: NativeInvocationEvidence, operationCoverageLabel: string): React.JSX.Element {
+    const values: readonly { label: string; value: React.ReactNode }[] = [
+        { label: "Invocation starts", value: count(evidence.totalStarts) },
+        { label: "Unmatched invocation ends", value: count(evidence.unmatchedEnds) },
+        {
+            label: "Tool operations",
+            value: `${operationCoverageLabel}: ${count(evidence.operations.totalOperations)}`
+        },
+        { label: "Unidentified operations", value: count(evidence.operations.unidentifiedOperations) },
+        { label: "Token usage", value: "Not reported by hooks" }
+    ];
+    return React.createElement(
+        DetailGrid,
+        { columns: 4 },
+        ...values.map(({ label, value }) => React.createElement(DetailValue, { key: label, label }, value))
+    );
+}
+
+function renderNativeInvocationSegment(segment: NativeInvocationEvidence["segments"][number]): React.JSX.Element {
+    return React.createElement(
+        "li",
+        { key: segment.index, className: FLEX_COLUMN_GAP_CLASS },
+        React.createElement("span", null, `Invocation ${segment.index + 1}: ${invocationBoundaryLabel(segment.boundary)}`),
+        React.createElement(
+            "span",
+            { className: MUTED_BODY_CLASS },
+            `Model: ${segment.model ?? NOT_OBSERVED_VALUE}; started: ${segment.startedAt ?? NOT_OBSERVED_VALUE}; ended: ${segment.endedAt ?? NOT_OBSERVED_VALUE}`
+        )
+    );
+}
+
+function renderNativeInvocationSegments(segments: NativeInvocationEvidence["segments"]): React.JSX.Element | null {
+    if (segments.length === 0) return null;
+    return React.createElement("ol", { className: "list-decimal space-y-2 pl-5" }, ...segments.map(renderNativeInvocationSegment));
+}
+
+function renderNativeInvocationEvidencePanel(evidence: NativeInvocationEvidence | undefined): React.JSX.Element | null {
+    if (evidence === undefined) return null;
+    const operationCategories =
+        Object.entries(evidence.operations.byCategory)
+            .filter(([, value]) => value > 0)
+            .map(([category, value]) => `${category}: ${count(value)}`)
+            .join(", ") || "No categorized tool starts observed";
+    const operationCoverageLabel = INVOCATION_OPERATION_COVERAGE_LABELS[evidence.operations.coverage];
+    const content: React.ReactNode[] = [
+        React.createElement(
+            "p",
+            {
+                className: evidence.coverage === "partial" ? CALLOUT_WARNING_CLASS : MUTED_BODY_CLASS,
+                role: evidence.coverage === "partial" ? "status" : undefined
+            },
+            INVOCATION_COVERAGE_COPY[evidence.coverage]
+        ),
+        React.createElement(
+            "p",
+            { className: MUTED_BODY_CLASS },
+            "These are model invocations, not human turns. The hook contract does not report token usage or safely join tool calls to a model invocation."
+        ),
+        renderNativeInvocationMetricGrid(evidence, operationCoverageLabel),
+        React.createElement("p", { className: MUTED_BODY_CLASS }, `Operation categories: ${operationCategories}`)
+    ];
+    const segments = renderNativeInvocationSegments(evidence.segments);
+    if (segments !== null) content.push(segments);
+    return panel("Antigravity model invocations and tool activity", React.createElement("div", { className: PANEL_CONTENT_STACK_CLASS }, ...content));
+}
+
+function renderNativeUsageAggregatePanel(nativeUsage: SessionNativeUsageAggregate | undefined): React.JSX.Element | null {
+    if (nativeUsage === undefined || nativeUsage.coverage === "unavailable") return null;
+    const scopeLabel =
+        nativeUsage.coverage === "partial"
+            ? "Partial observed native usage snapshot; unknown fields are not counted as zero and charges are not inferred."
+            : "Observed native usage from host evidence; kept separate from managed Router usage and billing.";
+    return panel(
+        "Observed native usage",
+        React.createElement(
+            "div",
+            { className: PANEL_CONTENT_STACK_CLASS },
+            React.createElement("p", { className: MUTED_BODY_CLASS }, scopeLabel),
+            renderNativeUsageAggregateGrid(nativeUsage)
         )
     );
 }
@@ -2294,6 +2481,7 @@ function renderOverview(
     const isNativeWithoutRollouts = report.nativeSession !== undefined && report.threads.length === 0;
 
     const transcript = scopedNativeTranscript(report, state);
+    const nativeUsageAggregate = scopedNativeUsageAggregate(report, state);
     const nativeSessionPanel = report.nativeSession
         ? panel(
               scopedSessionPin(report) ? "Parent native session" : "Native session",
@@ -2305,7 +2493,9 @@ function renderOverview(
                       ? React.createElement(
                             "p",
                             { className: MUTED_BODY_CLASS },
-                            "Native session transcript, host model usage and turn completion are not observed for this scope. The session's MCP tool calls and linked delegated child sessions are reported separately below."
+                            report.nativeSession?.invocationEvidence
+                                ? "Native transcript, token usage and human turn completion are not observed. Host invocations and session-level operation categories are shown separately."
+                                : "Native session transcript, host model usage and turn completion are not observed for this scope. The session's MCP tool calls and linked delegated child sessions are reported separately below."
                         )
                       : null
               )
@@ -2323,7 +2513,8 @@ function renderOverview(
             "div",
             { className: PAGE_SECTION_STACK_CLASS },
             nativeSessionPanel,
-            renderNativeTranscriptPanel(transcript),
+            transcript === undefined ? renderNativeUsageAggregatePanel(nativeUsageAggregate) : renderNativeTranscriptPanel(transcript),
+            renderNativeInvocationEvidencePanel(report.nativeSession?.invocationEvidence),
             renderMcpActivityPanel(spans, spansFailure, state.scope),
             renderChildUsagePanel(childUsage),
             delegatedTasksPanel,
@@ -3371,8 +3562,10 @@ export function SessionDiagnosticsView({
             return React.createElement("p", { className: MUTED_BODY_CLASS }, "The session diagnostics could not be read.");
         }
         const transcript = scopedNativeTranscript(report, state);
+        const nativeUsageAggregate = scopedNativeUsageAggregate(report, state);
         const hasExtendedEvidence =
             (transcript !== undefined && transcript.status !== "unavailable") ||
+            (nativeUsageAggregate !== undefined && nativeUsageAggregate.coverage !== "unavailable") ||
             report.threads.length > 0 ||
             (report.acpPins?.length ?? 0) > 0 ||
             (report.delegatedTasks?.length ?? 0) > 0 ||

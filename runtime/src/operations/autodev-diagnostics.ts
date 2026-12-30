@@ -141,7 +141,15 @@ function diagnosticsReport(
             return Promise.resolve({ report: listRecentSessionsResponse(rolloutRoots(root), query.limit, routerLog, root) });
         }
         case "scan": {
-            return Promise.resolve({ report: scanRecentSessions({ codexHome: root, routerLog, limit: query.limit }) });
+            const claudeProjectsRoot = shouldIncludeNativeTranscript ? path.join(homedir(), ".claude", "projects") : undefined;
+            return Promise.resolve({
+                report: scanRecentSessions({
+                    codexHome: root,
+                    routerLog,
+                    limit: query.limit,
+                    ...(claudeProjectsRoot !== undefined && { claudeProjectsRoot })
+                })
+            });
         }
         case "hooks": {
             return Promise.resolve({ report: hookDenialsResponse(root, { sinceDays: query.sinceDays }) });

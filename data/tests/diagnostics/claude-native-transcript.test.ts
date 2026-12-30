@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { MAX_NATIVE_TRANSCRIPT_ROWS, MAX_NATIVE_TRANSCRIPT_TURNS, nativeTranscriptEvidenceSchema } from "@simulatorlife/autodev-core";
 
-import { summarizeClaudeNativeTranscript } from "../../src/diagnostics/claude-native-transcript.ts";
+import { ClaudeNativeTranscriptAccumulator, summarizeClaudeNativeTranscript } from "../../src/diagnostics/claude-native-transcript.ts";
 
 const SESSION = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
 const OTHER_SESSION = "00000000-1111-2222-3333-444444444444";
@@ -143,6 +143,47 @@ test("native Desktop transcript counts exact requests despite repeated assistant
         /private fixture|private-request|private-message|private-tool-id|assistant-block|tool-[0-9]|user-human/u
     );
     assert.equal(nativeTranscriptEvidenceSchema.safeParse({ ...result, transcript: SECRET_SENTINEL }).success, false);
+});
+
+test("incremental transcript accumulation matches a cold fold across append batches", () => {
+    const rows = [
+        user("start-one", "human"),
+        assistant("request-one", "message-one", {
+            message: {
+                stop_reason: null,
+                usage: { input_tokens: USAGE.input_tokens },
+                content: [{ type: "tool_use", id: "tool-read", name: "Read", input: { path: SECRET_SENTINEL } }]
+            }
+        }),
+        assistant("request-one", "message-one", {
+            message: {
+                stop_reason: "tool_use",
+                usage: USAGE,
+                content: [
+                    { type: "tool_use", id: "tool-read", name: "Read", input: { path: SECRET_SENTINEL } },
+                    { type: "tool_use", id: "tool-shell", name: "Bash", input: { command: SECRET_SENTINEL } }
+                ]
+            }
+        }),
+        user("tool-result-one", "human", { isToolResult: true }),
+        assistant("request-two", "message-two"),
+        user("start-two", "host_synthetic")
+    ];
+    const accumulator = new ClaudeNativeTranscriptAccumulator(SESSION);
+    accumulator.appendMany(rows.slice(0, 2));
+    const partial = accumulator.summarize(false);
+    assert.equal(partial.status, "partial");
+    assert.equal(partial.requests?.requests, 1);
+    assert.equal(partial.requests?.usage.totalTokens, null);
+
+    accumulator.appendMany(rows.slice(2, 4));
+    assert.equal(accumulator.summarize(false).requests?.repeatedRequestRows, 1);
+    accumulator.appendMany(rows.slice(4));
+    const incremental = accumulator.summarize();
+    const cold = summarizeClaudeNativeTranscript(rows, SESSION);
+    assert.deepEqual(incremental, cold);
+    assert.equal(incremental.requests?.usage.totalTokens, 2 * (3 + 7 + 2 + 4));
+    assert.doesNotMatch(JSON.stringify(incremental), /private fixture|message-one|request-one|tool-read|tool-shell/u);
 });
 
 test("conflicting request/message identities, token totals, and terminal evidence are omitted, never summed or arbitrarily selected", () => {

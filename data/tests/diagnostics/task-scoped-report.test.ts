@@ -13,7 +13,7 @@ session's other work is not.
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -216,6 +216,56 @@ test("a task's report answers for the task's window of its worker session", asyn
         assert.equal(unscoped.scope?.kind, "session");
         assert.equal(unscoped.threads[0]?.efficiency?.tokens.inputTokens, 9000);
         assert.equal(unscoped.threads[0]?.turns.length, 3);
+    } finally {
+        fixture.cleanup();
+    }
+});
+
+test("a task window omits untimed rollout rows while a session report retains them", async () => {
+    const fixture = home();
+    try {
+        const rollout = path.join(fixture.home, "sessions", "2026", "09", "18", `rollout-2026-09-18T17-00-00-${WORKER}.jsonl`);
+        appendFileSync(
+            rollout,
+            "\n" +
+                [
+                    JSON.stringify({ type: "event_msg", payload: { type: "task_started", turn_id: "t-untimed" } }),
+                    JSON.stringify({ type: "event_msg", payload: { type: "task_complete", turn_id: "t-untimed" } })
+                ].join("\n") +
+                "\n"
+        );
+
+        const taskReport = await buildSessionDiagnosticsReport({
+            id: WORKER,
+            codexHome: fixture.home,
+            routerLog: fixture.routerLog,
+            offline: true,
+            includeEfficiency: false,
+            includeEvents: false,
+            eventsLimit: 50,
+            eventsOffset: 0,
+            includeItems: false,
+            itemsLimit: 50,
+            itemsOffset: 0,
+            taskScope: TASK_SCOPE
+        });
+        assert.equal(taskReport.threads[0]?.turnEvidence?.totalStarts, 1);
+        assert.equal(taskReport.threads[0]?.turnEvidence?.coverage, "partial");
+
+        const sessionReport = await buildSessionDiagnosticsReport({
+            id: WORKER,
+            codexHome: fixture.home,
+            routerLog: fixture.routerLog,
+            offline: true,
+            includeEfficiency: false,
+            includeEvents: false,
+            eventsLimit: 50,
+            eventsOffset: 0,
+            includeItems: false,
+            itemsLimit: 50,
+            itemsOffset: 0
+        });
+        assert.equal(sessionReport.threads[0]?.turnEvidence?.totalStarts, 4);
     } finally {
         fixture.cleanup();
     }

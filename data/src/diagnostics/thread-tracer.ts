@@ -1288,25 +1288,36 @@ function recordWindowBaseline(record: RolloutPayload, accumulator: ThreadTraceAc
     recordTokenEfficiency(record.payload, accumulator, at, window);
 }
 
-function foldTraceRecord(state: ThreadTraceState, record: RolloutPayload, shouldIncludeItems: boolean, window: TraceWindow | undefined): void {
-    const at = record.timestamp;
-    const position = recordPosition(typeof at === "string" ? at : null, window);
+function shouldSkipUnplacedWindowRecord(state: ThreadTraceState, position: RecordPosition, window: TraceWindow | undefined): boolean {
+    if (position !== "unplaced" || window === undefined) return false;
+    state.codexTurns.isComplete = false;
+    return true;
+}
+
+function foldTraceContextRecord(state: ThreadTraceState, record: RolloutPayload, position: RecordPosition): void {
     // The turn context is metadata: it says which model the thread was on.
     // A windowed trace prefers the context that was in effect inside the
     // window, and falls back to the one that was in effect when it opened.
+    const payload = (record.payload as TurnContextPayload | undefined) ?? {};
+    if (!state.contextSeen) {
+        state.contextSeen = true;
+        state.context = payload;
+    }
+    if (position === "inside" && !state.windowContextSeen) {
+        state.windowContextSeen = true;
+        state.windowContext = payload;
+    }
+    if (position === "before") foldCodexRolloutBaselineRecord(state.codexTurns, record);
+    else if (position !== "after") foldCodexRolloutTurnRecord(state.codexTurns, record);
+    incrementCount(state.accumulator, record.type);
+}
+
+function foldTraceRecord(state: ThreadTraceState, record: RolloutPayload, shouldIncludeItems: boolean, window: TraceWindow | undefined): void {
+    const at = record.timestamp;
+    const position = recordPosition(typeof at === "string" ? at : null, window);
+    if (shouldSkipUnplacedWindowRecord(state, position, window)) return;
     if (record.type === "turn_context") {
-        const payload = (record.payload as TurnContextPayload | undefined) ?? {};
-        if (!state.contextSeen) {
-            state.contextSeen = true;
-            state.context = payload;
-        }
-        if (position === "inside" && !state.windowContextSeen) {
-            state.windowContextSeen = true;
-            state.windowContext = payload;
-        }
-        if (position === "before") foldCodexRolloutBaselineRecord(state.codexTurns, record);
-        else if (position !== "after") foldCodexRolloutTurnRecord(state.codexTurns, record);
-        incrementCount(state.accumulator, record.type);
+        foldTraceContextRecord(state, record, position);
         return;
     }
     if (position === "before" || position === "after") {
@@ -1386,10 +1397,9 @@ type RecordPosition = "before" | "inside" | "after" | "unplaced";
 /**
 A record's position in the window.
 
-A record without a timestamp cannot be placed, and is reported as unplaced:
-the tracer keeps it, because dropping a record nobody can date would
-understate the window, and the window's own totals are computed from the
-cumulative token usage rather than from the record count.
+A record without a timestamp cannot be placed in a task window. Windowed
+traces omit it so activity from a reused worker session is not attributed to
+the wrong task. Unwindowed session traces retain it.
 */
 function recordPosition(at: string | null, window: TraceWindow | undefined): RecordPosition {
     if (window === undefined) return "inside";

@@ -269,6 +269,8 @@ test("incremental traceThread and session report match cold whole-file Codex per
     });
     assert.equal(sessionDiagnosticsReportSchema.safeParse(report).success, true);
     assert.equal(report.aggregates.routerRequests, 0);
+    assert.equal(report.aggregates.totalTokens, 850);
+    assert.equal(report.aggregates.nativeUsage, undefined);
     const text = renderSessionDiagnosticsReport(report);
     assert.match(text, /per-turn segments coverage=observed starts=2 shown=2/u);
     assert.match(

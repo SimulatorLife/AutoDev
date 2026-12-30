@@ -336,7 +336,11 @@ export function registerTelemetryAndStatusOperations(operations: Cli.Cli, contex
                 annotations: READ_ONLY_MCP_ANNOTATIONS
             },
             run: ({ options, error }) =>
-                execute({ error }, () => readDiagnostics({ kind: "scan", limit: options.limit }, sessionFleetScanResponseSchema))
+                execute({ error }, () =>
+                    readDiagnostics({ kind: "scan", limit: options.limit }, sessionFleetScanResponseSchema, {
+                        includeNativeTranscript: true
+                    })
+                )
         })
         .command("list-hook-denials", {
             description: "Read the Runtime's PreToolUse denial summary for a bounded number of days.",

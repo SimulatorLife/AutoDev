@@ -58,6 +58,13 @@ test("exact private project snapshot, cache invalidation, and duplicate refusal"
     appendFileSync(file, row("request-two"));
     assert.equal(readClaudeNativeTranscript(projects, SESSION).requests?.usage.totalTokens, 10);
 
+    truncateSync(file, 0);
+    appendFileSync(file, row("request-three"));
+    const rewritten = readClaudeNativeTranscript(projects, SESSION);
+    assert.equal(rewritten.status, "observed");
+    assert.equal(rewritten.requests?.requests, 1);
+    assert.equal(rewritten.requests?.usage.totalTokens, 5);
+
     const replaced = file + ".replaced";
     renameSync(file, replaced);
     writeFileSync(file, row("request-three"), { mode: 0o644 });
@@ -67,6 +74,23 @@ test("exact private project snapshot, cache invalidation, and duplicate refusal"
     writeFileSync(path.join(duplicate, `${SESSION}.jsonl`), row("duplicate"));
     assert.equal(readClaudeNativeTranscript(projects, SESSION).status, "unavailable");
     assert.equal(readClaudeNativeTranscript(projects, "../escape").status, "unavailable");
+});
+
+test("incremental snapshots defer an unfinished JSONL tail and fold it once when completed", posixOnly, () => {
+    using home = mkdtempDisposableSync(path.join(tmpdir(), "native-project-incremental-tail-"));
+    const { projects, file } = fixture(home.path);
+    writeFileSync(file, row(), { mode: 0o644 });
+    appendFileSync(file, row("request-two").slice(0, -1));
+    const partial = readClaudeNativeTranscript(projects, SESSION);
+    assert.equal(partial.status, "partial");
+    assert.equal(partial.requests?.requests, 1);
+    assert.equal(partial.requests?.usage.totalTokens, null);
+
+    appendFileSync(file, "\n");
+    const complete = readClaudeNativeTranscript(projects, SESSION);
+    assert.equal(complete.status, "observed");
+    assert.equal(complete.requests?.requests, 2);
+    assert.equal(complete.requests?.usage.totalTokens, 10);
 });
 
 test("incomplete and oversized JSONL lines cannot claim complete snapshot evidence", posixOnly, () => {
@@ -171,6 +195,12 @@ test("whole observed Claude-native root report alone receives transcript evidenc
     assert.equal(sessionDiagnosticsReportSchema.safeParse(report).success, true);
     assert.equal(report.rootSessionId, ID);
     assert.equal(report.nativeSession?.transcript?.requests?.usage.totalTokens, 5);
+    assert.equal(report.aggregates.totalTokens, 0);
+    assert.equal(report.aggregates.routerRequests, 0);
+    assert.equal(report.aggregates.nativeUsage?.coverage, "observed");
+    assert.deepEqual(report.aggregates.nativeUsage?.sources, ["claude_project_transcript"]);
+    assert.equal(report.aggregates.nativeUsage?.requests, 1);
+    assert.equal(report.aggregates.nativeUsage?.usage.totalTokens, 5);
     assert.equal(report.router.length, 0);
     assert.equal(report.threads.length, 0);
     const text = renderSessionDiagnosticsReport(report);
@@ -181,6 +211,8 @@ test("whole observed Claude-native root report alone receives transcript evidenc
     assert.doesNotMatch(JSON.stringify(report), /fixture raw|request-one|message-request|fixture-workspace/u);
     assert.deepEqual((await buildSessionDiagnosticsReport({ ...options, id: SESSION })).nativeSession?.transcript, report.nativeSession?.transcript);
     assert.equal((await buildSessionDiagnosticsReport({ ...options, threadId: ID })).nativeSession?.transcript, undefined);
+    assert.equal((await buildSessionDiagnosticsReport({ ...options, threadId: ID })).aggregates.nativeUsage?.coverage, "unavailable");
+    assert.equal((await buildSessionDiagnosticsReport({ ...options, threadId: ID })).aggregates.nativeUsage?.usage.totalTokens, null);
     assert.equal(
         (
             await buildSessionDiagnosticsReport({
@@ -321,6 +353,14 @@ test("session report and CLI text expose redacted per-turn segments without mixi
     assert.equal(report.aggregates.totalTokens, 0);
     assert.equal(report.aggregates.turnsTotal, 0);
     assert.equal(report.aggregates.routerRequests, 0);
+    assert.equal(report.aggregates.nativeUsage?.coverage, "observed");
+    assert.equal(report.aggregates.nativeUsage?.turnsObserved, 2);
+    assert.equal(report.aggregates.nativeUsage?.requests, 2);
+    assert.equal(report.aggregates.nativeUsage?.usage.totalTokens, 50);
+    assert.equal(report.aggregates.nativeUsage?.usage.input.tokens, 10);
+    assert.equal(report.aggregates.nativeUsage?.usage.cacheReadInput.tokens, 20);
+    assert.equal(report.aggregates.nativeUsage?.usage.cacheCreationInput.tokens, 5);
+    assert.equal(report.aggregates.nativeUsage?.usage.output.tokens, 15);
     assert.equal(report.nativeSession?.transcript?.turns?.coverage, "observed");
     assert.equal(report.nativeSession?.transcript?.turns?.segments.length, 2);
 
@@ -338,4 +378,65 @@ test("session report and CLI text expose redacted per-turn segments without mixi
         `${text}\n${JSON.stringify(report)}`,
         /fixture raw|private-user-turn|private-req-turn|private-msg-turn|toolu_secret|private_srv|private_op/u
     );
+});
+
+test("session aggregates.nativeUsage distinguishes observed-zero, partial, and unavailable native transcripts", posixOnly, async () => {
+    using home = mkdtempDisposableSync(path.join(tmpdir(), "native-usage-states-"));
+    const { projects, file } = fixture(home.path);
+    const log = path.join(home.path, "router.log");
+    writeFileSync(log, observedEvent());
+    const baseOptions = {
+        id: ID,
+        codexHome: home.path,
+        routerLog: log,
+        claudeProjectsRoot: projects,
+        offline: true,
+        includeEfficiency: false,
+        includeEvents: false,
+        includeItems: false,
+        eventsLimit: 50,
+        eventsOffset: 0,
+        itemsLimit: 50,
+        itemsOffset: 0
+    };
+
+    // Unavailable when transcript file is absent.
+    const unavailableReport = await buildSessionDiagnosticsReport(baseOptions);
+    assert.equal(sessionDiagnosticsReportSchema.safeParse(unavailableReport).success, true);
+    assert.equal(unavailableReport.aggregates.nativeUsage?.coverage, "unavailable");
+    assert.equal(unavailableReport.aggregates.nativeUsage?.usage.totalTokens, null);
+    assert.equal(unavailableReport.aggregates.nativeUsage?.usage.input.tokens, null);
+
+    // Observed-zero when all four token components are explicitly zero in a complete snapshot.
+    writeFileSync(
+        file,
+        JSON.stringify({
+            type: "assistant",
+            sessionId: SESSION,
+            entrypoint: "claude-desktop",
+            isSidechain: false,
+            timestamp: AT,
+            version: "2.1.358",
+            requestId: "req-zero",
+            message: {
+                id: "msg-zero",
+                stop_reason: "end_turn",
+                usage: { input_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 0 }
+            }
+        }) + "\n",
+        { mode: 0o644 }
+    );
+    const zeroReport = await buildSessionDiagnosticsReport(baseOptions);
+    assert.equal(sessionDiagnosticsReportSchema.safeParse(zeroReport).success, true);
+    assert.equal(zeroReport.aggregates.nativeUsage?.coverage, "observed");
+    assert.equal(zeroReport.aggregates.nativeUsage?.usage.totalTokens, 0);
+    assert.equal(zeroReport.aggregates.nativeUsage?.usage.input.tokens, 0);
+
+    // Partial when an incomplete trailing JSONL line prevents complete snapshot coverage.
+    appendFileSync(file, '{"incomplete":');
+    const partialReport = await buildSessionDiagnosticsReport(baseOptions);
+    assert.equal(sessionDiagnosticsReportSchema.safeParse(partialReport).success, true);
+    assert.equal(partialReport.aggregates.nativeUsage?.coverage, "partial");
+    assert.equal(partialReport.aggregates.nativeUsage?.usage.totalTokens, null);
+    assert.equal(partialReport.aggregates.nativeUsage?.usage.input.tokens, 0);
 });

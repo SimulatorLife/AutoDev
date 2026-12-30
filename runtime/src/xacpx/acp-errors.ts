@@ -116,6 +116,12 @@ export type XacpxTurnEvent = {
     readonly transport: "acp" | "opencli";
     readonly clientSurface?: ClientSurface | null;
     /**
+  The build the peer host reported about itself when it opened the session.
+  A delegated child inherits its parent's, so the whole delegation carries
+  the host that started it.
+  */
+    readonly clientVersion?: string | null;
+    /**
   The candidates the routing policy walked for this turn: every provider it
   refused before the one it chose, each with the reason it was refused. The
   turn's diagnostics trail carries it, so the record of the turn says why the
@@ -215,6 +221,12 @@ export interface PlanSessionRequest {
   one. The surface is never inferred from the provider that serves the turn.
   */
     readonly clientSurface?: ClientSurface | null;
+    /**
+  The build the caller reported about itself at its own ingress, when it
+  reported one that identifies the client itself. Never an engine, adapter
+  or executor build.
+  */
+    readonly clientVersion?: string | null;
 }
 
 export interface AcpTransportConnection {

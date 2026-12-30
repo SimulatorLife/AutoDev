@@ -1,4 +1,15 @@
-import { type AllocationCandidateVerdict, type ClientSurface, isClientSurface, SIGN_IN_REQUIRED_FAILURE_CLASS } from "@simulatorlife/autodev-core";
+import {
+    type AllocationCandidateVerdict,
+    type ClientSurface,
+    isClientOwnBuild,
+    isClientSurface,
+    isClientVersion,
+    type NativeInvocationMarker,
+    nativeInvocationMarkerSchema,
+    type NativeOperationCategory,
+    nativeOperationCategorySchema,
+    SIGN_IN_REQUIRED_FAILURE_CLASS
+} from "@simulatorlife/autodev-core";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import {
     isProviderRequestUnsupported,
@@ -45,6 +56,11 @@ export interface RouterEvent {
   The Codex client surface that originated the request, when observed.
   */
     clientSurface?: ClientSurface | null;
+    /**
+  The exact client version observed for `clientSurface`, when the build
+  identifies the client itself. The raw header is never kept.
+  */
+    clientVersion?: string;
     phase: string;
     role: string | null;
     /**
@@ -59,6 +75,8 @@ export interface RouterEvent {
     model: string | null | undefined;
     workspace: string | null;
     workspaceBindingObserved?: true;
+    turnBoundary?: NativeInvocationMarker;
+    operationCategory?: NativeOperationCategory;
     cwd: string | null;
     outcome: string | null;
     status: number | null;
@@ -97,12 +115,18 @@ export interface RecordRouterEventInput {
   Observed Codex client surface for this request, if any.
   */
     clientSurface?: ClientSurface | null | undefined;
+    /**
+  Observed client version for `clientSurface`, if the request reported one.
+  */
+    clientVersion?: string | null | undefined;
     role?: string | null | undefined;
     requestedModel?: string | null | undefined;
     provider?: string | null | undefined;
     model?: string | null | undefined;
     workspace?: string | WorkspaceInput | null | undefined;
     workspaceBindingObserved?: true;
+    turnBoundary?: NativeInvocationMarker | null | undefined;
+    operationCategory?: NativeOperationCategory | null | undefined;
     cwd?: string | null | undefined;
     outcome?: string | null | undefined;
     status?: number | null | undefined;
@@ -166,6 +190,23 @@ export interface RouterEventRecorderOptions {
     logger?: ((event: RouterEvent) => void) | null | undefined;
     resolveOrigin?: ((role: string | null | undefined) => string | null | undefined) | undefined;
     onEvent?: ((event: RouterEvent, input: RecordRouterEventInput) => void) | undefined;
+}
+
+/**
+A client version is recorded only beside its surface, only when bounded, and
+only when the build identifies the client itself: an app that embeds the
+Codex core reports the core's build, which is engine evidence.
+*/
+function observedClientVersion(clientSurface: ClientSurface | null, version: string | null | undefined): string | null {
+    return isClientOwnBuild(clientSurface, "http_user_agent") && isClientVersion(version) ? version : null;
+}
+
+function observedTurnBoundary(value: NativeInvocationMarker | null | undefined): NativeInvocationMarker | null {
+    return value != null && nativeInvocationMarkerSchema.safeParse(value).success ? value : null;
+}
+
+function observedOperationCategory(value: NativeOperationCategory | null | undefined): NativeOperationCategory | null {
+    return value != null && nativeOperationCategorySchema.safeParse(value).success ? value : null;
 }
 
 export class RouterEventRecorder {
@@ -238,9 +279,14 @@ export class RouterEventRecorder {
         const valid = events
             .filter((event): event is RouterEvent => event !== null && typeof event === "object")
             .map((event) => {
-                if (!Object.hasOwn(event, "clientSurface")) return event;
-                if (isClientSurface(event.clientSurface)) return event;
-                const { clientSurface: _discarded, ...rest } = event;
+                if (!Object.hasOwn(event, "clientSurface") && !Object.hasOwn(event, "clientVersion")) return event;
+                if (isClientSurface(event.clientSurface)) {
+                    if (event.clientVersion === undefined) return event;
+                    if (isClientOwnBuild(event.clientSurface, "http_user_agent") && isClientVersion(event.clientVersion)) return event;
+                    const { clientVersion: _discardedVersion, ...rest } = event;
+                    return rest as RouterEvent;
+                }
+                const { clientSurface: _discardedSurface, clientVersion: _discardedVersion, ...rest } = event;
                 return rest as RouterEvent;
             });
         const kept = valid.slice(-this.maxRecentEvents);
@@ -270,6 +316,7 @@ export class RouterEventRecorder {
         const activitySubject = input.activitySubject ?? requestIdentity?.activitySubject ?? null;
         const rawClientSurface = input.clientSurface === undefined ? (requestIdentity?.clientSurface ?? null) : input.clientSurface;
         const clientSurface = isClientSurface(rawClientSurface) ? rawClientSurface : null;
+        const clientVersion = observedClientVersion(clientSurface, input.clientVersion);
         const rawWorkspace = input.workspace;
         let workspaceKey: string | null = null;
         let cwd: string | null = input.cwd ?? null;
@@ -283,6 +330,8 @@ export class RouterEventRecorder {
 
         const effectiveOrigin = input.origin ?? (this.resolveOrigin ? this.resolveOrigin(input.role) : null) ?? null;
         const effectiveRole = input.role ?? (effectiveOrigin === "orchestrator" ? "orchestrator" : null);
+        const turnBoundary = observedTurnBoundary(input.turnBoundary);
+        const operationCategory = observedOperationCategory(input.operationCategory);
 
         const event: RouterEvent = {
             schema: "autodev-router-event-v1",
@@ -291,6 +340,7 @@ export class RouterEventRecorder {
             requestId: input.requestId ?? null,
             ...(activitySubject && { activitySubject }),
             ...(clientSurface && { clientSurface }),
+            ...(clientVersion && { clientVersion }),
             thread: input.thread ?? requestIdentity?.thread ?? null,
             phase: input.phase,
             role: effectiveRole,
@@ -300,6 +350,8 @@ export class RouterEventRecorder {
             model: input.model,
             workspace: workspaceKey,
             ...(input.workspaceBindingObserved && { workspaceBindingObserved: true }),
+            ...(turnBoundary && { turnBoundary }),
+            ...(operationCategory && { operationCategory }),
             cwd,
             outcome: input.outcome ?? null,
             status: input.status ?? null,

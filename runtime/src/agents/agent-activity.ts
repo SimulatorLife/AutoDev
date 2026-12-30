@@ -715,7 +715,13 @@ export function createAgentActivityTracker({
         if (workspace.workspaceBindingObserved) rec.workspaceBindingObserved = true;
         transition(
             rec,
-            observation.event === "end" ? "finished" : observation.event === "prompt" || observation.event === "tool_start" ? "active" : "user_wait",
+            observation.event === "end"
+                ? "finished"
+                : observation.event === "prompt" ||
+                    observation.event === "tool_start" ||
+                    (observation.client === "antigravity_ide" && observation.event === "tool_stop")
+                  ? "active"
+                  : "user_wait",
             at
         );
         return snapshotRecord(rec, at);

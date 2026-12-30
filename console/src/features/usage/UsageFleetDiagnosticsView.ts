@@ -74,6 +74,16 @@ function tokens(value: number | null): string {
     return value === null ? NOT_OBSERVED_LABEL : TOKEN_FORMATTER.format(value);
 }
 
+function fleetRowTokens(row: FleetSessionRow): string {
+    if (row.totalTokens !== null) return tokens(row.totalTokens);
+    if (row.nativeUsage && row.nativeUsage.coverage !== "unavailable") {
+        return row.nativeUsage.coverage === "observed" && row.nativeUsage.usage.totalTokens !== null
+            ? `${tokens(row.nativeUsage.usage.totalTokens)} (native)`
+            : "Partial (native)";
+    }
+    return NOT_OBSERVED_LABEL;
+}
+
 function percent(value: number | null): string {
     return value === null ? NOT_OBSERVED_LABEL : `${value}%`;
 }
@@ -147,8 +157,8 @@ function sessionColumns(range: string): readonly ColumnDef<DataTableFeatures, Fl
         {
             id: "tokens",
             header: "Tokens",
-            cell: ({ row: { original: row } }) => tokens(row.totalTokens),
-            meta: { weight: 90, align: "tokens" }
+            cell: ({ row: { original: row } }) => fleetRowTokens(row),
+            meta: { weight: 110, align: "tokens" }
         },
         {
             id: "cache",
@@ -211,6 +221,7 @@ function renderRecentSessions(scan: SessionFleetScanResponse | null, scanFailure
     const totals = scan.totals;
     const toolFailureTotal =
         totals.toolFailuresByCategory === null ? null : Object.values(totals.toolFailuresByCategory).reduce((total, value) => total + value, 0);
+    const nativeUsage = totals.nativeUsage && totals.nativeUsage.coverage !== "unavailable" ? totals.nativeUsage : null;
     const totalsGrid = React.createElement(
         StatGrid,
         { columns: 5 },
@@ -224,6 +235,19 @@ function renderRecentSessions(scan: SessionFleetScanResponse | null, scanFailure
             value: tokens(totals.totalTokens),
             subtitle: `${count(totals.tokenSessionsObserved)}/${count(totals.sessions)} observed · ${percent(totals.cacheHitPct)} cache-read`
         }),
+        nativeUsage === null
+            ? null
+            : React.createElement(StatCard, {
+                  title: "Observed native tokens",
+                  value:
+                      nativeUsage.coverage === "observed" && nativeUsage.usage.totalTokens !== null
+                          ? tokens(nativeUsage.usage.totalTokens)
+                          : "Partial",
+                  subtitle:
+                      nativeUsage.sessionsPartial > 0
+                          ? `${count(nativeUsage.sessionsObserved)} complete, ${count(nativeUsage.sessionsPartial)} partial · ${count(nativeUsage.requests)} native req(s)`
+                          : `${count(nativeUsage.sessionsObserved)}/${count(totals.sessions)} native observed · ${count(nativeUsage.requests)} native req(s)`
+              }),
         React.createElement(StatCard, {
             title: "Cache drops",
             value: count(totals.cacheDrops),

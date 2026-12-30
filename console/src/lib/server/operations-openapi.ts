@@ -7613,6 +7613,13 @@ export interface operations {
                                       | "other"
                                   )
                                 | null;
+                            clientVersion?: {
+                                version: string;
+                                /**
+                                @enum {string}
+                                */
+                                source: "codex_session_meta" | "http_user_agent";
+                            };
                             scope?:
                                 | {
                                       /**
@@ -7814,6 +7821,49 @@ export interface operations {
                                         }[];
                                     } | null;
                                 };
+                                invocationEvidence?: {
+                                    /**
+                                    @constant
+                                    */
+                                    source: "antigravity_ide_hooks";
+                                    /**
+                                    @enum {string}
+                                    */
+                                    coverage: "observed" | "partial" | "unavailable";
+                                    totalStarts: number;
+                                    unmatchedEnds: number;
+                                    truncated: boolean;
+                                    operations: {
+                                        /**
+                                        @enum {string}
+                                        */
+                                        coverage: "observed" | "partial" | "unavailable";
+                                        totalOperations: number;
+                                        conflictingOperations: number;
+                                        unidentifiedOperations: number;
+                                        byCategory: {
+                                            file_read: number;
+                                            file_write: number;
+                                            shell: number;
+                                            search: number;
+                                            web: number;
+                                            mcp: number;
+                                            agent: number;
+                                            planning: number;
+                                            other: number;
+                                        };
+                                    };
+                                    segments: {
+                                        index: number;
+                                        /**
+                                        @enum {string}
+                                        */
+                                        boundary: "ended_by_post_invocation" | "ended_by_next_invocation" | "open" | "unknown";
+                                        startedAt: string | null;
+                                        endedAt: string | null;
+                                        model: string | null;
+                                    }[];
+                                };
                             };
                             acpPins?: {
                                 sessionId: string;
@@ -7830,6 +7880,41 @@ export interface operations {
                                 */
                                 transport: "acp" | "opencli";
                                 cwd: string;
+                                /**
+                                @enum {string}
+                                */
+                                clientSurface?:
+                                    | "codex_desktop"
+                                    | "codex_cli"
+                                    | "codex_exec"
+                                    | "codex_vscode"
+                                    | "claude_code"
+                                    | "copilot_cli"
+                                    | "minimax_code"
+                                    | "antigravity_ide"
+                                    | "chatgpt"
+                                    | "other";
+                                clientVersion?: {
+                                    version: string;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    source: "codex_session_meta" | "http_user_agent";
+                                    /**
+                                    @enum {string}
+                                    */
+                                    surface?:
+                                        | "codex_desktop"
+                                        | "codex_cli"
+                                        | "codex_exec"
+                                        | "codex_vscode"
+                                        | "claude_code"
+                                        | "copilot_cli"
+                                        | "minimax_code"
+                                        | "antigravity_ide"
+                                        | "chatgpt"
+                                        | "other";
+                                };
                                 createdAt: string;
                                 updatedAt: string;
                                 closedAt: string | null;
@@ -8422,6 +8507,21 @@ export interface operations {
                                     selection: string | null;
                                     errorName?: string | null;
                                     errorCode?: string | null;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    clientSurface?:
+                                        | "codex_desktop"
+                                        | "codex_cli"
+                                        | "codex_exec"
+                                        | "codex_vscode"
+                                        | "claude_code"
+                                        | "copilot_cli"
+                                        | "minimax_code"
+                                        | "antigravity_ide"
+                                        | "chatgpt"
+                                        | "other";
+                                    clientVersion?: string;
                                 }[];
                             }[];
                             logs: {
@@ -8533,6 +8633,39 @@ export interface operations {
                                         toolCalls: number;
                                     };
                                 };
+                                nativeUsage?: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    coverage: "observed" | "partial" | "unavailable";
+                                    sources: "claude_project_transcript"[];
+                                    turnsObserved: number;
+                                    requests: number;
+                                    usage: {
+                                        /**
+                                        @enum {string}
+                                        */
+                                        coverage: "observed" | "partial" | "unavailable";
+                                        completeRequests: number;
+                                        input: {
+                                            observedRequests: number;
+                                            tokens: number | null;
+                                        };
+                                        cacheReadInput: {
+                                            observedRequests: number;
+                                            tokens: number | null;
+                                        };
+                                        cacheCreationInput: {
+                                            observedRequests: number;
+                                            tokens: number | null;
+                                        };
+                                        output: {
+                                            observedRequests: number;
+                                            tokens: number | null;
+                                        };
+                                        totalTokens: number | null;
+                                    };
+                                };
                             };
                             eventsPage: {
                                 items: {
@@ -8555,6 +8688,21 @@ export interface operations {
                                     selection: string | null;
                                     errorName?: string | null;
                                     errorCode?: string | null;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    clientSurface?:
+                                        | "codex_desktop"
+                                        | "codex_cli"
+                                        | "codex_exec"
+                                        | "codex_vscode"
+                                        | "claude_code"
+                                        | "copilot_cli"
+                                        | "minimax_code"
+                                        | "antigravity_ide"
+                                        | "chatgpt"
+                                        | "other";
+                                    clientVersion?: string;
                                 }[];
                                 total: number;
                                 limit: number;
@@ -8861,6 +9009,39 @@ export interface operations {
                                         failureKind: ("startup" | "cleanup" | "turn" | "cancelled" | "generation_lost") | null;
                                     }[];
                                 };
+                                nativeUsage?: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    coverage: "observed" | "partial" | "unavailable";
+                                    sources: "claude_project_transcript"[];
+                                    turnsObserved: number;
+                                    requests: number;
+                                    usage: {
+                                        /**
+                                        @enum {string}
+                                        */
+                                        coverage: "observed" | "partial" | "unavailable";
+                                        completeRequests: number;
+                                        input: {
+                                            observedRequests: number;
+                                            tokens: number | null;
+                                        };
+                                        cacheReadInput: {
+                                            observedRequests: number;
+                                            tokens: number | null;
+                                        };
+                                        cacheCreationInput: {
+                                            observedRequests: number;
+                                            tokens: number | null;
+                                        };
+                                        output: {
+                                            observedRequests: number;
+                                            tokens: number | null;
+                                        };
+                                        totalTokens: number | null;
+                                    };
+                                };
                             }[];
                             totals: {
                                 sessions: number;
@@ -8902,6 +9083,41 @@ export interface operations {
                                     };
                                     failedTasksByKind: {
                                         [key: string]: number;
+                                    };
+                                };
+                                nativeUsage?: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    coverage: "observed" | "partial" | "unavailable";
+                                    sessionsObserved: number;
+                                    sessionsPartial: number;
+                                    sources: "claude_project_transcript"[];
+                                    turnsObserved: number;
+                                    requests: number;
+                                    usage: {
+                                        /**
+                                        @enum {string}
+                                        */
+                                        coverage: "observed" | "partial" | "unavailable";
+                                        completeRequests: number;
+                                        input: {
+                                            observedRequests: number;
+                                            tokens: number | null;
+                                        };
+                                        cacheReadInput: {
+                                            observedRequests: number;
+                                            tokens: number | null;
+                                        };
+                                        cacheCreationInput: {
+                                            observedRequests: number;
+                                            tokens: number | null;
+                                        };
+                                        output: {
+                                            observedRequests: number;
+                                            tokens: number | null;
+                                        };
+                                        totalTokens: number | null;
                                     };
                                 };
                             };

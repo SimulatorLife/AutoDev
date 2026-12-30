@@ -16,7 +16,13 @@ import { closeSync } from "node:fs";
 import path from "node:path";
 
 import { type ActiveSession, AGENT_METHODS, RequestError } from "@agentclientprotocol/sdk";
-import { type ClientSurface, clientSurfaceFromCoordinatorSession, type ProviderRoutingIntent } from "@simulatorlife/autodev-core";
+import {
+    type ClientSurface,
+    clientSurfaceFromCoordinatorSession,
+    isClientVersion,
+    persistedClientVersionForSurface,
+    type ProviderRoutingIntent
+} from "@simulatorlife/autodev-core";
 import { buildAcpProviderLaunchSpec } from "@simulatorlife/autodev-runtime/acp/provider-profiles";
 import { agentActivity, type AgentActivityTracker } from "@simulatorlife/autodev-runtime/agents";
 import { COOLDOWNS } from "@simulatorlife/autodev-runtime/router/cooldown";
@@ -122,7 +128,17 @@ interface ActiveTurn {
 
 type TurnEventMetadata = Pick<
     XacpxTurnEvent,
-    "turnId" | "sessionId" | "parentSessionId" | "provider" | "model" | "role" | "cwd" | "transport" | "clientSurface" | "allocation"
+    | "turnId"
+    | "sessionId"
+    | "parentSessionId"
+    | "provider"
+    | "model"
+    | "role"
+    | "cwd"
+    | "transport"
+    | "clientSurface"
+    | "clientVersion"
+    | "allocation"
 >;
 
 /** Keep the SDK's single update consumer; retain text exactly as readText did,
@@ -300,6 +316,13 @@ export class XacpxSessionManager {
   */
     private readonly clientSurfaces = new Map<string, ClientSurface>();
 
+    /**
+  The build each session's client reported about itself, kept for the life
+  of the session so a delegated child inherits the build of the session that
+  delegated it.
+  */
+    private readonly clientVersions = new Map<string, string>();
+
     private readonly activityTracker: AgentActivityTracker;
 
     constructor(options?: {
@@ -396,12 +419,58 @@ export class XacpxSessionManager {
   that serves it never names the client.
   */
     private resolveClientSurface(sessionId: string, parentSessionId: string | null, observed: ClientSurface | null): ClientSurface | null {
-        const known = this.clientSurfaces.get(sessionId);
-        if (known) return known;
-        const inherited = parentSessionId ? (this.clientSurfaces.get(parentSessionId) ?? clientSurfaceFromCoordinatorSession(parentSessionId)) : null;
+        const persisted = this.pinLedger?.clientOrigin(sessionId)?.clientSurface;
+        const known = this.clientSurfaces.get(sessionId) ?? persisted;
+        if (known) {
+            this.clientSurfaces.set(sessionId, known);
+            return known;
+        }
+        const parentSurface = parentSessionId ? this.pinLedger?.clientOrigin(parentSessionId)?.clientSurface : undefined;
+        const inherited = parentSessionId
+            ? (this.clientSurfaces.get(parentSessionId) ?? parentSurface ?? clientSurfaceFromCoordinatorSession(parentSessionId))
+            : null;
         const surface = observed ?? inherited;
         if (surface) this.clientSurfaces.set(sessionId, surface);
         return surface ?? null;
+    }
+
+    /**
+  A session keeps the build its client reported: the caller's own ingress
+  observation, else the build of the session that delegated it. A build
+  that is not the client's own never enters this map, so a delegated
+  child inherits the host that started the delegation and nothing else.
+
+  A build the canonical pin ledger kept is evidence only for the surface
+  that reported it: a pin can pair one client's build with another
+  client's surface, and such a pair never lends its build to a session.
+  */
+    private resolveClientVersion(
+        sessionId: string,
+        parentSessionId: string | null,
+        observed: Pick<PlanSessionRequest, "clientSurface" | "clientVersion">,
+        surface: ClientSurface | null
+    ): string | null {
+        const persisted = persistedClientVersionForSurface(this.pinLedger?.clientOrigin(sessionId)?.clientVersion, surface)?.version ?? null;
+        const known = this.clientVersions.get(sessionId) ?? persisted;
+        if (known && surface) {
+            this.clientVersions.set(sessionId, known);
+            return known;
+        }
+        const parentOrigin = parentSessionId ? this.pinLedger?.clientOrigin(parentSessionId) : null;
+        const parentSurface = parentSessionId
+            ? (this.clientSurfaces.get(parentSessionId) ?? parentOrigin?.clientSurface ?? clientSurfaceFromCoordinatorSession(parentSessionId))
+            : null;
+        const parentVersion = parentSessionId
+            ? (this.clientVersions.get(parentSessionId) ??
+              persistedClientVersionForSurface(parentOrigin?.clientVersion, parentSurface)?.version ??
+              null)
+            : null;
+        const inherited = surface !== null && parentSurface === surface ? parentVersion : null;
+        const observedVersion =
+            surface !== null && observed.clientSurface === surface && isClientVersion(observed.clientVersion) ? observed.clientVersion : null;
+        const version = observedVersion ?? inherited;
+        if (version) this.clientVersions.set(sessionId, version);
+        return version ?? null;
     }
 
     /**
@@ -861,6 +930,7 @@ export class XacpxSessionManager {
         recordLaunch("admitted", plan.session);
         this.reportTurnProgress(request.sessionId, "Turn admitted; preparing executor");
         const clientSurface = this.resolveClientSurface(plan.session.sessionId, plan.session.parentSessionId, request.clientSurface ?? null);
+        const clientVersion = this.resolveClientVersion(plan.session.sessionId, plan.session.parentSessionId, request, clientSurface);
         const turn: TurnEventMetadata = {
             turnId: randomUUID(),
             sessionId: plan.session.sessionId,
@@ -871,6 +941,7 @@ export class XacpxSessionManager {
             cwd: plan.session.cwd,
             transport: plan.kind,
             clientSurface,
+            clientVersion,
             allocation: plan.allocation
         };
         this.beginSessionActivity(plan.session, plan.kind, turn.turnId, clientSurface);
@@ -1136,6 +1207,7 @@ export class XacpxSessionManager {
         if (this.opencliSessions.get(sessionId)?.active) return false;
         this.opencliSessions.delete(sessionId);
         this.clientSurfaces.delete(sessionId);
+        this.clientVersions.delete(sessionId);
         this.pinLedger?.markClosed(sessionId);
         return this.pins.delete(sessionId);
     }
@@ -1291,8 +1363,20 @@ export class XacpxSessionManager {
         };
         const transport = isOpencliProvider(chosen.provider) ? "opencli" : "acp";
         if (!existing) {
+            const clientSurface = this.resolveClientSurface(session.sessionId, session.parentSessionId, request.clientSurface ?? null);
+            const clientVersion = this.resolveClientVersion(session.sessionId, session.parentSessionId, request, clientSurface);
             this.pins.set(request.sessionId, session);
-            this.pinLedger?.recordPin({ ...session, transport });
+            this.pinLedger?.recordPin({
+                ...session,
+                transport,
+                ...(clientSurface && { clientSurface }),
+                // The pin keeps the surface that reported the build beside the
+                // build itself, so a later reader can tell whose version it is.
+                ...(clientVersion &&
+                    clientSurface && {
+                        clientVersion: { version: clientVersion, source: "http_user_agent", surface: clientSurface }
+                    })
+            });
         }
 
         if (isOpencliProvider(chosen.provider)) {

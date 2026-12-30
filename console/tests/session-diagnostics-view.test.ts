@@ -5,6 +5,7 @@ import {
     isSessionDiagnosticsReport,
     isSessionFleetScanResponse,
     isSessionHookDenialsResponse,
+    type NativeInvocationEvidence,
     type NativeTranscriptEvidence,
     type NativeTurnBoundary,
     type NativeTurnOrigin,
@@ -538,16 +539,70 @@ test("the session page names the session instead of narrating the lookup that re
 
 test("SessionDiagnosticsView renders the observed client surface and falls back to Not observed", () => {
     const observed = render("overview");
-    assert.match(observed, />CLI version<\/dt><dd[^>]*>0\.169\.0</);
+    // The rollout's engine build is the engine's, never the client's version.
+    assert.match(observed, />Codex engine version<\/dt><dd[^>]*>0\.169\.0</);
+    assert.doesNotMatch(observed, />CLI version</);
+    // The Codex app reports its own build in the request it opens the
+    // session with; this session's own record carries none, so it is not
+    // observed. The rollout's build stays the engine's own fact.
+    assert.match(observed, />App version<\/dt><dd[^>]*><span[^>]*data-not-observed="true"/);
     assert.match(observed, />Client<\/dt><dd[^>]*>Codex app</);
 
     const base = sessionDiagnosticsReport();
     assert.ok(isSessionDiagnosticsReport(base));
+    const reported = { version: "0.171.0-alpha.13", source: "http_user_agent" } as const;
+    const labelled = (clientSurface: NonNullable<typeof base.clientSurface>, clientVersion?: typeof reported): string =>
+        render("overview", undefined, { ...base, clientSurface, ...(clientVersion && { clientVersion }) });
+    // A terminal client reports its own build as its CLI version.
+    for (const surface of ["codex_cli", "codex_exec"] as const) {
+        assert.match(labelled(surface, reported), />CLI version<\/dt><dd[^>]*>0\.171\.0-alpha\.13 \(client request User-Agent\)/);
+        // A client that reports a build of its own was asked for one and had none.
+        assert.match(labelled(surface), />CLI version<\/dt><dd[^>]*><span[^>]*data-not-observed="true"/);
+    }
+    // An app and an extension report their own build beside their own
+    // identifier; a client that reports no build of itself says so.
+    assert.match(labelled("codex_desktop"), />App version<\/dt><dd[^>]*><span[^>]*data-not-observed="true"/);
+    assert.match(labelled("codex_vscode"), />IDE version<\/dt><dd[^>]*><span[^>]*data-not-observed="true"/);
+    assert.match(labelled("claude_code"), />Client version<\/dt><dd[^>]*>Not reported</);
+    assert.match(labelled("antigravity_ide"), />IDE version<\/dt><dd[^>]*>Not reported</);
+    assert.match(labelled("other"), />Client version<\/dt><dd[^>]*>Not reported</);
+    // The app's own reported build is presented as the app's version.
+    // The version is read beside the evidence it came from.
+    assert.match(labelled("codex_desktop", reported), />App version<\/dt><dd[^>]*>0\.171\.0-alpha\.13 \(client request User-Agent\)/);
+    assert.match(labelled("codex_vscode", reported), />IDE version<\/dt><dd[^>]*>0\.171\.0-alpha\.13 \(client request User-Agent\)/);
+    assert.match(labelled("codex_desktop"), />Codex engine version<\/dt><dd[^>]*>0\.169\.0</);
+
     const unobserved = render("overview", undefined, {
         ...base,
         clientSurface: null
     });
     assert.match(unobserved, />Client<\/dt><dd[^>]*><span[^>]*data-not-observed="true"/);
+    // A session with no observed client at all is not observed.
+    assert.match(unobserved, />Client version<\/dt><dd[^>]*><span[^>]*data-not-observed="true"/);
+});
+
+test("a delegated task's header shows the client version the delegating session reported", () => {
+    const base = sessionDiagnosticsReport();
+    assert.ok(isSessionDiagnosticsReport(base));
+    const taskReport = {
+        ...base,
+        scope: {
+            kind: "task" as const,
+            id: "task-1",
+            parentSessionId: DIAGNOSTICS_SESSION_ID,
+            workerSession: "worker-session-1",
+            startedAt: "2026-12-10T12:00:00.000Z",
+            endedAt: "2026-12-10T12:30:00.000Z",
+            sharedWorker: false
+        },
+        clientSurface: "codex_desktop" as const,
+        clientVersion: { version: "0.171.0", source: "http_user_agent" as const }
+    };
+    const markup = render("overview", undefined, taskReport);
+    // The task's client is the client that delegated it, and the version is
+    // read beside the evidence it came from.
+    assert.match(markup, />App version<\/dt><dd[^>]*>0\.171\.0 \(client request User-Agent\)/);
+    assert.doesNotMatch(markup, />App version<\/dt><dd[^>]*>Not applicable/);
 });
 
 test("UsageFleetDiagnosticsView recent sessions table renders a Client column", () => {
@@ -824,7 +879,7 @@ test("a ChatGPT session's header shows its observed activity instead of an unrep
     assert.match(header, /Last observed activity; no end reported/u);
     assert.match(header, /2026-12-09T17:43:39/u);
     assert.match(headerText, /Threads Not applicable/u);
-    assert.match(headerText, /CLI version Not applicable/u);
+    assert.match(headerText, /Client version Not applicable/u);
     assert.match(headerText, /No tool call in flight/u);
 });
 
@@ -1484,6 +1539,65 @@ function nativeViewText(markup: string): string {
     return markup.replaceAll(/<[^>]*>/gu, " ").replaceAll(/\s+/gu, " ");
 }
 
+test("Antigravity invocation evidence shows session-level tool counts and unavailable tokens", () => {
+    const invocationEvidence: NativeInvocationEvidence = {
+        source: "antigravity_ide_hooks",
+        coverage: "observed",
+        totalStarts: 1,
+        unmatchedEnds: 0,
+        truncated: false,
+        operations: {
+            coverage: "observed",
+            totalOperations: 1,
+            conflictingOperations: 0,
+            unidentifiedOperations: 0,
+            byCategory: {
+                file_read: 0,
+                file_write: 0,
+                shell: 1,
+                search: 0,
+                web: 0,
+                mcp: 0,
+                agent: 0,
+                planning: 0,
+                other: 0
+            }
+        },
+        segments: [
+            {
+                index: 0,
+                boundary: "ended_by_post_invocation",
+                startedAt: "2026-12-27T03:00:00.000Z",
+                endedAt: "2026-12-27T03:00:01.000Z",
+                model: "gemini-3-pro"
+            }
+        ]
+    };
+    const base = sessionDiagnosticsReport();
+    const report = {
+        ...base,
+        clientSurface: "antigravity_ide" as const,
+        nativeSession: {
+            startedAt: null,
+            lastObservedAt: "2026-12-27T03:00:01.000Z",
+            endedAt: null,
+            model: "gemini-3-pro",
+            workspace: null,
+            invocationEvidence
+        }
+    };
+
+    const text = nativeViewText(render("overview", undefined, report));
+    assert.match(text, /Antigravity model invocations and tool activity/u);
+    assert.match(text, /Invocation starts 1/u);
+    assert.match(text, /Unmatched invocation ends 0/u);
+    assert.match(text, /Tool operations Observed tool operation starts: 1/u);
+    assert.match(text, /Operation categories: shell: 1/u);
+    assert.match(text, /Token usage Not reported by hooks/u);
+    assert.match(text, /These are model invocations, not human turns/u);
+    assert.match(text, /gemini-3-pro/u);
+});
+
 test("native Claude usage presents deduplicated provider requests, actual token evidence and separate user events", () => {
     const report = nativeTranscriptReport(nativeTranscriptFixture());
     for (const tab of ["overview", "threads"]) {
@@ -1498,7 +1612,9 @@ test("native Claude usage presents deduplicated provider requests, actual token 
         assert.match(text, /Native total tokens 5,106/u);
         assert.match(text, /Cache-read input tokens 0 851 of 851 recorded requests/u);
         assert.match(text, /Transcript runtime versions 2\.1\.353, 2\.1\.358/u);
-        assert.match(text, /Desktop app version – Not observed/u);
+        // The Claude desktop app reports no build of its own; the transcript's
+        // runtime version is the engine's.
+        assert.match(text, /App version Not reported/u);
         assert.match(text, /not completed human turns/u);
         assert.doesNotMatch(
             text,
@@ -1565,7 +1681,7 @@ test("native root transcript is never presented as a selected thread or delegate
     };
     for (const markup of [render("overview", CLAUDE_NATIVE_ID, report), render("overview", undefined, taskReport)]) {
         const text = nativeViewText(markup);
-        assert.doesNotMatch(text, /Native Claude Desktop usage|Provider requests 851|Transcript runtime versions|Desktop app version/u);
+        assert.doesNotMatch(text, /Native Claude Desktop usage|Provider requests 851|Transcript runtime versions|App version/u);
     }
 });
 
@@ -1959,4 +2075,175 @@ test("top tool chart reports its retained count and expands beyond the compact p
             assert.match(markup, /Showing 10 of 10 retained tool names/u);
         }
     }
+});
+
+test("UsageFleetDiagnosticsView scopes observed and partial native usage separately from rollout tokens", () => {
+    const scan = fleetScanResponse();
+    assert.ok(isSessionFleetScanResponse(scan));
+    const observedNativeRow = {
+        ...scan.sessions[0]!,
+        id: "native:claude_code:11111111-2222-4333-8444-555555555555",
+        clientSurface: "claude_code" as const,
+        rolloutCoverage: "not_covered" as const,
+        threads: null,
+        totalTokens: null,
+        inputTokens: null,
+        cachedInputTokens: null,
+        cacheHitPct: null,
+        cacheDrops: null,
+        compactions: null,
+        maxSkillsLoaded: null,
+        toolFailures: null,
+        preToolUseBlocks: null,
+        topFailureCategory: null,
+        routerRequests: null,
+        routerFailures: null,
+        routerSkipped: null,
+        providers: null,
+        delegation: {
+            coverage: "not_covered" as const,
+            delegationCalls: null,
+            delegationCallsByTool: {},
+            taskWatchCalls: null,
+            orchestratorMcpCalls: null,
+            inlineMcpCalls: null,
+            tasks: []
+        },
+        nativeUsage: {
+            coverage: "observed" as const,
+            sources: ["claude_project_transcript" as const],
+            turnsObserved: 1,
+            requests: 1,
+            usage: {
+                coverage: "observed" as const,
+                completeRequests: 1,
+                input: { observedRequests: 1, tokens: 10 },
+                cacheReadInput: { observedRequests: 1, tokens: 20 },
+                cacheCreationInput: { observedRequests: 1, tokens: 5 },
+                output: { observedRequests: 1, tokens: 15 },
+                totalTokens: 50
+            }
+        }
+    };
+    const partialNativeRow = {
+        ...observedNativeRow,
+        id: "native:claude_code:22222222-2222-4333-8444-555555555555",
+        nativeUsage: {
+            coverage: "partial" as const,
+            sources: ["claude_project_transcript" as const],
+            turnsObserved: 1,
+            requests: 2,
+            usage: {
+                coverage: "partial" as const,
+                completeRequests: 0,
+                input: { observedRequests: 1, tokens: 7 },
+                cacheReadInput: { observedRequests: 1, tokens: 0 },
+                cacheCreationInput: { observedRequests: 0, tokens: null },
+                output: { observedRequests: 1, tokens: 3 },
+                totalTokens: null
+            }
+        }
+    };
+    const combinedScan = {
+        ...scan,
+        sessions: [scan.sessions[0]!, observedNativeRow, partialNativeRow],
+        totals: {
+            ...scan.totals,
+            sessions: 3,
+            nativeUsage: {
+                coverage: "partial" as const,
+                sessionsObserved: 1,
+                sessionsPartial: 1,
+                sources: ["claude_project_transcript" as const],
+                turnsObserved: 2,
+                requests: 3,
+                usage: {
+                    coverage: "partial" as const,
+                    completeRequests: 1,
+                    input: { observedRequests: 2, tokens: 17 },
+                    cacheReadInput: { observedRequests: 2, tokens: 20 },
+                    cacheCreationInput: { observedRequests: 1, tokens: 5 },
+                    output: { observedRequests: 2, tokens: 18 },
+                    totalTokens: null
+                }
+            }
+        }
+    };
+    assert.ok(isSessionFleetScanResponse(combinedScan));
+    const markup = renderToStaticMarkup(
+        UsageFleetDiagnosticsView({
+            view: "sessions",
+            range: "24H",
+            scan: combinedScan,
+            scanFailure: null,
+            hooks: null,
+            hooksFailure: null,
+            hooksSinceDays: 7
+        })
+    );
+    assert.match(markup, /Observed native tokens/u);
+    assert.match(markup, /1 complete, 1 partial/u);
+    assert.match(markup, /50 \(native\)/u);
+    assert.match(markup, /Partial \(native\)/u);
+});
+
+test("SessionDiagnosticsView renders visibly scoped observed native usage aggregate when transcript block is absent", () => {
+    const base = sessionDiagnosticsReport();
+    const report: Record<string, unknown> = {
+        ...base,
+        requestedId: CLAUDE_NATIVE_ID,
+        rootSessionId: CLAUDE_NATIVE_ID,
+        scope: { kind: "session", id: CLAUDE_NATIVE_ID },
+        clientSurface: "claude_code",
+        threads: [],
+        router: [],
+        acpPins: [],
+        delegatedTasks: [],
+        peerRequests: [],
+        linkedGoals: [],
+        nativeSession: {
+            startedAt: "2026-12-27T03:00:00.000Z",
+            lastObservedAt: "2026-12-27T03:01:00.000Z",
+            endedAt: null,
+            model: "claude-opus-5-6",
+            workspace: "AutoDev"
+        },
+        aggregates: {
+            ...(base.aggregates as Record<string, unknown>),
+            threadCount: 0,
+            totalTokens: 0,
+            inputTokens: 0,
+            cachedInputTokens: 0,
+            outputTokens: 0,
+            reasoningOutputTokens: 0,
+            turnsTotal: 0,
+            routerRequests: 0,
+            toolCallsCoverage: "not_covered",
+            toolCallsTotal: null,
+            nativeUsage: {
+                coverage: "observed",
+                sources: ["claude_project_transcript"],
+                turnsObserved: 1,
+                requests: 1,
+                usage: {
+                    coverage: "observed",
+                    completeRequests: 1,
+                    input: { observedRequests: 1, tokens: 0 },
+                    cacheReadInput: { observedRequests: 1, tokens: 0 },
+                    cacheCreationInput: { observedRequests: 1, tokens: 0 },
+                    output: { observedRequests: 1, tokens: 0 },
+                    totalTokens: 0
+                }
+            }
+        }
+    };
+    const parsedReport: unknown = report;
+    assert.ok(isSessionDiagnosticsReport(parsedReport));
+    const text = nativeViewText(render("overview", undefined, report));
+    assert.match(text, /Observed native usage/u);
+    assert.match(text, /Native total tokens 0/u);
+    assert.match(text, /observed: 1 of 1 requests complete/u);
+    // Scoped thread view does not borrow the root's native usage aggregate.
+    const scopedText = nativeViewText(render("overview", CLAUDE_NATIVE_ID, report));
+    assert.doesNotMatch(scopedText, /Observed native usage/u);
 });

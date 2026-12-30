@@ -26,7 +26,7 @@ import {
 } from "@simulatorlife/autodev-runtime/xacpx/manager";
 import { z } from "zod";
 
-import { requestClientSurface } from "../router/client-surface.ts";
+import { requestClientSurface, requestClientVersion } from "../router/client-surface.ts";
 import { ROUTER_INSTANCE_ID } from "../router/proxy.ts";
 import {
     endAttemptSpan,
@@ -154,14 +154,18 @@ async function handleSessionsCollection(request: IncomingMessage, response: Serv
         }
         const repository = optionalTrimmedField(body, "repository");
         const parentSessionId = optionalTrimmedField(body, "parentSessionId");
+        // The client names itself, and the build it runs, in the request it
+        // opens the session with.
+        const clientSurface = requestClientSurface(request);
+
         const planRequest: PlanSessionRequest = {
             sessionId: sessionId || randomUUID(),
             role,
             cwd,
             systemPrompt: typeof body.systemPrompt === "string" ? body.systemPrompt : "",
             promptOrTask,
-            // The client names itself in the request it opens the session with.
-            clientSurface: requestClientSurface(request),
+            clientSurface,
+            clientVersion: requestClientVersion(request, clientSurface),
             ...(repository && { repository }),
             ...(parentSessionId && { parentSessionId }),
             ...(rootRoutingIntent && { rootRoutingIntent })
@@ -323,6 +327,9 @@ function recordTurnRouterEvent(event: XacpxTurnEvent, workspaceKey: string | nul
         activitySubject: event.sessionId,
         ...(event.clientSurface !== undefined && {
             clientSurface: event.clientSurface
+        }),
+        ...(event.clientVersion !== undefined && {
+            clientVersion: event.clientVersion
         }),
         role: event.role,
         origin,

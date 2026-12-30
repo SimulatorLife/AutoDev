@@ -1,32 +1,51 @@
 import { z } from "zod";
 
 import { safeAutoDevelopmentSessionId as validateSessionId } from "../usage/session-id.ts";
+import { CLIENT_SURFACES, CLIENT_VERSION_SOURCES, isClientVersion } from "./client-surface.ts";
 
 export const ACP_PIN_LEDGER_SCHEMA = "autodev-acp-pins-v1" as const;
 export const MAX_ACP_PIN_LEDGER_ENTRIES = 500;
 
+const observedClientVersionSchema = z.object({
+    version: z.string().refine(isClientVersion),
+    source: z.enum(CLIENT_VERSION_SOURCES)
+});
+
+/**
+The client version a pin kept, with the surface that reported it. The
+surface is absent only in a ledger written before a pin carried it; such a
+version is evidence for no surface and is never trusted.
+*/
+const persistedClientVersionSchema = observedClientVersionSchema.extend({
+    surface: z.enum(CLIENT_SURFACES).optional()
+});
+
 /**
 One pinned runtime/ACP/OpenCLI session published to `$CODEX_HOME/run/acp-pins.json`.
 */
-export const acpPinRecordSchema = z.object({
-    sessionId: z.string().min(1).max(256),
-    parentSessionId: z.string().min(1).max(256).nullable(),
-    acpSessionId: z.string().min(1).max(256).nullable(),
-    role: z.string().min(1).max(128),
-    provider: z.string().min(1).max(128),
-    model: z.string().min(1).max(256),
-    // The provider-confirmed identity is distinct from the Router's allocation.
-    servedModel: z.string().min(1).max(256).nullable().optional(),
-    // The ChatGPT conversation an OpenCLI-transport session is pinned to: that
-    // transport's own session identity, as `acpSessionId` is ACP's.
-    opencliConversationId: z.string().min(1).max(256).nullable().optional(),
-    reasoningEffort: z.string().min(1).max(64).nullable(),
-    transport: z.enum(["acp", "opencli"]),
-    cwd: z.string().min(1).max(1024),
-    createdAt: z.string().min(1),
-    updatedAt: z.string().min(1),
-    closedAt: z.string().min(1).nullable()
-});
+export const acpPinRecordSchema = z
+    .object({
+        sessionId: z.string().min(1).max(256),
+        parentSessionId: z.string().min(1).max(256).nullable(),
+        acpSessionId: z.string().min(1).max(256).nullable(),
+        role: z.string().min(1).max(128),
+        provider: z.string().min(1).max(128),
+        model: z.string().min(1).max(256),
+        // The provider-confirmed identity is distinct from the Router's allocation.
+        servedModel: z.string().min(1).max(256).nullable().optional(),
+        // The ChatGPT conversation an OpenCLI-transport session is pinned to: that
+        // transport's own session identity, as `acpSessionId` is ACP's.
+        opencliConversationId: z.string().min(1).max(256).nullable().optional(),
+        reasoningEffort: z.string().min(1).max(64).nullable(),
+        transport: z.enum(["acp", "opencli"]),
+        cwd: z.string().min(1).max(1024),
+        clientSurface: z.enum(CLIENT_SURFACES).optional(),
+        clientVersion: persistedClientVersionSchema.optional(),
+        createdAt: z.string().min(1),
+        updatedAt: z.string().min(1),
+        closedAt: z.string().min(1).nullable()
+    })
+    .refine((pin) => pin.clientVersion === undefined || pin.clientSurface !== undefined);
 
 export type AcpPinRecord = z.infer<typeof acpPinRecordSchema>;
 

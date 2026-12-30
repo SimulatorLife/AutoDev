@@ -12,7 +12,8 @@ produces the report lives in `@simulatorlife/autodev-data/diagnostics`.
 */
 
 import type { SessionChangeAttributionReport } from "./change-attribution.ts";
-import type { NativeTranscriptTurnsEvidence, NativeTurnSegment } from "./native-transcript.ts";
+import { clientVersionLabel, clientVersionSourceLabel, hasClientVersionChannel, isClientOwnBuild } from "./client-surface.ts";
+import type { NativeInvocationEvidence, NativeTranscriptTurnsEvidence, NativeTurnSegment, SessionNativeUsageAggregate } from "./native-transcript.ts";
 import {
     classifyToolFailure,
     type FleetSessionRow,
@@ -407,6 +408,26 @@ function renderNativeTranscriptTurnsLines(turns: NativeTranscriptTurnsEvidence, 
     return [header, ...turns.segments.flatMap((segment) => renderNativeTurnSegmentLines(segment, snapshotCoverage))];
 }
 
+function renderNativeInvocationEvidenceLines(evidence: NativeInvocationEvidence): string[] {
+    const categories =
+        Object.entries(evidence.operations.byCategory)
+            .filter(([, count]) => count > 0)
+            .map(([category, count]) => `${category}=${count}`)
+            .join(",") || DASH;
+    const lines = [
+        `${INDENT}Antigravity model invocations coverage=${evidence.coverage} starts=${evidence.totalStarts} shown=${evidence.segments.length}` +
+            `${evidence.unmatchedEnds > 0 ? ` unmatched-ends=${evidence.unmatchedEnds}` : ""}` +
+            `${evidence.truncated ? " truncated=true" : ""}`,
+        `${INDENT}session tool operations coverage=${evidence.operations.coverage} starts=${evidence.operations.totalOperations} unidentified=${evidence.operations.unidentifiedOperations} categories=${categories}`,
+        `${INDENT}Antigravity hooks do not report token usage; these are model invocations, not human turns.`
+    ];
+    for (const segment of evidence.segments) {
+        lines.push(
+            `${INDENT}invocation #${segment.index + 1} boundary=${segment.boundary} started=${segment.startedAt ?? DASH} ended=${segment.endedAt ?? DASH} model=${segment.model ?? DASH}`
+        );
+    }
+    return lines;
+}
 function renderNativeTranscriptLines(transcript: NonNullable<NonNullable<SessionDiagnosticsReport["nativeSession"]>["transcript"]>): string[] {
     const { requests, userEvents, host, turns } = transcript;
     if (requests === null || userEvents === null || host === null) return ["Claude Desktop transcript evidence not observed."];
@@ -441,10 +462,13 @@ function renderNativeSessionLines(report: SessionDiagnosticsReport): string[] {
             ? [
                   native.observedTurns && native.observedTurns.length > 0
                       ? `Browser-observed native turns: ${native.observedTurns.length} (native transcript and host model usage not observed).`
-                      : "Native transcript and per-turn diagnostics not observed."
+                      : native.invocationEvidence
+                        ? "Native transcript, token usage and human turn completion not observed; Antigravity invocation and operation hooks are reported separately."
+                        : "Native transcript and per-turn diagnostics not observed."
               ]
             : renderNativeTranscriptLines(native.transcript))
     ];
+    if (native.invocationEvidence) lines.push(...renderNativeInvocationEvidenceLines(native.invocationEvidence));
     const observedTurns = native.observedTurns ?? [];
     for (const turn of observedTurns) {
         const duration = turn.durationMs === null ? DASH : `${Math.round(turn.durationMs)}ms`;
@@ -541,12 +565,35 @@ function hasNativeChildEvidence(report: SessionDiagnosticsReport): boolean {
     );
 }
 
+/**
+The version the originating client reported about itself, with the evidence
+it came from.
+
+A delegated task is read against the client that delegated it, so the
+client's own evidence speaks for it. A browser chat is not a client program
+with a build of its own. A client that reports a build of its own was asked
+for one and had none; a host that never reports one is reported as such.
+*/
+function renderClientVersionLine(report: SessionDiagnosticsReport): string {
+    const label = clientVersionLabel(report.clientSurface);
+    if (report.clientVersion && isClientOwnBuild(report.clientSurface, report.clientVersion.source)) {
+        return `${label} ${report.clientVersion.version} (${clientVersionSourceLabel(report.clientVersion.source)}) client=${report.clientSurface ?? DASH}`;
+    }
+    if (report.clientSurface === "chatgpt") return `${label} Not applicable client=${report.clientSurface ?? DASH}`;
+    // A host that never reports a build of itself is reported as such; a
+    // client that could report one but whose record carries none, and a
+    // session with no observed client at all, is not observed.
+    const absent = report.clientSurface === null || hasClientVersionChannel(report.clientSurface) ? "Not observed" : "Not reported";
+    return `${label} ${absent} client=${report.clientSurface ?? DASH}`;
+}
+
 export function renderSessionDiagnosticsReport(report: SessionDiagnosticsReport, options: SessionDiagnosticsTextOptions = {}): string {
     const showEfficiency = options.efficiency ?? report.efficiency !== null;
     const out: string[] = [];
     if (!report.found) {
         out.push("No rollout or retained native lifecycle observation found for that id. Try --recent.");
     }
+    out.push(renderClientVersionLine(report));
     if (report.nativeSession) {
         out.push(...renderNativeSessionLines(report));
         if (!hasNativeChildEvidence(report)) {
@@ -589,6 +636,14 @@ export function renderRecentSessions(response: SessionRecentListResponse): strin
         .join("\n");
 }
 
+function formatNativeUsageTokenSummary(nativeUsage: SessionNativeUsageAggregate): string {
+    if (nativeUsage.coverage === "observed" && nativeUsage.usage.totalTokens !== null) {
+        return `${formatCompactNumber(nativeUsage.usage.totalTokens)}(native)`;
+    }
+    if (nativeUsage.coverage === "partial") return "partial(native)";
+    return DASH;
+}
+
 /**
 Render one fleet-scan row as text.
 */
@@ -603,8 +658,10 @@ export function renderFleetSessionRow(row: FleetSessionRow): string {
                   .map(([provider, count]) => `${provider}:${count}`)
                   .join(",");
     const skipCount = row.routerSkipped === null ? DASH : Object.values(row.routerSkipped).reduce((total, count) => total + count, 0);
+    const nativeTokens =
+        row.nativeUsage && row.nativeUsage.coverage !== "unavailable" ? ` native-tok=${formatNativeUsageTokenSummary(row.nativeUsage)}` : "";
     return (
-        `${INDENT}${row.lastWrite.slice(0, 16)} ${row.id} [${repository}] client=${row.clientSurface ?? DASH} rollout=${row.rolloutCoverage} th=${row.threads ?? DASH} tok=${row.totalTokens === null ? DASH : formatCompactNumber(row.totalTokens)} ` +
+        `${INDENT}${row.lastWrite.slice(0, 16)} ${row.id} [${repository}] client=${row.clientSurface ?? DASH} rollout=${row.rolloutCoverage} th=${row.threads ?? DASH} tok=${row.totalTokens === null ? DASH : formatCompactNumber(row.totalTokens)}${nativeTokens} ` +
         `cache=${row.cacheHitPct ?? QUESTION}${PERCENT} drops=${row.cacheDrops ?? DASH} comp=${row.compactions ?? DASH} skills<=${row.maxSkillsLoaded ?? DASH} ` +
         `fail=${row.toolFailures ?? DASH}${topFail} hooks=${row.preToolUseBlocks ?? DASH} skip=${skipCount} req=${row.routerRequests ?? DASH} providers=${providerSummary || DASH} ` +
         `delegations=${row.delegation.delegationCalls ?? DASH} inline-mcp=${row.delegation.inlineMcpCalls ?? DASH} recorded-tasks=${row.delegation.tasks.length}`
@@ -621,6 +678,12 @@ export function renderFleetScanReport(report: SessionFleetScanResponse): string 
         `${INDENT}coverage: rollouts=${totals.rolloutSessionsObserved}/${totals.sessions} tokens=${totals.tokenSessionsObserved}/${totals.sessions} router=${totals.routerSessionsObserved}/${totals.sessions}`,
         `${INDENT}totals: tokens=${totals.totalTokens === null ? DASH : formatCompactNumber(totals.totalTokens)} cache=${totals.cacheHitPct ?? QUESTION}${PERCENT} cache-drops=${totals.cacheDrops ?? DASH} compactions=${totals.compactions ?? DASH}`
     ];
+    if (totals.nativeUsage && totals.nativeUsage.coverage !== "unavailable") {
+        const nu = totals.nativeUsage;
+        lines.push(
+            `${INDENT}native-usage: coverage=${nu.coverage} sessions=${nu.sessionsObserved} observed/${nu.sessionsPartial} partial total=${nu.usage.totalTokens === null ? DASH : formatCompactNumber(nu.usage.totalTokens)} requests=${nu.requests}`
+        );
+    }
     for (const session of report.sessions) lines.push(renderFleetSessionRow(session));
     const categorySummary = Object.entries(totals.toolFailuresByCategory ?? {})
         .sort((a, b) => b[1] - a[1])

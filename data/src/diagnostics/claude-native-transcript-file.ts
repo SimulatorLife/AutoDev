@@ -8,7 +8,7 @@ import path from "node:path";
 
 import { type NativeTranscriptEvidence } from "@simulatorlife/autodev-core";
 
-import { isClaudeTranscriptSessionId, summarizeClaudeNativeTranscript } from "./claude-native-transcript.ts";
+import { ClaudeNativeTranscriptAccumulator, isClaudeTranscriptSessionId, summarizeClaudeNativeTranscript } from "./claude-native-transcript.ts";
 
 const MAX_PROJECT_ENTRIES = 1024;
 const MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024;
@@ -31,7 +31,14 @@ interface TranscriptLocation {
     readonly directories: readonly DirectoryStamp[];
 }
 
-const cache = new Map<string, NativeTranscriptEvidence>();
+interface TranscriptCacheEntry {
+    readonly accumulator: ClaudeNativeTranscriptAccumulator;
+    stat: BigIntStats;
+    readOffset: number;
+    evidence: NativeTranscriptEvidence;
+}
+
+const cache = new Map<string, TranscriptCacheEntry>();
 
 function hasSameIdentity(a: BigIntStats, b: BigIntStats): boolean {
     return a.dev === b.dev && a.ino === b.ino && a.uid === b.uid && a.mode === b.mode;
@@ -148,47 +155,64 @@ class BoundedLine {
 }
 
 /**
-Read only complete bounded JSONL records. A null sentinel marks truncated,
-oversized, unreadable UTF-8 or malformed records so the normalizer cannot
-claim whole-snapshot coverage. Never retain the original transcript.
+Read complete bounded JSONL records since the last newline already folded into
+the accumulator. An unfinished tail remains unread in the cache, so the next
+snapshot rereads only that tail and never retains transcript bytes.
 */
-function* snapshotRows(fd: number, size: bigint): Generator<unknown> {
+function hasReadAppendedRows(fd: number, state: TranscriptCacheEntry, size: bigint): boolean {
     const limit = Number(size > BigInt(MAX_SNAPSHOT_BYTES) ? BigInt(MAX_SNAPSHOT_BYTES) : size);
+    if (state.readOffset > limit) return false;
     const buffer = Buffer.allocUnsafe(READ_BYTES);
-    let offset = 0;
     const line = new BoundedLine();
+    let offset = state.readOffset;
     while (offset < limit) {
         const read = readSync(fd, buffer, 0, Math.min(buffer.length, limit - offset), offset);
-        if (read === 0) {
-            yield null;
-            return;
-        }
-        offset += read;
+        if (read === 0) return false;
         let start = 0;
         while (start < read) {
             const newline = buffer.subarray(start, read).indexOf(10);
             const end = newline === -1 ? read : start + newline;
             line.append(buffer.subarray(start, end));
-            if (newline !== -1) yield line.finish();
+            if (newline !== -1) {
+                state.accumulator.append(line.finish());
+                state.readOffset = offset + end + 1;
+            }
             start = newline === -1 ? read : end + 1;
         }
+        offset += read;
     }
-    if (line.hasPendingBytes || BigInt(limit) < size) yield null;
+    return state.readOffset === limit && BigInt(limit) === size;
 }
 
 function cacheKey(sessionId: string, leaf: PathStamp): string {
     const s = leaf.stat;
-    return [sessionId, leaf.file, s.dev, s.ino, s.uid, s.mode, s.nlink, s.size, s.mtimeNs, s.ctimeNs].join("\0");
+    return [sessionId, leaf.file, s.dev, s.ino, s.uid, s.mode, s.nlink].join("\0");
 }
 
-function cacheAggregate(key: string, evidence: NativeTranscriptEvidence): NativeTranscriptEvidence {
+function canExtendSnapshot(previous: BigIntStats, current: BigIntStats): boolean {
+    if (!hasSameIdentity(previous, current) || previous.nlink !== current.nlink || current.size < previous.size) return false;
+    if (current.size === previous.size) return previous.mtimeNs === current.mtimeNs && previous.ctimeNs === current.ctimeNs;
+    return current.mtimeNs >= previous.mtimeNs && current.ctimeNs >= previous.ctimeNs;
+}
+
+function cacheAggregate(key: string, state: TranscriptCacheEntry): NativeTranscriptEvidence {
     cache.delete(key);
-    cache.set(key, evidence);
+    cache.set(key, state);
     if (cache.size > MAX_CACHED_TRANSCRIPTS) {
         const oldest = cache.keys().next();
         if (!oldest.done) cache.delete(oldest.value);
     }
-    return structuredClone(evidence);
+    return structuredClone(state.evidence);
+}
+
+function newCacheEntry(sessionId: string, stat: BigIntStats): TranscriptCacheEntry {
+    const accumulator = new ClaudeNativeTranscriptAccumulator(sessionId);
+    return {
+        accumulator,
+        stat,
+        readOffset: 0,
+        evidence: accumulator.summarize(false)
+    };
 }
 
 function readLocation(location: TranscriptLocation, sessionId: string): NativeTranscriptEvidence | null {
@@ -201,8 +225,20 @@ function readLocation(location: TranscriptLocation, sessionId: string): NativeTr
             areAllUnchanged(directories);
         if (!isSameFile()) return null;
         const key = cacheKey(sessionId, leaf);
-        const evidence = cache.get(key) ?? summarizeClaudeNativeTranscript(snapshotRows(fd, leaf.stat.size), sessionId);
-        return isSameFile() ? cacheAggregate(key, evidence) : null;
+        let state = cache.get(key);
+        if (state === undefined || !canExtendSnapshot(state.stat, leaf.stat)) {
+            state = newCacheEntry(sessionId, leaf.stat);
+        } else if (hasSameStamp(state.stat, leaf.stat)) {
+            return cacheAggregate(key, state);
+        }
+        const isComplete = hasReadAppendedRows(fd, state, leaf.stat.size);
+        state.stat = leaf.stat;
+        state.evidence = state.accumulator.summarize(isComplete);
+        if (!isSameFile()) {
+            cache.delete(key);
+            return null;
+        }
+        return cacheAggregate(key, state);
     } finally {
         closeSync(fd);
     }

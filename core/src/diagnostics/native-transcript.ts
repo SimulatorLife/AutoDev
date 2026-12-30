@@ -13,14 +13,22 @@ export const MAX_NATIVE_TRANSCRIPT_TURNS = 1024;
 export const MAX_NATIVE_TRANSCRIPT_MODELS_PER_TURN = 16;
 
 export const NATIVE_OPERATION_CATEGORIES = ["file_read", "file_write", "shell", "search", "web", "mcp", "agent", "planning", "other"] as const;
+export const NATIVE_USAGE_AGGREGATE_SOURCES = ["claude_project_transcript"] as const;
 
 export const nativeTurnOriginSchema = z.enum(["human", "host_synthetic", "task_notification", "peer", "unknown"]);
 export const nativeTurnBoundarySchema = z.enum(["open", "ended_by_next_start", "unknown"]);
+export const NATIVE_INVOCATION_MARKERS = ["invocation_start", "invocation_end"] as const;
+export const nativeInvocationMarkerSchema = z.enum(NATIVE_INVOCATION_MARKERS);
+export const nativeInvocationBoundarySchema = z.enum(["ended_by_post_invocation", "ended_by_next_invocation", "open", "unknown"]);
 export const nativeOperationCategorySchema = z.enum(NATIVE_OPERATION_CATEGORIES);
+export const nativeUsageAggregateSourceSchema = z.enum(NATIVE_USAGE_AGGREGATE_SOURCES);
 
 export type NativeTurnOrigin = z.infer<typeof nativeTurnOriginSchema>;
 export type NativeTurnBoundary = z.infer<typeof nativeTurnBoundarySchema>;
+export type NativeInvocationMarker = z.infer<typeof nativeInvocationMarkerSchema>;
+export type NativeInvocationBoundary = z.infer<typeof nativeInvocationBoundarySchema>;
 export type NativeOperationCategory = z.infer<typeof nativeOperationCategorySchema>;
+export type NativeUsageAggregateSource = z.infer<typeof nativeUsageAggregateSourceSchema>;
 
 const count = z.number().int().nonnegative().refine(Number.isSafeInteger);
 const rowCount = z.number().int().nonnegative().max(MAX_NATIVE_TRANSCRIPT_ROWS);
@@ -110,6 +118,32 @@ const nativeTurnOperationsEvidenceSchema = z.strictObject({
     byCategory: nativeOperationCategoryCountsSchema
 });
 
+/**
+Host-reported Antigravity model invocation boundaries and session-level tool
+categories. The hook contract does not link a tool operation to an invocation.
+*/
+const nativeInvocationSegmentSchema = z.strictObject({
+    index: z
+        .number()
+        .int()
+        .nonnegative()
+        .max(MAX_NATIVE_TRANSCRIPT_TURNS - 1),
+    boundary: nativeInvocationBoundarySchema,
+    startedAt: z.iso.datetime().nullable(),
+    endedAt: z.iso.datetime().nullable(),
+    model: z.string().max(128).nullable()
+});
+
+export const nativeInvocationEvidenceSchema = z.strictObject({
+    source: z.literal("antigravity_ide_hooks"),
+    coverage: coverageSchema,
+    totalStarts: rowCount,
+    unmatchedEnds: rowCount,
+    truncated: z.boolean(),
+    operations: nativeTurnOperationsEvidenceSchema,
+    segments: z.array(nativeInvocationSegmentSchema).max(MAX_NATIVE_TRANSCRIPT_TURNS)
+});
+
 const nativeTurnSegmentSchema = z.strictObject({
     index: z
         .number()
@@ -154,12 +188,52 @@ const nativeTranscriptEvidenceShape = z.strictObject({
     turns: nativeTranscriptTurnsEvidenceSchema.nullable()
 });
 
+const observedFleetTokenField = z.strictObject({
+    observedRequests: count,
+    // Sum of explicitly reported values; null when none was safely observed.
+    tokens: count.nullable()
+});
+
+const fleetNativeUsageEvidence = z.strictObject({
+    coverage: coverageSchema,
+    completeRequests: count,
+    input: observedFleetTokenField,
+    cacheReadInput: observedFleetTokenField,
+    cacheCreationInput: observedFleetTokenField,
+    output: observedFleetTokenField,
+    // Only when all four native components are known for every contributing request
+    // and every contributing session snapshot is complete. Not a charge estimate.
+    totalTokens: count.nullable()
+});
+
+const sessionNativeUsageAggregateShape = z.strictObject({
+    coverage: coverageSchema,
+    sources: z.array(nativeUsageAggregateSourceSchema).max(NATIVE_USAGE_AGGREGATE_SOURCES.length),
+    turnsObserved: rowCount,
+    requests: rowCount,
+    usage: nativeUsageEvidence
+});
+
+const fleetNativeUsageTotalsShape = z.strictObject({
+    coverage: coverageSchema,
+    sessionsObserved: count,
+    sessionsPartial: count,
+    sources: z.array(nativeUsageAggregateSourceSchema).max(NATIVE_USAGE_AGGREGATE_SOURCES.length),
+    turnsObserved: count,
+    requests: count,
+    usage: fleetNativeUsageEvidence
+});
+
 export type NativeTurnOperationsEvidence = z.infer<typeof nativeTurnOperationsEvidenceSchema>;
+export type NativeInvocationEvidence = z.infer<typeof nativeInvocationEvidenceSchema>;
 export type NativeTurnSegment = z.infer<typeof nativeTurnSegmentSchema>;
 export type NativeTranscriptTurnsEvidence = z.infer<typeof nativeTranscriptTurnsEvidenceSchema>;
 export type NativeTranscriptEvidence = z.infer<typeof nativeTranscriptEvidenceShape>;
+export type SessionNativeUsageAggregate = z.infer<typeof sessionNativeUsageAggregateShape>;
+export type FleetNativeUsageTotals = z.infer<typeof fleetNativeUsageTotalsShape>;
 
 type UsageEvidence = z.infer<typeof nativeUsageEvidence>;
+type FleetUsageEvidence = z.infer<typeof fleetNativeUsageEvidence>;
 type RequestEvidence = NonNullable<NativeTranscriptEvidence["requests"]>;
 type UserEventEvidence = NonNullable<NativeTranscriptEvidence["userEvents"]>;
 
@@ -190,7 +264,7 @@ export function resolveNativeTranscriptUsageTotals({
     return { totalTokens, coverage };
 }
 
-function hasConsistentUsageCounts(usage: UsageEvidence, requestCount: number, isComplete: boolean): boolean {
+function hasConsistentUsageCounts(usage: UsageEvidence | FleetUsageEvidence, requestCount: number, isComplete: boolean): boolean {
     const fields = [usage.input, usage.cacheReadInput, usage.cacheCreationInput, usage.output];
     if (
         fields.some(
@@ -208,6 +282,168 @@ function hasConsistentUsageCounts(usage: UsageEvidence, requestCount: number, is
         isComplete
     });
     return usage.totalTokens === expected.totalTokens && usage.coverage === expected.coverage;
+}
+
+function emptyNativeUsageEvidence(): UsageEvidence {
+    return {
+        coverage: "unavailable",
+        completeRequests: 0,
+        input: { observedRequests: 0, tokens: null },
+        cacheReadInput: { observedRequests: 0, tokens: null },
+        cacheCreationInput: { observedRequests: 0, tokens: null },
+        output: { observedRequests: 0, tokens: null },
+        totalTokens: null
+    };
+}
+
+/**
+Canonical coverage-aware native usage aggregate derived from observed native transcript evidence.
+Never invents zero for unknown/unavailable data, never infers charges, and never includes
+Codex rollout thread totals or managed Router accounting.
+*/
+export function summarizeNativeTranscriptUsageAggregate(transcript: NativeTranscriptEvidence | null | undefined): SessionNativeUsageAggregate {
+    if (!transcript || transcript.status === "unavailable" || transcript.requests === null) {
+        return {
+            coverage: "unavailable",
+            sources: [],
+            turnsObserved: 0,
+            requests: 0,
+            usage: emptyNativeUsageEvidence()
+        };
+    }
+    const { requests, turns, source } = transcript;
+    return {
+        coverage: requests.usage.coverage,
+        sources: [source],
+        turnsObserved: turns?.totalStarts ?? 0,
+        requests: requests.requests,
+        usage: {
+            coverage: requests.usage.coverage,
+            completeRequests: requests.usage.completeRequests,
+            input: { ...requests.usage.input },
+            cacheReadInput: { ...requests.usage.cacheReadInput },
+            cacheCreationInput: { ...requests.usage.cacheCreationInput },
+            output: { ...requests.usage.output },
+            totalTokens: requests.usage.totalTokens
+        }
+    };
+}
+
+function addObservedTokenField(
+    target: { observedRequests: number; tokens: number | null; overflowed: boolean },
+    field: z.infer<typeof observedFleetTokenField>
+): void {
+    target.observedRequests += field.observedRequests;
+    if (field.observedRequests === 0) return;
+    if (field.tokens === null) {
+        target.overflowed = true;
+        target.tokens = null;
+        return;
+    }
+    if (target.overflowed) return;
+    const next = (target.tokens ?? 0) + field.tokens;
+    if (!Number.isSafeInteger(next)) {
+        target.overflowed = true;
+        target.tokens = null;
+        return;
+    }
+    target.tokens = next;
+}
+
+/**
+Aggregate observed native usage across a bounded fleet cohort.
+A partial contributing session makes the fleet totalTokens null (never treating unknown as zero),
+while observed-zero sessions remain exact observed zeros.
+*/
+export function summarizeFleetNativeUsageTotals(rows: readonly (SessionNativeUsageAggregate | undefined)[]): FleetNativeUsageTotals {
+    let sessionsObserved = 0;
+    let sessionsPartial = 0;
+    let turnsObserved = 0;
+    let requests = 0;
+    let completeRequests = 0;
+    const sources = new Set<NativeUsageAggregateSource>();
+    const input = { observedRequests: 0, tokens: null as number | null, overflowed: false };
+    const cacheReadInput = { observedRequests: 0, tokens: null as number | null, overflowed: false };
+    const cacheCreationInput = { observedRequests: 0, tokens: null as number | null, overflowed: false };
+    const output = { observedRequests: 0, tokens: null as number | null, overflowed: false };
+
+    for (const row of rows) {
+        if (row === undefined || row.coverage === "unavailable") continue;
+        if (row.coverage === "observed") sessionsObserved += 1;
+        else sessionsPartial += 1;
+        turnsObserved += row.turnsObserved;
+        requests += row.requests;
+        completeRequests += row.usage.completeRequests;
+        for (const source of row.sources) sources.add(source);
+        addObservedTokenField(input, row.usage.input);
+        addObservedTokenField(cacheReadInput, row.usage.cacheReadInput);
+        addObservedTokenField(cacheCreationInput, row.usage.cacheCreationInput);
+        addObservedTokenField(output, row.usage.output);
+    }
+
+    const inputField = { observedRequests: input.observedRequests, tokens: input.tokens };
+    const cacheReadField = { observedRequests: cacheReadInput.observedRequests, tokens: cacheReadInput.tokens };
+    const cacheCreationField = { observedRequests: cacheCreationInput.observedRequests, tokens: cacheCreationInput.tokens };
+    const outputField = { observedRequests: output.observedRequests, tokens: output.tokens };
+    const resolved = resolveNativeTranscriptUsageTotals({
+        fields: [inputField, cacheReadField, cacheCreationField, outputField],
+        requestCount: requests,
+        completeRequests,
+        isComplete: sessionsObserved > 0 && sessionsPartial === 0
+    });
+
+    return {
+        coverage: resolved.coverage,
+        sessionsObserved,
+        sessionsPartial,
+        sources: NATIVE_USAGE_AGGREGATE_SOURCES.filter((source) => sources.has(source)),
+        turnsObserved,
+        requests,
+        usage: {
+            coverage: resolved.coverage,
+            completeRequests,
+            input: inputField,
+            cacheReadInput: cacheReadField,
+            cacheCreationInput: cacheCreationField,
+            output: outputField,
+            totalTokens: resolved.totalTokens
+        }
+    };
+}
+
+function hasConsistentSessionNativeUsageAggregate(aggregate: SessionNativeUsageAggregate): boolean {
+    if (new Set(aggregate.sources).size !== aggregate.sources.length || aggregate.coverage !== aggregate.usage.coverage) return false;
+    if (aggregate.sources.length === 0) {
+        return (
+            aggregate.coverage === "unavailable" &&
+            aggregate.turnsObserved === 0 &&
+            aggregate.requests === 0 &&
+            hasConsistentUsageCounts(aggregate.usage, 0, false)
+        );
+    }
+    if (aggregate.coverage === "observed") return hasConsistentUsageCounts(aggregate.usage, aggregate.requests, true);
+    return (
+        hasConsistentUsageCounts(aggregate.usage, aggregate.requests, true) || hasConsistentUsageCounts(aggregate.usage, aggregate.requests, false)
+    );
+}
+
+function hasConsistentFleetNativeUsageTotals(totals: FleetNativeUsageTotals): boolean {
+    if (new Set(totals.sources).size !== totals.sources.length || totals.coverage !== totals.usage.coverage) return false;
+    const contributing = totals.sessionsObserved + totals.sessionsPartial;
+    if (contributing === 0) {
+        return (
+            totals.coverage === "unavailable" &&
+            totals.sources.length === 0 &&
+            totals.turnsObserved === 0 &&
+            totals.requests === 0 &&
+            hasConsistentUsageCounts(totals.usage, 0, false)
+        );
+    }
+    if (totals.sources.length === 0) return false;
+    if (totals.sessionsPartial > 0) {
+        return totals.coverage !== "observed" && hasConsistentUsageCounts(totals.usage, totals.requests, false);
+    }
+    return hasConsistentUsageCounts(totals.usage, totals.requests, true);
 }
 
 function hasConsistentRequests(requests: RequestEvidence): boolean {
@@ -464,4 +700,22 @@ Reject impossible evidence combinations, not only invalid field types.
 */
 export const nativeTranscriptEvidenceSchema = nativeTranscriptEvidenceShape.superRefine((evidence, context) => {
     if (!hasConsistentTranscript(evidence)) context.addIssue({ code: "custom", message: "Inconsistent native transcript evidence" });
+});
+
+/**
+Coverage-aware observed native usage aggregate for one session.
+*/
+export const sessionNativeUsageAggregateSchema = sessionNativeUsageAggregateShape.superRefine((aggregate, context) => {
+    if (!hasConsistentSessionNativeUsageAggregate(aggregate)) {
+        context.addIssue({ code: "custom", message: "Inconsistent session native usage aggregate" });
+    }
+});
+
+/**
+Coverage-aware observed native usage aggregate across a bounded fleet cohort.
+*/
+export const fleetNativeUsageTotalsSchema = fleetNativeUsageTotalsShape.superRefine((totals, context) => {
+    if (!hasConsistentFleetNativeUsageTotals(totals)) {
+        context.addIssue({ code: "custom", message: "Inconsistent fleet native usage totals" });
+    }
 });

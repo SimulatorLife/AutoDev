@@ -8,7 +8,7 @@ import test from "node:test";
 import { setImmediate } from "node:timers/promises";
 
 import { agentActivity, createAgentActivityTracker } from "../src/agents/agent-activity.ts";
-import { nativeHookObservation, transcriptServing } from "../src/hooks/native-session.ts";
+import { classifyAntigravityOperationCategory, nativeHookObservation, transcriptServing } from "../src/hooks/native-session.ts";
 import { createChatgptSessionObserver } from "../src/mcp/chatgpt-session-observation.ts";
 import { RouterEventRecorder, setDefaultRouterEventRecorder } from "../src/router/events.ts";
 import { didHandleObservationRoute } from "../src/router/observation-routes.ts";
@@ -89,32 +89,303 @@ test("native lifecycle hook projects only bounded observation fields and exclude
     );
 });
 
-test("Antigravity IDE lifecycle hooks report the host conversation UUID", () => {
+test("Antigravity IDE generic and explicit lifecycle hooks map all documented events and modelName", () => {
     const sessionId = "8f699f76-2237-4d71-9b0c-54d3b617efa5";
-    const payload = (hookEventName: "SessionStart" | "Stop") =>
+    const artifactDirectoryPath = `/home/test/.gemini/antigravity-ide/brain/${sessionId}`;
+    const makePayload = (fields: Record<string, unknown>) =>
         JSON.stringify({
-            hookEventName,
             conversationId: sessionId,
             cwd: nativeWorkspace,
-            artifactDirectoryPath: `/home/test/.gemini/antigravity-ide/brain/${sessionId}`
+            artifactDirectoryPath,
+            modelName: "gemini-2.5-pro",
+            ...fields
         });
 
-    const start = nativeHookObservation(payload("SessionStart"), "start", {}, []);
+    const start = nativeHookObservation(makePayload({ hookEventName: "SessionStart" }), undefined, {}, []);
     assert.deepEqual(start, {
         client: "antigravity_ide",
         sessionId,
         event: "start",
-        model: null,
+        model: "gemini-2.5-pro",
         provider: null,
         workspace: nativeProjectId
     });
     assert.equal(nativeSessionObservationSchema.safeParse(start).success, true);
     assert.equal(nativeSessionIdentity(start!), `native:antigravity_ide:${sessionId}`);
+    assert.deepEqual(nativeHookObservation(makePayload({ hookEventName: "SessionStart" }), "start", {}, []), start);
 
-    const stop = nativeHookObservation(payload("Stop"), "stop", {}, []);
-    assert.equal(stop?.client, "antigravity_ide");
-    assert.equal(stop?.sessionId, sessionId);
-    assert.equal(stop?.event, "stop");
+    const preInvocation = nativeHookObservation(makePayload({ hookEventName: "PreInvocation" }), undefined, {}, []);
+    assert.deepEqual(preInvocation, {
+        client: "antigravity_ide",
+        sessionId,
+        event: "prompt",
+        model: "gemini-2.5-pro",
+        provider: null,
+        workspace: nativeProjectId,
+        turnBoundary: "invocation_start"
+    });
+
+    const preTool = nativeHookObservation(
+        makePayload({
+            hookEventName: "PreToolUse",
+            stepIdx: 4,
+            toolCall: { name: "run_command", id: "call-1", arguments: { CommandLine: "echo secret" } }
+        }),
+        undefined,
+        {},
+        []
+    );
+    assert.deepEqual(preTool, {
+        client: "antigravity_ide",
+        sessionId,
+        event: "tool_start",
+        model: "gemini-2.5-pro",
+        provider: null,
+        workspace: nativeProjectId,
+        operationCategory: "shell"
+    });
+
+    const postTool = nativeHookObservation(
+        makePayload({
+            hookEventName: "PostToolUse",
+            stepIdx: 4,
+            toolCall: { name: "call_mcp_tool", id: "call-2", arguments: { ServerName: "filesystem", ToolName: "read_text_file" }, result: "secret" }
+        }),
+        undefined,
+        {},
+        []
+    );
+    assert.deepEqual(postTool, {
+        client: "antigravity_ide",
+        sessionId,
+        event: "tool_stop",
+        model: "gemini-2.5-pro",
+        provider: null,
+        workspace: nativeProjectId,
+        operationCategory: "mcp"
+    });
+
+    const postInvocation = nativeHookObservation(makePayload({ hookEventName: "PostInvocation" }), undefined, {}, []);
+    assert.deepEqual(postInvocation, {
+        client: "antigravity_ide",
+        sessionId,
+        event: "stop",
+        model: "gemini-2.5-pro",
+        provider: null,
+        workspace: nativeProjectId,
+        turnBoundary: "invocation_end"
+    });
+
+    const end = nativeHookObservation(makePayload({ hookEventName: "Stop" }), undefined, {}, []);
+    assert.deepEqual(end, {
+        client: "antigravity_ide",
+        sessionId,
+        event: "end",
+        model: "gemini-2.5-pro",
+        provider: null,
+        workspace: nativeProjectId
+    });
+    assert.deepEqual(nativeHookObservation(makePayload({ hookEventName: "Stop" }), "end", {}, []), end);
+    // Mismatched explicit event arguments are rejected rather than remapped.
+    assert.equal(nativeHookObservation(makePayload({ hookEventName: "Stop" }), "stop", {}, []), null);
+    assert.equal(nativeHookObservation(makePayload({ hookEventName: "PreInvocation" }), "start", {}, []), null);
+    // Invalid modelName labels are cleared to null.
+    assert.equal(
+        nativeHookObservation(makePayload({ hookEventName: "SessionStart", modelName: "bad model name with spaces" }), undefined, {}, [])?.model,
+        null
+    );
+});
+
+test("Antigravity IDE hooks classify bounded operation categories, redact sensitive fields, and never read transcripts", () => {
+    using directory = mkdtempDisposableSync(path.join(tmpdir(), "autodev-antigravity-no-transcript-"));
+    const transcript = path.join(directory.path, "session.jsonl");
+    writeFileSync(
+        transcript,
+        [
+            JSON.stringify({ type: "api-request-route", provider: "google" }),
+            JSON.stringify({ type: "assistant", message: { model: "transcript-model-must-not-be-read" } })
+        ].join("\n")
+    );
+
+    assert.equal(classifyAntigravityOperationCategory("view_file"), "file_read");
+    assert.equal(classifyAntigravityOperationCategory("replace_file_content"), "file_write");
+    assert.equal(classifyAntigravityOperationCategory("run_command"), "shell");
+    assert.equal(classifyAntigravityOperationCategory("grep_search"), "search");
+    assert.equal(classifyAntigravityOperationCategory("search_web"), "web");
+    assert.equal(classifyAntigravityOperationCategory("call_mcp_tool"), "mcp");
+    assert.equal(classifyAntigravityOperationCategory("mcp__filesystem__read_text_file"), "mcp");
+    assert.equal(classifyAntigravityOperationCategory("invoke_subagent"), "agent");
+    assert.equal(classifyAntigravityOperationCategory("task_boundary"), "planning");
+    assert.equal(classifyAntigravityOperationCategory("custom_unlisted_tool"), "other");
+    assert.equal(classifyAntigravityOperationCategory(""), null);
+    assert.equal(classifyAntigravityOperationCategory(null), null);
+
+    const sessionId = "9a699f76-2237-4d71-9b0c-54d3b617efa5";
+    const sensitivePayload = JSON.stringify({
+        hookEventName: "PostToolUse",
+        conversationId: sessionId,
+        artifactDirectoryPath: `/home/test/.gemini/antigravity-ide/brain/${sessionId}`,
+        transcriptPath: transcript,
+        transcript_path: transcript,
+        workspacePaths: ["/Users/private/secret-workspace"],
+        lastUserInput: "super secret user prompt",
+        stepIdx: 12,
+        toolCall: {
+            name: "custom_secret_tool_name",
+            id: "tool-call-id-secret-99",
+            arguments: { token: "top-secret-arg" },
+            result: "top-secret-result"
+        }
+    });
+    const observation = nativeHookObservation(sensitivePayload, undefined, {}, []);
+    assert.deepEqual(observation, {
+        client: "antigravity_ide",
+        sessionId,
+        event: "tool_stop",
+        model: null,
+        provider: null,
+        workspace: null,
+        operationCategory: "other"
+    });
+    const serialized = JSON.stringify(observation);
+    for (const forbidden of [
+        "custom_secret_tool_name",
+        "tool-call-id-secret-99",
+        "top-secret-arg",
+        "top-secret-result",
+        "super secret user prompt",
+        "secret-workspace",
+        "transcript-model-must-not-be-read",
+        "transcriptPath",
+        "workspacePaths",
+        "lastUserInput",
+        "stepIdx"
+    ]) {
+        assert.equal(serialized.includes(forbidden), false, `serialized observation must not retain ${forbidden}`);
+    }
+});
+
+test("Antigravity IDE hooks reject missing/invalid identity, wrong artifact path, missing tool name, and managed sessions", () => {
+    const sessionId = "8f699f76-2237-4d71-9b0c-54d3b617efa5";
+    const validArtifact = `/home/test/.gemini/antigravity-ide/brain/${sessionId}`;
+
+    for (const payload of [
+        { hookEventName: "SessionStart", artifactDirectoryPath: validArtifact },
+        { hookEventName: "SessionStart", conversationId: " ".repeat(3), artifactDirectoryPath: validArtifact },
+        { hookEventName: "SessionStart", conversationId: "../private", artifactDirectoryPath: validArtifact },
+        { hookEventName: "SessionStart", conversationId: sessionId },
+        { hookEventName: "SessionStart", conversationId: sessionId, artifactDirectoryPath: `/home/test/.gemini/antigravity-cli/brain/${sessionId}` },
+        { hookEventName: "UnknownEvent", conversationId: sessionId, artifactDirectoryPath: validArtifact },
+        { hookEventName: "PreToolUse", conversationId: sessionId, artifactDirectoryPath: validArtifact },
+        {
+            hookEventName: "PostToolUse",
+            conversationId: sessionId,
+            artifactDirectoryPath: validArtifact,
+            toolCall: { name: " ".repeat(3), id: "call-1" }
+        }
+    ]) {
+        assert.equal(nativeHookObservation(JSON.stringify(payload), undefined, {}, []), null);
+    }
+
+    const validStart = JSON.stringify({
+        hookEventName: "SessionStart",
+        conversationId: sessionId,
+        artifactDirectoryPath: validArtifact,
+        cwd: nativeWorkspace
+    });
+    assert.equal(nativeHookObservation(validStart, undefined, { AUTODEV_SESSION_ID: "managed-session" }, []), null);
+    assert.equal(nativeHookObservation(validStart, undefined, { AUTODEV_AGENT_ROLE: "worker" }, []), null);
+    // Relative cwd is never accepted as an authorized workspace key.
+    assert.equal(
+        nativeHookObservation(
+            JSON.stringify({ hookEventName: "SessionStart", conversationId: sessionId, artifactDirectoryPath: validArtifact, cwd: "relative/dir" }),
+            undefined,
+            {},
+            []
+        )?.workspace,
+        null
+    );
+});
+
+test("nativeSessionObservationSchema restricts turnBoundary and operationCategory to valid Antigravity IDE event combinations", () => {
+    const baseAntigravity = {
+        client: "antigravity_ide" as const,
+        sessionId: "8f699f76-2237-4d71-9b0c-54d3b617efa5",
+        model: "gemini-2.5-pro",
+        provider: null,
+        workspace: "AutoDev"
+    };
+
+    for (const valid of [
+        { ...baseAntigravity, event: "start" as const },
+        { ...baseAntigravity, event: "prompt" as const, turnBoundary: "invocation_start" as const },
+        { ...baseAntigravity, event: "stop" as const, turnBoundary: "invocation_end" as const },
+        { ...baseAntigravity, event: "tool_start" as const, operationCategory: "shell" as const },
+        { ...baseAntigravity, event: "tool_stop" as const, operationCategory: "file_read" as const },
+        { ...baseAntigravity, event: "end" as const }
+    ]) {
+        assert.equal(nativeSessionObservationSchema.safeParse(valid).success, true);
+    }
+
+    for (const invalid of [
+        { ...baseAntigravity, event: "start", turnBoundary: "invocation_start" },
+        { ...baseAntigravity, event: "end", turnBoundary: "invocation_end" },
+        { ...baseAntigravity, event: "prompt", turnBoundary: "invocation_end" },
+        { ...baseAntigravity, event: "stop", turnBoundary: "invocation_start" },
+        { ...baseAntigravity, event: "prompt", operationCategory: "shell" },
+        { ...baseAntigravity, event: "tool_start" },
+        { ...baseAntigravity, event: "tool_stop" },
+        { ...baseAntigravity, event: "tool_start", operationCategory: "shell", turnBoundary: "invocation_start" },
+        { ...baseAntigravity, event: "tool_start", operationCategory: "raw_tool_name" },
+        { ...baseAntigravity, event: "start", workspaceBinding: { role: "orchestrator", session: "binding-1" } },
+        {
+            client: "claude_code",
+            sessionId: "session-1",
+            event: "prompt",
+            model: null,
+            provider: null,
+            workspace: null,
+            turnBoundary: "invocation_start"
+        },
+        {
+            client: "copilot_cli",
+            sessionId: "session-2",
+            event: "stop",
+            model: null,
+            provider: null,
+            workspace: null,
+            turnBoundary: "invocation_end"
+        },
+        {
+            client: "claude_code",
+            sessionId: "session-3",
+            event: "tool_start",
+            model: null,
+            provider: null,
+            workspace: null,
+            operationCategory: "shell"
+        },
+        {
+            client: "chatgpt",
+            sessionId: "a".repeat(24),
+            event: "tool_start",
+            model: null,
+            provider: null,
+            workspace: null,
+            operationCategory: "shell"
+        },
+        {
+            client: "chatgpt",
+            sessionId: "a".repeat(24),
+            event: "tool_stop",
+            model: null,
+            provider: null,
+            workspace: null,
+            turnBoundary: "invocation_end"
+        }
+    ]) {
+        assert.equal(nativeSessionObservationSchema.safeParse(invalid).success, false);
+    }
 });
 
 test("a hook reads the host's own transcript for the served model and provider", () => {
@@ -485,6 +756,155 @@ test("authenticated native observations persist the same observed provider as th
                 ["native:claude_code:provider-observed", "anthropic"],
                 ["native:claude_code:provider-observed", null],
                 ["native:claude_code:provider-unknown", null]
+            ]
+        );
+    } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+        agentActivity.reset();
+        setDefaultRouterEventRecorder(null);
+    }
+});
+
+test("authenticated Antigravity IDE observations persist only enum metadata and drive live states", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-native-antigravity-route-"));
+    const key = "c".repeat(64);
+    const files = localAdmissionPaths(root.path);
+    mkdirSync(mcpGatewayDirectory(root.path), { mode: 0o700 });
+    writeFileSync(files.keyFile, key, { mode: 0o600 });
+    writeFileSync(files.secretFile, "d".repeat(64), { mode: 0o600 });
+    const log = path.join(root.path, "router.log");
+    setDefaultRouterEventRecorder(new RouterEventRecorder({ logger: (event) => appendFileSync(log, `${JSON.stringify(event)}\n`) }));
+    const server = createServer((request, response) => {
+        void didHandleObservationRoute(NATIVE_SESSION_EVENTS_PATH, request, response, {
+            codexHome: root.path,
+            async readRequestBody(request_) {
+                const chunks: Buffer[] = [];
+                for await (const chunk of request_) chunks.push(Buffer.from(chunk));
+                return Buffer.concat(chunks).toString("utf8");
+            },
+            recordLiveFeedEvent() {}
+        });
+    });
+    try {
+        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+        const address = server.address();
+        assert.ok(address && typeof address === "object");
+        const url = `http://127.0.0.1:${address.port}${NATIVE_SESSION_EVENTS_PATH}`;
+        const sessionId = "7b699f76-2237-4d71-9b0c-54d3b617efa5";
+        const identity = `native:antigravity_ide:${sessionId}`;
+        const post = async (body: Record<string, unknown>) => {
+            const response = await fetch(url, {
+                method: "POST",
+                headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+                body: JSON.stringify(body)
+            });
+            return response.status;
+        };
+
+        assert.equal(
+            await post({ client: "antigravity_ide", sessionId, event: "start", model: "gemini-2.5-pro", provider: null, workspace: "AutoDev" }),
+            200
+        );
+        assert.equal(agentActivity.getState(identity), "user_wait");
+
+        assert.equal(
+            await post({
+                client: "antigravity_ide",
+                sessionId,
+                event: "prompt",
+                model: "gemini-2.5-pro",
+                provider: null,
+                workspace: "AutoDev",
+                turnBoundary: "invocation_start"
+            }),
+            200
+        );
+        assert.equal(agentActivity.getState(identity), "active");
+
+        assert.equal(
+            await post({
+                client: "antigravity_ide",
+                sessionId,
+                event: "tool_start",
+                model: "gemini-2.5-pro",
+                provider: null,
+                workspace: "AutoDev",
+                operationCategory: "file_read"
+            }),
+            200
+        );
+        assert.equal(agentActivity.getState(identity), "active");
+
+        assert.equal(
+            await post({
+                client: "antigravity_ide",
+                sessionId,
+                event: "tool_stop",
+                model: "gemini-2.5-pro",
+                provider: null,
+                workspace: "AutoDev",
+                operationCategory: "file_read"
+            }),
+            200
+        );
+        assert.equal(agentActivity.getState(identity), "active");
+
+        assert.equal(
+            await post({
+                client: "antigravity_ide",
+                sessionId,
+                event: "stop",
+                model: "gemini-2.5-pro",
+                provider: null,
+                workspace: "AutoDev",
+                turnBoundary: "invocation_end"
+            }),
+            200
+        );
+        assert.equal(agentActivity.getState(identity), "user_wait");
+
+        assert.equal(
+            await post({ client: "antigravity_ide", sessionId, event: "end", model: "gemini-2.5-pro", provider: null, workspace: "AutoDev" }),
+            200
+        );
+        assert.equal(agentActivity.getState(identity), "finished");
+
+        // Invalid enum/event combination is rejected at ingress.
+        assert.equal(
+            await post({
+                client: "claude_code",
+                sessionId: "claude-invalid",
+                event: "prompt",
+                model: null,
+                provider: null,
+                workspace: null,
+                turnBoundary: "invocation_start"
+            }),
+            400
+        );
+
+        const logged = readFileSync(log, "utf8")
+            .trim()
+            .split("\n")
+            .map(
+                (line) =>
+                    JSON.parse(line) as {
+                        phase: string;
+                        thread: string;
+                        outcome: string;
+                        turnBoundary?: string;
+                        operationCategory?: string;
+                    }
+            );
+        assert.deepEqual(
+            logged.map((row) => [row.outcome, row.turnBoundary ?? null, row.operationCategory ?? null]),
+            [
+                ["start", null, null],
+                ["prompt", "invocation_start", null],
+                ["tool_start", null, "file_read"],
+                ["tool_stop", null, "file_read"],
+                ["stop", "invocation_end", null],
+                ["end", null, null]
             ]
         );
     } finally {

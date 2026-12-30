@@ -165,6 +165,8 @@ async function handleNativeSessionObservation(
             model: observed.model,
             workspace: observed.workspace,
             ...(observed.workspaceBinding && { workspaceBindingObserved: true as const }),
+            ...(observed.turnBoundary && { turnBoundary: observed.turnBoundary }),
+            ...(observed.operationCategory && { operationCategory: observed.operationCategory }),
             outcome: observed.event
         });
         sendJson(response, 200, { accepted: true });

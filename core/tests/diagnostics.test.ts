@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
     classifyToolFailure,
+    fleetNativeUsageTotalsSchema,
     type FleetScanTotals,
     type HookDenialSummary,
     isSessionDiagnosticsReport,
@@ -10,6 +11,7 @@ import {
     isSessionHookDenialsResponse,
     isSessionRecentListResponse,
     isToolFailureCategory,
+    type NativeInvocationEvidence,
     renderFleetScanReport,
     renderHookDenialsReport,
     renderRecentSessions,
@@ -24,8 +26,11 @@ import {
     sessionDiagnosticsReportSchema,
     type SessionFleetScanResponse,
     type SessionHookDenialsResponse,
+    type SessionNativeUsageAggregate,
+    sessionNativeUsageAggregateSchema,
     type SessionRecentListResponse,
     type SessionThreadEfficiency,
+    summarizeFleetNativeUsageTotals,
     TOOL_FAILURE_CATEGORIES
 } from "../src/diagnostics/index.ts";
 
@@ -591,6 +596,75 @@ test("a report that matched no rollout or native observation says so instead of 
     assert.match(text, /No rollout or retained native lifecycle observation found/u);
 });
 
+test("session diagnostics validate and render Antigravity invocation evidence without implying human turns", () => {
+    const invocationEvidence: NativeInvocationEvidence = {
+        source: "antigravity_ide_hooks",
+        coverage: "observed",
+        totalStarts: 1,
+        unmatchedEnds: 0,
+        truncated: false,
+        operations: {
+            coverage: "observed",
+            totalOperations: 1,
+            conflictingOperations: 0,
+            unidentifiedOperations: 0,
+            byCategory: {
+                file_read: 0,
+                file_write: 0,
+                shell: 1,
+                search: 0,
+                web: 0,
+                mcp: 0,
+                agent: 0,
+                planning: 0,
+                other: 0
+            }
+        },
+        segments: [
+            {
+                index: 0,
+                boundary: "ended_by_post_invocation",
+                startedAt: "2026-12-10T12:00:00.000Z",
+                endedAt: "2026-12-10T12:00:01.000Z",
+                model: "gemini-3-pro"
+            }
+        ]
+    };
+    const antigravityReport: SessionDiagnosticsReport = {
+        ...report(),
+        clientSurface: "antigravity_ide",
+        nativeSession: {
+            startedAt: null,
+            lastObservedAt: "2026-12-10T12:00:01.000Z",
+            endedAt: null,
+            model: "gemini-3-pro",
+            workspace: null,
+            invocationEvidence
+        }
+    };
+
+    assert.equal(sessionDiagnosticsReportSchema.safeParse(antigravityReport).success, true);
+    const text = renderSessionDiagnosticsReport(antigravityReport);
+    assert.match(text, /Antigravity model invocations coverage=observed starts=1 shown=1/u);
+    assert.match(text, /session tool operations coverage=observed starts=1 unidentified=0 categories=shell=1/u);
+    assert.match(text, /boundary=ended_by_post_invocation/u);
+    assert.match(text, /model=gemini-3-pro/u);
+    assert.match(text, /not human turns/u);
+    assert.match(text, /do not report token usage/u);
+
+    const withPrivateToolMetadata = {
+        ...antigravityReport,
+        nativeSession: {
+            ...antigravityReport.nativeSession,
+            invocationEvidence: {
+                ...invocationEvidence,
+                segments: invocationEvidence.segments.map((segment) => ({ ...segment, toolName: "private-tool-name" }))
+            }
+        }
+    };
+    assert.equal(isSessionDiagnosticsReport(withPrivateToolMetadata), false);
+});
+
 test("native turn text labels an unobserved duration with a dash", () => {
     const text = renderSessionDiagnosticsReport({
         ...report(),
@@ -749,6 +823,24 @@ test("thread text rendering carries clientSurface or dash when unobserved", () =
         threads: [{ ...report().threads[0]!, clientSurface: null }]
     });
     assert.match(unobserved, /codex=1\.2\.3 client=-/u);
+});
+
+test("session text identifies the originating client's version with its source", () => {
+    const render = (surface: SessionDiagnosticsReport["clientSurface"], clientVersion?: SessionDiagnosticsReport["clientVersion"]): string =>
+        renderSessionDiagnosticsReport({
+            ...report(),
+            clientSurface: surface,
+            ...(clientVersion && { clientVersion })
+        });
+    const app = render("codex_desktop", { version: "26.1212.42035", source: "http_user_agent" });
+    assert.match(app, /App version 26\.1212\.42035 \(client request User-Agent\) client=codex_desktop/u);
+    assert.match(render("codex_desktop"), /App version Not observed client=codex_desktop/u);
+    assert.match(
+        render("codex_cli", { version: "0.171.0", source: "codex_session_meta" }),
+        /CLI version 0\.171\.0 \(Codex session metadata\) client=codex_cli/u
+    );
+    assert.match(render("claude_code"), /Client version Not reported client=claude_code/u);
+    assert.match(render("chatgpt"), /Client version Not applicable client=chatgpt/u);
 });
 
 test("the hook denial text separates an empty window from a populated one", () => {
@@ -954,4 +1046,152 @@ test("linked goal text retains redacted suspended continuation liveness", () => 
         isSessionDiagnosticsReport({ ...evidence, linkedGoals: [{ ...goal, liveness: { ...goal.liveness, privateDetails: "must not be here" } }] }),
         false
     );
+});
+
+test("coverage-aware native usage aggregates distinguish observed, observed-zero, partial and unavailable states", () => {
+    const observed: SessionNativeUsageAggregate = {
+        coverage: "observed",
+        sources: ["claude_project_transcript"],
+        turnsObserved: 2,
+        requests: 2,
+        usage: {
+            coverage: "observed",
+            completeRequests: 2,
+            input: { observedRequests: 2, tokens: 12 },
+            cacheReadInput: { observedRequests: 2, tokens: 20 },
+            cacheCreationInput: { observedRequests: 2, tokens: 5 },
+            output: { observedRequests: 2, tokens: 13 },
+            totalTokens: 50
+        }
+    };
+    const observedZero: SessionNativeUsageAggregate = {
+        coverage: "observed",
+        sources: ["claude_project_transcript"],
+        turnsObserved: 1,
+        requests: 1,
+        usage: {
+            coverage: "observed",
+            completeRequests: 1,
+            input: { observedRequests: 1, tokens: 0 },
+            cacheReadInput: { observedRequests: 1, tokens: 0 },
+            cacheCreationInput: { observedRequests: 1, tokens: 0 },
+            output: { observedRequests: 1, tokens: 0 },
+            totalTokens: 0
+        }
+    };
+    const partial: SessionNativeUsageAggregate = {
+        coverage: "partial",
+        sources: ["claude_project_transcript"],
+        turnsObserved: 1,
+        requests: 2,
+        usage: {
+            coverage: "partial",
+            completeRequests: 0,
+            input: { observedRequests: 1, tokens: 7 },
+            cacheReadInput: { observedRequests: 1, tokens: 0 },
+            cacheCreationInput: { observedRequests: 0, tokens: null },
+            output: { observedRequests: 1, tokens: 3 },
+            totalTokens: null
+        }
+    };
+    const unavailable: SessionNativeUsageAggregate = {
+        coverage: "unavailable",
+        sources: [],
+        turnsObserved: 0,
+        requests: 0,
+        usage: {
+            coverage: "unavailable",
+            completeRequests: 0,
+            input: { observedRequests: 0, tokens: null },
+            cacheReadInput: { observedRequests: 0, tokens: null },
+            cacheCreationInput: { observedRequests: 0, tokens: null },
+            output: { observedRequests: 0, tokens: null },
+            totalTokens: null
+        }
+    };
+    for (const valid of [observed, observedZero, partial, unavailable]) {
+        assert.equal(sessionNativeUsageAggregateSchema.safeParse(valid).success, true);
+        assert.equal(isSessionDiagnosticsReport({ ...report(), aggregates: { ...aggregates(), nativeUsage: valid } }), true);
+    }
+    // Reject unknown-as-zero or claimed totals on partial/unavailable evidence.
+    for (const invalid of [
+        { ...unavailable, usage: { ...unavailable.usage, totalTokens: 0 } },
+        { ...partial, usage: { ...partial.usage, totalTokens: 10 } },
+        { ...observed, coverage: "partial" },
+        { ...observed, sources: [] }
+    ]) {
+        assert.equal(sessionNativeUsageAggregateSchema.safeParse(invalid).success, false);
+    }
+
+    const fleetObserved = summarizeFleetNativeUsageTotals([observed, observedZero, unavailable]);
+    assert.equal(fleetNativeUsageTotalsSchema.safeParse(fleetObserved).success, true);
+    assert.equal(fleetObserved.coverage, "observed");
+    assert.equal(fleetObserved.sessionsObserved, 2);
+    assert.equal(fleetObserved.sessionsPartial, 0);
+    assert.equal(fleetObserved.usage.totalTokens, 50);
+
+    const fleetZero = summarizeFleetNativeUsageTotals([observedZero]);
+    assert.equal(fleetZero.coverage, "observed");
+    assert.equal(fleetZero.usage.totalTokens, 0);
+
+    const fleetPartial = summarizeFleetNativeUsageTotals([observed, partial]);
+    assert.equal(fleetNativeUsageTotalsSchema.safeParse(fleetPartial).success, true);
+    assert.equal(fleetPartial.coverage, "partial");
+    assert.equal(fleetPartial.sessionsObserved, 1);
+    assert.equal(fleetPartial.sessionsPartial, 1);
+    assert.equal(fleetPartial.usage.totalTokens, null);
+    assert.equal(fleetPartial.usage.input.tokens, 19);
+
+    const baseScan = fleetScan();
+    const nativeRow = {
+        ...baseScan.sessions[0]!,
+        id: "native:claude_code:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        clientSurface: "claude_code" as const,
+        rolloutCoverage: "not_covered" as const,
+        threads: null,
+        totalTokens: null,
+        inputTokens: null,
+        cachedInputTokens: null,
+        cacheHitPct: null,
+        cacheDrops: null,
+        compactions: null,
+        maxSkillsLoaded: null,
+        toolFailures: null,
+        preToolUseBlocks: null,
+        topFailureCategory: null,
+        routerRequests: null,
+        routerFailures: null,
+        routerSkipped: null,
+        providers: null,
+        delegation: {
+            coverage: "not_covered" as const,
+            delegationCalls: null,
+            delegationCallsByTool: {},
+            taskWatchCalls: null,
+            orchestratorMcpCalls: null,
+            inlineMcpCalls: null,
+            tasks: []
+        },
+        nativeUsage: observed
+    };
+    const scanWithNative: SessionFleetScanResponse = {
+        ...baseScan,
+        sessions: [...baseScan.sessions, nativeRow],
+        totals: {
+            ...baseScan.totals,
+            sessions: 2,
+            nativeUsage: summarizeFleetNativeUsageTotals([observed])
+        }
+    };
+    assert.equal(isSessionFleetScanResponse(scanWithNative), true);
+    assert.equal(
+        isSessionFleetScanResponse({
+            ...scanWithNative,
+            totals: { ...scanWithNative.totals, nativeUsage: undefined }
+        }),
+        false
+    );
+    const scanText = renderFleetScanReport(scanWithNative);
+    assert.match(scanText, /native-usage: coverage=observed sessions=1 observed\/0 partial total=50 requests=2/u);
+    assert.match(scanText, /native-tok=50\(native\)/u);
 });

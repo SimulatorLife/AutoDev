@@ -5,9 +5,11 @@ import {
     ACP_PIN_LEDGER_SCHEMA,
     type AcpPinLedger,
     type AcpPinRecord,
+    type ClientSurface,
     hasModeBits,
     MAX_ACP_PIN_LEDGER_ENTRIES,
-    parseAcpPinLedger
+    parseAcpPinLedger,
+    type PublishedClientVersion
 } from "@simulatorlife/autodev-core";
 import { isProcessAlive } from "@simulatorlife/autodev-data/subprocess";
 
@@ -62,6 +64,8 @@ export interface PinSeedRecord {
     readonly transport: "acp" | "opencli";
     readonly cwd: string;
     readonly createdAt: string;
+    readonly clientSurface?: ClientSurface;
+    readonly clientVersion?: PublishedClientVersion;
 }
 
 /**
@@ -91,6 +95,14 @@ export class AcpPinLedgerPublisher {
         this.ensureSeeded(file);
         const existing = this.entries.get(pin.sessionId);
         const at = this.now().toISOString();
+        const clientSurface = pin.clientSurface ?? existing?.clientSurface;
+        const existingClientVersion = existing?.clientVersion;
+        const clientVersion =
+            pin.clientVersion?.surface === clientSurface
+                ? pin.clientVersion
+                : existingClientVersion?.surface === clientSurface
+                  ? existingClientVersion
+                  : undefined;
         this.entries.set(pin.sessionId, {
             sessionId: pin.sessionId,
             parentSessionId: pin.parentSessionId,
@@ -106,11 +118,24 @@ export class AcpPinLedgerPublisher {
             reasoningEffort: pin.reasoningEffort,
             transport: pin.transport,
             cwd: pin.cwd,
+            ...(clientSurface && { clientSurface }),
+            ...(clientVersion && { clientVersion }),
             createdAt: pin.createdAt,
             updatedAt: at,
             closedAt: null
         });
         writeLedgerSnapshot(file, this.snapshot());
+    }
+
+    clientOrigin(sessionId: string): Pick<AcpPinRecord, "clientSurface" | "clientVersion"> | null {
+        const file = this.fileResolver();
+        this.ensureSeeded(file);
+        const pin = this.entries.get(sessionId);
+        if (!pin) return null;
+        return {
+            ...(pin.clientSurface && { clientSurface: pin.clientSurface }),
+            ...(pin.clientVersion && { clientVersion: pin.clientVersion })
+        };
     }
 
     recordAcpSession(sessionId: string, acpSessionId: string, servedModel: string | null): void {

@@ -16,9 +16,14 @@ import path from "node:path";
 import {
     type AcpPinRecord,
     type AllocationCandidateVerdict,
+    type ClientSurface,
     isAllocationRefusalReason,
     isAllocationVerdictStatus,
+    isClientOwnBuild,
+    isClientSurface,
+    isClientVersion,
     isRecord,
+    type ObservedClientVersion,
     type SessionRouterEventRow,
     type SessionRouterFailure,
     type SessionRouterSkippedEvent,
@@ -57,6 +62,8 @@ interface RouterEventFields {
     allocation?: AllocationCandidateVerdict[];
     errorName?: string;
     errorCode?: string;
+    clientSurface?: ClientSurface;
+    clientVersion?: string;
 }
 
 /**
@@ -112,7 +119,19 @@ function parseRouterEvent(raw: unknown): RouterEventFields | null {
     if (allocation.length > 0) result.allocation = allocation;
     if (typeof raw.errorName === "string") result.errorName = raw.errorName;
     if (typeof raw.errorCode === "string") result.errorCode = raw.errorCode;
+    Object.assign(result, parseClientEvidence(raw));
     return result;
+}
+
+/**
+The client surface an event names and, beside it, the version reported for
+that surface. A version is evidence only beside the surface it belongs to.
+*/
+function parseClientEvidence(raw: Record<string, unknown>): Pick<RouterEventFields, "clientSurface" | "clientVersion"> {
+    if (!isClientSurface(raw.clientSurface)) return {};
+    return isClientVersion(raw.clientVersion)
+        ? { clientSurface: raw.clientSurface, clientVersion: raw.clientVersion }
+        : { clientSurface: raw.clientSurface };
 }
 
 function stringOrNull(value: unknown): string | null {
@@ -158,7 +177,9 @@ function routerEventFromLine(line: string): SessionRouterEventRow | null {
         selection: stringOrNull(event.selection),
         ...(event.allocation && { allocation: event.allocation }),
         ...(typeof event.errorName === "string" && { errorName: event.errorName }),
-        ...(typeof event.errorCode === "string" && { errorCode: event.errorCode })
+        ...(typeof event.errorCode === "string" && { errorCode: event.errorCode }),
+        ...(event.clientSurface && { clientSurface: event.clientSurface }),
+        ...(event.clientVersion && { clientVersion: event.clientVersion })
     };
 }
 
@@ -266,6 +287,50 @@ export function readRouterEvents(logFile: string, start: string, end: string): S
     }
     rows.sort((a, b) => COLLATOR.compare(a.at, b.at));
     return rows;
+}
+
+/**
+The client surface the session's own router requests reported.
+
+A managed session has no rollout to name its client, so the surface the peer
+host reported with the request that opened it is the only evidence. Rows are
+ordered oldest first, so the newest request wins.
+*/
+export function observedClientSurface(
+    rows: readonly SessionRouterEventRow[],
+    threadIds: readonly (string | null | undefined)[]
+): ClientSurface | null {
+    const ids = new Set(threadIds.filter((id): id is string => typeof id === "string" && id.length > 0));
+    if (ids.size === 0) return null;
+    const row = rows.findLast((candidate) => candidate.thread !== null && ids.has(candidate.thread) && isClientSurface(candidate.clientSurface));
+    return row?.clientSurface ?? null;
+}
+
+/**
+The client version the session's own router requests reported for the client
+surface the session resolved to.
+
+Only a request on exactly one of the session's own threads, carrying exactly
+this surface, is evidence; the newest such request wins so a client upgraded
+mid-session reports the build now in use. Rows are ordered oldest first.
+*/
+export function observedClientVersion(
+    rows: readonly SessionRouterEventRow[],
+    threadIds: readonly (string | null | undefined)[],
+    clientSurface: ClientSurface | null
+): ObservedClientVersion | undefined {
+    const ids = new Set(threadIds.filter((id): id is string => typeof id === "string" && id.length > 0));
+    const row =
+        isClientOwnBuild(clientSurface, "http_user_agent") && ids.size > 0
+            ? rows.findLast(
+                  (candidate) =>
+                      candidate.thread !== null &&
+                      ids.has(candidate.thread) &&
+                      candidate.clientSurface === clientSurface &&
+                      candidate.clientVersion !== undefined
+              )
+            : undefined;
+    return row?.clientVersion === undefined ? undefined : { version: row.clientVersion, source: "http_user_agent" };
 }
 
 interface RouterSummaryAccumulator {

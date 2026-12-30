@@ -9,6 +9,10 @@ import {
     isChatgptConversationDigest,
     NATIVE_SESSION_CLIENTS,
     NATIVE_SESSION_EVENTS,
+    type NativeInvocationMarker,
+    nativeInvocationMarkerSchema,
+    type NativeOperationCategory,
+    nativeOperationCategorySchema,
     safeAutoDevelopmentSessionId
 } from "@simulatorlife/autodev-core";
 import { z } from "zod";
@@ -56,6 +60,54 @@ const observedWorkspaceBindingSchema = z.strictObject({
 });
 export type ObservedWorkspaceBinding = z.infer<typeof observedWorkspaceBindingSchema>;
 
+interface ClientObservationCombination {
+    readonly client: (typeof NATIVE_SESSION_CLIENTS)[number];
+    readonly sessionId: string;
+    readonly event: (typeof NATIVE_SESSION_EVENTS)[number];
+    readonly model: string | null;
+    readonly provider: string | null;
+    readonly workspaceBinding?: ObservedWorkspaceBinding | undefined;
+    readonly turnBoundary?: NativeInvocationMarker | undefined;
+    readonly operationCategory?: NativeOperationCategory | undefined;
+}
+
+function isValidAntigravityIdeObservation(event: ClientObservationCombination): boolean {
+    if (event.workspaceBinding !== undefined) return false;
+    if (event.event === "start" || event.event === "end") {
+        return event.turnBoundary === undefined && event.operationCategory === undefined;
+    }
+    if (event.event === "prompt") {
+        return event.operationCategory === undefined && (event.turnBoundary === undefined || event.turnBoundary === "invocation_start");
+    }
+    if (event.event === "stop") {
+        return event.operationCategory === undefined && (event.turnBoundary === undefined || event.turnBoundary === "invocation_end");
+    }
+    return event.turnBoundary === undefined && event.operationCategory !== undefined;
+}
+
+function isValidClientObservationCombination(event: ClientObservationCombination): boolean {
+    if (event.client === "chatgpt") {
+        return (
+            isChatgptConversationDigest(event.sessionId) &&
+            (event.event === "tool_start" || event.event === "tool_stop") &&
+            event.model === null &&
+            event.provider === null &&
+            event.turnBoundary === undefined &&
+            event.operationCategory === undefined
+        );
+    }
+    if (event.client === "antigravity_ide") {
+        return isValidAntigravityIdeObservation(event);
+    }
+    return (
+        event.event !== "tool_start" &&
+        event.event !== "tool_stop" &&
+        event.workspaceBinding === undefined &&
+        event.turnBoundary === undefined &&
+        event.operationCategory === undefined
+    );
+}
+
 export const nativeSessionObservationSchema = z
     .object({
         client: z.enum(NATIVE_SESSION_CLIENTS),
@@ -69,18 +121,14 @@ export const nativeSessionObservationSchema = z
         provider: z.string().regex(OBSERVED_LABEL).nullable(),
         workspace: z.string().regex(OBSERVED_WORKSPACE).nullable(),
         // Trusted gateway observation only, never forwarded into tool metadata or logs.
-        workspaceBinding: observedWorkspaceBindingSchema.optional()
+        workspaceBinding: observedWorkspaceBindingSchema.optional(),
+        // Bounded content-free Antigravity IDE invocation boundary and tool category metadata.
+        turnBoundary: nativeInvocationMarkerSchema.optional(),
+        operationCategory: nativeOperationCategorySchema.optional()
     })
     .strict()
     .refine((event) => nativeSessionIdentity(event) !== null)
-    .refine((event) =>
-        event.client === "chatgpt"
-            ? isChatgptConversationDigest(event.sessionId) &&
-              (event.event === "tool_start" || event.event === "tool_stop") &&
-              event.model === null &&
-              event.provider === null
-            : event.event !== "tool_start" && event.event !== "tool_stop" && event.workspaceBinding === undefined
-    );
+    .refine(isValidClientObservationCombination);
 
 export type NativeSessionObservation = z.infer<typeof nativeSessionObservationSchema>;
 

@@ -9,7 +9,7 @@ answer the same question the same way.
 */
 import type { IncomingMessage } from "node:http";
 
-import { type ClientSurface, clientSurfaceFromOriginator, clientSurfaceFromUserAgent } from "@simulatorlife/autodev-core";
+import { type ClientSurface, clientSurfaceFromOriginator, clientSurfaceFromUserAgent, clientVersionFromUserAgent } from "@simulatorlife/autodev-core";
 
 /**
 Resolve the client surface that originated an HTTP request from Codex's
@@ -21,7 +21,27 @@ export function requestClientSurface(request: IncomingMessage): ClientSurface | 
     const originator = Array.isArray(rawOriginator) ? rawOriginator[0] : rawOriginator;
     const fromOriginator = clientSurfaceFromOriginator(originator);
     if (fromOriginator !== null) return fromOriginator;
+    return clientSurfaceFromUserAgent(requestUserAgent(request));
+}
+
+/**
+The exact client version a request's `User-Agent` reports for the client
+surface already resolved for it.
+
+A Codex `User-Agent` carries the Codex core's own build in its leading
+product version and, for a client that drives that core (the Codex app and
+its VS Code extension), the client's own build in the final
+`(<clientInfo.name>; <clientInfo.version>)` group the app-server's
+`initialize` contract produces. Only the client's own build is the client's
+version; the core's build stays engine evidence. A `User-Agent` that names
+another product, or no recognized client, yields `null`; the raw header is
+never returned.
+*/
+export function requestClientVersion(request: IncomingMessage, clientSurface: ClientSurface | null): string | null {
+    return clientVersionFromUserAgent(requestUserAgent(request), clientSurface);
+}
+
+function requestUserAgent(request: IncomingMessage): string | undefined {
     const rawUserAgent = request.headers["user-agent"];
-    const userAgent = Array.isArray(rawUserAgent) ? rawUserAgent[0] : rawUserAgent;
-    return clientSurfaceFromUserAgent(userAgent);
+    return Array.isArray(rawUserAgent) ? rawUserAgent[0] : rawUserAgent;
 }

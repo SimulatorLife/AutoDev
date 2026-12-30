@@ -687,48 +687,81 @@ function isMainDesktopRow(row: Record<string, unknown>, sessionId: string): bool
 /**
 A complete scan covers a fixed transcript snapshot. Its observed counts never
 claim a complete conversation or completed logical turns. Unknown or malformed
-rows and an interrupted scan explicitly reduce coverage.
+rows and an interrupted scan explicitly reduce coverage. The accumulator keeps
+only normalized metadata needed to merge requests and user starts across append
+batches; it never retains transcript content.
 */
-export function summarizeClaudeNativeTranscript(rows: Iterable<unknown>, sessionId: string, isComplete = true): NativeTranscriptEvidence {
-    if (!isClaudeTranscriptSessionId(sessionId)) return unavailableTranscript();
-    const requestEvidence = new RequestEvidenceCollector();
-    const userEvidence = new UserEvidenceCollector();
-    const hostEvidence = new HostEvidenceCollector();
-    let hasMatchingRows = false;
-    let rowsRead = 0;
-    let activeStartId: string | null = null;
-    for (const raw of rows) {
-        rowsRead += 1;
-        if (rowsRead > MAX_NATIVE_TRANSCRIPT_ROWS) {
-            isComplete = false;
-            break;
-        }
-        if (!isRecord(raw) || typeof raw.type !== "string") {
-            isComplete = false;
-            continue;
-        }
-        if (raw.type !== "assistant" && raw.type !== "user") continue;
-        if (!isMainDesktopRow(raw, sessionId)) {
-            isComplete = false;
-            continue;
-        }
-        hasMatchingRows = true;
-        if (!hostEvidence.accept(raw)) isComplete = false;
-        if (raw.type === "assistant") requestEvidence.accept(raw, activeStartId);
-        else activeStartId = userEvidence.accept(raw, activeStartId);
+export class ClaudeNativeTranscriptAccumulator {
+    private readonly requestEvidence = new RequestEvidenceCollector();
+    private readonly userEvidence = new UserEvidenceCollector();
+    private readonly hostEvidence = new HostEvidenceCollector();
+    private hasMatchingRows = false;
+    private hasCompleteRows = true;
+    private rowsRead = 0;
+    private rowLimitReached = false;
+    private activeStartId: string | null = null;
+    private readonly sessionId: string;
+
+    constructor(sessionId: string) {
+        this.sessionId = sessionId;
     }
-    if (!hasMatchingRows) return unavailableTranscript();
-    const acceptedRequests = requestEvidence.acceptedPairs();
-    const requests = requestEvidence.summarize(isComplete, acceptedRequests);
-    const userEvents = userEvidence.summarize(isComplete);
-    const isSnapshotComplete = requests.coverage === "observed" && userEvents.coverage === "observed";
-    const turns = summarizeTurns(userEvidence.validStarts(), acceptedRequests, isSnapshotComplete);
-    return {
-        source: "claude_project_transcript",
-        status: isSnapshotComplete ? "observed" : "partial",
-        requests,
-        userEvents,
-        turns,
-        ...hostEvidence.summarize()
-    };
+
+    append(raw: unknown): void {
+        if (!isClaudeTranscriptSessionId(this.sessionId)) {
+            this.hasCompleteRows = false;
+            return;
+        }
+        if (this.rowLimitReached) return;
+        if (this.rowsRead === MAX_NATIVE_TRANSCRIPT_ROWS) {
+            this.rowsRead += 1;
+            this.rowLimitReached = true;
+            this.hasCompleteRows = false;
+            return;
+        }
+        this.rowsRead += 1;
+        if (!isRecord(raw) || typeof raw.type !== "string") {
+            this.hasCompleteRows = false;
+            return;
+        }
+        if (raw.type !== "assistant" && raw.type !== "user") return;
+        if (!isMainDesktopRow(raw, this.sessionId)) {
+            this.hasCompleteRows = false;
+            return;
+        }
+        this.hasMatchingRows = true;
+        if (!this.hostEvidence.accept(raw)) this.hasCompleteRows = false;
+        if (raw.type === "assistant") this.requestEvidence.accept(raw, this.activeStartId);
+        else this.activeStartId = this.userEvidence.accept(raw, this.activeStartId);
+    }
+
+    appendMany(rows: Iterable<unknown>): void {
+        for (const row of rows) {
+            this.append(row);
+            if (this.rowLimitReached) break;
+        }
+    }
+
+    summarize(isFileSnapshotComplete = true): NativeTranscriptEvidence {
+        if (!isClaudeTranscriptSessionId(this.sessionId) || !this.hasMatchingRows) return unavailableTranscript();
+        const isComplete = this.hasCompleteRows && isFileSnapshotComplete;
+        const acceptedRequests = this.requestEvidence.acceptedPairs();
+        const requests = this.requestEvidence.summarize(isComplete, acceptedRequests);
+        const userEvents = this.userEvidence.summarize(isComplete);
+        const isSnapshotComplete = requests.coverage === "observed" && userEvents.coverage === "observed";
+        const turns = summarizeTurns(this.userEvidence.validStarts(), acceptedRequests, isSnapshotComplete);
+        return {
+            source: "claude_project_transcript",
+            status: isSnapshotComplete ? "observed" : "partial",
+            requests,
+            userEvents,
+            turns,
+            ...this.hostEvidence.summarize()
+        };
+    }
+}
+
+export function summarizeClaudeNativeTranscript(rows: Iterable<unknown>, sessionId: string, isComplete = true): NativeTranscriptEvidence {
+    const accumulator = new ClaudeNativeTranscriptAccumulator(sessionId);
+    accumulator.appendMany(rows);
+    return accumulator.summarize(isComplete);
 }
