@@ -24,7 +24,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { AGENT_METHODS, AgentApp, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
+import { AGENT_METHODS, AgentApp, PROTOCOL_VERSION, type SessionUpdate } from "@agentclientprotocol/sdk";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 import { identifyProject } from "@simulatorlife/autodev-data/workspaces";
 
@@ -65,7 +65,7 @@ setTelemetryExporter(exporter);
 An agent that reports the usage its turn consumed, in the shape the ACP
 protocol defines.
 */
-function usageReportingAgent(launch: AcpProviderLaunchSpec, usage: unknown): AgentApp {
+function usageReportingAgent(launch: AcpProviderLaunchSpec, usage: unknown, toolUpdates: readonly SessionUpdate[] = []): AgentApp {
     const config = acpAdapterSessionConfig(launch);
     return new AgentApp({ name: "usage-reporting-agent" })
         .onRequest(AGENT_METHODS.initialize, async () => ({
@@ -75,6 +75,7 @@ function usageReportingAgent(launch: AcpProviderLaunchSpec, usage: unknown): Age
         .onRequest(AGENT_METHODS.session_new, async () => ({ sessionId: "acp-usage-agent", configOptions: config.options() }))
         .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => ({ configOptions: config.confirm(params) }))
         .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
+            await Promise.all(toolUpdates.map((update) => client.notify("session/update", { sessionId: params.sessionId, update })));
             await client.notify("session/update", {
                 sessionId: params.sessionId,
                 update: {
@@ -106,7 +107,8 @@ async function withIsolatedAdmissionHome(run: () => Promise<void>): Promise<void
 
 async function attemptSpanOf(
     usage: unknown,
-    cwd: string = REPO_ROOT
+    cwd: string = REPO_ROOT,
+    toolUpdates: readonly SessionUpdate[] = []
 ): Promise<{
     readonly input: unknown;
     readonly output: unknown;
@@ -114,13 +116,14 @@ async function attemptSpanOf(
     readonly cacheWrite: unknown;
     readonly workspace: unknown;
     readonly logicalWorkspace: unknown;
+    readonly attributes: Readonly<Record<string, unknown>>;
 }> {
     resetTelemetryExporter();
     await withIsolatedAdmissionHome(async () => {
         const manager = new XacpxSessionManager({
             policy: seededRoutingPolicy(),
             eventSink: XACPX_TURN_OBSERVATION,
-            acpTransportFactory: (launch) => ({ target: usageReportingAgent(launch, usage) })
+            acpTransportFactory: (launch) => ({ target: usageReportingAgent(launch, usage, toolUpdates) })
         });
         try {
             await manager.executeTurn({
@@ -145,7 +148,8 @@ async function attemptSpanOf(
         cacheRead: attempt.attributes["gen_ai.usage.cache_read.input_tokens"],
         cacheWrite: attempt.attributes["gen_ai.usage.cache_creation.input_tokens"],
         workspace: attempt.attributes["autodev.workspace"],
-        logicalWorkspace: logical.attributes["autodev.workspace"]
+        logicalWorkspace: logical.attributes["autodev.workspace"],
+        attributes: attempt.attributes
     };
 }
 
@@ -204,4 +208,26 @@ test("XACPX request and attempt spans use the canonical repository identity", as
     } finally {
         rmSync(workspace, { recursive: true, force: true });
     }
+});
+
+test("ACP tool notifications publish bounded provider tool activity without claiming MCP calls", async () => {
+    const published = await attemptSpanOf(null, REPO_ROOT, [
+        { sessionUpdate: "tool_call", toolCallId: "private-tool-1", title: "PRIVATE TOOL TITLE", kind: "read", status: "pending" },
+        { sessionUpdate: "tool_call_update", toolCallId: "private-tool-1", status: "in_progress" },
+        { sessionUpdate: "tool_call_update", toolCallId: "private-tool-1", status: "completed" },
+        { sessionUpdate: "tool_call_update", toolCallId: "private-tool-1", status: "completed" },
+        { sessionUpdate: "tool_call", toolCallId: "private-tool-1", title: "DUPLICATE" },
+        { sessionUpdate: "tool_call", toolCallId: "private-tool-2", title: "PRIVATE FAILURE", status: "failed" },
+        { sessionUpdate: "tool_call", toolCallId: "private-tool-3", title: "PRIVATE PENDING" },
+        { sessionUpdate: "tool_call_update", toolCallId: "unmatched", status: "completed" }
+    ]);
+    assert.equal(published.attributes["autodev.acp.tool_activity.coverage"], "partial");
+    assert.equal(published.attributes["autodev.acp.tool_activity.observed_calls"], 3);
+    assert.equal(published.attributes["autodev.acp.tool_activity.completed_calls"], 1);
+    assert.equal(published.attributes["autodev.acp.tool_activity.failed_calls"], 1);
+    assert.equal(published.attributes["autodev.acp.tool_activity.unknown_outcomes"], 1);
+    assert.equal(published.attributes["autodev.acp.tool_activity.unmatched_calls"], 1);
+    assert.doesNotMatch(JSON.stringify(published.attributes), /PRIVATE|private-tool|unmatched"/u);
+    const withoutUpdates = await attemptSpanOf(null);
+    assert.equal(withoutUpdates.attributes["autodev.acp.tool_activity.observed_calls"], undefined);
 });

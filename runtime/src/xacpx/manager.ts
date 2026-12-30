@@ -15,7 +15,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync } from "node:fs";
 import path from "node:path";
 
-import { type ActiveSession, AGENT_METHODS, RequestError } from "@agentclientprotocol/sdk";
+import { type ActiveSession, AGENT_METHODS, RequestError, type SessionUpdate } from "@agentclientprotocol/sdk";
 import {
     type ClientSurface,
     clientSurfaceFromCoordinatorSession,
@@ -162,7 +162,8 @@ function acpTurnUpdates(session: ActiveSession): AsyncIterable<AcpTurnUpdateMess
 function observeAcpTurnUpdate(
     message: AcpTurnUpdateMessage,
     observe: (summary: string) => void,
-    onCompaction: (update: AcpCompactionUpdate) => void
+    onCompaction: (update: AcpCompactionUpdate) => void,
+    onTool: (update: Extract<SessionUpdate, { sessionUpdate: "tool_call" | "tool_call_update" }>) => void
 ): string {
     if (message.kind === "stop") return "";
     const update = message.update;
@@ -176,10 +177,12 @@ function observeAcpTurnUpdate(
             return "";
         }
         case "tool_call": {
+            onTool(update);
             observe("Provider reported a tool call");
             return "";
         }
         case "tool_call_update": {
+            onTool(update);
             observe("Provider reported a tool update");
             return "";
         }
@@ -206,11 +209,12 @@ function observeAcpTurnUpdate(
 async function readAcpTurnText(
     session: ActiveSession,
     observe: (summary: string) => void,
-    onCompaction: (update: AcpCompactionUpdate) => void
+    onCompaction: (update: AcpCompactionUpdate) => void,
+    onTool: (update: Extract<SessionUpdate, { sessionUpdate: "tool_call" | "tool_call_update" }>) => void
 ): Promise<string> {
     let output = "";
     for await (const message of acpTurnUpdates(session)) {
-        output += observeAcpTurnUpdate(message, observe, onCompaction);
+        output += observeAcpTurnUpdate(message, observe, onCompaction, onTool);
     }
     return output;
 }
@@ -727,6 +731,8 @@ export class XacpxSessionManager {
                 ? `<system_instructions>\n${handle.systemPrompt.trim()}\n</system_instructions>\n\n${request.promptOrTask}`
                 : request.promptOrTask;
         handle.promptSent = true;
+        const toolActivity = handle.toolActivity.startTurn();
+        let isToolObservationComplete = false;
         try {
             this.reportTurnProgress(request.sessionId, "ACP prompt submitted; awaiting provider");
             [promptResponse, outputText] = await Promise.all([
@@ -744,13 +750,17 @@ export class XacpxSessionManager {
                             type: "turn_compaction",
                             compaction: observation
                         });
-                    }
+                    },
+                    toolActivity.observe
                 )
             ]);
+            isToolObservationComplete = true;
             this.reportTurnProgress(request.sessionId, "ACP response received; settling turn");
         } finally {
             clearTimeout(cancelDeadline);
             signal?.removeEventListener("abort", onAbort);
+            const activity = toolActivity.evidence(isToolObservationComplete);
+            if (activity) this.eventSink?.emit({ ...turn, type: "turn_tool_activity", activity });
         }
         verifyAcpTurnCompletion(acpPlanExecutor(plan), promptResponse.stopReason, outputText, signal, plan.session.provider);
         recordLaunch("succeeded", plan.session);

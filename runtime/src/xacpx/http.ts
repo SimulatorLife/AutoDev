@@ -33,6 +33,7 @@ import {
     endLogicalRequestSpan,
     observeRouterWorkspaceGitCommits,
     recordContextCompaction,
+    recordProviderToolActivity,
     startAttemptSpan,
     startLogicalRequestSpan
 } from "../router/telemetry.ts";
@@ -319,7 +320,7 @@ function publishCompactionSpan(event: Extract<XacpxTurnEvent, { readonly type: "
 }
 
 function recordTurnRouterEvent(event: XacpxTurnEvent, workspaceKey: string | null): void {
-    if (event.type === "turn_compaction") return;
+    if (event.type === "turn_compaction" || event.type === "turn_tool_activity") return;
     const origin = event.parentSessionId ? "subagent" : event.role === "orchestrator" ? "orchestrator" : "direct";
     const shared = {
         requestId: event.turnId,
@@ -376,6 +377,10 @@ read back from the commit, never from the session.
 export const XACPX_TURN_OBSERVATION: XacpxTurnEventSink = {
     emit(event) {
         const openTurn = openTurnSpans.get(event.turnId);
+        if (event.type === "turn_tool_activity") {
+            if (openTurn) recordProviderToolActivity(openTurn.attempt, event.activity);
+            return;
+        }
         const workspaceKey = openTurn ? openTurn.workspaceKey : workspaceTelemetryKey(event.cwd);
         recordTurnRouterEvent(event, workspaceKey);
         if (event.type === "turn_started") startTurnSpans(event, workspaceKey);

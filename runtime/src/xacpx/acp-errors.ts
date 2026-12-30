@@ -15,7 +15,7 @@ import {
     type ManagedExecutorBinding,
     ManagedTurnAdmissionDenied
 } from "@simulatorlife/autodev-runtime/router/routing";
-import type { AcpConfigRejection } from "@simulatorlife/autodev-runtime/router/telemetry";
+import type { AcpConfigRejection, ProviderToolActivityEvidence } from "@simulatorlife/autodev-runtime/router/telemetry";
 import { type AcpProviderId, resolveAcpProviderId } from "@simulatorlife/autodev-runtime/shared/acp-executors";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { classifyCliLimit, LIMIT_SOURCE_REPORTED, type ProviderLimit } from "@simulatorlife/autodev-runtime/shared/provider-limits";
@@ -25,6 +25,7 @@ import type { ProviderPhaseTiming } from "../telemetry/provider-phases.ts";
 import type { AcpCompactionCollector, AcpCompactionObservation } from "./compaction.ts";
 import { ExecutorCleanupFailure } from "./executor-supervisor.ts";
 import type { FRESH_CODEX_TURN_ORIGIN, NativeCodexOrigin } from "./native-codex-origin.ts";
+import type { AcpToolActivityCollector } from "./tool-activity.ts";
 
 export interface XacpxBinaries {
     readonly xacpxBin: string;
@@ -131,6 +132,7 @@ export type XacpxTurnEvent = {
     readonly allocation?: readonly AllocationCandidateVerdict[];
 } & (
     | { readonly type: "turn_started" }
+    | { readonly type: "turn_tool_activity"; readonly activity: ProviderToolActivityEvidence }
     | {
           readonly type: "turn_completed";
           readonly stopReason: string;
@@ -628,6 +630,7 @@ export interface LiveAcpSessionHandle {
   the compaction in one turn and complete it in the next.
   */
     readonly compactions: AcpCompactionCollector;
+    readonly toolActivity: AcpToolActivityCollector;
     /**
   The model the provider confirmed for this session, or null when it
   confirmed none.

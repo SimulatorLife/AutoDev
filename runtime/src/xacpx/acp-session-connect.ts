@@ -55,6 +55,7 @@ import {
     startExecutor
 } from "./executor-supervisor.ts";
 import { resolveNativeCodexOrigin } from "./native-codex-origin.ts";
+import { AcpToolActivityCollector } from "./tool-activity.ts";
 
 /**
 The installed file an ACP launch spawns, or null when the executor is not
@@ -811,6 +812,7 @@ export async function connectLiveAcpSession(
             activeSession,
             acpSessionId: activeSession.sessionId,
             compactions: new AcpCompactionCollector(),
+            toolActivity: new AcpToolActivityCollector(),
             servedModel,
             systemPrompt: launch.systemPrompt,
             injectSystemPromptOnFirstTurn: launch.isolation.systemPromptInjection === "initial_turn",

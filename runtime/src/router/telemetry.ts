@@ -1130,6 +1130,31 @@ export function startAttemptSpan(options: AttemptSpanOptions): Span {
     return span;
 }
 
+/**
+Provider-reported ACP tool activity, independent of gateway MCP spans.
+*/
+export interface ProviderToolActivityEvidence {
+    readonly coverage: "reported" | "partial";
+    readonly observedCalls: number;
+    readonly completedCalls: number;
+    readonly failedCalls: number;
+    readonly cancelledCalls: number;
+    readonly unknownOutcomes: number;
+    readonly unmatchedCalls: number;
+}
+
+export function recordProviderToolActivity(span: Span, evidence: ProviderToolActivityEvidence): void {
+    span.setAttributes({
+        "autodev.acp.tool_activity.coverage": evidence.coverage,
+        "autodev.acp.tool_activity.observed_calls": evidence.observedCalls,
+        "autodev.acp.tool_activity.completed_calls": evidence.completedCalls,
+        "autodev.acp.tool_activity.failed_calls": evidence.failedCalls,
+        "autodev.acp.tool_activity.cancelled_calls": evidence.cancelledCalls,
+        "autodev.acp.tool_activity.unknown_outcomes": evidence.unknownOutcomes,
+        "autodev.acp.tool_activity.unmatched_calls": evidence.unmatchedCalls
+    });
+}
+
 export interface AttemptUsage {
     input?: number | null;
     output?: number | null;
