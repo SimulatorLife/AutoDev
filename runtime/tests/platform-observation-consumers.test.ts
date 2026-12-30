@@ -109,7 +109,7 @@ test("only observed absence removes an exited fallback's PID evidence", async ()
 
 test("the launchd job owns the Router port only as its sole listener", () => {
     const owned = (listeners: Observation<readonly number[]>, pid: number | null = 50) =>
-        router.launchdOwnsListener(routerDependencies(new Map(), listeners).dependencies, ROUTER_OPTIONS, pid);
+        router.isSoleRouterListener(routerDependencies(new Map(), listeners).dependencies, ROUTER_OPTIONS, pid);
     assert.equal(owned(observed([50])), true);
     assert.equal(owned(observed([50, 51])), false, "a foreign second listener");
     assert.equal(owned(observed([51])), false);

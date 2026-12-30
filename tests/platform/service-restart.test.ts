@@ -873,7 +873,10 @@ test("a port held by a process this installer does not own is left alone and fal
     assert.deepEqual(fake.kills, []);
     assert.match(stderr, /port 4004 held by a process this installer does not own or cannot verify \(pid 42\)/u);
     assert.match(stderr, /launchd could not load com\.codex\.opencli-proxy/u);
-    assert.equal(fake.runs.length, 2, "the direct ensure hooks start what launchd could not");
+    assert.deepEqual(
+        fake.runs.map((run) => run.args.at(-1)),
+        ["/repo/scripts/ensure-autodev-opencli-proxy.sh"]
+    );
 });
 
 test("a label launchd refuses to load is reported and falls back to the ensure hooks", async () => {
@@ -894,7 +897,31 @@ test("a label launchd refuses to load is reported and falls back to the ensure h
     assert.match(stderr, /could not load com\.codex\.opencli-proxy: Bootstrap failed: 5: Input\/output error/u);
     assert.match(stderr, /launchd could not load com\.codex\.opencli-proxy/u);
     assert.equal(stderr.includes("launchctl unavailable"), false);
-    assert.ok(fake.runs.some((run) => run.args.at(-1)?.endsWith("ensure-autodev-model-router.sh")));
+    assert.deepEqual(
+        fake.runs.map((run) => run.args.at(-1)),
+        ["/repo/scripts/ensure-autodev-opencli-proxy.sh"]
+    );
+});
+
+test("a failed Console bootstrap never starts either already reloaded bridge through direct ensure", async () => {
+    const fake = dependencies({});
+    const [status, stderr] = await captureStderr(() =>
+        restartServices(options(), {
+            ...fake,
+            launchd: {
+                ...fake.launchd,
+                bootstrap: (plist) => {
+                    if (plist.endsWith(`${LABEL_AUTODEV_CONSOLE}.plist`)) throw new Error("Console bootstrap failed");
+                    fake.launchd.bootstrap(plist);
+                }
+            }
+        })
+    );
+    assert.equal(status, 1);
+    assert.match(stderr, /could not load .*Console bootstrap failed/u);
+    assert.deepEqual(fake.runs, []);
+    assert.ok(fake.state.loaded.has(LABEL_MODEL_ROUTER));
+    assert.ok(fake.state.loaded.has(LABEL_OPENCLI_PROXY));
 });
 
 test("a job that will not unload is reported instead of being bootstrapped over", async () => {
@@ -975,6 +1002,10 @@ test("a missing launchctl refuses to report a Console restart as successful", as
     assert.match(stderr, /launchctl unavailable \(sandbox\?\)/u);
     assert.match(stderr, /Console service cannot be safely restarted/u);
     assert.deepEqual(fake.calls, []);
+    assert.deepEqual(
+        fake.runs.map((run) => run.args.at(-1)),
+        ["/repo/scripts/ensure-autodev-model-router.sh", "/repo/scripts/ensure-autodev-opencli-proxy.sh"]
+    );
     assert.equal(
         fake.runs.some((run) => run.args.at(-1)?.includes("otel-collector")),
         false

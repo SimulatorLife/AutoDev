@@ -364,14 +364,13 @@ async function didMakeLockDirectory(dependencies: RouterEnsureDependencies, lock
 }
 
 /**
-The launchd job owns the Router port only when it is the one process
-listening there: every listener is accounted for, and an unobserved port
-proves nothing.
+A Router owner is verified at the port only when its PID is the sole
+observed listener; unavailable observations prove nothing.
 */
-function isListenerOwnedByLaunchd(dependencies: RouterEnsureDependencies, options: RouterEnsureOptions, launchdPid: number | null): boolean {
-    if (launchdPid === null) return false;
+function isSoleRouterListener(dependencies: RouterEnsureDependencies, options: RouterEnsureOptions, ownerPid: number | null): boolean {
+    if (ownerPid === null) return false;
     const listeners = dependencies.observeListeners(options.routerPort);
-    return listeners.status === "observed" && listeners.value.length === 1 && listeners.value[0] === launchdPid;
+    return listeners.status === "observed" && listeners.value.length === 1 && listeners.value[0] === ownerPid;
 }
 
 const CONTENT_ADDRESSED_INGRESS = /(?:^|[ /])\.src-[0-9a-f]{16}\/router\/ingress-main\.ts(?:$|\s)/u;
@@ -439,7 +438,7 @@ async function ensureViaLaunchd(dependencies: RouterEnsureDependencies, options:
     if (dependencies.launchd.isLoaded(options.label)) {
         if (await dependencies.probe()) {
             const ownerPid = launchdJobPid(safeLaunchctlPrint(dependencies, options) ?? "");
-            if (isListenerOwnedByLaunchd(dependencies, options, ownerPid)) return 0;
+            if (isSoleRouterListener(dependencies, options, ownerPid)) return 0;
             return 1;
         }
         try {
@@ -450,7 +449,7 @@ async function ensureViaLaunchd(dependencies: RouterEnsureDependencies, options:
         }
         const started = await isProbeReady(dependencies, options);
         const ownerPid = launchdJobPid(safeLaunchctlPrint(dependencies, options) ?? "");
-        if (started && isListenerOwnedByLaunchd(dependencies, options, ownerPid)) return 0;
+        if (started && isSoleRouterListener(dependencies, options, ownerPid)) return 0;
         return 1;
     }
 
@@ -469,8 +468,14 @@ async function ensureViaLaunchd(dependencies: RouterEnsureDependencies, options:
     }
     const started = await isProbeReady(dependencies, options);
     const ownerPid = launchdJobPid(safeLaunchctlPrint(dependencies, options) ?? "");
-    if (started && isListenerOwnedByLaunchd(dependencies, options, ownerPid)) return 0;
+    if (started && isSoleRouterListener(dependencies, options, ownerPid)) return 0;
     return 1;
+}
+
+function isVerifiedFallbackListener(dependencies: RouterEnsureDependencies, options: RouterEnsureOptions, pid: number, start: string): boolean {
+    if (!isSoleRouterListener(dependencies, options, pid)) return false;
+    const owner = proveFallbackOwner(dependencies, pid);
+    return owner.kind === "owned" && owner.start === start;
 }
 
 async function resolveTrackedFallback(dependencies: RouterEnsureDependencies, options: RouterEnsureOptions, pid: number): Promise<0 | 4 | null> {
@@ -489,8 +494,9 @@ async function resolveTrackedFallback(dependencies: RouterEnsureDependencies, op
         await dependencies.unlink(options.paths.fallbackPidFile);
         return null;
     }
-    // The health probe is not a quiescence or settlement receipt. Preserve the running owner.
-    return (await dependencies.probe()) ? 0 : 4;
+    // A healthy response is not proof that the tracked process served it.
+    // Recheck the listener and process identity after the asynchronous probe.
+    return (await dependencies.probe()) && isVerifiedFallbackListener(dependencies, options, pid, owner.start) ? 0 : 4;
 }
 
 async function ensureViaFallback(dependencies: RouterEnsureDependencies, options: RouterEnsureOptions): Promise<0 | 2 | 3 | 4> {
@@ -515,9 +521,16 @@ async function ensureViaFallback(dependencies: RouterEnsureDependencies, options
     await dependencies.writeFile(options.paths.fallbackLog, "", 0o600);
 
     const started = dependencies.startLauncher("/bin/bash", [options.paths.launcher], options.paths.fallbackLog);
+    const start = dependencies.observeProcessStart(started.pid);
     await dependencies.writeFile(options.paths.fallbackPidFile, `${started.pid}\n`, 0o600);
 
-    if (await isProbeReady(dependencies, options)) return 0;
+    if (
+        (await isProbeReady(dependencies, options)) &&
+        start.status === "observed" &&
+        start.value !== null &&
+        isVerifiedFallbackListener(dependencies, options, started.pid, start.value)
+    )
+        return 0;
 
     // Readiness failure alone is not evidence that a freshly launched ingress has not admitted work.
     if (processPresence(dependencies, started.pid) !== "absent") return 4;
@@ -625,7 +638,7 @@ export const __testing = {
     safeLaunchctlAvailable: isLaunchctlAvailable,
     safeLaunchctlPrint,
     proveFallbackOwner,
-    launchdOwnsListener: isListenerOwnedByLaunchd,
+    isSoleRouterListener,
     lockDirCleanup: lockDirectoryCleanup,
     secureLogFile,
     resolveRouterEnsureOptionsFromEnv: resolveRouterEnsureOptionsFromEnvironment

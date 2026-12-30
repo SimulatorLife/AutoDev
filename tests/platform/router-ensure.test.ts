@@ -442,7 +442,7 @@ test("fallback ownership requires a recognized command line and a stable start i
     assert.deepEqual(__testing.proveFallbackOwner(ingress, 4), { kind: "owned", start: "start" });
 });
 
-test("launchdOwnsListener requires both the launchd child pid and the listening pid to match", () => {
+test("isSoleRouterListener requires both the launchd child pid and the listening pid to match", () => {
     const dependencies1 = makeDependencies({
         home: "/tmp/x",
         fake: { calls: [], loaded: false, printOutput: "" },
@@ -456,9 +456,9 @@ test("launchdOwnsListener requires both the launchd child pid and the listening 
         observeListeners: () => observed([9999])
     });
     const options = defaultOptions("/tmp/x");
-    assert.equal(__testing.launchdOwnsListener(dependencies1, options, 4242), true);
-    assert.equal(__testing.launchdOwnsListener(dependencies2, options, 4242), false);
-    assert.equal(__testing.launchdOwnsListener(dependencies1, options, null), false);
+    assert.equal(__testing.isSoleRouterListener(dependencies1, options, 4242), true);
+    assert.equal(__testing.isSoleRouterListener(dependencies2, options, 4242), false);
+    assert.equal(__testing.isSoleRouterListener(dependencies1, options, null), false);
 });
 
 test("ensureViaLaunchd returns 0 when the loaded job owns a healthy listener", async () => {
@@ -603,11 +603,60 @@ test("ensureViaFallback returns 0 immediately when a tracked, owned pid is still
             fake: { calls: [], loaded: false, printOutput: "" },
             fs,
             probeResult: true,
-            observeCommandLine: () => observed("/bin/bash /Users/test/.codex/hooks/run-autodev-model-router.sh")
+            observeCommandLine: () => observed("/bin/bash /Users/test/.codex/hooks/run-autodev-model-router.sh"),
+            observeListeners: () => observed([7777])
         });
         const result = await __testing.ensureViaFallback(dependencies, defaultOptions(home));
         assert.equal(result, 0);
         assert.equal(fs.has(paths.fallbackPidFile), true);
+    });
+});
+
+test("a tracked healthy response without sole listener ownership preserves evidence but is not ready", async () => {
+    for (const listeners of [observed([]), observed([9999]), observed([7777, 9999]), unavailable("access-denied", "test observation unavailable")]) {
+        await withTemporaryHome(async (home) => {
+            const fs = new FakeFs();
+            const paths = defaultPaths(home);
+            fs.files.set(paths.fallbackPidFile, { kind: "file", data: "7777" });
+            fs.files.set(paths.launcher, { kind: "file", data: "launcher" });
+            const dependencies = makeDependencies({
+                home,
+                fake: { calls: [], loaded: false, printOutput: "" },
+                fs,
+                probeResult: true,
+                observeCommandLine: () => observed("/bin/bash /Users/test/.codex/hooks/run-autodev-model-router.sh"),
+                observeListeners: () => listeners,
+                startLauncher: () => {
+                    throw new Error("must preserve live fallback");
+                }
+            });
+            assert.equal(await __testing.ensureViaFallback(dependencies, defaultOptions(home)), 4);
+            assert.deepEqual(fs.get(paths.fallbackPidFile), { kind: "file", data: "7777" });
+        });
+    }
+});
+
+test("a tracked PID reused across the health probe cannot establish fallback readiness", async () => {
+    await withTemporaryHome(async (home) => {
+        const fs = new FakeFs();
+        const paths = defaultPaths(home);
+        fs.files.set(paths.fallbackPidFile, { kind: "file", data: "7777" });
+        fs.files.set(paths.launcher, { kind: "file", data: "launcher" });
+        let identity = "first";
+        const dependencies = makeDependencies({
+            home,
+            fake: { calls: [], loaded: false, printOutput: "" },
+            fs,
+            probeResult: () => {
+                identity = "replacement";
+                return true;
+            },
+            observeProcessStart: () => observed(identity),
+            observeCommandLine: () => observed("/bin/bash /Users/test/.codex/hooks/run-autodev-model-router.sh"),
+            observeListeners: () => observed([7777])
+        });
+        assert.equal(await __testing.ensureViaFallback(dependencies, defaultOptions(home)), 4);
+        assert.deepEqual(fs.get(paths.fallbackPidFile), { kind: "file", data: "7777" });
     });
 });
 
@@ -879,13 +928,36 @@ test("runRouterEnsure returns healthy-fallback when launchd is unavailable and t
             fs,
             probeResult: () => probeStates[probeIndex++] ?? false,
             nextLauncherPids: [8888],
-            observeCommandLine: () => observed("/bin/bash /Users/test/.codex/hooks/run-autodev-model-router.sh")
+            observeCommandLine: () => observed("/bin/bash /Users/test/.codex/hooks/run-autodev-model-router.sh"),
+            observeListeners: () => observed(probeIndex >= 3 ? [8888] : [])
         });
         const result = await runRouterEnsure(dependencies, defaultOptions(home));
         assert.equal(result.status, "healthy-fallback");
         assert.equal(result.exitCode, 0);
         const pidFile = fs.get(paths.fallbackPidFile);
         assert.ok(pidFile && pidFile.kind === "file" && pidFile.data.trim() === "8888");
+    });
+});
+
+test("a new fallback cannot claim healthy readiness from another listener", async () => {
+    await withTemporaryHome(async (home) => {
+        const fs = new FakeFs();
+        const paths = defaultPaths(home);
+        fs.files.set(paths.launcher, { kind: "file", data: "launcher" });
+        let probeIndex = 0;
+        const dependencies = makeDependencies({
+            home,
+            fake: { calls: [], loaded: false, printOutput: "" },
+            fs,
+            probeResult: () => ++probeIndex >= 3,
+            nextLauncherPids: [8888],
+            observeCommandLine: () => observed("/bin/bash /Users/test/.codex/hooks/run-autodev-model-router.sh"),
+            observeListeners: () => observed(probeIndex >= 3 ? [9999] : [])
+        });
+        const result = await runRouterEnsure(dependencies, defaultOptions(home));
+        assert.equal(result.status, "fallback-preserved");
+        assert.equal(result.exitCode, 1);
+        assert.deepEqual(fs.get(paths.fallbackPidFile), { kind: "file", data: "8888\n" });
     });
 });
 

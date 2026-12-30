@@ -735,11 +735,10 @@ function didReapUnmanaged(
     return didReapNext(pids);
 }
 
-async function runDirectEnsures(options: ServiceRestartOptions, dependencies: ServiceRestartDependencies): Promise<number> {
-    await Promise.resolve();
-    const run = (script: string): number => dependencies.run("/bin/bash", [script]);
-    if (run(path.join(options.repositoryRoot, "scripts", "ensure-autodev-model-router.sh")) !== 0) return 1;
-    if (run(path.join(options.repositoryRoot, "scripts", "ensure-autodev-opencli-proxy.sh")) !== 0)
+function runDirectEnsures(options: ServiceRestartOptions, dependencies: ServiceRestartDependencies, labels: readonly ManagedServiceLabel[]): number {
+    const run = (script: string): number => dependencies.run("/bin/bash", [path.join(options.repositoryRoot, "scripts", script)]);
+    if (labels.includes(LABEL_MODEL_ROUTER) && run("ensure-autodev-model-router.sh") !== 0) return 1;
+    if (labels.includes(LABEL_OPENCLI_PROXY) && run("ensure-autodev-opencli-proxy.sh") !== 0)
         writeErrorLine("bridge start failed: ensure-autodev-opencli-proxy.sh (router will route around it)");
     return 0;
 }
@@ -1171,7 +1170,7 @@ export async function restartServices(options: ServiceRestartOptions, dependenci
 
     if (!dependencies.commandAvailable("launchctl")) {
         writeErrorLine("launchctl unavailable (sandbox?); starting bridges through the direct ensure-hook path.");
-        const status = await runDirectEnsures(options, dependencies);
+        const status = runDirectEnsures(options, dependencies, MANAGED_SERVICE_LABELS);
         if (status !== 0) return status;
         writeErrorLine("the Console service cannot be safely restarted without launchd; start its managed LaunchAgent before serving traffic.");
         return 1;
@@ -1204,8 +1203,10 @@ export async function restartServices(options: ServiceRestartOptions, dependenci
     }
     const failedLabels = MANAGED_SERVICE_LABELS.filter((_label, index) => results[index] === "failed");
     if (failedLabels.length > 0) {
-        writeErrorLine(`launchd could not load ${failedLabels.join(", ")}; starting bridges through the direct ensure-hook path.`);
-        const status = await runDirectEnsures(options, dependencies);
+        writeErrorLine(`launchd could not load ${failedLabels.join(", ")}.`);
+        if (failedLabels.includes(LABEL_MODEL_ROUTER) || failedLabels.includes(LABEL_OPENCLI_PROXY))
+            writeErrorLine("Starting only the failed bridges through the direct ensure-hook path.");
+        const status = runDirectEnsures(options, dependencies, failedLabels);
         if (status !== 0) return status;
         if (failedLabels.includes(CONSOLE_SERVICE_LABEL)) return 1;
         return status;
