@@ -1106,6 +1106,21 @@ export class SharedRouterStateServer {
 }
 
 /**
+What first ended a worker's connection to the shared-state authority. Bounded
+so it can be logged: it never carries a peer's error text or a payload.
+*/
+export type SharedStateFailureReason =
+    "not_connected" | "refused" | "unconfirmed_acknowledgement" | "epoch_mismatch" | "disconnected" | "timed_out" | "closed_locally";
+
+export interface SharedStateFailure {
+    readonly reason: SharedStateFailureReason;
+    /**
+    The newest state version this worker had observed, or null before any.
+    */
+    readonly observedVersion: number | null;
+}
+
+/**
 Worker-side client connected to `SharedRouterStateServer`.
 Keeps synchronous worker views (`ROUTING_POLICY`, `COOLDOWNS`, `ConcurrencyManager`,
 `activeProviderRequests`) synchronized across all live generations and forwards
@@ -1121,6 +1136,8 @@ export class SharedRouterStateClient {
     private socket: Socket | null = null;
 
     private isClosed = false;
+
+    private firstFailure: SharedStateFailure | null = null;
 
     private latestSnapshot: SharedRouterStateSnapshot | null = null;
 
@@ -1148,6 +1165,10 @@ export class SharedRouterStateClient {
         this.clientKind = options.clientKind;
     }
 
+    private recordFailure(reason: SharedStateFailureReason): void {
+        this.firstFailure ??= { reason, observedVersion: this.latestSnapshot?.version ?? null };
+    }
+
     private publishLatestSnapshot(): void {
         if (!this.latestSnapshot || this.isClosed) return;
         let cooldowns = this.latestSnapshot.cooldowns;
@@ -1165,7 +1186,7 @@ export class SharedRouterStateClient {
             waiter.reject(new Error(typeof parsed.error === "string" ? parsed.error : "Shared state RPC failed"));
             // Uncertain failure publication cannot be retried or overwritten by
             // a weaker snapshot while this worker keeps accepting new turns.
-            if (waiter.optimisticCooldowns) this.close();
+            if (waiter.optimisticCooldowns) this.close("refused");
             return;
         }
         if (
@@ -1176,7 +1197,7 @@ export class SharedRouterStateClient {
                 (this.latestSnapshot?.version ?? 0) < parsed.result.version)
         ) {
             waiter.reject(new Error("Cooldown mutation was not acknowledged by an authoritative snapshot."));
-            this.close();
+            this.close("unconfirmed_acknowledgement");
             return;
         }
         waiter.resolve(parsed.result);
@@ -1213,7 +1234,7 @@ export class SharedRouterStateClient {
                     !isCooldownRevisionObservation(snapshot.cooldownObservation) ||
                     snapshot.cooldownObservation.epoch !== this.latestSnapshot?.cooldownObservation.epoch
                 ) {
-                    this.close();
+                    this.close("epoch_mismatch");
                     return pendingSync;
                 }
                 this.latestSnapshot = snapshot;
@@ -1265,6 +1286,7 @@ export class SharedRouterStateClient {
             }
         });
         socket.once("close", () => {
+            this.recordFailure("disconnected");
             this.disconnected.abort(new Error("Router shared-state connection closed"));
             for (const [, waiter] of this.pending) {
                 waiter.reject(new Error("Shared state IPC socket closed"));
@@ -1339,6 +1361,7 @@ export class SharedRouterStateClient {
         optimisticCooldowns?: CooldownSyncDelta
     ): Promise<unknown> {
         if (this.isClosed || !this.socket || this.socket.destroyed) {
+            if (optimisticCooldowns) this.recordFailure("not_connected");
             throw new Error("Shared state client is not connected");
         }
         const id = randomUUID();
@@ -1355,7 +1378,7 @@ export class SharedRouterStateClient {
                 const timer = setTimeout(() => {
                     if (!this.pending.delete(id)) return;
                     reject(new Error(`Shared state RPC "${action}" timed out`));
-                    if (optimisticCooldowns) this.close();
+                    if (optimisticCooldowns) this.close("timed_out");
                 }, 10_000);
                 timer.unref();
                 this.pending.set(id, {
@@ -1381,6 +1404,13 @@ export class SharedRouterStateClient {
     */
     get isReady(): boolean {
         return !this.isClosed && this.socket !== null && !this.socket.destroyed && this.latestSnapshot !== null && !this.disconnected.signal.aborted;
+    }
+
+    /**
+    The initiating cause; later failures of the same connection never replace it.
+    */
+    get failure(): SharedStateFailure | null {
+        return this.firstFailure;
     }
 
     get disconnectSignal(): AbortSignal {
@@ -1434,7 +1464,8 @@ export class SharedRouterStateClient {
         void this.call(action, payload).catch(() => undefined);
     }
 
-    close(): void {
+    close(reason: SharedStateFailureReason = "closed_locally"): void {
+        this.recordFailure(reason);
         this.isClosed = true;
         for (const [, waiter] of this.pending) {
             waiter.reject(new Error("Shared state client closed"));

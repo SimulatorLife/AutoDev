@@ -1391,12 +1391,18 @@ export async function initializeWorkerSharedState(): Promise<SharedRouterStateCl
             routingPolicy: state
         });
     });
+    let isCooldownFailureReported = false;
     COOLDOWNS.setMutationListener((delta) => {
         void client.applyCooldownDelta(delta).catch(() => {
             // A lost failure-publication acknowledgement must not replay a turn
             // or leave this worker accepting new unmanaged admissions.
             client.close();
-            writeErrorLine("Router cooldown publication failed; worker admission stopped.");
+            if (isCooldownFailureReported) return;
+            isCooldownFailureReported = true;
+            const { reason, observedVersion } = client.failure!;
+            writeErrorLine(
+                `Router cooldown publication failed (${reason}); worker admission stopped. generation=${generationId} observedStateVersion=${observedVersion ?? "none"}`
+            );
         });
     });
     setLocalProviderRequestsListener((counts) => {

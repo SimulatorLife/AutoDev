@@ -7,6 +7,7 @@ import { request as httpRequest } from "node:http";
 import { connect as connectUnixSocket, createServer as createUnixServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { createInterface } from "node:readline";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -23,7 +24,7 @@ import { createCooldownDeltaRequest } from "../src/router/cooldown/shared-delta.
 import { startRouterIngressProcess } from "../src/router/ingress-process.ts";
 import { ManagedTransportReadiness } from "../src/router/managed-transport-readiness.ts";
 import { AllocationAttemptRejected, loadRoutingConfig, ManagedTurnAdmissionDenied, RoutingPolicy } from "../src/router/routing.ts";
-import { SharedRouterStateClient, SharedRouterStateServer } from "../src/router/shared-state-ipc.ts";
+import { SharedRouterStateClient, SharedRouterStateServer, type SharedStateFailureReason } from "../src/router/shared-state-ipc.ts";
 import { didWaitForProbe } from "../src/shared/bounded-wait.ts";
 import { authorizeManagedTurnReceipt, openManagedTurnReceipt, settleManagedTurnReceipt } from "../src/shared/managed-turn-receipt.ts";
 import {
@@ -1252,6 +1253,87 @@ test("v13 workers refuse the previous v12 shared-state contract before publishin
         client.close();
         await new Promise<void>((resolve) => server.close(() => resolve()));
         await rm(directory, { recursive: true, force: true });
+    }
+});
+
+test("a failed cooldown publication keeps its first cause, admits nothing more and is not replayed", async (t) => {
+    const directory = await mkdtemp(path.join(tmpdir(), "ad-first-cause-"));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const owner = new SharedRouterStateServer({
+        socketPath: path.join(directory, "unused.sock"),
+        stateFile: () => path.join(directory, "state.json")
+    });
+    const initial = owner.snapshot();
+    let delta!: CooldownSyncDelta;
+    const cooldowns = new ProviderCooldowns();
+    cooldowns.setMutationListener((mutation) => {
+        delta = mutation;
+    });
+    cooldowns.cooldownProvider("minimax", { failureClass: "quota_exhausted" });
+    const SECRET = "peer-supplied-secret-text";
+    type Answer = (socket: Socket, id: string) => void;
+    const reply = (socket: Socket, message: Record<string, unknown>): void => {
+        socket.write(`${JSON.stringify(message)}\n`);
+    };
+    const otherEpoch = { ...initial, cooldownObservation: { ...initial.cooldownObservation, epoch: randomUUID() } };
+    const cases: readonly [SharedStateFailureReason, Answer, (client: SharedRouterStateClient) => void][] = [
+        ["refused", (socket, id) => reply(socket, { type: "rpc_result", id, ok: false, error: SECRET }), () => {}],
+        ["unconfirmed_acknowledgement", (socket, id) => reply(socket, { type: "rpc_result", id, ok: true, result: { ok: true } }), () => {}],
+        [
+            "unconfirmed_acknowledgement",
+            (socket, id) => reply(socket, { type: "rpc_result", id, ok: true, result: { ok: true, version: initial.version + 1 } }),
+            () => {}
+        ],
+        ["epoch_mismatch", (socket) => reply(socket, { type: "sync", snapshot: otherEpoch }), () => {}],
+        ["disconnected", (socket) => socket.destroy(), () => {}],
+        ["timed_out", () => t.mock.timers.tick(10_000), () => {}],
+        ["closed_locally", () => {}, (client) => client.close()]
+    ];
+    for (const [index, [expected, answer, act]] of cases.entries()) {
+        const socketPath = path.join(directory, `${index}.sock`);
+        const publications: string[] = [];
+        const server = createUnixServer((socket) => {
+            const lines = createInterface({ input: socket });
+            lines.on("line", (line) => {
+                const { action, id } = JSON.parse(line) as { action: string; id: string };
+                if (action === "hello") {
+                    const contract = {
+                        sharedStateContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION,
+                        sharedStateCapabilities: SHARED_ROUTER_STATE_RPC_ACTIONS
+                    };
+                    reply(socket, { type: "rpc_result", id, ok: true, result: { ...initial, ...contract } });
+                    return;
+                }
+                publications.push(action);
+                if (publications.length === 2) answer(socket, id);
+            });
+        });
+        const client = new SharedRouterStateClient({ socketPath, generationId: "first-cause", onSync: () => {} });
+        try {
+            server.listen(socketPath);
+            await once(server, "listening");
+            await client.connectAndSync();
+            assert.equal(client.failure, null);
+            if (expected === "timed_out") t.mock.timers.enable({ apis: ["setTimeout"] });
+            // Two publications are in flight, so one failure cascades to the other.
+            const publishing = [client.applyCooldownDelta(delta), client.applyCooldownDelta(delta)];
+            act(client);
+            const settled = await Promise.allSettled(publishing);
+            assert.ok(
+                settled.every(({ status }) => status === "rejected"),
+                expected
+            );
+            await assert.rejects(client.applyCooldownDelta(delta), /not connected/u);
+            client.close();
+            assert.deepEqual(client.failure, { reason: expected, observedVersion: initial.version });
+            assert.equal(JSON.stringify(client.failure).includes(SECRET), false);
+            assert.equal(client.isReady, false);
+            assert.ok(publications.length <= 2, "nothing is retried or admitted after the failure");
+        } finally {
+            t.mock.timers.reset();
+            client.close();
+            server.close();
+        }
     }
 });
 
