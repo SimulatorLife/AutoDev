@@ -457,6 +457,65 @@ test("running delegated executions hold a retiring generation past its drain dea
     }
 });
 
+test("observed delegated executions keep a retiring generation alive without HTTP requests or affinity", { timeout: 10_000 }, async () => {
+    const events: RouterIngressEvent[] = [];
+    const ingress = new RouterIngress({
+        retirementDrainTimeoutMs: 100,
+        executionDrainCeilingMs: 2000,
+        onEvent: (event) => {
+            events.push(event);
+        }
+    });
+    const previous = await worker("previous");
+    const successor = await worker("successor");
+    try {
+        await ingress.listen(0, "127.0.0.1");
+        await ingress.activateGeneration(previous.endpoint);
+        ingress.setGenerationActiveExecutions("previous", 1);
+        await ingress.activateGeneration(successor.endpoint);
+        assert.deepEqual(ingress.getStatus().generations[0], {
+            id: "previous",
+            state: "retiring",
+            inFlight: 0,
+            activeExecutions: 1
+        });
+        await delay(150);
+        assert.equal(ingress.getStatus().generations[0]?.state, "retiring");
+        assert.ok(events.some((event) => event.phase === "generation_drain_held" && event.generationId === "previous"));
+        ingress.setGenerationActiveExecutions("previous", 0);
+        await ingress.waitForRetirement("previous");
+        assert.equal(ingress.getStatus().generations[0]?.state, "retired");
+        assert.equal(
+            events.some((event) => event.phase === "generation_drain_deadline_expired"),
+            false
+        );
+    } finally {
+        await Promise.all([close(ingress.server), close(previous.server), close(successor.server)]);
+    }
+});
+
+test("a known-active generation without affinity holds until the execution ceiling or observed worker exit", { timeout: 10_000 }, async () => {
+    for (const exits of [false, true]) {
+        const ingress = new RouterIngress({ retirementDrainTimeoutMs: 100, executionDrainCeilingMs: 350 });
+        const previous = await worker("previous");
+        const successor = await worker("successor");
+        try {
+            await ingress.listen(0, "127.0.0.1");
+            await ingress.activateGeneration(previous.endpoint);
+            ingress.setGenerationActiveExecutions("previous", 2);
+            const startedAt = performance.now();
+            await ingress.activateGeneration(successor.endpoint);
+            assert.equal(ingress.getStatus().generations[0]?.state, "retiring");
+            if (exits) ingress.failGeneration("previous");
+            await ingress.waitForRetirement("previous");
+            assert.equal(ingress.getStatus().generations[0]?.state, "retired");
+            if (!exits) assert.ok(performance.now() - startedAt >= 300);
+        } finally {
+            await Promise.all([close(ingress.server), close(previous.server), close(successor.server)]);
+        }
+    }
+});
+
 test("the execution ceiling bounds a hold whose executions never settle", { timeout: 10_000 }, async () => {
     const events: RouterIngressEvent[] = [];
     const ingress = new RouterIngress({

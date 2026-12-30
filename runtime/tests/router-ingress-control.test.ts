@@ -522,6 +522,48 @@ test("a worker's running delegated executions hold its retirement until they set
     await waitForWorkerRetirement(socket, "generation-a");
 });
 
+test("a worker that reports active delegated work after its last HTTP reply is not stopped on cutover", { timeout: 20_000 }, async (t) => {
+    const directory = await mkdtemp(path.join(tmpdir(), "autodev-ingress-idle-http-"));
+    const releases = path.join(directory, "releases");
+    await mkdir(releases);
+    const entry = publishRouterWorker(releases, workerSource());
+    const handle = await startIngress(directory, releases, { drainMs: 200 });
+    const { socket, base } = handle;
+    t.after(async () => {
+        try {
+            await handle.close();
+        } finally {
+            await removeTestDirectory(directory);
+        }
+    });
+    const activate = async (id: string) => {
+        const response = await controlRequest(socket, "POST", "/v1/generations", TOKEN, { id, entry });
+        assert.equal(response.status, 200);
+    };
+    await activate("generation-a");
+    const heldWorkerPort = Number(await (await fetch(base + "/hold")).text());
+    assert.ok(Number.isSafeInteger(heldWorkerPort) && heldWorkerPort > 0);
+    // The execution observation arrives on the worker IPC channel, not the
+    // HTTP response. Establish its actual positive admission before cutover.
+    await waitForStatus(socket, (status) =>
+        (status.generations as Array<Record<string, unknown>>).some(
+            (generation) => generation.id === "generation-a" && generation.inFlight === 0 && generation.activeExecutions === 1
+        )
+    );
+    await activate("generation-b");
+    const held = await waitForStatus(socket, () => true);
+    assert.deepEqual(
+        (held.generations as Array<Record<string, unknown>>).find((generation) => generation.id === "generation-a"),
+        { id: "generation-a", state: "retiring", inFlight: 0, activeExecutions: 1 }
+    );
+    await delay(300);
+    await assert.rejects(readFile(path.join(releases, "generation-a.sigterm"), "utf8"));
+    assert.equal(await (await fetch(base)).text(), "generation-b");
+    assert.equal(await (await fetch(`http://127.0.0.1:${heldWorkerPort}/settle`)).text(), String(heldWorkerPort));
+    await waitForWorkerRetirement(socket, "generation-a");
+    assert.ok(await readFile(path.join(releases, "generation-a.sigterm"), "utf8"));
+});
+
 test("an unresponsive worker is replaced and drained, not killed with its delegated executions", { timeout: 20_000 }, async (t) => {
     const directory = await mkdtemp(path.join(tmpdir(), "autodev-ingress-stall-"));
     const releases = path.join(directory, "releases");

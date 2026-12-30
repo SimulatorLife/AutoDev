@@ -109,6 +109,7 @@ interface Generation {
     activeExecutions: number;
     drainStartedAt?: number;
     isDrainDeadlinePassed: boolean;
+    isRetirementForced: boolean;
     drainTimer?: NodeJS.Timeout;
     retired: Promise<void>;
     resolveRetired: () => void;
@@ -279,7 +280,7 @@ export class RouterIngress {
     private beginRetirement(generation: Generation): void {
         generation.state = "retiring";
         generation.drainStartedAt = performance.now();
-        if (generation.requests.size > 0 || generation.sessions.size > 0) {
+        if (generation.requests.size > 0 || generation.sessions.size > 0 || generation.activeExecutions > 0) {
             generation.drainTimer = setTimeout(() => this.onDrainDeadline(generation), this.retirementDrainTimeoutMs);
             generation.drainTimer.unref();
         }
@@ -314,6 +315,9 @@ export class RouterIngress {
     private expireDrain(generation: Generation): void {
         if (generation.state !== "retiring") return;
         clearTimeout(generation.drainTimer);
+        // The bounded execution ceiling is a forced retirement, not a claim
+        // that the last observed worker activity settled.
+        generation.isRetirementForced = true;
         this.report({
             phase: "generation_drain_deadline_expired",
             generationId: generation.endpoint.id,
@@ -350,7 +354,12 @@ export class RouterIngress {
     }
 
     private finishRetirement(generation: Generation): void {
-        if (generation.state !== "retiring" || generation.requests.size > 0 || generation.sessions.size > 0) {
+        if (
+            generation.state !== "retiring" ||
+            generation.requests.size > 0 ||
+            generation.sessions.size > 0 ||
+            (!generation.isRetirementForced && generation.activeExecutions > 0)
+        ) {
             return;
         }
         clearTimeout(generation.drainTimer);
@@ -736,6 +745,7 @@ export class RouterIngress {
                 sessions: new Set(),
                 activeExecutions: 0,
                 isDrainDeadlinePassed: false,
+                isRetirementForced: false,
                 retired,
                 resolveRetired
             };
@@ -768,6 +778,7 @@ export class RouterIngress {
         if (!generation || generation.state === "retired") return;
         if (this.active === generation) this.active = null;
         generation.state = "retiring";
+        generation.isRetirementForced = true;
         this.expireGenerationSessions(generation);
         for (const request of generation.requests) request.abort();
         this.finishRetirement(generation);
@@ -783,8 +794,11 @@ export class RouterIngress {
     setGenerationActiveExecutions(generationId: string, count: number): void {
         const generation = this.generations.get(generationId);
         if (!generation || generation.state === "retired" || !Number.isSafeInteger(count) || count < 0) return;
+        const didSettle = generation.activeExecutions > 0 && count === 0;
         generation.activeExecutions = count;
-        if (count > 0 || generation.state !== "retiring" || !generation.isDrainDeadlinePassed) return;
+        if (!didSettle || generation.state !== "retiring" || generation.isRetirementForced) return;
+        this.finishRetirement(generation);
+        if (generation.state !== "retiring" || !generation.isDrainDeadlinePassed) return;
         clearTimeout(generation.drainTimer);
         generation.drainTimer = setTimeout(() => this.onDrainDeadline(generation), this.retirementDrainTimeoutMs);
         generation.drainTimer.unref();
