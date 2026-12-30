@@ -19,9 +19,13 @@ Private parent-IPC message a managed worker sends whenever its count of
 running delegated executions changes; it holds the worker's retirement.
 */
 export const WORKER_EXECUTIONS_MESSAGE = "autodev-router-worker-executions";
+export type RetirementProof = "unknown" | "open" | "worker_fenced" | "confirmed";
+type RetirementProbe = () => Promise<RetirementProof>;
+
 export const SESSION_GENERATION_LOST = Symbol("session_generation_lost");
 export const SESSION_AFFINITY_UNAVAILABLE = Symbol("session_affinity_unavailable");
-export type SessionAffinityFailure = typeof SESSION_GENERATION_LOST | typeof SESSION_AFFINITY_UNAVAILABLE;
+export const SESSION_RETIREMENT_PENDING = Symbol("session_retirement_pending");
+export type SessionAffinityFailure = typeof SESSION_GENERATION_LOST | typeof SESSION_AFFINITY_UNAVAILABLE | typeof SESSION_RETIREMENT_PENDING;
 
 const HOP_BY_HOP_HEADERS = [
     "connection",
@@ -63,7 +67,7 @@ and rollback name the generation whose release the new one runs.
 */
 export type RouterIngressEvent =
     | { phase: "generation_activated"; generationId: string }
-    | { phase: "generation_retired"; generationId: string }
+    | { phase: "generation_retired"; generationId: string; quiescence: "verified" | "unverified" }
     | {
           phase: "generation_drain_deadline_expired";
           generationId: string;
@@ -109,7 +113,12 @@ interface Generation {
   */
     activeExecutions: number;
     drainStartedAt?: number;
+    drainDeadlineAt?: number;
+    readonly probeRetirement?: RetirementProbe;
+    isRetirementProbePending: boolean;
+    retirementProof: RetirementProof;
     isDrainDeadlinePassed: boolean;
+    hasReportedDrainHold: boolean;
     isRetirementForced: boolean;
     drainTimer?: NodeJS.Timeout;
     retired: Promise<void>;
@@ -139,13 +148,14 @@ interface SessionAffinity {
 }
 
 function writeAffinityFailure(response: ServerResponse, failure: SessionAffinityFailure, isMcp: boolean): void {
-    const isUnavailable = failure === SESSION_AFFINITY_UNAVAILABLE;
+    const isUnavailable = failure !== SESSION_GENERATION_LOST;
     response.writeHead(isUnavailable ? 503 : isMcp ? 404 : 410, {
         "content-type": "application/json",
-        "cache-control": "no-store"
+        "cache-control": "no-store",
+        ...(failure === SESSION_RETIREMENT_PENDING && { "retry-after": "1" })
     });
     const body = isUnavailable
-        ? { error: { code: "router_session_affinity_unavailable" } }
+        ? { error: { code: failure === SESSION_RETIREMENT_PENDING ? "router_generation_retirement_pending" : "router_session_affinity_unavailable" } }
         : isMcp
           ? {
                 jsonrpc: "2.0",
@@ -281,36 +291,84 @@ export class RouterIngress {
     private beginRetirement(generation: Generation): void {
         generation.state = "retiring";
         generation.drainStartedAt = performance.now();
-        if (generation.requests.size > 0 || generation.sessions.size > 0 || generation.activeExecutions > 0) {
-            generation.drainTimer = setTimeout(() => this.onDrainDeadline(generation), this.retirementDrainTimeoutMs);
-            generation.drainTimer.unref();
-        }
+        generation.drainDeadlineAt = generation.drainStartedAt + this.retirementDrainTimeoutMs;
+        this.scheduleDrainCheck(generation);
         this.finishRetirement(generation);
     }
 
     /**
-  At the ordinary drain deadline a generation whose worker still runs
-  delegated executions keeps its sessions and requests: cancelling them
-  would destroy child work that a coordinator on this generation is
-  still watching. The hold ends when the executions settle or at the
-  execution ceiling, whichever comes first.
-  */
+    An asynchronous zero is not a retirement witness. The bounded ordinary
+    deadline permits a conditional worker fence despite remaining affinity;
+    a busy or unresponsive worker stays routable until settlement or the
+    separate execution ceiling.
+    */
+    private scheduleDrainCheck(generation: Generation): void {
+        if (generation.state !== "retiring" || generation.isRetirementForced) return;
+        clearTimeout(generation.drainTimer);
+        const now = performance.now();
+        const ceiling = (generation.drainStartedAt ?? now) + this.executionDrainCeilingMs;
+        const retryAt = now + Math.min(1000, this.retirementDrainTimeoutMs);
+        const canProbe = generation.probeRetirement !== undefined && generation.retirementProof !== "confirmed";
+        const canProbeEarly = canProbe && generation.requests.size === 0 && generation.sessions.size === 0;
+        const deadline = generation.drainDeadlineAt ?? now;
+        const next = generation.isDrainDeadlinePassed ? (canProbe ? retryAt : ceiling) : canProbeEarly ? Math.min(retryAt, deadline) : deadline;
+        const checkAt = Math.min(ceiling, next);
+        generation.drainTimer = setTimeout(() => this.onDrainDeadline(generation), Math.max(1, Math.ceil(checkAt - now)));
+        generation.drainTimer.unref();
+    }
+
     private onDrainDeadline(generation: Generation): void {
-        generation.isDrainDeadlinePassed = true;
-        const heldMs = performance.now() - (generation.drainStartedAt ?? 0);
-        const remainingMs = this.executionDrainCeilingMs - heldMs;
-        if (generation.activeExecutions > 0 && remainingMs > 0) {
-            this.report({
-                phase: "generation_drain_held",
-                generationId: generation.endpoint.id,
-                inFlight: generation.requests.size,
-                activeExecutions: generation.activeExecutions
-            });
-            generation.drainTimer = setTimeout(() => this.expireDrain(generation), remainingMs);
-            generation.drainTimer.unref();
+        if (generation.state !== "retiring" || generation.isRetirementForced) return;
+        const now = performance.now();
+        if (now >= (generation.drainStartedAt ?? now) + this.executionDrainCeilingMs) {
+            this.expireDrain(generation);
             return;
         }
-        this.expireDrain(generation);
+        if (!generation.isDrainDeadlinePassed && now >= (generation.drainDeadlineAt ?? now)) {
+            generation.isDrainDeadlinePassed = true;
+            if (generation.retirementProof !== "confirmed" && !generation.hasReportedDrainHold) {
+                generation.hasReportedDrainHold = true;
+                this.report({
+                    phase: "generation_drain_held",
+                    generationId: generation.endpoint.id,
+                    inFlight: generation.requests.size,
+                    activeExecutions: generation.activeExecutions
+                });
+            }
+        }
+        this.finishRetirement(generation);
+        this.scheduleDrainCheck(generation);
+    }
+
+    private async requestRetirementProof(generation: Generation): Promise<void> {
+        if (generation.isRetirementProbePending || !generation.probeRetirement) return;
+        generation.isRetirementProbePending = true;
+        let proof: RetirementProof = "unknown";
+        try {
+            proof = await generation.probeRetirement();
+        } catch {
+            // A missing proof is not a successful fence; retry only within
+            // the existing ceiling.
+        }
+        this.settleRetirementProof(generation, proof);
+    }
+
+    private settleRetirementProof(generation: Generation, proof: RetirementProof): void {
+        generation.isRetirementProbePending = false;
+        if (generation.state !== "retiring" || generation.isRetirementForced) return;
+        if (proof === "worker_fenced" || proof === "open") generation.retirementProof = proof;
+        if (proof !== "confirmed") {
+            // A worker that has or may have fenced itself cannot be reopened by
+            // an unrelated, failed or delayed shared-state observation.
+            this.scheduleDrainCheck(generation);
+            return;
+        }
+        // The authenticated worker has closed its admission, and the
+        // shared reservations owner atomically confirmed its own fence.
+        // Remaining old transport affinities can no longer start work.
+        generation.retirementProof = "confirmed";
+        this.expireGenerationSessions(generation);
+        this.finishRetirement(generation);
     }
 
     private expireDrain(generation: Generation): void {
@@ -355,20 +413,30 @@ export class RouterIngress {
     }
 
     private finishRetirement(generation: Generation): void {
-        if (
-            generation.state !== "retiring" ||
-            generation.requests.size > 0 ||
-            generation.sessions.size > 0 ||
-            (!generation.isRetirementForced && generation.activeExecutions > 0)
-        ) {
+        if (generation.state !== "retiring") return;
+        if (!generation.isRetirementForced && generation.retirementProof !== "confirmed") {
+            // Once a request has been admitted, it may still be in transit to
+            // the worker. Never close its admission before it gets a chance
+            // to execute. The post-deadline probe fences only when no such
+            // transport is outstanding; known active affinity stays routable.
+            if (
+                generation.requests.size === 0 &&
+                (generation.sessions.size === 0 ||
+                    generation.retirementProof === "worker_fenced" ||
+                    (generation.isDrainDeadlinePassed && generation.activeExecutions === 0))
+            ) {
+                void this.requestRetirementProof(generation);
+            }
             return;
         }
+        if (generation.requests.size > 0 || generation.sessions.size > 0) return;
         clearTimeout(generation.drainTimer);
         generation.state = "retired";
         generation.resolveRetired();
         this.report({
             phase: "generation_retired",
-            generationId: generation.endpoint.id
+            generationId: generation.endpoint.id,
+            quiescence: generation.isRetirementForced ? "unverified" : "verified"
         });
     }
 
@@ -435,7 +503,7 @@ export class RouterIngress {
     }
 
     private pinSession(generation: Generation, key: string): boolean {
-        if (generation.state === "retired") return false;
+        if (generation.retirementProof === "confirmed" || generation.isRetirementForced || generation.state === "retired") return false;
         const previousId = this.sessionGenerations.get(key);
         if (previousId) return previousId === generation.endpoint.id;
         if (this.sessionHistory && !key.startsWith(MCP_SESSION_KEY_PREFIX) && !this.sessionHistory.claim(key)) {
@@ -452,7 +520,13 @@ export class RouterIngress {
         const pinnedId = this.sessionGenerations.get(affinity.key);
         if (pinnedId) {
             const pinned = this.generations.get(pinnedId);
-            return pinned && pinned.state !== "retired" ? pinned : SESSION_GENERATION_LOST;
+            if (!pinned || pinned.state === "retired" || pinned.retirementProof === "confirmed" || pinned.isRetirementForced)
+                return SESSION_GENERATION_LOST;
+            // No fresh old-affinity request may cross a conditional fence in
+            // flight. Refuse before forwarding, retaining its exact affinity
+            // and making a busy probe retryable rather than losing the owner.
+            if (pinned.isRetirementProbePending || pinned.retirementProof === "worker_fenced") return SESSION_RETIREMENT_PENDING;
+            return pinned;
         }
         // MCP IDs are assigned by the worker and captured on its response.
         if (affinity.isMcp) return SESSION_GENERATION_LOST;
@@ -721,7 +795,11 @@ export class RouterIngress {
     /**
   Verify first, commit the selection, then switch and retire the previous worker.
   */
-    activateGeneration(endpoint: RouterGenerationEndpoint, commit?: (previousId: string | null) => void): Promise<string | null> {
+    activateGeneration(
+        endpoint: RouterGenerationEndpoint,
+        commit?: (previousId: string | null) => void,
+        probeRetirement?: RetirementProbe
+    ): Promise<string | null> {
         return this.serialized(async () => {
             if (!endpoint.id || endpoint.host !== "127.0.0.1" || !Number.isSafeInteger(endpoint.port) || endpoint.port < 1 || endpoint.port > 65_535)
                 throw new Error("Invalid router generation endpoint");
@@ -746,7 +824,11 @@ export class RouterIngress {
                 requests: new Set(),
                 sessions: new Set(),
                 activeExecutions: 0,
+                ...(probeRetirement && { probeRetirement }),
+                isRetirementProbePending: false,
+                retirementProof: "unknown",
                 isDrainDeadlinePassed: false,
+                hasReportedDrainHold: false,
                 isRetirementForced: false,
                 retired,
                 resolveRetired
@@ -786,6 +868,11 @@ export class RouterIngress {
         this.finishRetirement(generation);
     }
 
+    isGenerationRetired(id: string): boolean {
+        const generation = this.generations.get(id);
+        return generation !== undefined && (generation.state === "retired" || generation.isRetirementForced);
+    }
+
     /**
   The worker's report of its running delegated executions. Once a held
   generation's executions settle after its drain deadline, its remaining
@@ -799,11 +886,19 @@ export class RouterIngress {
         const didSettle = generation.activeExecutions > 0 && count === 0;
         generation.activeExecutions = count;
         if (!didSettle || generation.state !== "retiring" || generation.isRetirementForced) return;
+        if (
+            generation.isDrainDeadlinePassed &&
+            !generation.isRetirementProbePending &&
+            (generation.retirementProof === "unknown" || generation.retirementProof === "open") &&
+            (generation.requests.size > 0 || generation.sessions.size > 0)
+        ) {
+            // Give a terminal watch a fresh ordinary period, but never extend
+            // the ceiling of the original retirement.
+            generation.isDrainDeadlinePassed = false;
+            generation.drainDeadlineAt = performance.now() + this.retirementDrainTimeoutMs;
+            this.scheduleDrainCheck(generation);
+        }
         this.finishRetirement(generation);
-        if (generation.state !== "retiring" || !generation.isDrainDeadlinePassed) return;
-        clearTimeout(generation.drainTimer);
-        generation.drainTimer = setTimeout(() => this.onDrainDeadline(generation), this.retirementDrainTimeoutMs);
-        generation.drainTimer.unref();
     }
 
     /**
@@ -835,7 +930,14 @@ export class RouterIngress {
     admitXacpxOwnerControl(coordinatorSession: string): GenerationRequestAdmission | null {
         const id = this.sessionGenerations.get(`xacpx:${coordinatorSession}`);
         const generation = id ? this.generations.get(id) : undefined;
-        return generation && generation.state !== "retired" ? this.admitRequest(generation) : null;
+        return generation &&
+            generation.state !== "retired" &&
+            generation.retirementProof !== "confirmed" &&
+            generation.retirementProof !== "worker_fenced" &&
+            !generation.isRetirementProbePending &&
+            !generation.isRetirementForced
+            ? this.admitRequest(generation)
+            : null;
     }
 
     /**

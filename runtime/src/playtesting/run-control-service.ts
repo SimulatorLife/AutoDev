@@ -5,7 +5,7 @@ import { ConfigRepository } from "@simulatorlife/autodev-data";
 import { PlaytestRepository } from "@simulatorlife/autodev-data/playtesting";
 import { WorkspacePlaytestingGrantRepository } from "@simulatorlife/autodev-data/workspaces";
 
-import { setPlaytestingShutdown } from "../router/playtesting-shutdown.ts";
+import { registerPlaytestingLifecycle } from "../router/playtesting-shutdown.ts";
 import { launchPlaytestAnalystProcess } from "./analyst-process.ts";
 import { PlaytestArtifactStore } from "./artifact-store.ts";
 import { PlaytestEpisodeToolRegistry } from "./episode-tools/episode-tool-registry.ts";
@@ -77,13 +77,6 @@ export function getDefaultPlaytestRunControl(): PlaytestRunOwner {
     // The Router ends this process, and the run control is in-process state that
     // must not outlive it. The Router layer may not depend on the playtesting
     // layer, so the playtesting layer registers its shutdown with the Router.
-    setPlaytestingShutdown(() => shutdownDefaultPlaytestRunControl());
+    registerPlaytestingLifecycle(runControlHolder.owner);
     return runControlHolder.owner;
-}
-
-/**
-Cancel live runs before the Runtime process exits.
-*/
-export async function shutdownDefaultPlaytestRunControl(): Promise<void> {
-    await runControlHolder.owner?.shutdown();
 }

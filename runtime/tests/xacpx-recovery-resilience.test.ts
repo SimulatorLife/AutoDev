@@ -402,6 +402,7 @@ for (const parallel of [false, true]) {
             acpTransportFactory: scripted.factory
         });
         const reported: number[] = [];
+        let isAdmissionClosed = false;
         const coordinatorSession = "coord-active-ops";
         const checkpointsAtZero: Array<ReturnType<typeof readXacpxCoordinatorCheckpoint>> = [];
         const ipc = await startXacpxOrchestrationIpcServer({
@@ -410,6 +411,7 @@ for (const parallel of [false, true]) {
             authorizedWorkspaceRoot: root,
             coordinatorJournalDirectory: path.join(root, "journal"),
             repositoryRoot: REPO_ROOT,
+            isAdmissionClosed: () => isAdmissionClosed,
             onActiveOperationsChanged: (count) => {
                 reported.push(count);
                 if (count === 0) checkpointsAtZero.push(readXacpxCoordinatorCheckpoint(path.join(root, "journal"), coordinatorSession, root));
@@ -429,6 +431,8 @@ for (const parallel of [false, true]) {
                 executionContext: issueTestDelegationContext(coordinatorSession, root)
             });
             assert.deepEqual(reported, [1]);
+            assert.equal(ipc.hasOutstandingOperations(), true);
+            assert.equal(manager.hasOutstandingOperations(), true);
             release.resolve();
             const watched = await rpcOk<{ task: { status: string } }>(socketPath, "task.watch", {
                 coordinatorSession,
@@ -438,6 +442,19 @@ for (const parallel of [false, true]) {
             assert.equal(watched.task.status, "completed");
             // The operation ends after the turn's settlement, not with the RPC.
             for (let attempt = 0; attempt < 50 && reported.at(-1) !== 0; attempt += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+            assert.deepEqual(reported, [1, 0]);
+            assert.equal(ipc.hasOutstandingOperations(), false, "accepted turn and terminal watch have settled");
+            assert.equal(manager.hasOutstandingOperations(), false, "parked persistent executor is not an active turn");
+            isAdmissionClosed = true;
+            const refused = await sendIpc(socketPath, "delegate.request", {
+                sourceHandle: coordinatorSession,
+                targetAgent: "explorer",
+                parallel,
+                cwd: root,
+                task: "must not start after worker's retirement fence",
+                executionContext: issueTestDelegationContext(coordinatorSession, root)
+            });
+            assert.equal(refused.error?.code, "ORCHESTRATION_UNAVAILABLE");
             assert.deepEqual(reported, [1, 0]);
             const checkpoint = checkpointsAtZero[0];
             assert.ok(checkpoint && checkpoint !== "unavailable");

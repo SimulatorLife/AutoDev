@@ -368,6 +368,7 @@ export interface PlaytestRunControl {
 Process owner lifecycle used by Runtime shutdown; MCP clients do not implement it.
 */
 export interface PlaytestRunOwner extends PlaytestRunControl, PlaytestAnalystReviewDispatch {
+    hasOutstandingOperations(): boolean;
     shutdown(): Promise<void>;
 }
 
@@ -2105,8 +2106,6 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
         const active = activeAnalystRuns.get(analysisId);
         const current = analystReviewRuns.get(analysisId);
         if (!active || !current) return;
-        activeAnalystRuns.delete(analysisId);
-
         const repository = requiredRunRepository(playtestRepository);
         let reviews: readonly PlaytestAnalystReviewReceipt[] = [];
         let isReviewReadFailed = false;
@@ -2134,6 +2133,7 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
                 reviewReadFailed: isReviewReadFailed
             })
         });
+        activeAnalystRuns.delete(analysisId);
         pruneAnalystReviewHistory();
     };
 
@@ -2423,6 +2423,9 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
                 throw new PlaytestMcpUnavailableError("Run status expired before it could be read.");
             }
             return activeRunStatus(current);
+        },
+        hasOutstandingOperations() {
+            return activeRuns.size > 0 || activeAnalystRuns.size > 0;
         },
         async shutdown() {
             const active = activeRuns.values().toArray();

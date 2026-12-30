@@ -1141,6 +1141,16 @@ export class XacpxSessionManager {
         return this.pins.get(sessionId) ?? null;
     }
 
+    hasOutstandingOperations(): boolean {
+        return (
+            this.activeTurns.size > 0 ||
+            this.closingSessions.size > 0 ||
+            this.uncertainCoordinatorCleanup.size > 0 ||
+            this.uncertainWorkerCleanup.size > 0 ||
+            this.opencliSessions.values().some((session) => session.active !== null || session.uncertain || session.cleanupUncertain)
+        );
+    }
+
     listPinnedSessions(): PinnedSessionRecord[] {
         return this.pins.values().toArray();
     }

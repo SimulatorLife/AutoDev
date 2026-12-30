@@ -44,9 +44,16 @@ import {
     xacpxCheckpointRequiredVersion,
     xacpxCoordinatorJournalDirectory
 } from "../xacpx/coordinator-journal.ts";
-import { type RouterGenerationEndpoint, type RouterIngress, WORKER_EXECUTIONS_MESSAGE } from "./ingress.ts";
+import { type RetirementProof, type RouterGenerationEndpoint, type RouterIngress, WORKER_EXECUTIONS_MESSAGE } from "./ingress.ts";
 import type { ManagedTransportReadiness } from "./managed-transport-readiness.ts";
 import { SharedRouterStateServer } from "./shared-state-ipc.ts";
+import {
+    WORKER_RETIREMENT_PROBE,
+    WORKER_RETIREMENT_PROTOCOL,
+    WORKER_RETIREMENT_RELEASE,
+    WORKER_RETIREMENT_RELEASE_RESULT,
+    WORKER_RETIREMENT_RESULT
+} from "./worker-retirement.ts";
 import { XacpxOrchestrationSocketRouter } from "./xacpx-ipc-proxy.ts";
 
 // A worker that served this long before crashing was healthy; its crash
@@ -283,6 +290,7 @@ export class RouterIngressSupervisor {
                 : new SharedRouterStateServer({
                       socketPath: options.sharedStateSocket ?? routerSharedStateSocketPath(options.controlSocket),
                       isActiveGeneration: (id) => this.ingress.getStatus().activeGenerationId === id,
+                      isGenerationRetired: (id) => this.ingress.isGenerationRetired(id),
                       ...(options.managedTransportReadiness && { managedTransportReadiness: options.managedTransportReadiness })
                   });
         this.xacpxSocketRouter = options.xacpxSocketPath
@@ -414,6 +422,7 @@ export class RouterIngressSupervisor {
         child: ChildProcess;
         endpoint: RouterGenerationEndpoint;
         xacpxSocket: string | null;
+        hasRetirementProtocol: boolean;
     }> {
         return new Promise((resolve, reject) => {
             const workerXacpxSocket = this.xacpxSocketRouter ? resolveXacpxWorkerSocketPath(this.controlSocket, id) : null;
@@ -440,7 +449,13 @@ export class RouterIngressSupervisor {
             let isSettled = false;
             let lastStage = "before_worker_bootstrap";
             let lastStageStartedAt = process.hrtime.bigint();
-            const finish = async (error?: Error, port?: number, reportedXacpxSocket?: string | null, xacpxJournalVersion?: number) => {
+            const finish = async (
+                error?: Error,
+                port?: number,
+                reportedXacpxSocket?: string | null,
+                xacpxJournalVersion?: number,
+                hasRetirementProtocol = false
+            ) => {
                 if (isSettled) return;
                 isSettled = true;
                 clearTimeout(timer);
@@ -479,21 +494,23 @@ export class RouterIngressSupervisor {
                                 xacpxJournalVersion
                             })
                         },
-                        xacpxSocket: reportedXacpxSocket ?? null
+                        xacpxSocket: reportedXacpxSocket ?? null,
+                        hasRetirementProtocol
                     });
                 }
             };
             const onError = (error: Error) => void finish(error);
             const onAbort = () => void finish(new Error("Worker startup cancelled"));
             const onExit = () => void finish(new Error("Worker exited before announcing its listener"));
-            const announceListener = (port: number, xacpxSocket: unknown, xacpxJournalVersion: unknown): void => {
+            const announceListener = (port: number, xacpxSocket: unknown, xacpxJournalVersion: unknown, retirementProtocol: unknown): void => {
                 lastStage = "listening";
                 const announcedXacpx = typeof xacpxSocket === "string" && xacpxSocket.trim().length > 0 ? xacpxSocket.trim() : null;
                 void finish(
                     undefined,
                     port,
                     announcedXacpx,
-                    xacpxJournalVersion === 1 || xacpxJournalVersion === 2 ? xacpxJournalVersion : undefined
+                    xacpxJournalVersion === 1 || xacpxJournalVersion === 2 ? xacpxJournalVersion : undefined,
+                    retirementProtocol === WORKER_RETIREMENT_PROTOCOL
                 );
             };
             const onMessage = (message: unknown) => {
@@ -507,7 +524,7 @@ export class RouterIngressSupervisor {
                     return;
                 }
                 if (payload.type === "autodev-router-worker-listening" && payload.generationId === id && isClientAddressPort(payload.port)) {
-                    announceListener(payload.port, payload.xacpxSocket, payload.xacpxJournalVersion);
+                    announceListener(payload.port, payload.xacpxSocket, payload.xacpxJournalVersion, payload.retirementProtocol);
                 }
             };
             const timer = setTimeout(() => {
@@ -571,7 +588,13 @@ export class RouterIngressSupervisor {
         try {
             await verifyRuntimeWorkerRelease(release);
             startupSignal.throwIfAborted();
-            const { child, endpoint, xacpxSocket } = await this.spawnWorker(id, release.entry, lease, startupTimeoutMs, startupSignal);
+            const { child, endpoint, xacpxSocket, hasRetirementProtocol } = await this.spawnWorker(
+                id,
+                release.entry,
+                lease,
+                startupTimeoutMs,
+                startupSignal
+            );
             if (xacpxSocket && this.xacpxSocketRouter) {
                 this.workerXacpxSockets.set(id, xacpxSocket);
                 this.xacpxSocketRouter.registerGeneration(id, xacpxSocket);
@@ -580,17 +603,21 @@ export class RouterIngressSupervisor {
             let previous: string | null;
             let rollbackId = this.rollbackGenerationId;
             try {
-                previous = await this.ingress.activateGeneration(endpoint, (previousId) => {
-                    startupSignal.throwIfAborted();
-                    if (child.exitCode !== null || child.signalCode !== null) {
-                        throw new Error("Worker exited before generation activation");
-                    }
-                    rollbackId = isReplacement ? this.rollbackGenerationId : (previousId ?? (isRollback ? null : this.rollbackGenerationId));
-                    this.persistGenerationsState({
-                        required: true,
-                        cutover: { selected, previousId, rollbackId }
-                    });
-                });
+                previous = await this.ingress.activateGeneration(
+                    endpoint,
+                    (previousId) => {
+                        startupSignal.throwIfAborted();
+                        if (child.exitCode !== null || child.signalCode !== null) {
+                            throw new Error("Worker exited before generation activation");
+                        }
+                        rollbackId = isReplacement ? this.rollbackGenerationId : (previousId ?? (isRollback ? null : this.rollbackGenerationId));
+                        this.persistGenerationsState({
+                            required: true,
+                            cutover: { selected, previousId, rollbackId }
+                        });
+                    },
+                    hasRetirementProtocol ? this.createWorkerRetirementProbe(id, child) : undefined
+                );
             } catch (error) {
                 await this.stopStartingWorker(id, child);
                 throw error;
@@ -694,6 +721,96 @@ export class RouterIngressSupervisor {
 
         this.workerXacpxSockets.delete(id);
         if (!isWindowsNamedPipePath(workerXacpxSocket)) rmSync(workerXacpxSocket, { force: true });
+    }
+
+    /**
+    One tentative worker fence belongs to this generation, on this exact
+    child channel. If the shared authority cannot close, release that same
+    nonce before restoring old-affinity admission. Never replay a request
+    or allow an unacknowledged release to masquerade as an open worker.
+    */
+    private createWorkerRetirementProbe(id: string, child: ChildProcess): () => Promise<RetirementProof> {
+        let pendingRelease: string | null = null;
+        const didReplacePendingRelease = (expected: string | null, next: string | null): boolean => {
+            if (pendingRelease !== expected) return false;
+            pendingRelease = next;
+            return true;
+        };
+        const release = async (): Promise<RetirementProof> => {
+            const current = pendingRelease;
+            if (!current) return "unknown";
+            const outcome = await this.requestWorkerRetirementControl(id, child, current, "release");
+            if (outcome === true && didReplacePendingRelease(current, null)) {
+                return "open";
+            }
+            // Even a lost positive probe reply may have closed the worker.
+            // Hold the predecessor affinity until the exact reopen is acknowledged.
+            return "worker_fenced";
+        };
+        return async () => {
+            if (pendingRelease) return release();
+            if (!child.connected || this.workers.get(id) !== child || this.sharedStateServer?.canCloseGenerationAdmission(id) !== true)
+                return "unknown";
+            const nonce = randomUUID();
+            const workerReply = await this.requestWorkerRetirementControl(id, child, nonce, "probe");
+            if (workerReply === false) return "open";
+            if (workerReply === true && this.workers.get(id) === child && child.exitCode === null && child.signalCode === null) {
+                try {
+                    if (this.sharedStateServer.tryCloseGenerationAdmission(id)) return "confirmed";
+                } catch {
+                    // Unavailable authority evidence cannot certify retirement.
+                }
+            }
+            // A timeout may also have lost a positive response. A correlated
+            // release is idempotent even if the probe did not reach the child.
+            if (!didReplacePendingRelease(null, nonce)) return "worker_fenced";
+            return release();
+        };
+    }
+
+    /**
+    A reply is accepted only on the exact generation's private child-process
+    channel and for this nonce. Count notifications, another child's replies,
+    malformed messages and expired acknowledgements cannot certify anything.
+    */
+    private requestWorkerRetirementControl(id: string, child: ChildProcess, nonce: string, kind: "probe" | "release"): Promise<boolean | null> {
+        if (!child.connected || this.workers.get(id) !== child) return Promise.resolve(null);
+        const requestType = kind === "probe" ? WORKER_RETIREMENT_PROBE : WORKER_RETIREMENT_RELEASE;
+        const resultType = kind === "probe" ? WORKER_RETIREMENT_RESULT : WORKER_RETIREMENT_RELEASE_RESULT;
+        const resultKey = kind === "probe" ? "quiescent" : "reopened";
+        return new Promise<boolean | null>((resolve) => {
+            const finish = (result: boolean | null): void => {
+                clearTimeout(timer);
+                child.off("message", onMessage);
+                child.off("exit", onExit);
+                child.off("disconnect", onExit);
+                resolve(result);
+            };
+            const onMessage = (message: unknown): void => {
+                if (
+                    isRecord(message) &&
+                    message.type === resultType &&
+                    message.generationId === id &&
+                    message.nonce === nonce &&
+                    typeof message[resultKey] === "boolean"
+                ) {
+                    finish(message[resultKey]);
+                }
+            };
+            const onExit = (): void => finish(null);
+            const timer = setTimeout(() => finish(null), 1000);
+            timer.unref();
+            child.on("message", onMessage);
+            child.once("exit", onExit);
+            child.once("disconnect", onExit);
+            try {
+                child.send({ type: requestType, generationId: id, nonce }, (error) => {
+                    if (error) finish(null);
+                });
+            } catch {
+                finish(null);
+            }
+        });
     }
 
     /**

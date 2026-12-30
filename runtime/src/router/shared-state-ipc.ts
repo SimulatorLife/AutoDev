@@ -33,6 +33,12 @@ import { SpecializedTurnRecovery, specializedTurnRecoveryDirectory } from "./spe
 
 const SUPPORTED_RPC_ACTION_SET: ReadonlySet<string> = new Set(SHARED_ROUTER_STATE_RPC_ACTIONS);
 const STANDALONE_ALLOWED_ACTIONS: ReadonlySet<string> = new Set(["reserve_specialized_turn", "authorize_specialized_turn", "release_managed_turn"]);
+const GENERATION_ADMISSION_ACTIONS: ReadonlySet<string> = new Set([
+    "reserve_managed_turn",
+    "try_acquire_subagent_slot",
+    "bind_managed_executor",
+    "register_managed_executor"
+]);
 type ManagedTurnTransport = "acp" | "opencli";
 const MANAGED_TURN_TRANSPORTS: ReadonlySet<unknown> = new Set<ManagedTurnTransport | undefined>([undefined, "opencli", "acp"]);
 
@@ -259,10 +265,12 @@ export class SharedRouterStateServer {
     private readonly cooldowns = new ProviderCooldowns();
     private readonly cooldownEpoch = randomUUID();
     private readonly isActiveGeneration: (id: string) => boolean;
+    private readonly isGenerationRetired: (id: string) => boolean;
     private readonly subagentSlotsBySession = new Map<string, SharedSubagentSlotRecord[]>();
     private readonly activeProviderRequestsByGeneration = new Map<string, Map<string, number>>();
     private subagentSlotSeq = 0;
     private readonly managedTurns = new ManagedTurnReservations();
+    private readonly closedGenerationAdmissions = new Set<string>();
     private readonly recoveryDirectory: string;
     private specializedRecovery: SpecializedTurnRecovery | null = null;
     private recoveryTimer: NodeJS.Timeout | undefined;
@@ -275,8 +283,10 @@ export class SharedRouterStateServer {
         stateFile?: () => string;
         managedTransportReadiness?: ManagedTransportReadiness;
         isActiveGeneration?: (id: string) => boolean;
+        isGenerationRetired?: (id: string) => boolean;
     }) {
         this.isActiveGeneration = options.isActiveGeneration ?? (() => false);
+        this.isGenerationRetired = options.isGenerationRetired ?? (() => false);
         this.managedTransportReadiness = options.managedTransportReadiness ?? null;
         this.socketPath = options.socketPath;
         this.recoveryDirectory = specializedTurnRecoveryDirectory((options.stateFile ?? effectiveStateFile)());
@@ -465,10 +475,17 @@ export class SharedRouterStateServer {
         this.recovery().reconcile((owner) => this.clients.values().some((client) => client.generationId === owner));
     }
 
+    private isGenerationAdmissionClosed(id: string): boolean {
+        return this.closedGenerationAdmissions.has(id) || this.isGenerationRetired(id);
+    }
+
     private handleRpc(socket: Socket, action: string, payload: Record<string, unknown>): Promise<unknown> | unknown {
         const client = this.clients.get(socket);
         if (client?.isStandalone && !STANDALONE_ALLOWED_ACTIONS.has(action)) {
             throw new Error("Standalone allocation client cannot mutate Router state.");
+        }
+        if (client?.generationId && this.isGenerationAdmissionClosed(client.generationId) && GENERATION_ADMISSION_ACTIONS.has(action)) {
+            throw new Error("Router generation admission is closed for retirement.");
         }
         const handler = Object.hasOwn(this.rpcHandlers, action) ? this.rpcHandlers[action as SharedRouterStateAction] : undefined;
         if (!handler) throw new Error("Unknown shared-state RPC action.");
@@ -646,6 +663,7 @@ export class SharedRouterStateServer {
         }
         await initialPolicy.refreshManagedTransportReadiness(provider);
         if (socket.destroyed || this.clients.get(socket) !== client) throw new Error("Managed turn owner disconnected during readiness check.");
+        if (this.isGenerationAdmissionClosed(owner)) throw new Error("Router generation admission is closed for retirement.");
         this.reconcileSpecializedReservations();
         // Reload the authoritative quota, cooldown and reservations after the
         // asynchronous observation. Selection and capacity insertion stay atomic.
@@ -704,6 +722,7 @@ export class SharedRouterStateServer {
 
     private handleTryAcquireSubagentSlot(payload: Record<string, unknown>): unknown {
         const generationId = String(payload.generationId ?? "");
+        if (this.isGenerationAdmissionClosed(generationId)) throw new Error("Router generation admission is closed for retirement.");
         const sessionKey = String(payload.sessionKey ?? "");
         const perSessionLimit =
             typeof payload.perSessionLimit === "number" && Number.isFinite(payload.perSessionLimit) ? payload.perSessionLimit : null;
@@ -882,10 +901,35 @@ export class SharedRouterStateServer {
     }
 
     /**
+    Close this generation's allocation path only after the worker has fenced
+    its request admission. Durable unsettled reservations are retained by the
+    canonical recovery owner; absence of an observed worker activity message
+    cannot release them. The check and insertion have no await boundary.
+    */
+    canCloseGenerationAdmission(generationId: string): boolean {
+        return (
+            this.specializedRecovery !== null &&
+            !this.managedTurns.hasOwner(generationId) &&
+            !this.activeProviderRequestsByGeneration.has(generationId) &&
+            this.subagentSlotsBySession.values().every((slots) => slots.every((slot) => slot.generationId !== generationId))
+        );
+    }
+
+    tryCloseGenerationAdmission(generationId: string): boolean {
+        if (!this.canCloseGenerationAdmission(generationId)) return false;
+        this.closedGenerationAdmissions.add(generationId);
+        return true;
+    }
+
+    /**
   Purge ephemeral slots and request counters, not durable managed-turn
   reservations. A retired generation is not proof of execution settlement.
   */
     purgeGeneration(generationId: string): void {
+        // The verified fence needs only bridge the cutover. The ingress's
+        // canonical retired-generation state continues to reject delayed
+        // allocation RPCs after the worker has been reaped.
+        this.closedGenerationAdmissions.delete(generationId);
         let isChanged = false;
         for (const [sessionKey, slots] of this.subagentSlotsBySession) {
             const remaining = slots.filter((slot) => slot.generationId !== generationId);

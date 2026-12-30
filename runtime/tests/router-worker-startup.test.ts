@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdirSync, rmSync } from "node:fs";
+import { request } from "node:http";
 import path from "node:path";
 import test from "node:test";
 
@@ -23,6 +25,66 @@ function startCpuPressure(): ReturnType<typeof spawn> {
         ["-e", "setInterval(() => { const until = Date.now() + 25; while (Date.now() < until) {} }, 30); process.stdout.write('ready');"],
         { env: environment, stdio: ["ignore", "pipe", "ignore"] }
     );
+}
+
+async function canRetireWorker(child: ReturnType<typeof spawn>, generationId: string): Promise<boolean> {
+    const nonce = randomUUID();
+    return new Promise<boolean>((resolve, reject) => {
+        const timer = setTimeout(() => {
+            child.off("message", onMessage);
+            reject(new Error("Worker retirement probe did not settle"));
+        }, 3000);
+        const onMessage = (message: unknown): void => {
+            if (
+                !isRecord(message) ||
+                message.type !== "autodev-router-worker-retirement-result" ||
+                message.generationId !== generationId ||
+                message.nonce !== nonce ||
+                typeof message.quiescent !== "boolean"
+            )
+                return;
+            clearTimeout(timer);
+            child.off("message", onMessage);
+            resolve(message.quiescent);
+        };
+        child.on("message", onMessage);
+        // An unrelated generation must not close or attest this worker.
+        child.send({ type: "autodev-router-worker-retirement-probe", generationId: generationId + "-foreign", nonce });
+        child.send({ type: "autodev-router-worker-retirement-probe", generationId, nonce });
+    });
+}
+
+async function verifyWorkerRetirementFence(child: ReturnType<typeof spawn>, generationId: string, port: number): Promise<void> {
+    // The real ACP HTTP handler is already admitted and awaits its body.
+    // Expect/Continue gives a transport acknowledgement before sending the
+    // deliberately invalid payload; no provider can be executed.
+    const open = request({
+        hostname: "127.0.0.1",
+        port,
+        path: "/v1/acp/sessions",
+        method: "POST",
+        headers: { expect: "100-continue", "content-type": "application/json", "content-length": "1" }
+    });
+    const continued = once(open, "continue");
+    const returned = once(open, "response");
+    try {
+        open.flushHeaders();
+        await continued;
+        assert.equal(await canRetireWorker(child, generationId), false, "a directly admitted partial HTTP request prevents the fence");
+        open.end("{");
+        const [response] = await returned;
+        assert.equal(response.statusCode, 400);
+        response.resume();
+        await once(response, "end");
+        assert.equal(await canRetireWorker(child, generationId), true, "only actual settlement can close admission");
+        const refusal = await fetch(`http://127.0.0.1:${port}/v1/acp/sessions`, { signal: AbortSignal.timeout(3000) });
+        assert.equal(refusal.status, 503);
+        const payload: unknown = await refusal.json();
+        assert.ok(isRecord(payload) && isRecord(payload.error));
+        assert.equal(payload.error.code, "router_draining");
+    } finally {
+        open.destroy();
+    }
 }
 
 test("the real Router worker reuses its compile cache on cold and warm launches", { timeout: 45_000 }, async (t) => {
@@ -108,7 +170,10 @@ test("the real Router worker reuses its compile cache on cold and warm launches"
         assert.deepEqual(stages.slice(0, 3), ["module_load_started", "module_loaded", "listener_start"]);
         const response = await fetch(`http://127.0.0.1:${port}/health/readiness`, { signal: AbortSignal.timeout(3000) });
         assert.equal(response.status, 200);
-        if (generationId === "warm") {
+        await response.arrayBuffer();
+        if (generationId === "cold") {
+            await verifyWorkerRetirementFence(child, generationId, port);
+        } else if (generationId === "warm") {
             // Losing the authoritative shared-state connection must fence new
             // admission without making a healthy process look crashed or
             // cancelling its already-admitted work. No live install is touched.

@@ -6,7 +6,7 @@ The launchd entrypoint (server.ts) is a script that starts this worker; the
 worker itself owns the lifecycle so a caller can start it in-process.
 */
 
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 
 import { isRecord, resolveServiceHost, resolveServicePort, serviceEndpointOrigin } from "@simulatorlife/autodev-core";
@@ -34,11 +34,21 @@ import { configuredControlApiListener, isControlApiPath } from "./control-plane-
 import { handle, HOST, initializeWorkerSharedState, PORT, recordProviderSignIn } from "./http.ts";
 import { WORKER_EXECUTIONS_MESSAGE } from "./ingress.ts";
 import type { ManagedTransportReadiness } from "./managed-transport-readiness.ts";
-import { closePlaytesting } from "./playtesting-shutdown.ts";
+import { closePlaytesting, hasOutstandingPlaytestingOperations } from "./playtesting-shutdown.ts";
 import { isClientDisconnectError, ROUTER_INSTANCE_ID, transportErrorInfo } from "./proxy.ts";
 import { QUOTA_POLL, runQuotaAxiPollRead } from "./quota-poll.ts";
 import { ROUTING_POLICY } from "./routing-state.ts";
 import type { SharedRouterStateClient } from "./shared-state-ipc.ts";
+import {
+    createWorkerRetirementFence,
+    WORKER_RETIREMENT_PROBE,
+    WORKER_RETIREMENT_PROTOCOL,
+    WORKER_RETIREMENT_RELEASE,
+    WORKER_RETIREMENT_RELEASE_RESULT,
+    WORKER_RETIREMENT_RESULT,
+    type WorkerRequest,
+    type WorkerRequestDispatch
+} from "./worker-retirement.ts";
 import { reportWorkerStartupStage } from "./worker-startup.ts";
 
 function boundHttpOrigin(address: AddressInfo | string | null | undefined, fallbackHost: string, fallbackPort: number): string {
@@ -122,37 +132,41 @@ function setExitCode(code: number): void {
     process.exitCode = code;
 }
 
-export function createControlApiServer(): Server {
-    const server = createServer((request: IncomingMessage, response: ServerResponse) => {
-        let pathname: string;
-        try {
-            pathname = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
-        } catch {
-            response.writeHead(400, { "cache-control": "no-store" });
-            response.end();
+const handleControlRequest: WorkerRequest = async (request, response) => {
+    let pathname: string;
+    try {
+        pathname = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
+    } catch {
+        response.writeHead(400, { "cache-control": "no-store" });
+        response.end();
+        return;
+    }
+    if (!isControlApiPath(pathname)) {
+        response.writeHead(404, { "cache-control": "no-store" });
+        response.end();
+        return;
+    }
+    try {
+        const handled = await didHandleControlApiRequest(request, response, pathname);
+        if (handled) return;
+        response.writeHead(404, { "cache-control": "no-store" });
+        response.end();
+    } catch {
+        if (response.headersSent) {
+            response.destroy();
             return;
         }
-        if (!isControlApiPath(pathname)) {
-            response.writeHead(404, { "cache-control": "no-store" });
-            response.end();
-            return;
-        }
-        void (async () => {
-            try {
-                const handled = await didHandleControlApiRequest(request, response, pathname);
-                if (handled) return;
-                response.writeHead(404, { "cache-control": "no-store" });
-                response.end();
-            } catch {
-                if (response.headersSent) {
-                    response.destroy();
-                    return;
-                }
-                response.writeHead(500, { "cache-control": "no-store" });
-                response.end();
-            }
-        })();
-    });
+        response.writeHead(500, { "cache-control": "no-store" });
+        response.end();
+    }
+};
+
+export function createControlApiServer(
+    dispatch: WorkerRequestDispatch = (request, response, handleRequest) => {
+        void handleRequest(request, response);
+    }
+): Server {
+    const server = createServer((request, response) => dispatch(request, response, handleControlRequest));
     server.keepAliveTimeout = 65_000;
     server.headersTimeout = 66_000;
     return server;
@@ -179,9 +193,18 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
     if (!isManagedWorker || !process.env.AUTODEV_ROUTER_SHARED_STATE_SOCKET?.trim()) {
         didLoadRouterState();
     }
-    const server = createServer((request, response) => {
-        void handle(request, response, isAuthorityReady());
-    });
+    const retirementFence = createWorkerRetirementFence(
+        () =>
+            !processShutdown &&
+            isAuthorityReady() &&
+            getDefaultRouterLifecycle().activeRequestCount === 0 &&
+            !SHARED_XACPX_SESSION_MANAGER.hasOutstandingOperations() &&
+            !xacpxIpcServer?.hasOutstandingOperations() &&
+            !hasOutstandingPlaytestingOperations()
+    );
+    const server = createServer((request, response) =>
+        retirementFence.dispatch(request, response, (incoming, outgoing) => handle(incoming, outgoing, isAuthorityReady()))
+    );
     let quotaPollInterval: ReturnType<typeof setInterval> | null = null;
     let backgroundWarmupTimer: ReturnType<typeof setTimeout> | null = null;
     let quotaAxiRefresh: Promise<void> | null = null;
@@ -339,7 +362,8 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
         const request = operatorRecoveryRequestSchema.safeParse(message.request);
         let reply: { ok: boolean; result?: unknown; message?: string };
         try {
-            if (!xacpxIpcServer || processShutdown || !request.success) throw new Error("Coordinator recovery is unavailable in this worker.");
+            if (processShutdown || !xacpxIpcServer || !request.success || retirementFence.isClosed())
+                throw new Error("Coordinator recovery is unavailable in this worker.");
             reply = {
                 ok: true,
                 result: xacpxIpcServer.operatorRecovery(request.data)
@@ -358,6 +382,31 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
             },
             () => {}
         );
+    };
+
+    const onRetirementProbe = (message: unknown): void => {
+        const generationId = process.env.AUTODEV_ROUTER_WORKER_GENERATION?.trim();
+        if (
+            !generationId ||
+            !isRecord(message) ||
+            (message.type !== WORKER_RETIREMENT_PROBE && message.type !== WORKER_RETIREMENT_RELEASE) ||
+            message.generationId !== generationId ||
+            typeof message.nonce !== "string" ||
+            !process.connected ||
+            !process.send
+        )
+            return;
+        try {
+            const nonce = message.nonce;
+            const reply =
+                message.type === WORKER_RETIREMENT_PROBE
+                    ? { type: WORKER_RETIREMENT_RESULT, generationId, nonce, quiescent: retirementFence.tryClose(nonce) }
+                    : { type: WORKER_RETIREMENT_RELEASE_RESULT, generationId, nonce, reopened: retirementFence.release(nonce) };
+            process.send(reply, () => {});
+        } catch {
+            // The private channel may close between the connected check and
+            // transmission. A lost acknowledgement is not worker failure.
+        }
     };
 
     const cleanup = () => {
@@ -383,6 +432,7 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
         removeControlApiSources();
         void closePlaytestingSafely();
         process.off("message", onOperatorRecovery);
+        process.off("message", onRetirementProbe);
         process.off("uncaughtException", onUncaughtException);
         process.off("unhandledRejection", onUnhandledRejection);
         if (!processShutdown) {
@@ -401,6 +451,7 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
     if (isManagedWorker) {
         process.on("disconnect", onParentDisconnect);
         process.on("message", onOperatorRecovery);
+        process.on("message", onRetirementProbe);
     }
     try {
         server.listen(port, host, () => {
@@ -426,6 +477,7 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
                             socketPath: workerXacpxSocket,
                             manager: SHARED_XACPX_SESSION_MANAGER,
                             isAuthorityReady,
+                            isAdmissionClosed: retirementFence.isClosed,
                             readProviderCatalogSnapshot: readControlApiProviderCatalogSnapshot,
                             readModelCatalog: readControlApiModelCatalog,
                             readRoutingView: () => readControlApiRoutingView(Date.now()),
@@ -477,7 +529,7 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
 
                     const controlListener = configuredControlApiListener(bound.port);
                     if (controlListener) {
-                        controlServer = createControlApiServer();
+                        controlServer = createControlApiServer(retirementFence.dispatch);
                         controlServer.once("error", (error) => {
                             cleanup();
                             server.close();
@@ -494,6 +546,7 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
                             type: "autodev-router-worker-listening",
                             generationId: workerGenerationId,
                             port: bound.port,
+                            retirementProtocol: WORKER_RETIREMENT_PROTOCOL,
                             ...(startedXacpxSocket !== null && {
                                 xacpxSocket: startedXacpxSocket,
                                 xacpxJournalVersion: 2

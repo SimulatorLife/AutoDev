@@ -86,6 +86,10 @@ export class ManagedTurnReservations {
         return true;
     }
 
+    hasOwner(owner: string): boolean {
+        return this.entries.values().some(({ reservation }) => reservation.owner === owner);
+    }
+
     purgeOwner(owner: string): void {
         for (const [id, { reservation }] of this.entries) if (reservation.owner === owner) this.release(id, owner);
     }

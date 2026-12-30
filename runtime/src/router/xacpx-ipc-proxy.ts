@@ -13,7 +13,13 @@ import {
     XACPX_WORKSPACE_RETIRE_METHOD
 } from "../shared/xacpx-coordinator-session.ts";
 import { isWindowsNamedPipePath } from "../shared/xacpx-socket-path.ts";
-import { type GenerationRequestAdmission, SESSION_AFFINITY_UNAVAILABLE, SESSION_GENERATION_LOST, type SessionAffinityFailure } from "./ingress.ts";
+import {
+    type GenerationRequestAdmission,
+    SESSION_AFFINITY_UNAVAILABLE,
+    SESSION_GENERATION_LOST,
+    SESSION_RETIREMENT_PENDING,
+    type SessionAffinityFailure
+} from "./ingress.ts";
 
 const MAX_RPC_LINE_BYTES = 1_048_576;
 const MAX_TRACKED_PEER_REQUESTS = 4096;
@@ -250,6 +256,15 @@ export class XacpxOrchestrationSocketRouter {
                 parsed.id,
                 "ORCHESTRATION_SESSION_GENERATION_LOST",
                 "The Router worker that owned this XACPX coordinator is gone."
+            );
+            return;
+        }
+        if (admission === SESSION_RETIREMENT_PENDING) {
+            writeRpcError(
+                clientSocket,
+                parsed.id,
+                "ORCHESTRATION_UNAVAILABLE",
+                "The owning Router generation is checking retirement. This request was not admitted; retry with the same coordinator."
             );
             return;
         }

@@ -202,6 +202,7 @@ function workerHarnessSource(options: { xacpxAnnouncement?: "missing" | "wrong" 
         "const concurrency = new ConcurrencyManager({ agentActivity: activity });",
         "const cooldowns = new ProviderCooldowns();",
         "const streams = new Set();",
+        "let isFenced = false; let pendingWatches = 0; let closedByNonce;",
         "let sharedClient = null;",
         "if (process.env.AUTODEV_ROUTER_SHARED_STATE_SOCKET) {",
         "  sharedClient = new SharedRouterStateClient({",
@@ -235,19 +236,22 @@ function workerHarnessSource(options: { xacpxAnnouncement?: "missing" | "wrong" 
         "        if (idx === -1) break;",
         "        const req = JSON.parse(buf.slice(0, idx));",
         "        buf = buf.slice(idx + 1);",
+        String.raw`        if (isFenced) { sock.write(JSON.stringify({ id:req.id, ok:false, error:{ code:"ORCHESTRATION_UNAVAILABLE", message:"fenced" } }) + '\n'); continue; }`,
         "        const cs = req.params?.coordinatorSession ?? req.params?.sourceHandle;",
         "        if (req.method === 'coordinator.register_external' && cs) sessions.add(cs);",
         String.raw`        const reply = JSON.stringify({ id: req.id, ok: true, result: { generationId: id, coordinatorSession: cs, known: sessions.has(cs) } }) + '\n';`,
         "        const startedFile = req.method === 'task.watch' && req.params?.fixtureStartedFile;",
         "        if (startedFile) {",
+        "          pendingWatches += 1; let finished = false;",
+        "          const finish = () => { if (!finished) { finished = true; pendingWatches -= 1; } };",
         // Poll for the release: fs.watch needs the host's FSEvents service,
         // which a confined test run cannot reach.
         "          const poll = setInterval(() => {",
         "            if (!existsSync(startedFile + '.release')) return;",
         "            clearInterval(poll);",
-        "            sock.write(reply);",
+        "            sock.write(reply); finish();",
         "          }, 10);",
-        "          sock.once('close', () => clearInterval(poll));",
+        "          sock.once('close', () => { clearInterval(poll); finish(); });",
         "          writeFileSync(startedFile, id);",
         "          continue;",
         "        }",
@@ -258,6 +262,7 @@ function workerHarnessSource(options: { xacpxAnnouncement?: "missing" | "wrong" 
         "  await new Promise((r) => ipc.listen(xacpxSocket, r));",
         "}",
         "const http = createHttpServer(async (req, res) => {",
+        "  if (isFenced) { res.writeHead(503); res.end('fenced'); return; }",
         "  if (req.url === '/health/readiness') {",
         "    res.writeHead(200, { 'content-type': 'application/json' });",
         "    res.end(JSON.stringify({ status: 'ready', router: 'codex-model-router', lifecycle: { state: 'ready', draining: false } }));",
@@ -304,12 +309,22 @@ function workerHarnessSource(options: { xacpxAnnouncement?: "missing" | "wrong" 
         "  res.writeHead(200, { 'content-type': 'application/json' });",
         "  res.end(JSON.stringify({ worker: id }));",
         "});",
+        "process.on('message', (message) => {",
+        "  if (message?.generationId !== id) return;",
+        "  if (message.type === 'autodev-router-worker-retirement-release') {",
+        "    if (!isFenced || closedByNonce === message.nonce) { isFenced = false; closedByNonce = undefined; }",
+        "    process.send?.({ type:'autodev-router-worker-retirement-release-result', generationId:id, nonce:message.nonce, reopened:!isFenced }); return;",
+        "  }",
+        "  if (message.type !== 'autodev-router-worker-retirement-probe') return;",
+        "  if (pendingWatches === 0 && streams.size === 0) { isFenced = true; closedByNonce = message.nonce; }",
+        "  process.send?.({ type:'autodev-router-worker-retirement-result', generationId:id, nonce:message.nonce, quiescent:isFenced });",
+        "});",
         "http.listen(0, '127.0.0.1', () => {",
         options.xacpxAnnouncement === "missing"
-            ? "  process.send?.({ type: 'autodev-router-worker-listening', generationId: id, port: http.address().port });"
+            ? "  process.send?.({ type: 'autodev-router-worker-listening', generationId: id, port: http.address().port, retirementProtocol: 1 });"
             : options.xacpxAnnouncement === "wrong"
-              ? "  process.send?.({ type: 'autodev-router-worker-listening', generationId: id, port: http.address().port, xacpxSocket: xacpxSocket + '.other' });"
-              : "  process.send?.({ type: 'autodev-router-worker-listening', generationId: id, port: http.address().port, ...(xacpxSocket && { xacpxSocket }) });",
+              ? "  process.send?.({ type: 'autodev-router-worker-listening', generationId: id, port: http.address().port, retirementProtocol: 1, xacpxSocket: xacpxSocket + '.other' });"
+              : "  process.send?.({ type: 'autodev-router-worker-listening', generationId: id, port: http.address().port, retirementProtocol: 1, ...(xacpxSocket && { xacpxSocket }) });",
         "});"
     ].join("\n");
 }
@@ -671,7 +686,8 @@ test("concurrent generations share concurrency limits, cooldowns, state persiste
         AUTODEV_CONTROL_API_LISTEN_PORT: "0",
         AUTODEV_CONTROL_OPERATORS: "shared-state-test-operator",
         AUTODEV_XACPX_ORCHESTRATION_SOCKET: xacpxSocket,
-        AUTODEV_ROUTER_INGRESS_DRAIN_MS: "10000"
+        AUTODEV_ROUTER_INGRESS_DRAIN_MS: "10000",
+        AUTODEV_ROUTER_INGRESS_EXECUTION_DRAIN_MS: "12000"
     });
 
     try {
@@ -810,7 +826,7 @@ test("concurrent generations share concurrency limits, cooldowns, state persiste
         const deadlineWatch = watchFixtureTask(xacpxSocket, "coord-a", startedFile);
         assert.ok(await deadlineWatch.started());
         assert.equal(await readFile(startedFile, "utf8"), "gen-a");
-        // Leave the watch open to exercise the forced retirement deadline.
+        // Leave both the watch and A's slot active to exercise the explicit forced execution ceiling, not a verified idle fence.
         const deadline = performance.now() + 15_000;
         let isRetired = false;
         while (performance.now() < deadline) {
@@ -1104,6 +1120,9 @@ test("atomic cross-generation slot admission, explicit XACPX coordinator close, 
             "the disconnected client's request still owns a worker admission"
         );
         await detachedWatch.release();
+        // The shared owner must not attest while a real A reservation exists.
+        // Release any slot this fixture acquired on A; B remains untouched.
+        await clientA.call("release_subagent_slot", { generationId: "gen-a", sessionKey: "atomic-session" });
 
         let isRetired = false;
         while (performance.now() - startedClose < 5000) {
@@ -1624,7 +1643,42 @@ test("shared ingress uses one fresh local transport observation for advisory and
         beforeProbe = undefined;
         resume.resolve();
         assert.deepEqual(await reserve("after-disconnect"), { reason: null }, "a disconnected owner cannot consume the only managed slot");
+        // A live durable receipt is not a zero observation. Once the same
+        // owner settles it, a delayed asynchronous allocation still cannot
+        // insert after the generation's shared authority fence.
+        assert.equal(server.tryCloseGenerationAdmission(client.generationId), false);
         assert.deepEqual(await turns.release(client, "after-disconnect"), { ok: true });
+        now += 5000;
+        const fenceEntered = Promise.withResolvers<void>();
+        const fenceResume = Promise.withResolvers<void>();
+        beforeProbe = async () => {
+            fenceEntered.resolve();
+            await fenceResume.promise;
+        };
+        const crossing = assert.rejects(
+            client.call("reserve_managed_turn", {
+                id: randomUUID(),
+                subject: "crossing",
+                sessionId: "crossing",
+                provider,
+                model,
+                pid: process.pid
+            }),
+            /admission is closed for retirement/u
+        );
+        await fenceEntered.promise;
+        assert.equal(server.tryCloseGenerationAdmission(client.generationId), true);
+        beforeProbe = undefined;
+        fenceResume.resolve();
+        await crossing;
+        await assert.rejects(
+            client.call("try_acquire_subagent_slot", {
+                generationId: client.generationId,
+                sessionKey: "crossing",
+                perSessionLimit: 1
+            }),
+            /admission is closed for retirement/u
+        );
     } finally {
         turns.close();
         disappearing.close();
@@ -1699,6 +1753,49 @@ test("durable managed settlement resets only unchanged expired evidence from the
         turns.close();
         a.close();
         b.close();
+        await server.close();
+        await rm(directory, { recursive: true, force: true });
+    }
+});
+
+test("forced generation purge never turns an uncertain durable managed receipt into a verified admission fence", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "ad-retirement-uncertain-"));
+    const socketPath = path.join(directory, "state.sock");
+    const options = { socketPath, stateFile: () => path.join(directory, "state.json"), isActiveGeneration: (id: string) => id === "a" };
+    let server = new SharedRouterStateServer(options);
+    const client = new SharedRouterStateClient({ socketPath, generationId: "a", onSync: () => {} });
+    let fd: number | undefined;
+    try {
+        await server.listen();
+        await client.connectAndSync();
+        const id = randomUUID();
+        const result = (await client.call("reserve_managed_turn", {
+            id,
+            subject: "uncertain-subject",
+            sessionId: "uncertain-session",
+            provider: "claude",
+            model: "sonnet",
+            pid: process.pid
+        })) as { reason: string | null; receiptPath?: string };
+        assert.equal(result.reason, null);
+        assert.ok(result.receiptPath);
+        fd = openManagedTurnReceipt(result.receiptPath, id);
+        authorizeManagedTurnReceipt(fd);
+        settleManagedTurnReceipt(fd, false);
+        closeSync(fd);
+        fd = undefined;
+        assert.deepEqual(await client.call("release_managed_turn", { id }), { ok: false });
+        server.purgeGeneration("a");
+        assert.equal(server.tryCloseGenerationAdmission("a"), false, "forced retirement did not verify executor settlement");
+        client.close();
+        await server.close();
+        server = new SharedRouterStateServer(options);
+        await server.listen();
+        assert.equal(server.tryCloseGenerationAdmission("a"), false, "uncertainty is durable across authority restart");
+        assert.equal(server.tryCloseGenerationAdmission("other"), true, "an unrelated owner's quiescence remains independently provable");
+    } finally {
+        if (fd !== undefined) closeSync(fd);
+        client.close();
         await server.close();
         await rm(directory, { recursive: true, force: true });
     }

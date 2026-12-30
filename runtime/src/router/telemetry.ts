@@ -1311,7 +1311,8 @@ export function recordRouterIngressEvent(event: RouterIngressEvent): void {
     if ("sourceGenerationId" in event) attributes["autodev.router.generation.source_id"] = event.sourceGenerationId;
     if ("exitCode" in event && event.exitCode !== null) attributes["process.exit.code"] = event.exitCode;
     if ("signal" in event && event.signal !== null) attributes["autodev.router.worker.signal"] = event.signal;
-    const isFailure = ROUTER_INGRESS_FAILURE_PHASES.has(event.phase);
+    if ("quiescence" in event) attributes["autodev.router.generation.quiescence"] = event.quiescence;
+    const isFailure = ROUTER_INGRESS_FAILURE_PHASES.has(event.phase) || ("quiescence" in event && event.quiescence === "unverified");
     try {
         const span = ensureOtelInitialized().startSpan("autodev.router.ingress", {
             kind: SpanKind.INTERNAL,

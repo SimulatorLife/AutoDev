@@ -164,6 +164,7 @@ export interface XacpxOrchestrationIpcOptions {
     The managed worker's authoritative shared-state readiness, not process liveness.
     */
     readonly isAuthorityReady?: () => boolean;
+    readonly isAdmissionClosed?: () => boolean;
     /**
   The gateway admission secret delegation execution contexts are verified
   with; defaults to the installation's local admission secret, read per
@@ -179,6 +180,7 @@ export interface XacpxOrchestrationIpcHandle {
   Invoked only by the authenticated ingress management channel, never MCP RPC.
   */
     operatorRecovery(request: XacpxOperatorRecoveryRequest): unknown;
+    hasOutstandingOperations(): boolean;
     close(): Promise<void>;
 }
 
@@ -2718,7 +2720,8 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
 
     const handleMethod = async (method: string, parameters: Record<string, unknown>): Promise<unknown> => {
         assertDiscoveryMethodAllowed(method);
-        if (isClosing) throw new OrchestrationRpcError("ORCHESTRATION_UNAVAILABLE", "XACPX worker is shutting down.");
+        if (isClosing || options.isAdmissionClosed?.())
+            throw new OrchestrationRpcError("ORCHESTRATION_UNAVAILABLE", "XACPX worker is shutting down.");
         const coordinatorSession = resolveRequestCoordinator(method, parameters);
         assertManagedCoordinatorRegistered(method, coordinatorSession);
         if (coordinatorSession && !isReadOnlyXacpxRpc(method) && !closingCoordinators.has(coordinatorSession)) {
@@ -3022,6 +3025,20 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         socketPath,
         server,
         operatorRecovery,
+        hasOutstandingOperations: () =>
+            activeRpcRequests.size > 0 ||
+            activeOperationCount > 0 ||
+            recoveryInFlight.size > 0 ||
+            quarantined.size > 0 ||
+            receiptRecovery.size > 0 ||
+            persistenceFailures.size > 0 ||
+            coordinators
+                .keys()
+                .some(
+                    (session) =>
+                        doesCoordinatorHaveActiveWork(session) ||
+                        peerController.snapshot(session).some((peer) => peer.status === "needs_confirmation")
+                ),
         close: () => {
             closePromise ??= close();
             return closePromise;
