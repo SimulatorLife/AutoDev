@@ -17,7 +17,7 @@ import {
     runRouterEnsure
 } from "@simulatorlife/autodev-runtime/platform/router-ensure";
 
-import { observed } from "../../runtime/src/shared/os-observation.ts";
+import { observed, unavailable } from "../../runtime/src/shared/os-observation.ts";
 import { temporaryDirectory } from "../../runtime/tests/support/temporary-directory.ts";
 
 function withTemporaryHome<T>(callback: (home: string) => T): T {
@@ -245,10 +245,6 @@ function makeDependencies(options: MakeDependenciesOptions): RouterEnsureDepende
         observeCommandLine: options.observeCommandLine ?? (() => observed("")),
         observeListeners: options.observeListeners ?? (() => observed([])),
         startLauncher,
-        signalPid: (pid, signal) => {
-            options.fs.calls.push({ name: `signal-${signal}`, args: [pid] });
-            return true;
-        },
         sleep:
             options.sleep ??
             (async () => {
@@ -437,6 +433,13 @@ test("fallback ownership requires a recognized command line and a stable start i
     assert.deepEqual(__testing.proveFallbackOwner(dependenciesA, 1), { kind: "owned", start: "start" });
     assert.deepEqual(__testing.proveFallbackOwner(dependenciesB, 2), { kind: "owned", start: "start" });
     assert.deepEqual(__testing.proveFallbackOwner(dependenciesC, 3), { kind: "foreign" });
+    const ingress = makeDependencies({
+        home: "/tmp/x",
+        fake: { calls: [], loaded: false, printOutput: "" },
+        fs: new FakeFs(),
+        observeCommandLine: () => observed("/usr/local/bin/node /Users/test/.codex/.src-0123456789abcdef/router/ingress-main.ts")
+    });
+    assert.deepEqual(__testing.proveFallbackOwner(ingress, 4), { kind: "owned", start: "start" });
 });
 
 test("launchdOwnsListener requires both the launchd child pid and the listening pid to match", () => {
@@ -516,6 +519,16 @@ test("ensureViaLaunchd returns 1 when kickstart fails to produce a healthy owner
     });
 });
 
+test("unhealthy loaded Router receives a non-replacing kickstart, never kickstart -k", async () => {
+    await withTemporaryHome(async (home) => {
+        const fake = { calls: [] as string[][], loaded: true, printOutput: "state = running\n    pid = 4242" };
+        const dependencies = makeDependencies({ home, fake, fs: new FakeFs(), probeResult: false, observeListeners: () => observed([4242]) });
+        assert.equal(await __testing.ensureViaLaunchd(dependencies, defaultOptions(home)), 1);
+        assert.ok(fake.calls.some((arguments_) => arguments_[0] === "kickstart" && !arguments_.includes("-k")));
+        assert.ok(fake.calls.every((arguments_) => arguments_[0] !== "kickstart" || !arguments_.includes("-k")));
+    });
+});
+
 test("ensureViaLaunchd returns 2 when not loaded and no plist exists", async () => {
     await withTemporaryHome(async (home) => {
         const fs = new FakeFs();
@@ -568,7 +581,7 @@ test("ensureViaLaunchd bootstraps and returns 0 when the plist exists and the li
                 probeCalls += 1;
                 return probeCalls >= 2;
             },
-            observeListeners: () => observed([7777])
+            observeListeners: () => observed(probeCalls >= 2 ? [7777] : [])
         });
         const result = await __testing.ensureViaLaunchd(dependencies, defaultOptions(home));
         assert.equal(result, 0);
@@ -614,6 +627,28 @@ test("ensureViaFallback refuses to start a duplicate beside an untracked healthy
     });
 });
 
+test("unhealthy listeners and unavailable port observations never authorize a cold start", async () => {
+    for (const listeners of [observed([7777]), unavailable("access-denied", "test observation unavailable")]) {
+        await withTemporaryHome(async (home) => {
+            const fs = new FakeFs();
+            const paths = defaultPaths(home);
+            fs.files.set(paths.plistLink, { kind: "file", data: "<plist/>" });
+            fs.files.set(paths.launcher, { kind: "file", data: "launcher" });
+            const dependencies = makeDependencies({
+                home,
+                fake: { calls: [], loaded: false, printOutput: "" },
+                fs,
+                probeResult: false,
+                observeListeners: () => listeners
+            });
+            assert.equal(await __testing.ensureViaLaunchd(dependencies, defaultOptions(home)), 2);
+            assert.ok(dependencies.fake.calls.every((arguments_) => arguments_[0] !== "bootstrap"));
+            assert.equal(await __testing.ensureViaFallback(dependencies, defaultOptions(home)), listeners.status === "observed" ? 3 : 4);
+            assert.equal(fs.has(paths.fallbackPidFile), false);
+        });
+    }
+});
+
 test("ensureViaFallback returns 2 when the launcher is missing", async () => {
     await withTemporaryHome(async (home) => {
         const fs = new FakeFs();
@@ -628,32 +663,27 @@ test("ensureViaFallback returns 2 when the launcher is missing", async () => {
     });
 });
 
-test("ensureViaFallback recycles a tracked but unhealthy pid, starts a launcher, and writes the new pid", async () => {
+test("ensureViaFallback preserves an active tracked Router on a failed health probe", async () => {
     await withTemporaryHome(async (home) => {
         const fs = new FakeFs();
         const paths = defaultPaths(home);
         fs.files.set(paths.fallbackPidFile, { kind: "file", data: "7777" });
         fs.files.set(paths.launcher, { kind: "file", data: "launcher" });
-        const probeStates: boolean[] = [false, false, false, true];
-        let probeIndex = 0;
         const dependencies = makeDependencies({
             home,
             fake: { calls: [], loaded: false, printOutput: "" },
             fs,
-            probeResult: () => probeStates[probeIndex++] ?? false,
+            probeResult: false,
             observeCommandLine: () => observed("/bin/bash /Users/test/.codex/hooks/run-autodev-model-router.sh"),
             nextLauncherPids: [8888]
         });
-        const result = await __testing.ensureViaFallback(dependencies, defaultOptions(home));
-        assert.equal(result, 0);
-        const pidFile = fs.get(paths.fallbackPidFile);
-        assert.ok(pidFile && pidFile.kind === "file" && pidFile.data.trim() === "8888");
-        const sigTerm = fs.calls.find((c) => c.name === "signal-SIGTERM");
-        assert.ok(sigTerm, "expected SIGTERM to be sent to the stale fallback pid");
+        assert.equal(await __testing.ensureViaFallback(dependencies, defaultOptions(home)), 4);
+        assert.deepEqual(fs.get(paths.fallbackPidFile), { kind: "file", data: "7777" });
+        assert.ok(fs.calls.every((call) => !call.name.startsWith("signal-")));
     });
 });
 
-test("ensureViaFallback kills the spawned launcher and clears its pid when the probe never comes up", async () => {
+test("ensureViaFallback retains a newly started live Router when readiness cannot be verified", async () => {
     await withTemporaryHome(async (home) => {
         const fs = new FakeFs();
         const paths = defaultPaths(home);
@@ -666,11 +696,9 @@ test("ensureViaFallback kills the spawned launcher and clears its pid when the p
             nextLauncherPids: [8888],
             observeCommandLine: () => observed("/bin/bash /Users/test/.codex/hooks/run-autodev-model-router.sh")
         });
-        const result = await __testing.ensureViaFallback(dependencies, defaultOptions(home));
-        assert.equal(result, 2);
-        const sigKill = fs.calls.find((c) => c.name === "signal-SIGKILL");
-        assert.ok(sigKill, "expected SIGKILL to be sent to the orphan launcher");
-        assert.equal(fs.has(paths.fallbackPidFile), false);
+        assert.equal(await __testing.ensureViaFallback(dependencies, defaultOptions(home)), 4);
+        assert.deepEqual(fs.get(paths.fallbackPidFile), { kind: "file", data: "8888\n" });
+        assert.ok(fs.calls.every((call) => !call.name.startsWith("signal-")));
     });
 });
 
@@ -691,7 +719,7 @@ test("ensureViaFallback rotates the fallback log when it exceeds the size budget
         });
         const options = defaultOptions(home, { fallbackLogMaxBytes: 32 });
         const result = await __testing.ensureViaFallback(dependencies, options);
-        assert.equal(result, 2);
+        assert.equal(result, 4);
         assert.equal(fs.has(`${paths.fallbackLog}.1`), true);
         const rotated = fs.get(paths.fallbackLog);
         const rotatedData = rotated && rotated.kind === "file" ? rotated.data : null;
@@ -861,6 +889,28 @@ test("runRouterEnsure returns healthy-fallback when launchd is unavailable and t
     });
 });
 
+test("runRouterEnsure reports preserved current ingress distinctly instead of replacing it on failed readiness", async () => {
+    await withTemporaryHome(async (home) => {
+        const fs = new FakeFs();
+        const paths = defaultPaths(home);
+        fs.files.set(paths.launcher, { kind: "file", data: "launcher" });
+        fs.files.set(paths.fallbackPidFile, { kind: "file", data: "7777" });
+        const dependencies = makeDependencies({
+            home,
+            fake: { calls: [], loaded: false, printOutput: "" },
+            fs,
+            probeResult: false,
+            observeCommandLine: () => observed("/usr/local/bin/node /Users/test/.codex/.src-0123456789abcdef/router/ingress-main.ts"),
+            observeListeners: () => observed([7777])
+        });
+        const result = await runRouterEnsure(dependencies, defaultOptions(home));
+        assert.equal(result.status, "fallback-preserved");
+        assert.equal(result.exitCode, 1);
+        assert.match(result.message ?? "", /preserved existing process/);
+        assert.deepEqual(fs.get(paths.fallbackPidFile), { kind: "file", data: "7777" });
+    });
+});
+
 test("runRouterEnsure returns fallback-failed with a log tail when the launcher cannot bind", async () => {
     await withTemporaryHome(async (home) => {
         const fs = new FakeFs();
@@ -878,6 +928,7 @@ test("runRouterEnsure returns fallback-failed with a log tail when the launcher 
             probeResult: false,
             nextLauncherPids: [8888],
             observeCommandLine: () => observed("/bin/bash /Users/test/.codex/hooks/run-autodev-model-router.sh"),
+            observeProcessExists: (pid) => observed(pid !== 8888),
             launcherAppends: logLines
         });
         const result = await runRouterEnsure(dependencies, defaultOptions(home));
@@ -974,7 +1025,6 @@ test("createDefaultRouterEnsureDependencies builds and probes the bracketed IPv6
     assert.ok(dependencies.launchd instanceof LaunchdClient);
     assert.equal(typeof dependencies.probe, "function");
     assert.equal(typeof dependencies.startLauncher, "function");
-    assert.equal(typeof dependencies.signalPid, "function");
     assert.equal(typeof dependencies.setExitHandler, "function");
 });
 

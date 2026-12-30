@@ -72,8 +72,6 @@ export interface RouterEnsureOptions {
     readonly myPid: number;
 }
 
-export type PidSignal = "SIGTERM" | "SIGKILL";
-
 export interface StartedLauncher {
     readonly pid: number;
 }
@@ -90,7 +88,6 @@ export interface RouterEnsureDependencies {
     readonly observeCommandLine: (pid: number) => Observation<string | null>;
     readonly observeListeners: (port: number) => Observation<readonly number[]>;
     readonly startLauncher: (command: string, arguments_: string[], logPath: string) => StartedLauncher;
-    readonly signalPid: (pid: number, signal: PidSignal) => boolean;
     readonly sleep: (ms: number) => Promise<void>;
     readonly now: () => number;
     readonly mkdir: (filePath: string, options?: { recursive?: boolean }) => Promise<void>;
@@ -113,7 +110,7 @@ export interface RouterEnsureDependencies {
 }
 
 export type RouterEnsureStatus =
-    "healthy-launchd" | "healthy-fallback" | "launchd-failed" | "fallback-failed" | "duplicate-detected" | "lock-contended";
+    "healthy-launchd" | "healthy-fallback" | "launchd-failed" | "fallback-failed" | "fallback-preserved" | "duplicate-detected" | "lock-contended";
 
 export interface RouterEnsureResult {
     readonly status: RouterEnsureStatus;
@@ -135,8 +132,6 @@ const PID_PATTERN = /^\d+$/u;
 The number of trailing log lines a failure reports.
 */
 const LOG_TAIL_LINES = 40;
-const PROCESS_EXIT_ATTEMPTS = 50;
-const PROCESS_EXIT_DELAY_MS = 100;
 
 function resolveRouterEnsureOptionsFromEnvironment(environment: NodeJS.ProcessEnv, myPid: number): RouterEnsureOptions {
     const codexHome = environment.CODEX_HOME?.trim() || path.join(homedir(), ".codex");
@@ -211,14 +206,6 @@ export function createDefaultRouterEnsureDependencies(options: RouterEnsureOptio
         observeCommandLine: observeProcessCommandLine,
         observeListeners: observeTcpListeners,
         startLauncher: defaultStartLauncher,
-        signalPid: (pid, signal) => {
-            try {
-                process.kill(pid, signal);
-                return true;
-            } catch {
-                return false;
-            }
-        },
         sleep,
         now: () => Date.now(),
         mkdir: async (filePath, options_) => {
@@ -320,23 +307,6 @@ function processPresence(dependencies: RouterEnsureDependencies, pid: number): P
     return exists.value ? "present" : "absent";
 }
 
-/**
-Bounded wait for a signalled process to exit. The wait must terminate so the
-caller can escalate to SIGKILL when the process ignores SIGTERM. The process
-has exited only when its absence was observed: the last observation is
-returned so an unknown answer is never taken for an exit.
-*/
-function waitForProcessExit(dependencies: RouterEnsureDependencies, pid: number, attempts = PROCESS_EXIT_ATTEMPTS): Promise<ProcessPresence> {
-    // Each wait observes the same process, so the attempts are sequential.
-    const observeUntilAbsent = async (remaining: number): Promise<ProcessPresence> => {
-        const presence = processPresence(dependencies, pid);
-        if (presence === "absent" || remaining <= 0) return presence;
-        await dependencies.sleep(PROCESS_EXIT_DELAY_MS);
-        return observeUntilAbsent(remaining - 1);
-    };
-    return observeUntilAbsent(attempts);
-}
-
 async function secureLogFile(dependencies: RouterEnsureDependencies, filePath: string): Promise<void> {
     const stat = await dependencies.lstat(filePath);
     if (stat && stat.isSymbolicLink()) {
@@ -404,6 +374,7 @@ function isListenerOwnedByLaunchd(dependencies: RouterEnsureDependencies, option
     return listeners.status === "observed" && listeners.value.length === 1 && listeners.value[0] === launchdPid;
 }
 
+const CONTENT_ADDRESSED_INGRESS = /(?:^|[ /])\.src-[0-9a-f]{16}\/router\/ingress-main\.ts(?:$|\s)/u;
 const FALLBACK_COMMAND_MARKERS = ["run-autodev-model-router.sh", "run-codex-model-router.sh", "codex-model-router.mjs"];
 
 type FallbackOwner = { readonly kind: "owned"; readonly start: string } | { readonly kind: "foreign" } | { readonly kind: "unknown" };
@@ -411,8 +382,8 @@ type FallbackOwner = { readonly kind: "owned"; readonly start: string } | { read
 /**
 Whether a live PID is the fallback Router this runtime started, with the
 start identity that distinguishes it from a later process that reuses the
-PID. A process that cannot be fully observed is `unknown`, and is never
-signalled.
+PID. A process that cannot be fully observed is `unknown`; a live tracked
+Router must not be replaced based on a failed health probe.
 */
 function proveFallbackOwner(dependencies: RouterEnsureDependencies, pid: number): FallbackOwner {
     const startBefore = dependencies.observeProcessStart(pid);
@@ -429,7 +400,7 @@ function proveFallbackOwner(dependencies: RouterEnsureDependencies, pid: number)
     if (startAfter.value === null) return { kind: "foreign" };
     if (startAfter.value !== startBefore.value) return { kind: "unknown" };
 
-    return FALLBACK_COMMAND_MARKERS.some((marker) => commandLine.includes(marker))
+    return CONTENT_ADDRESSED_INGRESS.test(commandLine) || FALLBACK_COMMAND_MARKERS.some((marker) => commandLine.includes(marker))
         ? { kind: "owned", start: startBefore.value }
         : { kind: "foreign" };
 }
@@ -472,7 +443,8 @@ async function ensureViaLaunchd(dependencies: RouterEnsureDependencies, options:
             return 1;
         }
         try {
-            dependencies.launchd.kickstart(options.label);
+            // A failed health probe does not establish that the loaded ingress has no active owners.
+            dependencies.launchd.start(options.label);
         } catch {
             return 1;
         }
@@ -483,6 +455,8 @@ async function ensureViaLaunchd(dependencies: RouterEnsureDependencies, options:
     }
 
     if (await dependencies.probe()) return 2;
+    const listeners = dependencies.observeListeners(options.routerPort);
+    if (listeners.status !== "observed" || listeners.value.length > 0) return 2;
 
     const isPlistExists = (await dependencies.stat(options.paths.plistLink)) !== null;
     if (!isPlistExists) return 2;
@@ -499,49 +473,27 @@ async function ensureViaLaunchd(dependencies: RouterEnsureDependencies, options:
     return 1;
 }
 
-function isSameFallbackOwner(expected: FallbackOwner, current: FallbackOwner): boolean {
-    return expected.kind === "owned" && current.kind === "owned" && current.start === expected.start;
-}
-
-async function retireTrackedFallback(dependencies: RouterEnsureDependencies, options: RouterEnsureOptions, pid: number): Promise<0 | 2 | null> {
+async function resolveTrackedFallback(dependencies: RouterEnsureDependencies, options: RouterEnsureOptions, pid: number): Promise<0 | 4 | null> {
     const presence = processPresence(dependencies, pid);
-    if (presence === "unknown") return 2;
+    if (presence === "unknown") return 4;
     if (presence === "absent") {
         await dependencies.unlink(options.paths.fallbackPidFile);
         return null;
     }
-
     const owner = proveFallbackOwner(dependencies, pid);
-    if (owner.kind === "unknown") return 2;
-    if (owner.kind !== "owned") {
+    if (owner.kind === "unknown") return 4;
+    if (owner.kind === "foreign") {
+        // The listener may still be live even if the tracked PID was reused or command attribution is incomplete.
+        const listeners = dependencies.observeListeners(options.routerPort);
+        if (listeners.status !== "observed" || listeners.value.length > 0) return 4;
         await dependencies.unlink(options.paths.fallbackPidFile);
         return null;
     }
-    if (await dependencies.probe()) return 0;
-
-    const beforeTerm = proveFallbackOwner(dependencies, pid);
-    if (!isSameFallbackOwner(owner, beforeTerm)) return 2;
-    dependencies.signalPid(pid, "SIGTERM");
-
-    const afterTerm = await waitForProcessExit(dependencies, pid);
-    if (afterTerm === "unknown") return 2;
-    if (afterTerm === "present") {
-        const stillOwner = proveFallbackOwner(dependencies, pid);
-        if (stillOwner.kind === "unknown") return 2;
-        if (isSameFallbackOwner(owner, stillOwner)) dependencies.signalPid(pid, "SIGKILL");
-    }
-    await dependencies.unlink(options.paths.fallbackPidFile);
-    return null;
+    // The health probe is not a quiescence or settlement receipt. Preserve the running owner.
+    return (await dependencies.probe()) ? 0 : 4;
 }
 
-function stopFailedFallbackStart(dependencies: RouterEnsureDependencies, pid: number): void {
-    const owner = proveFallbackOwner(dependencies, pid);
-    if (owner.kind !== "owned") return;
-    const stillOwner = proveFallbackOwner(dependencies, pid);
-    if (isSameFallbackOwner(owner, stillOwner)) dependencies.signalPid(pid, "SIGKILL");
-}
-
-async function ensureViaFallback(dependencies: RouterEnsureDependencies, options: RouterEnsureOptions): Promise<0 | 2 | 3> {
+async function ensureViaFallback(dependencies: RouterEnsureDependencies, options: RouterEnsureOptions): Promise<0 | 2 | 3 | 4> {
     await dependencies.mkdir(options.paths.runDir, { recursive: true });
     await dependencies.chmod(options.paths.runDir, 0o700);
 
@@ -550,11 +502,14 @@ async function ensureViaFallback(dependencies: RouterEnsureDependencies, options
     const existingPidRaw = await dependencies.readFile(options.paths.fallbackPidFile);
     const existingPid = PID_PATTERN.test(existingPidRaw.trim()) ? Number(existingPidRaw.trim()) : NaN;
     if (Number.isFinite(existingPid)) {
-        const retirement = await retireTrackedFallback(dependencies, options, existingPid);
-        if (retirement !== null) return retirement;
+        const tracked = await resolveTrackedFallback(dependencies, options, existingPid);
+        if (tracked !== null) return tracked;
     }
 
     if (await dependencies.probe()) return 3;
+    const listeners = dependencies.observeListeners(options.routerPort);
+    if (listeners.status !== "observed") return 4;
+    if (listeners.value.length > 0) return 3;
 
     await rotateLog(dependencies, options.paths.fallbackLog, options.fallbackLogMaxBytes);
     await dependencies.writeFile(options.paths.fallbackLog, "", 0o600);
@@ -564,7 +519,8 @@ async function ensureViaFallback(dependencies: RouterEnsureDependencies, options
 
     if (await isProbeReady(dependencies, options)) return 0;
 
-    stopFailedFallbackStart(dependencies, started.pid);
+    // Readiness failure alone is not evidence that a freshly launched ingress has not admitted work.
+    if (processPresence(dependencies, started.pid) !== "absent") return 4;
     await dependencies.unlink(options.paths.fallbackPidFile);
     return 2;
 }
@@ -643,6 +599,15 @@ export async function runRouterEnsure(dependencies: RouterEnsureDependencies, op
             };
         }
         const tail = dependencies.logTail(options.paths.fallbackLog, LOG_TAIL_LINES);
+        if (fallbackResult === 4) {
+            return {
+                status: "fallback-preserved",
+                exitCode: 1,
+                message: `Codex model router readiness or ownership could not be verified; preserved existing process/PID evidence and refused replacement. Log: ${options.paths.fallbackLog}`,
+                logTail: tail.lines,
+                logTailCoverage: tail.coverage
+            };
+        }
         const message = `Codex model router fallback failed to start. Log: ${options.paths.fallbackLog}`;
         return { status: "fallback-failed", exitCode: 1, message, logTail: tail.lines, logTailCoverage: tail.coverage };
     } finally {
@@ -660,7 +625,6 @@ export const __testing = {
     safeLaunchctlAvailable: isLaunchctlAvailable,
     safeLaunchctlPrint,
     proveFallbackOwner,
-    waitForProcessExit,
     launchdOwnsListener: isListenerOwnedByLaunchd,
     lockDirCleanup: lockDirectoryCleanup,
     secureLogFile,

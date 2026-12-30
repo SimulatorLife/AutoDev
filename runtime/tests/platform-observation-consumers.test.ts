@@ -20,6 +20,7 @@ absent process and `"denied"` an unobservable one.
 */
 function routerDependencies(table: Map<number, Process | "denied">, listeners: Observation<readonly number[]> = observed([])) {
     const signals: string[] = [];
+    const unlinks: string[] = [];
     let probes = 0;
     const entry = (pid: number) => table.get(pid);
     const dependencies = {
@@ -42,13 +43,15 @@ function routerDependencies(table: Map<number, Process | "denied">, listeners: O
         chmod: async () => undefined,
         stat: async () => ({ size: 1 }),
         readFile: async () => "4242\n",
-        unlink: async () => undefined,
+        unlink: async (file: string) => {
+            unlinks.push(file);
+        },
         probe: async () => {
             probes += 1;
             return probes > 1;
         }
     };
-    return { dependencies: dependencies as unknown as RouterEnsureDependencies, signals };
+    return { dependencies: dependencies as unknown as RouterEnsureDependencies, signals, unlinks };
 }
 
 const ROUTER_OPTIONS = {
@@ -70,38 +73,38 @@ test("fallback ownership needs the command line and start identity; an unobserva
     assert.deepEqual(router.proveFallbackOwner(dependencies, 4), { kind: "foreign" });
 });
 
-test("a recorded fallback PID that was reused during SIGTERM is not killed", async () => {
+test("a changed start identity during fallback observation is neither replaced nor signalled", async () => {
     const table = new Map<number, Process | "denied">([[4242, { start: "original", command: FALLBACK_COMMAND }]]);
-    const { dependencies, signals } = routerDependencies(table);
-    const sleep = async () => {
-        // The original exits and an unrelated process takes the PID.
-        table.set(4242, { start: "other-start", command: `${FALLBACK_COMMAND} --lookalike` });
-    };
-    const result = await router.ensureViaFallback({ ...dependencies, sleep } as RouterEnsureDependencies, ROUTER_OPTIONS);
-    assert.deepEqual(signals, ["SIGTERM:4242"]);
-    assert.equal(result, 3);
+    const { dependencies, signals, unlinks } = routerDependencies(table);
+    let calls = 0;
+    const observeProcessStart = () => observed(calls++ === 0 ? "original" : "other-start");
+    const result = await router.ensureViaFallback({ ...dependencies, observeProcessStart }, ROUTER_OPTIONS);
+    assert.equal(result, 4);
+    assert.deepEqual(signals, []);
+    assert.deepEqual(unlinks, []);
 });
 
-test("a fallback process still owned after SIGTERM is killed", async () => {
+test("an owned fallback Router with a failed probe is preserved", async () => {
     const table = new Map<number, Process | "denied">([[4242, { start: "original", command: FALLBACK_COMMAND }]]);
-    const { dependencies, signals } = routerDependencies(table);
-    await router.ensureViaFallback(dependencies, ROUTER_OPTIONS);
-    assert.deepEqual(signals, ["SIGTERM:4242", "SIGKILL:4242"]);
+    const { dependencies, signals, unlinks } = routerDependencies(table);
+    assert.equal(await router.ensureViaFallback(dependencies, ROUTER_OPTIONS), 4);
+    assert.deepEqual(signals, []);
+    assert.deepEqual(unlinks, []);
 });
 
 test("an unobservable fallback process is neither signalled nor replaced", async () => {
-    const { dependencies, signals } = routerDependencies(new Map([[4242, "denied"]]));
-    assert.equal(await router.ensureViaFallback(dependencies, ROUTER_OPTIONS), 2);
+    const { dependencies, signals, unlinks } = routerDependencies(new Map([[4242, "denied"]]));
+    assert.equal(await router.ensureViaFallback(dependencies, ROUTER_OPTIONS), 4);
     assert.deepEqual(signals, []);
+    assert.deepEqual(unlinks, []);
 });
 
-test("process exit is only an observed absence", async () => {
-    const table = new Map<number, Process | "denied">([[9, { start: "s" }]]);
-    const { dependencies } = routerDependencies(table);
-    assert.equal(await router.waitForProcessExit(dependencies, 9, 2), "present");
-    assert.equal(await router.waitForProcessExit(dependencies, 10, 2), "absent");
-    table.set(11, "denied");
-    assert.equal(await router.waitForProcessExit(dependencies, 11, 2), "unknown");
+test("only observed absence removes an exited fallback's PID evidence", async () => {
+    const { dependencies, signals, unlinks } = routerDependencies(new Map());
+    // An unrelated port responder detected after removing the stale PID must not be replaced.
+    assert.equal(await router.ensureViaFallback({ ...dependencies, probe: async () => true }, ROUTER_OPTIONS), 3);
+    assert.deepEqual(unlinks, ["/pid"]);
+    assert.deepEqual(signals, []);
 });
 
 test("the launchd job owns the Router port only as its sole listener", () => {

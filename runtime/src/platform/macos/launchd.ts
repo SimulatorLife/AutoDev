@@ -123,6 +123,9 @@ export class LaunchdClient {
         }
         return !this.isLoaded(label);
     }
+    start(label: string): void {
+        this.run(["kickstart", `${this.domain}/${label}`]);
+    }
     kickstart(label: string): void {
         this.run(["kickstart", "-k", `${this.domain}/${label}`]);
     }
