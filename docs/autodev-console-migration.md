@@ -697,9 +697,15 @@ requalifies it. Worker-only changes leave a compatible ingress running;
 failed candidate activation does not request ingress replacement. A newer
 contract is never implicitly downgraded. This replaces the temporary
 manual restart option. Maintenance may interrupt existing sessions and
-is explicitly reported. Tests cover the decision and bounded replacement;
-installed acceptance remains open. No guard release or permission change
-was performed.
+is explicitly reported. Tests covered the historical decision and bounded replacement;
+installed acceptance remained open. **2026-12-30 safety correction:** the
+installer no longer converts incompatible or unavailable activation into a
+whole-ingress bootout. It preserves a loaded Router, refuses to reap an
+unmanaged/unobservable Router listener, and stops dependent reloads and
+direct ensure fallback. Cold bootstrap is nondestructive, including races.
+The planned atomic admission-close and all-executor drain contract and
+installed acceptance are still outstanding; do not infer absence of active
+work from HTTP zero or unavailable observations.
 
 **Observed from ChatGPT (2026-11-27):** XACPX batch creation and terminal watches worked, but the explorer and validator tasks failed before starting with Antigravity's `--app-data-dir` absolute-path rejection. The generated XACPX catalogue advertised provider names `claude` and `codex` even though they are not delegated roles. `task_get` and `task_list` returned `Unknown tool` through the connected app; both names exist in the installed checkout dependency's XACPX 0.24.10 MCP registry and in Runtime IPC handling. The failing live boundary has not been localized, so do not introduce duplicate task tools or relax grants. Commands Git reads worked, but repeated `typecheck`, `test` and `lint` calls were terminated by SIGKILL (429/362/292 ms on the follow-up run). The root test also reported `no other instruction copies exist` before termination. The precise macOS process/confinement cause is not established; investigate the installed broker, executable and descendant profiles and OS denial logs without weakening confinement.
 

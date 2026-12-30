@@ -388,7 +388,7 @@ export function createDefaultServiceRestartDependencies(
                     return RESTART_REQUIRED;
                 }
             } catch (error) {
-                writeErrorLine(`Cannot verify the serving Router release; restarting from the verified publication: ${errorText(error)}`);
+                writeErrorLine(`Cannot verify the serving Router release; supervisor maintenance is required: ${errorText(error)}`);
                 return RESTART_REQUIRED;
             }
             if (status.ready && status.activeReleaseName === release.name) {
@@ -999,8 +999,37 @@ async function reconcileBootstrappedRouter(dependencies: ServiceRestartDependenc
 }
 
 /**
-Replace a label's job: unload the old one, clear stray listeners, then
-bootstrap. Every managed plist sets RunAtLoad, so bootstrap starts the
+Prepare a Router reload without ever terminating a possible live ingress.
+A null result permits a nondestructive cold bootstrap, not reaping.
+*/
+async function prepareRouterReload(dependencies: ServiceRestartDependencies, options: ServiceRestartOptions): Promise<ReloadResult | null> {
+    if (dependencies.launchd.isLoaded(LABEL_MODEL_ROUTER)) {
+        const activationOutcome = (await dependencies.tryActivateRouterGeneration?.(options)) ?? "unavailable";
+        if (activationOutcome === "activated") return "ok";
+        if (activationOutcome !== "failed") {
+            const reason = activationOutcome === RESTART_REQUIRED ? "Supervisor maintenance is required" : "Ingress control could not be verified";
+            writeErrorLine(
+                `${reason}; preserving the running Router ingress because new-work admission and executor drain have not been verified. Complete active work before an operator-coordinated replacement, then rerun installation.`
+            );
+        }
+        // A failed activation is not permission to send SIGTERM to the ingress.
+        // Live delegated work can outlast all observed HTTP requests.
+        return ACTIVATION_FAILED;
+    }
+    // A cold bootstrap needs no bootout or reclaim. Even an owned listener
+    // outside launchd may be a live ingress with active child executions.
+    const listeners = observedListeners(dependencies, servicePort(options, LABEL_MODEL_ROUTER));
+    if (listeners === null || listeners.length > 0) {
+        writeErrorLine("Router listener is present or cannot be verified absent; preserving possible live work, not starting a replacement.");
+        return ACTIVATION_FAILED;
+    }
+    return null;
+}
+
+/**
+For the Router use protected activation or a cold bootstrap. For other
+labels unload the old job and clear owned stray listeners. Every managed
+plist sets RunAtLoad, so bootstrap starts the
 service; a following `kickstart -k` would kill that fresh instance
 mid-startup and stall for launchd's ThrottleInterval before respawning it.
 */
@@ -1012,22 +1041,18 @@ async function reloadOneLabel(
 ): Promise<ReloadResult> {
     const plist = plistPath(options, label);
     if (!dependencies.fileExists(plist)) return "no-plist";
-    if (label === LABEL_MODEL_ROUTER && dependencies.launchd.isLoaded(label) && dependencies.tryActivateRouterGeneration) {
-        const activationOutcome = await dependencies.tryActivateRouterGeneration(options);
-        if (activationOutcome === "activated") return "ok";
-        if (activationOutcome === "failed") return ACTIVATION_FAILED;
-        if (activationOutcome === RESTART_REQUIRED)
-            writeErrorLine(
-                "Automatically replacing the managed Router ingress to apply required supervisor maintenance. Existing sessions may lose their worker affinity."
-            );
+    if (label === LABEL_MODEL_ROUTER) {
+        const outcome = await prepareRouterReload(dependencies, options);
+        if (outcome !== null) return outcome;
+    } else {
+        try {
+            dependencies.launchd.bootout(label);
+        } catch (error) {
+            writeErrorLine(`could not unload ${label}: ${errorText(error)}`);
+            return "failed";
+        }
+        if (!(await didReapUnmanaged(options, label, dependencies))) return "failed";
     }
-    try {
-        dependencies.launchd.bootout(label);
-    } catch (error) {
-        writeErrorLine(`could not unload ${label}: ${errorText(error)}`);
-        return "failed";
-    }
-    if (!(await didReapUnmanaged(options, label, dependencies))) return "failed";
     if (logOffsets && dependencies.fileSize) {
         const stderrPath = readPlistStderrPath(dependencies, plist);
         if (stderrPath) {
@@ -1040,7 +1065,7 @@ async function reloadOneLabel(
         dependencies.launchd.bootstrap(plist);
     } catch (error) {
         writeErrorLine(`could not load ${label}: ${errorText(error)}`);
-        return "failed";
+        return label === LABEL_MODEL_ROUTER ? ACTIVATION_FAILED : "failed";
     }
     return label === LABEL_MODEL_ROUTER ? reconcileBootstrappedRouter(dependencies, options) : "ok";
 }
@@ -1131,7 +1156,9 @@ function reloadLabels(
             currentResults.push("build-failed");
             return currentResults;
         }
-        currentResults.push(await reloadOneLabel(dependencies, options, label, currentLogOffsets));
+        const result = await reloadOneLabel(dependencies, options, label, currentLogOffsets);
+        currentResults.push(result);
+        if (result === ACTIVATION_FAILED) return currentResults;
         return reloadNext(currentIndex + 1, currentResults, currentLogOffsets, activeUsageStackPromise);
     };
     return reloadNext(index, results, logOffsets, usageStackPromise);

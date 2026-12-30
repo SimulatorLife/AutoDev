@@ -27,7 +27,7 @@ import {
 } from "@simulatorlife/autodev-runtime/shared/router-ingress-client";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "@simulatorlife/autodev-runtime/shared/short-temporary-directory";
 
-import { observed } from "../../runtime/src/shared/os-observation.ts";
+import { observed, unavailable as unobserved } from "../../runtime/src/shared/os-observation.ts";
 import { runtimeSourceGenerationName, type RuntimeSourceTree } from "../../runtime/src/shared/runtime-source-release.ts";
 
 test("service restart options strictly validate Console address and bounded retry settings", () => {
@@ -243,7 +243,7 @@ test("a supervised restart reloads each service with bootstrap alone and runs no
     assert.deepEqual(fake.runs, [], "launchd already verified every service");
     assert.equal(fake.calls.filter((call) => call === "build-console").length, 1, "a managed restart builds exactly one Console artifact");
     assert.ok(
-        fake.calls.indexOf("build-console") < fake.calls.indexOf(`bootout:${LABEL_MODEL_ROUTER}`),
+        fake.calls.indexOf("build-console") < fake.calls.indexOf(`bootstrap:/home/Library/LaunchAgents/${LABEL_MODEL_ROUTER}.plist`),
         "the artifact is prepared only after service ownership is established and before the Runtime reload"
     );
     assert.match(stderr, /supervised by launchd/u);
@@ -785,32 +785,32 @@ test("a failed staged Console build leaves every running service untouched", asy
 });
 
 test("an unmanaged listener from this CODEX_HOME is stopped and gone before its label is bootstrapped", async () => {
-    const fake = dependencies({}, { strays: new Map([[4100, 68_804]]) });
+    const fake = dependencies({}, { strays: new Map([[4004, 68_804]]) });
     let releasedAfter = 0;
     const [status, stderr] = await captureStderr(() =>
         restartServices(options(), {
             ...fake,
-            commandLine: (pid) => observed(pid === 68_804 ? "node /home/.codex/src/router/server.ts" : null),
+            commandLine: (pid) => observed(pid === 68_804 ? "node /home/.codex/src/providers/opencli.ts" : null),
             kill: (pid, signal) => {
                 fake.kills.push({ pid, signal });
                 fake.calls.push(`kill:${pid}:${signal}`);
             },
             sleep: async () => {
                 releasedAfter += 1;
-                if (releasedAfter === 3) fake.state.strays.delete(4100);
+                if (releasedAfter === 3) fake.state.strays.delete(4004);
             }
         })
     );
     assert.equal(status, 0);
-    assert.match(stderr, /reaping unmanaged com\.codex\.model-router on port 4100 \(pid 68804\)/u);
+    assert.match(stderr, /reaping unmanaged com\.codex\.opencli-proxy on port 4004 \(pid 68804\)/u);
     assert.deepEqual(fake.kills, [{ pid: 68_804, signal: "SIGTERM" }]);
     assert.ok(
-        fake.calls.indexOf("kill:68804:SIGTERM") < fake.calls.indexOf(`bootstrap:/home/Library/LaunchAgents/${LABEL_MODEL_ROUTER}.plist`),
+        fake.calls.indexOf("kill:68804:SIGTERM") < fake.calls.indexOf(`bootstrap:/home/Library/LaunchAgents/${LABEL_OPENCLI_PROXY}.plist`),
         "the stray process is stopped before the new job can hit EADDRINUSE"
     );
 });
 
-test("each managed backend service recognizes its configured executable path", async () => {
+test("the Router is preserved and the OpenCLI proxy retains owned executable cleanup", async () => {
     const executables: readonly [ManagedServiceLabel, string][] = [
         [LABEL_MODEL_ROUTER, "/home/.codex/src/router/server.ts"],
         [LABEL_OPENCLI_PROXY, "/home/.codex/src/providers/opencli.ts"]
@@ -831,20 +831,26 @@ test("each managed backend service recognizes its configured executable path", a
             })
         );
 
-        assert.equal(status, 0, label);
-        assert.deepEqual(fake.kills, [{ pid, signal: "SIGTERM" }], label);
+        if (label === LABEL_MODEL_ROUTER) {
+            assert.equal(status, 1, label);
+            assert.deepEqual(fake.kills, [], label);
+            assert.ok(fake.calls.every((call) => !call.startsWith("bootout:") && !call.startsWith("bootstrap:")));
+        } else {
+            assert.equal(status, 0, label);
+            assert.deepEqual(fake.kills, [{ pid, signal: "SIGTERM" }], label);
+        }
     }
 });
 
 test("an unmanaged listener that ignores SIGTERM is killed before its label is bootstrapped", async () => {
-    const fake = dependencies({}, { strays: new Map([[4100, 68_804]]) });
+    const fake = dependencies({}, { strays: new Map([[4004, 68_804]]) });
     const [status] = await captureStderr(() =>
         restartServices(options(), {
             ...fake,
-            commandLine: () => observed("node /home/.codex/src/router/server.ts"),
+            commandLine: () => observed("node /home/.codex/src/providers/opencli.ts"),
             kill: (pid, signal) => {
                 fake.kills.push({ pid, signal });
-                if (signal === "SIGKILL") fake.state.strays.delete(4100);
+                if (signal === "SIGKILL") fake.state.strays.delete(4004);
             }
         })
     );
@@ -892,23 +898,23 @@ test("a label launchd refuses to load is reported and falls back to the ensure h
 });
 
 test("a job that will not unload is reported instead of being bootstrapped over", async () => {
-    const fake = dependencies({}, { loaded: new Set([LABEL_MODEL_ROUTER]) });
+    const fake = dependencies({}, { loaded: new Set([LABEL_OPENCLI_PROXY]) });
     const [status, stderr] = await captureStderr(() =>
         restartServices(options(), {
             ...fake,
             launchd: {
                 ...fake.launchd,
                 bootout: (label) => {
-                    if (label === LABEL_MODEL_ROUTER) throw new Error(`gui/501/${label} was still loaded 50000ms after bootout`);
+                    if (label === LABEL_OPENCLI_PROXY) throw new Error(`gui/501/${label} was still loaded 50000ms after bootout`);
                     fake.launchd.bootout(label);
                 }
             }
         })
     );
     assert.equal(status, 0);
-    assert.match(stderr, /could not unload com\.codex\.model-router: .*still loaded/u);
-    assert.equal(fake.calls.includes(`bootstrap:/home/Library/LaunchAgents/${LABEL_MODEL_ROUTER}.plist`), false);
-    assert.match(stderr, /launchd could not load com\.codex\.model-router/u);
+    assert.match(stderr, /could not unload com\.codex\.opencli-proxy: .*still loaded/u);
+    assert.equal(fake.calls.includes(`bootstrap:/home/Library/LaunchAgents/${LABEL_OPENCLI_PROXY}.plist`), false);
+    assert.match(stderr, /launchd could not load com\.codex\.opencli-proxy/u);
 });
 
 test("a loaded service owned by another runtime leaves every service untouched", async () => {
@@ -1214,14 +1220,13 @@ test("ingress contract checks distinguish stale ingress, either socket failure a
     }
 });
 
-test("service ownership recognizes content-addressed Router ingress releases during replacement", async () => {
+test("an unmanaged content-addressed Router is never reaped during cold bootstrap", async () => {
     const options_ = options();
     const staleIngressPid = 42_424;
     let isReaped = false;
     const base = dependencies(
         {},
         {
-            loaded: new Set([LABEL_MODEL_ROUTER]),
             strays: new Map([[PORTS[LABEL_MODEL_ROUTER], staleIngressPid]])
         }
     );
@@ -1242,41 +1247,64 @@ test("service ownership recognizes content-addressed Router ingress releases dur
             },
             tryActivateRouterGeneration: async () => {
                 activations += 1;
-                return activations === 1 ? "restart-required" : "activated";
-            }
-        })
-    );
-    assert.equal(status, 0, stderr);
-    assert.equal(isReaped, true);
-    assert.match(stderr, /reaping unmanaged com\.codex\.model-router on port 4100/u);
-});
-
-test("required ingress maintenance automatically replaces the managed Router once", async () => {
-    const fake = dependencies({}, { loaded: new Set([LABEL_MODEL_ROUTER]) });
-    let activations = 0;
-    const [status, stderr] = await captureStderr(() =>
-        restartServices(options(), {
-            ...fake,
-            tryActivateRouterGeneration: async () => {
-                activations++;
-                if (activations === 1) {
-                    assert.ok(!fake.calls.includes(`bootout:${LABEL_MODEL_ROUTER}`));
-                    return "restart-required";
-                }
-                assert.ok(fake.calls.includes(`bootout:${LABEL_MODEL_ROUTER}`));
-                assert.ok(fake.state.loaded.has(LABEL_MODEL_ROUTER));
                 return "activated";
             }
         })
     );
-    assert.equal(status, 0, stderr);
-    assert.equal(activations, 2);
-    assert.equal(fake.calls.filter((call) => call.startsWith("bootstrap:") && call.includes(LABEL_MODEL_ROUTER)).length, 1);
-    assert.match(stderr, /Automatically replacing the managed Router ingress/u);
+    assert.equal(status, 1, stderr);
+    assert.equal(isReaped, false);
+    assert.equal(activations, 0);
+    assert.match(stderr, /Router listener is present or cannot be verified absent/u);
+});
+
+test("an existing managed Router is preserved when its admission and drain cannot be proved", async () => {
+    for (const activationOutcome of ["restart-required", "unavailable", "missing"] as const) {
+        const fake = dependencies({}, { loaded: new Set([LABEL_MODEL_ROUTER]) });
+        const [status, stderr] = await captureStderr(() =>
+            restartServices(options(), {
+                ...fake,
+                ...(activationOutcome !== "missing" && { tryActivateRouterGeneration: async () => activationOutcome })
+            })
+        );
+        assert.equal(status, 1, activationOutcome);
+        assert.equal(fake.state.loaded.has(LABEL_MODEL_ROUTER), true);
+        assert.ok(fake.calls.every((call) => !call.startsWith("bootout:") && !call.startsWith("bootstrap:")));
+        assert.deepEqual(fake.kills, []);
+        assert.deepEqual(fake.runs, [], "an unverified live ingress must not fall back to direct ensure");
+        assert.match(stderr, /preserving the running Router ingress/u);
+    }
+});
+
+test("an unobservable unloaded Router and a bootstrap race never fall back to a destructive replacement", async () => {
+    const unobservable = dependencies({
+        listeningPids: (port) => (port === PORTS[LABEL_MODEL_ROUTER] ? unobserved("timeout", "fixture") : observed([]))
+    });
+    const [unobservableStatus] = await captureStderr(() => restartServices(options(), unobservable));
+    assert.equal(unobservableStatus, 1);
+    assert.deepEqual(unobservable.kills, []);
+    assert.deepEqual(unobservable.runs, []);
+    assert.ok(unobservable.calls.every((call) => !call.startsWith("bootout:") && !call.startsWith("bootstrap:")));
+
+    const racing = dependencies({});
+    const [racingStatus] = await captureStderr(() =>
+        restartServices(options(), {
+            ...racing,
+            launchd: {
+                ...racing.launchd,
+                bootstrap: () => {
+                    throw new Error("another Router started first");
+                }
+            }
+        })
+    );
+    assert.equal(racingStatus, 1);
+    assert.deepEqual(racing.kills, []);
+    assert.deepEqual(racing.runs, []);
+    assert.ok(racing.calls.every((call) => !call.startsWith("bootout:")));
 });
 
 test("an incompatible replacement fails without another restart", async () => {
-    const fake = dependencies({}, { loaded: new Set([LABEL_MODEL_ROUTER]) });
+    const fake = dependencies({});
     let activations = 0;
     const [status, stderr] = await captureStderr(() =>
         restartServices(options(), {
@@ -1288,8 +1316,9 @@ test("an incompatible replacement fails without another restart", async () => {
         })
     );
     assert.equal(status, 1);
-    assert.equal(activations, 2);
-    assert.equal(fake.calls.filter((call) => call === `bootout:${LABEL_MODEL_ROUTER}`).length, 1);
+    assert.equal(activations, 1);
+    assert.equal(fake.calls.filter((call) => call === `bootout:${LABEL_MODEL_ROUTER}`).length, 0);
+    assert.equal(fake.calls.filter((call) => call.startsWith("bootstrap:") && call.includes(LABEL_MODEL_ROUTER)).length, 1);
     assert.match(stderr, /refusing another restart/u);
 });
 
