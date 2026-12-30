@@ -19,7 +19,9 @@ import {
     activateIngressGeneration,
     generationIdForRelease,
     type IngressStatusResponse,
+    queryIngressMaintenance,
     queryIngressStatus,
+    requestIngressMaintenance,
     ROUTER_INGRESS_CONTRACT_VERSION,
     routerSharedStateSocketPath,
     SHARED_ROUTER_STATE_CONTRACT_VERSION,
@@ -48,6 +50,7 @@ import { buildConsole } from "./console-build.ts";
 import { LABEL_AUTODEV_CONSOLE as CONSOLE_SERVICE_LABEL } from "./console-ensure.ts";
 import { ingressControlSocketPath, readIngressControlSecret } from "./install-state.ts";
 import { LaunchdClient } from "./macos/launchd.ts";
+import { drainRouterIngress, type RouterMaintenanceOutcome } from "./router-maintenance.ts";
 import { ingressRuntimeFingerprint } from "./runtime-module-closure.ts";
 import { RUNTIME_SOURCE_LINK } from "./runtime-source-generation.ts";
 import { sleep } from "./sleep.ts";
@@ -152,6 +155,11 @@ export interface ServiceRestartDependencies {
   needs ingress repair), or `"failed"` (unsafe or failed activation).
   */
     readonly tryActivateRouterGeneration?: (options: ServiceRestartOptions) => Promise<"activated" | "unavailable" | "restart-required" | "failed">;
+    /**
+  Ask the running Router ingress to prove, and hold the proof, that replacing
+  it would lose no owned work.
+  */
+    readonly drainRouterIngress: (options: ServiceRestartOptions) => Promise<RouterMaintenanceOutcome>;
 }
 
 /**
@@ -351,6 +359,16 @@ export function createDefaultServiceRestartDependencies(
             }
         },
         verifyControlApi,
+        drainRouterIngress: (restartOptions) => {
+            const controlSocket = ingressControlSocketPath(restartOptions.codexHome);
+            const token = readIngressControlSecret(restartOptions.codexHome);
+            if (!token) return Promise.resolve({ refusal: "the Router control secret is unavailable" });
+            return drainRouterIngress({
+                query: () => queryIngressMaintenance(controlSocket, token),
+                request: (action, request) => requestIngressMaintenance(controlSocket, token, action, request),
+                sleep
+            });
+        },
         tryActivateRouterGeneration: async (restartOptions) => {
             const controlSocket = ingressControlSocketPath(restartOptions.codexHome);
             const token = readIngressControlSecret(restartOptions.codexHome);
@@ -998,22 +1016,73 @@ async function reconcileBootstrappedRouter(dependencies: ServiceRestartDependenc
 }
 
 /**
-Prepare a Router reload without ever terminating a possible live ingress.
-A null result permits a nondestructive cold bootstrap, not reaping.
+Wait until the process that held the lease was observed gone. Its successor
+must not start beside it.
+*/
+async function didProcessExit(dependencies: ServiceRestartDependencies, pid: number, start: string, attempts: number): Promise<boolean> {
+    for (let remaining = attempts; remaining >= 0; remaining -= 1) {
+        const current = dependencies.processStart(pid);
+        if (current.status === "observed" && current.value !== start) return true;
+        // eslint-disable-next-line no-await-in-loop -- each observation follows the previous wait.
+        if (remaining > 0) await dependencies.sleep(REAP_DELAY_MS);
+    }
+    return false;
+}
+
+/**
+Unload the Router job only while its ingress holds a committed maintenance
+lease, and only when launchd's job is that same process. The proof and the
+identity are both checked again immediately before the unload; anything
+unobserved or changed releases the lease and leaves the job running.
+*/
+async function didRetireRouterIngress(dependencies: ServiceRestartDependencies, options: ServiceRestartOptions): Promise<boolean> {
+    const outcome = await dependencies.drainRouterIngress(options);
+    if ("refusal" in outcome) {
+        writeErrorLine(`Router ingress maintenance was not committed; preserving the running Router ingress: ${outcome.refusal}.`);
+        return false;
+    }
+    const { lease } = outcome;
+    const start = dependencies.processStart(lease.pid);
+    const isConfirmed = start.status === "observed" && start.value !== null && (await lease.confirm());
+    const job = parseJobState(readLaunchdJobDump(dependencies, LABEL_MODEL_ROUTER));
+    if (!isConfirmed || job.pid !== lease.pid) {
+        await lease.release();
+        writeErrorLine("The drained ingress is not verifiably the process launchd runs; preserving the running Router ingress.");
+        return false;
+    }
+    try {
+        dependencies.launchd.bootout(LABEL_MODEL_ROUTER);
+    } catch (error) {
+        // A failed unload may still be under way; only the lease can say
+        // whether that process goes on serving.
+        await lease.release();
+        writeErrorLine(`could not unload ${LABEL_MODEL_ROUTER} after its drain: ${errorText(error)}`);
+        return false;
+    }
+    if (await didProcessExit(dependencies, lease.pid, start.value, REAP_TERM_ATTEMPTS)) {
+        writeErrorLine("Router ingress retired after a verified maintenance drain.");
+        return true;
+    }
+    writeErrorLine("The drained Router ingress was unloaded but has not exited; not starting a replacement beside it.");
+    return false;
+}
+
+/**
+Prepare a Router reload without ever terminating an ingress that has not
+proved itself drained. A null result permits a cold bootstrap, not reaping.
 */
 async function prepareRouterReload(dependencies: ServiceRestartDependencies, options: ServiceRestartOptions): Promise<ReloadResult | null> {
     if (dependencies.launchd.isLoaded(LABEL_MODEL_ROUTER)) {
         const activationOutcome = (await dependencies.tryActivateRouterGeneration?.(options)) ?? "unavailable";
         if (activationOutcome === "activated") return "ok";
-        if (activationOutcome !== "failed") {
-            const reason = activationOutcome === RESTART_REQUIRED ? "Supervisor maintenance is required" : "Ingress control could not be verified";
+        if (activationOutcome === "unavailable") {
             writeErrorLine(
-                `${reason}; preserving the running Router ingress because new-work admission and executor drain have not been verified. Complete active work before an operator-coordinated replacement, then rerun installation.`
+                "Ingress control could not be verified; preserving the running Router ingress because its owned work cannot be proved settled. Complete active work before an operator-coordinated replacement, then rerun installation."
             );
         }
-        // A failed activation is not permission to send SIGTERM to the ingress.
-        // Live delegated work can outlast all observed HTTP requests.
-        return ACTIVATION_FAILED;
+        // Neither a failed activation nor an unreachable ingress is permission
+        // to stop it: delegated work can outlast every observed HTTP request.
+        if (activationOutcome !== RESTART_REQUIRED || !(await didRetireRouterIngress(dependencies, options))) return ACTIVATION_FAILED;
     }
     // A cold bootstrap needs no bootout or reclaim. Even an owned listener
     // outside launchd may be a live ingress with active child executions.

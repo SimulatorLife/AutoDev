@@ -15,7 +15,12 @@ import {
     SESSION_GENERATION_LOST,
     SESSION_RETIREMENT_PENDING
 } from "../src/router/ingress.ts";
-import { hasXacpxCoordinatorJournal, openXacpxCoordinatorJournal, xacpxCheckpointRequiredVersion } from "../src/xacpx/coordinator-journal.ts";
+import {
+    hasXacpxCoordinatorJournal,
+    isXacpxCheckpointRestorable,
+    openXacpxCoordinatorJournal,
+    xacpxCheckpointRequiredVersion
+} from "../src/xacpx/coordinator-journal.ts";
 
 async function worker(
     id: string,
@@ -147,6 +152,18 @@ test("only proven empty XACPX coordinators re-register after generation or ingre
         // A subsequent registration must not erase evidence of possible work.
         admitted(register(ingress, "dirty"), "previous");
         admitted(ingress.admitXacpxRequest("legacy", false), "previous");
+        const lostWithout = (isJournalRestorable: (session: string) => boolean | null) =>
+            Object.fromEntries(ingress.activeOwnership(isJournalRestorable).unrestorableSessions);
+        assert.deepEqual(
+            lostWithout(() => null),
+            { xacpx: 2 },
+            "only the proven empty coordinator survives a replacement"
+        );
+        assert.deepEqual(
+            lostWithout((session) => session !== "idle"),
+            { xacpx: 1 },
+            "an existing journal outranks the empty-session evidence"
+        );
         ingress.failGeneration("previous");
         await activateTestGeneration(ingress, successor.endpoint);
         assert.equal(register(ingress, "idle", foreign), SESSION_GENERATION_LOST);
@@ -212,16 +229,20 @@ test("only proven empty XACPX coordinators re-register after generation or ingre
                 checkpointAvailable: xacpxCheckpointRequiredVersion(journalRoot, "closed", cwd) !== null
             });
         try {
-            journal.save({
-                version: 1,
+            const checkpoint = {
+                version: 1 as const,
                 coordinatorSession: "closed",
                 workspaceRoot: workspace,
                 createdAt: new Date().toISOString(),
-                mayHaveExecuted: false,
                 tasks: [],
                 groups: [],
                 peers: []
-            });
+            };
+            assert.equal(isXacpxCheckpointRestorable(journalRoot, "closed"), false, "a journal without a checkpoint proves nothing");
+            journal.save({ ...checkpoint, mayHaveExecuted: true });
+            assert.equal(isXacpxCheckpointRestorable(journalRoot, "closed"), false, "possible execution without receipts is unresolved");
+            journal.save({ ...checkpoint, mayHaveExecuted: false });
+            assert.equal(isXacpxCheckpointRestorable(journalRoot, "closed"), true, "the live owner's lease does not hide its evidence");
             assert.equal(registration(workspace), SESSION_GENERATION_LOST);
             assert.equal(
                 restarted.admitXacpxRequest("closed", false, {

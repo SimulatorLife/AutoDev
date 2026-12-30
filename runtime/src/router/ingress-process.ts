@@ -129,6 +129,7 @@ export async function startRouterIngressProcess(
     const close = async (): Promise<void> => {
         if (isClosed) return;
         isClosed = true;
+        supervisor.reportStop();
         const observationStopped = hostPressure?.stop();
         try {
             await closeListeningServer(controlApiServer);

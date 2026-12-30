@@ -51,6 +51,7 @@
         "./platform/launchagent": "./src/platform/macos/launchagent.ts",
         "./platform/launchd": "./src/platform/macos/launchd.ts",
         "./platform/router-ensure": "./src/platform/router-ensure.ts",
+        "./platform/router-maintenance": "./src/platform/router-maintenance.ts",
         "./platform/runtime-files": "./src/platform/runtime-files.ts",
         "./platform/runtime-mirror-package": "./src/platform/runtime-mirror-package.ts",
         "./platform/runtime-source-generation": "./src/platform/runtime-source-generation.ts",

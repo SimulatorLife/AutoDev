@@ -601,6 +601,26 @@ export function readXacpxCoordinatorCheckpoint(root: string, session: string, wo
 }
 
 /**
+Whether a successor could restore this session from its last checkpoint alone:
+nothing in it is running, unconfirmed or awaiting settlement evidence. Reads
+without the lease, because the live owner holds it.
+*/
+export function isXacpxCheckpointRestorable(root: string, session: string): boolean {
+    const journalDirectory = directory(root, session);
+    try {
+        assertPrivateDirectory(journalDirectory);
+        const raw = privateRead(path.join(journalDirectory, CHECKPOINT_FILE_NAME));
+        const snapshot = snapshotSchema.parse(JSON.parse(raw)) as XacpxCoordinatorCheckpoint;
+        if (snapshot.coordinatorSession !== session) return false;
+        const receipts = snapshot.recoveryTickets?.map((id) => inspectTicketInDirectory(journalDirectory, id)) ?? null;
+        const report = inspectCoordinatorCheckpoint(snapshot, receipts, true);
+        return report.terminal && report.blockingScopes.length === 0;
+    } catch {
+        return false;
+    }
+}
+
+/**
 Only lease contention is eligible for routing to the live journal owner.
 */
 export class XacpxJournalLeaseUnavailable extends Error {

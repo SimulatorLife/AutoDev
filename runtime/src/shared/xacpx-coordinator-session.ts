@@ -25,6 +25,16 @@ const READ_ONLY_XACPX_METHODS = new Set([
     "peer.watch"
 ]);
 
+/**
+Methods that start work no owner holds yet. Everything else observes, settles
+or ends work a coordinator already owns.
+*/
+const WORK_STARTING_XACPX_METHODS = new Set(["delegate.request", "peer.delegate", "agent.send", "group.new"]);
+
+export function isWorkStartingXacpxRpc(method: string | undefined): boolean {
+    return method !== undefined && WORK_STARTING_XACPX_METHODS.has(method);
+}
+
 export function isReadOnlyXacpxRpc(method: string | undefined): boolean {
     return method !== undefined && READ_ONLY_XACPX_METHODS.has(method);
 }

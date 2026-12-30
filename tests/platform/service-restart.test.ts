@@ -188,6 +188,7 @@ function dependencies(overrides: Partial<ServiceRestartDependencies>, initial: P
             return true;
         },
         verifyControlApi: async () => ({ kind: "ready" }),
+        drainRouterIngress: async () => ({ refusal: "fixture owns unsettled work" }),
         run: (_command, arguments_, input, environment) => {
             runs.push({
                 args: arguments_,
@@ -1304,6 +1305,80 @@ test("an existing managed Router is preserved when its admission and drain canno
         assert.deepEqual(fake.runs, [], "an unverified live ingress must not fall back to direct ensure");
         assert.match(stderr, /preserving the running Router ingress/u);
     }
+});
+
+/**
+A Router whose ingress commits its drain; its process exits when unloaded.
+*/
+function drainedRouter(overrides: { leasePid?: number; isConfirmed?: boolean; processStart?: ServiceRestartDependencies["processStart"] } = {}) {
+    const events: string[] = [];
+    const fake = dependencies({}, { loaded: new Set([LABEL_MODEL_ROUTER]) });
+    const pid = JOB_PIDS[LABEL_MODEL_ROUTER];
+    const restart = (): Promise<[number, string]> =>
+        captureStderr(() =>
+            restartServices(options(), {
+                ...fake,
+                launchd: {
+                    ...fake.launchd,
+                    bootout: (label) => {
+                        if (label === LABEL_MODEL_ROUTER) events.push("bootout");
+                        fake.launchd.bootout(label);
+                    }
+                },
+                processStart: overrides.processStart ?? (() => observed(events.includes("bootout") ? null : "start")),
+                tryActivateRouterGeneration: async () => (events.includes("bootout") ? "activated" : "restart-required"),
+                drainRouterIngress: async () => ({
+                    lease: {
+                        pid: overrides.leasePid ?? pid,
+                        confirm: async () => {
+                            events.push("confirm");
+                            return overrides.isConfirmed ?? true;
+                        },
+                        release: async () => {
+                            events.push("release");
+                        }
+                    }
+                })
+            })
+        );
+    return { events, fake, restart };
+}
+
+test("a Router needing a new ingress is replaced once its own drain is committed and reconfirmed", async () => {
+    const { events, fake, restart } = drainedRouter();
+    const [status, stderr] = await restart();
+    assert.equal(status, 0, stderr);
+    assert.deepEqual(events, ["confirm", "bootout"], "the proof is asked for again right before the only stop");
+    assert.equal(fake.calls.filter((call) => call.startsWith("bootstrap:") && call.includes(LABEL_MODEL_ROUTER)).length, 1);
+    assert.deepEqual(fake.kills, []);
+    assert.match(stderr, /retired after a verified maintenance drain/u);
+});
+
+test("a drain that is not provably held by launchd's exact Router process stops nothing", async () => {
+    for (const [name, overrides] of [
+        ["another process answered", { leasePid: 101 }],
+        ["the proof lapsed", { isConfirmed: false }],
+        ["the process identity is unobserved", { processStart: () => unobserved("timeout", "fixture") }]
+    ] as const) {
+        const { events, fake, restart } = drainedRouter(overrides);
+        const [status, stderr] = await restart();
+        assert.equal(status, 1, name);
+        assert.equal(events.includes("bootout"), false, name);
+        assert.equal(events.at(-1), "release", name);
+        assert.ok(fake.calls.every((call) => !call.startsWith("bootstrap:")));
+        assert.deepEqual(fake.runs, [], name);
+        assert.match(stderr, /preserving the running Router ingress/u);
+    }
+});
+
+test("no successor starts beside a drained ingress that has not exited", async () => {
+    const { events, fake, restart } = drainedRouter({ processStart: () => observed("start") });
+    const [status, stderr] = await restart();
+    assert.equal(status, 1);
+    assert.deepEqual(events, ["confirm", "bootout"]);
+    assert.ok(fake.calls.every((call) => !call.startsWith("bootstrap:")));
+    assert.deepEqual(fake.kills, []);
+    assert.match(stderr, /has not exited/u);
 });
 
 test("an unobservable unloaded Router and a bootstrap race never fall back to a destructive replacement", async () => {

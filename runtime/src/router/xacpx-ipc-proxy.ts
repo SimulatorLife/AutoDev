@@ -7,6 +7,7 @@ import { isRecord } from "@simulatorlife/autodev-core";
 import { listenOnOwnedIpcEndpoint } from "../shared/unix-socket-ownership.ts";
 import {
     isReadOnlyXacpxRpc,
+    isWorkStartingXacpxRpc,
     orchestrationCoordinatorSession,
     orchestrationPeerRequestId,
     stableXacpxCoordinatorSession,
@@ -15,6 +16,7 @@ import {
 import { isWindowsNamedPipePath } from "../shared/xacpx-socket-path.ts";
 import {
     type GenerationRequestAdmission,
+    INGRESS_MAINTENANCE,
     SESSION_AFFINITY_UNAVAILABLE,
     SESSION_GENERATION_LOST,
     SESSION_RETIREMENT_PENDING,
@@ -30,6 +32,7 @@ type AdmitXacpxRequest = (
     request: {
         readonly registrationWorkspace?: string;
         readonly readOnly: boolean;
+        readonly startsWork: boolean;
     }
 ) => GenerationRequestAdmission | SessionAffinityFailure | null;
 
@@ -248,7 +251,8 @@ export class XacpxOrchestrationSocketRouter {
         const registrationWorkspace = registrationWorkspaceOf(parsed);
         const admission = this.admitRequest(coordinatorSession, isCloseMethod, {
             ...(registrationWorkspace !== null && { registrationWorkspace }),
-            readOnly: isReadOnlyXacpxRpc(parsed.method)
+            readOnly: isReadOnlyXacpxRpc(parsed.method),
+            startsWork: isWorkStartingXacpxRpc(parsed.method)
         });
         if (admission === SESSION_GENERATION_LOST) {
             writeRpcError(
@@ -265,6 +269,15 @@ export class XacpxOrchestrationSocketRouter {
                 parsed.id,
                 "ORCHESTRATION_UNAVAILABLE",
                 "The owning Router generation is checking retirement. This request was not admitted; retry with the same coordinator."
+            );
+            return;
+        }
+        if (admission === INGRESS_MAINTENANCE) {
+            writeRpcError(
+                clientSocket,
+                parsed.id,
+                "ORCHESTRATION_UNAVAILABLE",
+                "The Router is preparing planned maintenance. This request was not admitted; retry shortly with the same coordinator."
             );
             return;
         }

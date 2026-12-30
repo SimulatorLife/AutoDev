@@ -3,9 +3,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { closeSync, existsSync } from "node:fs";
-import { chmod, link, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
-import { request as httpRequest } from "node:http";
-import { tmpdir } from "node:os";
+import { chmod, link, mkdir, readdir, readFile, realpath, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
@@ -29,7 +27,7 @@ import { startRouterIngressProcess } from "../src/router/ingress-process.ts";
 import { SharedRouterStateClient } from "../src/router/shared-state-ipc.ts";
 import { getFinishedSpans, resetTelemetryExporter, setTelemetryExporter } from "../src/router/telemetry.ts";
 import { didStopChild, didWaitForProbe } from "../src/shared/bounded-wait.ts";
-import type { HostPressureObservationOwner, HostPressureReading } from "../src/shared/host-pressure/host-pressure-monitor.ts";
+import type { HostPressureReading } from "../src/shared/host-pressure/host-pressure-monitor.ts";
 import { authorizeManagedTurnReceipt, openManagedTurnReceipt, settleManagedTurnReceipt } from "../src/shared/managed-turn-receipt.ts";
 import {
     queryIngressStatus,
@@ -39,225 +37,22 @@ import {
 } from "../src/shared/router-ingress-client.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import { compileCacheEntries } from "./support/compile-cache.ts";
+import {
+    controlRequest,
+    removeTestDirectory,
+    startIngress,
+    TOKEN,
+    waitForStatus,
+    waitForWorkerRetirement,
+    workerSource
+} from "./support/router-ingress-process.ts";
 import { publishRouterWorker, routerWorkerTree } from "./support/router-worker-release.ts";
 
-const TOKEN = "isolated-ingress-management-secret-0123456789";
-
-async function makeTestDirectoryWritable(directory: string): Promise<void> {
-    let entries;
-    try {
-        entries = await readdir(directory, { withFileTypes: true });
-    } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-        throw error;
-    }
-    for (const entry of entries) if (entry.isDirectory()) await makeTestDirectoryWritable(path.join(directory, entry.name));
-    await chmod(directory, 0o755);
-}
-
-async function removeTestDirectory(directory: string): Promise<void> {
-    await makeTestDirectoryWritable(directory);
-    await chmod(directory, 0o700);
-    await rm(directory, { recursive: true, force: true });
-}
+setTelemetryExporter(new InMemorySpanExporter());
 
 async function makePublishedEntryWritable(entry: string): Promise<void> {
     await chmod(entry, 0o644);
     await chmod(path.dirname(entry), 0o755);
-}
-
-setTelemetryExporter(new InMemorySpanExporter());
-
-/**
-A worker fixture: answers readiness, echoes its generation, streams on
-/stream, exits with code 3 on /crash, blocks its event loop for three
-seconds on /stall, reports one running delegated execution on /hold until
-/settle is called, and records SIGTERM beside itself.
-*/
-type FixtureRetirementReply =
-    "normal" | "missing" | "wrong_nonce" | "wrong_generation" | "stale_nonce" | "malformed" | "delay_ack" | "lost_ack" | "legacy";
-
-function fixtureRetirementReply(mode: FixtureRetirementReply | undefined): string[] {
-    switch (mode) {
-        case "missing":
-        case "legacy": {
-            return ["    return;"];
-        }
-        case "wrong_nonce": {
-            return [
-                '    process.send?.({ type:"autodev-router-worker-retirement-result", generationId:id, nonce:"wrong", quiescent:true }); return;'
-            ];
-        }
-        case "wrong_generation": {
-            return [
-                '    process.send?.({ type:"autodev-router-worker-retirement-result", generationId:id+"-foreign", nonce:message.nonce, quiescent:true }); return;'
-            ];
-        }
-        case "stale_nonce": {
-            return [
-                '    if (lastProbeNonce) process.send?.({ type:"autodev-router-worker-retirement-result", generationId:id, nonce:lastProbeNonce, quiescent:true }); lastProbeNonce = message.nonce; return;'
-            ];
-        }
-        case "malformed": {
-            return [
-                '    process.send?.({ type:"autodev-router-worker-retirement-result", generationId:id, nonce:message.nonce, quiescent:"true" }); return;'
-            ];
-        }
-        case "lost_ack": {
-            return [
-                "    isFenced = true; closedByNonce = message.nonce;",
-                '    writeFileSync(new URL("../../" + id + ".retirement-probe", import.meta.url), "closed");'
-            ];
-        }
-        case "delay_ack": {
-            return [
-                "    if (activeExecutions === 0 && streams.size === 0) { isFenced = true; closedByNonce = message.nonce; }",
-                '    writeFileSync(new URL("../../" + id + ".retirement-probe", import.meta.url), isFenced ? "closed" : "busy");',
-                '    const reply = () => process.send?.({ type:"autodev-router-worker-retirement-result", generationId:id, nonce:message.nonce, quiescent:isFenced });',
-                '    if (isFenced && !existsSync(new URL("../../" + id + ".allow-probe", import.meta.url))) {',
-                '      const poll = setInterval(() => { if (existsSync(new URL("../../" + id + ".allow-probe", import.meta.url))) { clearInterval(poll); reply(); } }, 10);',
-                "    } else { reply(); }"
-            ];
-        }
-        default: {
-            return [
-                "    if (activeExecutions === 0 && streams.size === 0) { isFenced = true; closedByNonce = message.nonce; }",
-                '    writeFileSync(new URL("../../" + id + ".retirement-probe", import.meta.url), isFenced ? "closed" : "busy");',
-                '    process.send?.({ type:"autodev-router-worker-retirement-result", generationId:id, nonce:message.nonce, quiescent:isFenced });'
-            ];
-        }
-    }
-}
-
-function workerSource(options: { exitAfterReadiness?: boolean; startupDelayMs?: number; retirementProbe?: FixtureRetirementReply } = {}): string {
-    return [
-        'import { createServer } from "node:http";',
-        'import { existsSync, writeFileSync } from "node:fs";',
-        "const id = process.env.AUTODEV_ROUTER_WORKER_GENERATION;",
-        "let activeExecutions = 0; let isFenced = false; let closedByNonce; let lastProbeNonce; let releaseAttempts = 0; const streams = new Set();",
-        "const server = createServer((req, res) => {",
-        '  if (isFenced) { res.writeHead(503); res.end("fenced"); return; }',
-        '  if (req.url === "/health/readiness") {',
-        '    res.setHeader("content-type", "application/json");',
-        '    res.end(JSON.stringify({ status:"ready", router:"codex-model-router",',
-        '      lifecycle:{ state:"ready", draining:false, changedAt:"fixture", activeResponseRequests:0 } }));',
-        ...(options.exitAfterReadiness ? ["    setTimeout(() => process.exit(3), 50);"] : []),
-        "    return;",
-        "  }",
-        '  if (req.url === "/v1/acp/sessions" && req.method === "POST") {',
-        '    res.setHeader("x-autodev-session-id", req.headers["x-autodev-session-id"]);',
-        "  }",
-        '  if (req.url.startsWith("/v1/acp/sessions/") && req.method === "DELETE") {',
-        '    res.setHeader("x-autodev-session-ended", "1");',
-        "  }",
-        '  if (req.url === "/pid") { res.end(String(process.pid)); return; }',
-        '  if (req.url === "/hold-before-report") {',
-        '    activeExecutions = 1; writeFileSync(new URL("../../" + id + ".work-started", import.meta.url), "active");',
-        "    res.end(String(server.address().port)); return;",
-        "  }",
-        '  if (req.url === "/hold" || req.url === "/settle") {',
-        '    activeExecutions = req.url === "/hold" ? 1 : 0;',
-        '    res.on("finish", () => process.send?.({ type:"autodev-router-worker-executions", generationId:id, activeExecutions }));',
-        String.raw`    if (req.url === "/settle") for (const stream of streams) stream.end("data: terminal-result\n\n");`,
-        "    res.end(String(server.address().port));",
-        "    return;",
-        "  }",
-        '  if (req.url === "/crash") { process.exit(3); }',
-        '  if (req.url === "/stall") { const end = Date.now() + 3000; while (Date.now() < end); res.end(id); return; }',
-        '  if (req.url === "/stream") {',
-        '    res.writeHead(200, { "content-type": "text/event-stream" });',
-        String.raw`    res.write("data: " + id + "-first\n\n");`,
-        '    streams.add(res); res.once("close", () => streams.delete(res));',
-        "    return;",
-        "  }",
-        "  res.end(id);",
-        "});",
-        'server.listen(0, "127.0.0.1", () => {',
-        options.startupDelayMs
-            ? `  setTimeout(() => process.send?.({ type:"autodev-router-worker-listening", generationId:id, port:server.address().port, retirementProtocol:1 }), ${options.startupDelayMs});`
-            : options.retirementProbe === "legacy"
-              ? '  process.send?.({ type:"autodev-router-worker-listening", generationId:id, port:server.address().port });'
-              : '  process.send?.({ type:"autodev-router-worker-listening", generationId:id, port:server.address().port, retirementProtocol:1 });',
-        "});",
-        'process.on("message", (message) => {',
-        '  if (message?.type === "autodev-router-worker-retirement-probe" && message.generationId === id) {',
-        ...fixtureRetirementReply(options.retirementProbe),
-        "  }",
-        '  if (message?.type === "autodev-router-worker-retirement-release" && message.generationId === id) {',
-        ...(options.retirementProbe === "missing" || options.retirementProbe === "legacy"
-            ? ["    return;"]
-            : options.retirementProbe === "lost_ack"
-              ? ['    writeFileSync(new URL("../../" + id + ".retirement-release", import.meta.url), String(++releaseAttempts));']
-              : [
-                    "    const reopened = !isFenced || closedByNonce === message.nonce;",
-                    '    if (reopened) { isFenced = false; closedByNonce = undefined; writeFileSync(new URL("../../" + id + ".reopened", import.meta.url), "open"); }',
-                    '    process.send?.({ type:"autodev-router-worker-retirement-release-result", generationId:id, nonce:message.nonce, reopened });'
-                ]),
-        "  }",
-        '  if (message?.type === "autodev-xacpx-operator-recovery") {',
-        '    process.send?.({ type:"autodev-xacpx-operator-recovery-result", id:message.id, ok:true, result:{ generationId:id, request:message.request } });',
-        "  }",
-        "});",
-        "process.channel?.unref();",
-        'process.on("SIGTERM", () => {',
-        '  writeFileSync(new URL("../../" + id + ".sigterm", import.meta.url), "received");',
-        '  if (id !== "generation-b") server.close();',
-        "});"
-    ].join("\n");
-}
-
-async function startIngress(
-    directory: string,
-    releases: string,
-    {
-        drainMs = 750,
-        executionCeilingMs,
-        initial,
-        hostPressure
-    }: {
-        drainMs?: number;
-        executionCeilingMs?: number;
-        initial?: { id: string; entry: string };
-        hostPressure?: HostPressureObservationOwner;
-    } = {}
-) {
-    const socket = path.join(directory, "control.sock");
-    await writeFile(path.join(directory, "control-token"), TOKEN, {
-        mode: 0o600
-    });
-    const started = await startRouterIngressProcess(
-        {
-            AUTODEV_ROUTER_INGRESS_CONTROL_SOCKET: socket,
-            AUTODEV_ROUTER_RELEASES_DIRECTORY: releases,
-            AUTODEV_ROUTER_INGRESS_DRAIN_MS: String(drainMs),
-            ...(executionCeilingMs !== undefined && { AUTODEV_ROUTER_INGRESS_EXECUTION_DRAIN_MS: String(executionCeilingMs) }),
-            AUTODEV_ROUTER_INGRESS_WORKER_SHUTDOWN_MS: "1000",
-            AUTODEV_XACPX_ORCHESTRATION_SOCKET: "none",
-            AUTODEV_ROUTER_INITIAL_GENERATION_ID: initial?.id,
-            AUTODEV_ROUTER_INITIAL_WORKER_ENTRY: initial?.entry,
-            CODEX_MODEL_ROUTER_HOST: "127.0.0.1",
-            CODEX_MODEL_ROUTER_PORT: "0"
-        },
-        undefined,
-        hostPressure
-    );
-    const address = started.ingress.server.address();
-    assert.ok(address && typeof address !== "string");
-    return {
-        ...started,
-        socket,
-        base: "http://127.0.0.1:" + address.port
-    };
-}
-
-async function waitForStatus(socket: string, isMatchingStatus: (status: Record<string, unknown>) => boolean): Promise<Record<string, unknown>> {
-    const deadline = performance.now() + 10_000;
-    do {
-        const { body } = await controlRequest(socket, "GET", "/v1/status", TOKEN);
-        if (isMatchingStatus(body)) return body;
-        await delay(25);
-    } while (performance.now() < deadline);
-    return assert.fail("Ingress status never matched");
 }
 
 function ingressEvents(): Array<Record<string, unknown>> {
@@ -266,59 +61,8 @@ function ingressEvents(): Array<Record<string, unknown>> {
         .map((span) => ({ ...span.attributes }));
 }
 
-function controlRequest(
-    socketPath: string,
-    method: string,
-    pathname: string,
-    token?: string,
-    body?: unknown
-): Promise<{ status: number; body: Record<string, unknown> }> {
-    return new Promise((resolve, reject) => {
-        const contents = body === undefined ? undefined : JSON.stringify(body);
-        const request = httpRequest(
-            {
-                socketPath,
-                path: pathname,
-                method,
-                headers: {
-                    ...(token && { authorization: "Bearer " + token }),
-                    ...(contents && {
-                        "content-type": "application/json",
-                        "content-length": Buffer.byteLength(contents)
-                    })
-                }
-            },
-            async (response) => {
-                const chunks: Buffer[] = [];
-                try {
-                    for await (const chunk of response) chunks.push(chunk as Buffer);
-                    resolve({
-                        status: response.statusCode ?? 0,
-                        body: JSON.parse(Buffer.concat(chunks).toString()) as Record<string, unknown>
-                    });
-                } catch (error) {
-                    reject(error);
-                }
-            }
-        );
-        request.once("error", reject);
-        request.end(contents);
-    });
-}
-
-async function waitForWorkerRetirement(socket: string, generationId: string): Promise<Record<string, unknown>> {
-    const deadline = performance.now() + 10_000;
-    do {
-        const result = await controlRequest(socket, "GET", "/v1/generations/" + generationId + "/retirement", TOKEN);
-        if (result.status === 200) return result.body;
-        assert.equal(result.status, 202);
-        await delay(25);
-    } while (performance.now() < deadline);
-    return assert.fail("Worker did not retire: " + generationId);
-}
-
 test("XACPX recovery uses authenticated control IPC and never claims an unknown coordinator", async () => {
-    const directory = await mkdtemp(path.join(tmpdir(), "autodev-ingress-xacpx-control-"));
+    const directory = createShortTemporaryDirectory("adi-", DAEMON_SOCKET_RESERVED_BYTES);
     const releases = path.join(directory, "releases");
     await mkdir(releases);
     const entry = publishRouterWorker(releases, workerSource());
@@ -363,7 +107,7 @@ test(
     "one ingress-owned host observation is exposed only through the authenticated private status and survives worker cutover",
     { timeout: 20_000 },
     async () => {
-        const directory = await mkdtemp(path.join(tmpdir(), "autodev-ingress-pressure-"));
+        const directory = createShortTemporaryDirectory("adi-", DAEMON_SOCKET_RESERVED_BYTES);
         const releases = path.join(directory, "releases");
         await mkdir(releases);
         const entry = publishRouterWorker(releases, workerSource());
@@ -433,7 +177,7 @@ test(
 );
 
 test("private control API spawns verified releases and rejects arbitrary endpoints", { timeout: 20_000 }, async () => {
-    const directory = await mkdtemp(path.join(tmpdir(), "autodev-ingress-control-"));
+    const directory = createShortTemporaryDirectory("adi-", DAEMON_SOCKET_RESERVED_BYTES);
     const releases = path.join(directory, "releases");
     await mkdir(releases);
     const workerCode = workerSource();
@@ -556,7 +300,7 @@ test("private control API spawns verified releases and rejects arbitrary endpoin
 });
 
 test("a worker's running delegated executions hold its retirement until they settle", { timeout: 20_000 }, async (t) => {
-    const directory = await mkdtemp(path.join(tmpdir(), "autodev-ingress-hold-"));
+    const directory = createShortTemporaryDirectory("adi-", DAEMON_SOCKET_RESERVED_BYTES);
     const releases = path.join(directory, "releases");
     await mkdir(releases);
     const entry = publishRouterWorker(releases, workerSource());
@@ -617,7 +361,7 @@ test("a worker's running delegated executions hold its retirement until they set
 });
 
 test("a worker that reports active delegated work after its last HTTP reply is not stopped on cutover", { timeout: 20_000 }, async (t) => {
-    const directory = await mkdtemp(path.join(tmpdir(), "autodev-ingress-idle-http-"));
+    const directory = createShortTemporaryDirectory("adi-", DAEMON_SOCKET_RESERVED_BYTES);
     const releases = path.join(directory, "releases");
     await mkdir(releases);
     const entry = publishRouterWorker(releases, workerSource());
@@ -659,7 +403,7 @@ test("a worker that reports active delegated work after its last HTTP reply is n
 });
 
 test("unreported active worker is not retired on zero asynchronous observation", { timeout: 20_000 }, async (t) => {
-    const directory = await mkdtemp(path.join(tmpdir(), "autodev-ingress-late-count-"));
+    const directory = createShortTemporaryDirectory("adi-", DAEMON_SOCKET_RESERVED_BYTES);
     const releases = path.join(directory, "releases");
     await mkdir(releases);
     const entry = publishRouterWorker(releases, workerSource());
@@ -720,7 +464,7 @@ test("unreported active worker is not retired on zero asynchronous observation",
 });
 
 test("a late shared reservation releases the tentative worker fence and preserves its exact affinity", { timeout: 20_000 }, async (t) => {
-    const directory = await mkdtemp(path.join(tmpdir(), "autodev-ingress-release-fence-"));
+    const directory = createShortTemporaryDirectory("adi-", DAEMON_SOCKET_RESERVED_BYTES);
     const releases = path.join(directory, "releases");
     await mkdir(releases);
     const entry = publishRouterWorker(releases, workerSource({ retirementProbe: "delay_ack" }));
@@ -833,7 +577,7 @@ test("a late shared reservation releases the tentative worker fence and preserve
 });
 
 test("lost probe and release acknowledgements never expose an ambiguously fenced affinity", { timeout: 15_000 }, async (t) => {
-    const directory = await mkdtemp(path.join(tmpdir(), "autodev-ingress-lost-fence-"));
+    const directory = createShortTemporaryDirectory("adi-", DAEMON_SOCKET_RESERVED_BYTES);
     const releases = path.join(directory, "releases");
     await mkdir(releases);
     const entry = publishRouterWorker(releases, workerSource({ retirementProbe: "lost_ack" }));
@@ -881,7 +625,7 @@ test("lost probe and release acknowledgements never expose an ambiguously fenced
 
 for (const retirementProbe of ["legacy", "missing", "wrong_nonce", "wrong_generation", "stale_nonce", "malformed"] as const) {
     test(`a ${retirementProbe} retirement reply holds to the explicit forced execution ceiling`, { timeout: 15_000 }, async (t) => {
-        const directory = await mkdtemp(path.join(tmpdir(), "autodev-ingress-unknown-retirement-"));
+        const directory = createShortTemporaryDirectory("adi-", DAEMON_SOCKET_RESERVED_BYTES);
         const releases = path.join(directory, "releases");
         await mkdir(releases);
         const entry = publishRouterWorker(releases, workerSource({ retirementProbe }));
@@ -919,7 +663,7 @@ for (const retirementProbe of ["legacy", "missing", "wrong_nonce", "wrong_genera
 }
 
 test("an unresponsive worker is replaced and drained, not killed with its delegated executions", { timeout: 20_000 }, async (t) => {
-    const directory = await mkdtemp(path.join(tmpdir(), "autodev-ingress-stall-"));
+    const directory = createShortTemporaryDirectory("adi-", DAEMON_SOCKET_RESERVED_BYTES);
     const releases = path.join(directory, "releases");
     await mkdir(releases);
     const entry = publishRouterWorker(releases, workerSource());
@@ -1069,10 +813,10 @@ test("collection retains an old release while its worker is starting", { timeout
     const source = [
         // Poll for the gate: fs.watch needs the host's FSEvents service,
         // which a confined test run cannot reach.
-        'import { existsSync, writeFileSync as announce } from "node:fs";',
+        'import { existsSync as isPresent, writeFileSync as announce } from "node:fs";',
         "await new Promise((resolve) => {",
         "  const poll = setInterval(() => {",
-        `    if (!existsSync(${JSON.stringify(gate)})) return;`,
+        `    if (!isPresent(${JSON.stringify(gate)})) return;`,
         "    clearInterval(poll);",
         "    resolve();",
         "  }, 10);",
@@ -1143,11 +887,11 @@ test("collection reclaims the release of a worker that fails before readiness", 
 });
 
 test("three overlapping releases stay protected until the oldest worker exits", { timeout: 20_000 }, async () => {
-    const directory = await mkdtemp(path.join(tmpdir(), "autodev-release-retention-"));
+    const directory = createShortTemporaryDirectory("adi-", DAEMON_SOCKET_RESERVED_BYTES);
     const releases = path.join(directory, "releases");
     const entries = ["old", "middle", "new"].map((name) => publishRouterWorker(releases, workerSource() + "\n// " + name));
     const names = entries.map((entry) => path.basename(path.dirname(path.dirname(entry))));
-    const handle = await startIngress(directory, releases, { drainMs: 3000 });
+    const handle = await startIngress(directory, releases, { drainMs: 3000, executionCeilingMs: 3000 });
     const protectedReleases = async (): Promise<string[]> => {
         const state = JSON.parse(await readFile(path.join(directory, "generations-state.json"), "utf8")) as { protectedReleases: string[] };
         return state.protectedReleases;
@@ -1355,7 +1099,7 @@ test("the Control API listener accepts port 0 for a port the system chooses", ()
 });
 
 test("control socket refuses to bind in a directory others can reach", async () => {
-    const directory = await mkdtemp(path.join(tmpdir(), "autodev-ingress-shared-"));
+    const directory = createShortTemporaryDirectory("adi-", DAEMON_SOCKET_RESERVED_BYTES);
     try {
         await chmod(directory, 0o755);
         await assert.rejects(
@@ -1543,7 +1287,7 @@ test("a cutover with an unwritable selection record leaves the active worker ser
 
 test("an active worker crash flips readiness, restarts its release, and rollback reactivates the retained one", { timeout: 20_000 }, async () => {
     resetTelemetryExporter();
-    const directory = await mkdtemp(path.join(tmpdir(), "autodev-ingress-crash-"));
+    const directory = createShortTemporaryDirectory("adi-", DAEMON_SOCKET_RESERVED_BYTES);
     const releases = path.join(directory, "releases");
     await mkdir(releases);
     const entry = publishRouterWorker(releases, workerSource());
@@ -1635,7 +1379,7 @@ test("an active worker crash flips readiness, restarts its release, and rollback
 
 test("a crash-looping release ends in explicit unavailability instead of restarting forever", { timeout: 20_000 }, async () => {
     resetTelemetryExporter();
-    const directory = await mkdtemp(path.join(tmpdir(), "autodev-ingress-loop-"));
+    const directory = createShortTemporaryDirectory("adi-", DAEMON_SOCKET_RESERVED_BYTES);
     const releases = path.join(directory, "releases");
     await mkdir(releases);
     const entry = publishRouterWorker(releases, workerSource({ exitAfterReadiness: true }));
@@ -1749,8 +1493,8 @@ test("transient resume failure triggers automatic background recovery once the r
     const entry = publishRouterWorker(
         releases,
         [
-            'import { closeSync, existsSync } from "node:fs";',
-            String.raw`if (!existsSync(${JSON.stringify(flagFile)})) { process.stderr.write("transient startup failure\n"); process.exit(1); }`,
+            'import { existsSync as isPresent } from "node:fs";',
+            String.raw`if (!isPresent(${JSON.stringify(flagFile)})) { process.stderr.write("transient startup failure\n"); process.exit(1); }`,
             workerSource()
         ].join("\n")
     );
@@ -1797,7 +1541,7 @@ test("transient resume failure triggers automatic background recovery once the r
 });
 
 test("startup phase reports do not renew the bounded candidate deadline", { timeout: 15_000 }, async (t) => {
-    const directory = await mkdtemp(path.join(tmpdir(), "autodev-ingress-phase-timeout-"));
+    const directory = createShortTemporaryDirectory("adi-", DAEMON_SOCKET_RESERVED_BYTES);
     const releases = path.join(directory, "releases");
     await mkdir(releases);
     const entry = publishRouterWorker(
@@ -1839,7 +1583,7 @@ test("startup phase reports do not renew the bounded candidate deadline", { time
 });
 
 test("a real worker that exits during ownership handoff cannot leave stale live generation", { timeout: 15_000 }, async (t) => {
-    const directory = await mkdtemp(path.join(tmpdir(), "autodev-ingress-handoff-exit-"));
+    const directory = createShortTemporaryDirectory("adi-", DAEMON_SOCKET_RESERVED_BYTES);
     const releases = path.join(directory, "releases");
     await mkdir(releases);
     const fixturePidPath = JSON.stringify(path.join(directory, "fixture.pid"));
@@ -1910,20 +1654,18 @@ interface RecoveryAttemptFixture {
 }
 
 function adaptiveWorkerSource(modePath: string, attemptsPath: string): string {
-    return workerSource()
-        .replace('import { writeFileSync } from "node:fs";', 'import { appendFileSync, readFileSync, writeFileSync } from "node:fs";')
-        .replace(
-            '  process.send?.({ type:"autodev-router-worker-listening", generationId:id, port:server.address().port, retirementProtocol:1 });',
-            () =>
-                [
-                    `  const mode = readFileSync(${JSON.stringify(modePath)}, "utf8");`,
-                    String.raw`  appendFileSync(${JSON.stringify(attemptsPath)}, JSON.stringify({id, pid: process.pid}) + "\n");`,
-                    '  const announce = () => process.send?.({type:"autodev-router-worker-listening", generationId:id, port:server.address().port, retirementProtocol:1});',
-                    '  if (mode === "slow") setTimeout(announce, 1500).unref();',
-                    '  else if (mode === "never") setInterval(() => process.send?.({type:"autodev-router-worker-stage", generationId:id, stage:"module_load_started"}), 10).unref();',
-                    "  else announce();"
-                ].join("\n")
-        );
+    return workerSource().replace(
+        '  process.send?.({ type:"autodev-router-worker-listening", generationId:id, port:server.address().port, retirementProtocol:1 });',
+        () =>
+            [
+                `  const mode = readFileSync(${JSON.stringify(modePath)}, "utf8");`,
+                String.raw`  appendFileSync(${JSON.stringify(attemptsPath)}, JSON.stringify({id, pid: process.pid}) + "\n");`,
+                '  const announce = () => process.send?.({type:"autodev-router-worker-listening", generationId:id, port:server.address().port, retirementProtocol:1});',
+                '  if (mode === "slow") setTimeout(announce, 1500).unref();',
+                '  else if (mode === "never") setInterval(() => process.send?.({type:"autodev-router-worker-stage", generationId:id, stage:"module_load_started"}), 10).unref();',
+                "  else announce();"
+            ].join("\n")
+    );
 }
 
 async function recoveryAttempts(file: string): Promise<readonly RecoveryAttemptFixture[]> {

@@ -8,6 +8,7 @@ import path from "node:path";
 import { hasModeBits, isClientAddressPort, isRecord } from "@simulatorlife/autodev-core";
 import { atomicWriteSync, tryAcquireDirectoryLease } from "@simulatorlife/autodev-data/files";
 import { ConstantBackoff, ExponentialBackoff, handleAll, handleWhen, retry } from "cockatiel";
+import { z } from "zod";
 
 import { isExactBearerHeader, readExactAuthorizationHeader } from "../shared/bearer-credential.ts";
 import { didStopChild } from "../shared/bounded-wait.ts";
@@ -17,6 +18,9 @@ import { readHttpRequestBody } from "../shared/http-request-body.ts";
 import { writeErrorLine } from "../shared/output.ts";
 import { controlTokenFileForSocket, privateRead, readControlTokenFile, replaceControlTokenFile } from "../shared/private-service-files.ts";
 import {
+    INGRESS_MAINTENANCE_PATH,
+    type IngressMaintenanceBlocker,
+    type IngressMaintenanceStatus,
     ROUTER_INGRESS_CONTRACT_VERSION,
     ROUTER_WORKER_SHUTDOWN_TIMEOUT_MS,
     ROUTER_WORKER_STARTUP_CLEANUP_TIMEOUT_MS,
@@ -40,11 +44,19 @@ import { isWindowsNamedPipePath, resolveXacpxWorkerSocketPath } from "../shared/
 import {
     findCoordinatorForPeerRequest,
     hasXacpxCoordinatorJournal,
+    isXacpxCheckpointRestorable,
     XACPX_COORDINATOR_JOURNAL_ENV,
     xacpxCheckpointRequiredVersion,
     xacpxCoordinatorJournalDirectory
 } from "../xacpx/coordinator-journal.ts";
 import { type RetirementProof, type RouterGenerationEndpoint, type RouterIngress, WORKER_EXECUTIONS_MESSAGE } from "./ingress.ts";
+import {
+    IngressMaintenance,
+    type IngressMaintenanceOwners,
+    MaintenanceRefusedError,
+    MAXIMUM_MAINTENANCE_LEASE_MS,
+    MINIMUM_MAINTENANCE_LEASE_MS
+} from "./ingress-maintenance.ts";
 import type { ManagedTransportReadiness } from "./managed-transport-readiness.ts";
 import { SharedRouterStateServer } from "./shared-state-ipc.ts";
 import {
@@ -85,6 +97,7 @@ const STATUS_PATH = "/v1/status";
 const GENERATIONS_PATH = "/v1/generations";
 const ROLLBACK_PATH = "/v1/rollback";
 const ROTATE_SECRET_PATH = "/v1/control-secret/rotate";
+const MAINTENANCE_ACTION_PATH_PATTERN = /^\/v1\/maintenance\/(prepare|commit|release)$/u;
 const GENERATION_RETIREMENT_PATH_PATTERN = /^\/v1\/generations\/([a-zA-Z0-9._-]+)\/retirement$/u;
 
 export interface RouterIngressSupervisorOptions {
@@ -125,6 +138,43 @@ class NoRollbackTargetError extends Error {}
 class WorkerListenerDeadlineError extends Error {}
 
 class WorkerStartupCleanupUnknownError extends Error {}
+
+class MaintenanceHoldError extends Error {
+    constructor() {
+        super("Planned Router maintenance is in progress; no worker may start until it is released or expires.");
+    }
+}
+
+const maintenanceRequestSchema = z.strictObject({
+    incarnation: z.uuid(),
+    nonce: z.uuid(),
+    leaseMs: z.number().int().min(MINIMUM_MAINTENANCE_LEASE_MS).max(MAXIMUM_MAINTENANCE_LEASE_MS).optional()
+});
+
+/**
+The conditional admission fence of one live worker.
+*/
+interface WorkerAdmissionFence {
+    /**
+    Ask the worker and the shared authority to close; only `confirmed` is proof.
+    */
+    readonly close: () => Promise<RetirementProof>;
+    /**
+    Reopen whatever `close` may have fenced; false until the worker acknowledges.
+    */
+    readonly reopen: () => Promise<boolean>;
+}
+
+interface WorkerActivationOptions {
+    expectedReleaseName?: string;
+    isRollback?: boolean;
+    startupTimeoutMs?: number;
+    startupSignal?: AbortSignal;
+    /**
+    A same-release successor: the generation it displaces is not a rollback target.
+    */
+    isReplacement?: boolean;
+}
 
 interface GenerationSelection {
     readonly id: string;
@@ -221,6 +271,9 @@ export class RouterIngressSupervisor {
     private readonly recoveryBackoffMs: readonly number[];
     private readonly workers = new Map<string, ChildProcess>();
     private readonly workerXacpxSockets = new Map<string, string>();
+    private readonly workerFences = new Map<string, WorkerAdmissionFence>();
+    private readonly maintenance = new IngressMaintenance(this.maintenanceOwners());
+    private startingWorkers = 0;
     private readonly stoppingWorkers = new WeakMap<ChildProcess, Promise<void>>();
     // Verified releases for all live workers and the retained rollback
     // target. A retiring process still resolves modules from its own release.
@@ -543,7 +596,17 @@ export class RouterIngressSupervisor {
         });
     }
 
-    private async activateNow(
+    private async activateNow(id: string, entry: string, options: WorkerActivationOptions = {}): Promise<ActivationResult> {
+        if (this.maintenance.isHolding()) throw new MaintenanceHoldError();
+        this.startingWorkers += 1;
+        try {
+            return await this.startAndActivate(id, entry, options);
+        } finally {
+            this.startingWorkers -= 1;
+        }
+    }
+
+    private async startAndActivate(
         id: string,
         entry: string,
         {
@@ -552,16 +615,7 @@ export class RouterIngressSupervisor {
             isReplacement = false,
             startupTimeoutMs = this.startupTimeoutMs,
             startupSignal = this.lifetime.signal
-        }: {
-            expectedReleaseName?: string;
-            isRollback?: boolean;
-            startupTimeoutMs?: number;
-            startupSignal?: AbortSignal;
-            /**
-            A same-release successor: the generation it displaces is not a rollback target.
-            */
-            isReplacement?: boolean;
-        } = {}
+        }: WorkerActivationOptions
     ): Promise<ActivationResult> {
         startupSignal.throwIfAborted();
         const knownGenerations = new Set(this.ingress.getStatus().generations.map((generation) => generation.id));
@@ -599,6 +653,7 @@ export class RouterIngressSupervisor {
                 this.workerXacpxSockets.set(id, xacpxSocket);
                 this.xacpxSocketRouter.registerGeneration(id, xacpxSocket);
             }
+            const fence = hasRetirementProtocol ? this.createWorkerAdmissionFence(id, child) : null;
             const selected = { id, releaseName: release.name };
             let previous: string | null;
             let rollbackId = this.rollbackGenerationId;
@@ -616,12 +671,13 @@ export class RouterIngressSupervisor {
                             cutover: { selected, previousId, rollbackId }
                         });
                     },
-                    hasRetirementProtocol ? this.createWorkerRetirementProbe(id, child) : undefined
+                    fence?.close
                 );
             } catch (error) {
                 await this.stopStartingWorker(id, child);
                 throw error;
             }
+            if (fence) this.workerFences.set(id, fence);
             this.releases.set(id, { ...release, lease });
             isRetained = true;
             this.selected = selected;
@@ -712,6 +768,7 @@ export class RouterIngressSupervisor {
     }
 
     private cleanupGenerationResources(id: string): void {
+        this.workerFences.delete(id);
         this.sharedStateServer?.purgeGeneration(id);
         this.xacpxSocketRouter?.unregisterGeneration(id);
         const workerXacpxSocket = this.workerXacpxSockets.get(id);
@@ -729,8 +786,9 @@ export class RouterIngressSupervisor {
     nonce before restoring old-affinity admission. Never replay a request
     or allow an unacknowledged release to masquerade as an open worker.
     */
-    private createWorkerRetirementProbe(id: string, child: ChildProcess): () => Promise<RetirementProof> {
+    private createWorkerAdmissionFence(id: string, child: ChildProcess): WorkerAdmissionFence {
         let pendingRelease: string | null = null;
+        let confirmedNonce: string | null = null;
         const didReplacePendingRelease = (expected: string | null, next: string | null): boolean => {
             if (pendingRelease !== expected) return false;
             pendingRelease = next;
@@ -747,7 +805,15 @@ export class RouterIngressSupervisor {
             // Hold the predecessor affinity until the exact reopen is acknowledged.
             return "worker_fenced";
         };
-        return async () => {
+        const didReopen = async (): Promise<boolean> => {
+            if (confirmedNonce) {
+                this.sharedStateServer?.reopenGenerationAdmission(id);
+                pendingRelease = confirmedNonce;
+                confirmedNonce = null;
+            }
+            return pendingRelease === null || (await release()) === "open";
+        };
+        const close = async (): Promise<RetirementProof> => {
             if (pendingRelease) return release();
             if (!child.connected || this.workers.get(id) !== child || this.sharedStateServer?.canCloseGenerationAdmission(id) !== true)
                 return "unknown";
@@ -756,7 +822,10 @@ export class RouterIngressSupervisor {
             if (workerReply === false) return "open";
             if (workerReply === true && this.workers.get(id) === child && child.exitCode === null && child.signalCode === null) {
                 try {
-                    if (this.sharedStateServer.tryCloseGenerationAdmission(id)) return "confirmed";
+                    if (this.sharedStateServer.tryCloseGenerationAdmission(id)) {
+                        confirmedNonce = nonce;
+                        return "confirmed";
+                    }
                 } catch {
                     // Unavailable authority evidence cannot certify retirement.
                 }
@@ -766,6 +835,89 @@ export class RouterIngressSupervisor {
             if (!didReplacePendingRelease(null, nonce)) return "worker_fenced";
             return release();
         };
+        return { close, reopen: didReopen };
+    }
+
+    /**
+    The owners planned maintenance closes together: public and private
+    admission, the one live worker, and the shared allocation authority.
+    Retiring workers are not fenced here. Each already settles under its own
+    retirement protocol, so maintenance waits for its process to be gone.
+    */
+    private maintenanceOwners(): IngressMaintenanceOwners {
+        return {
+            setAdmission: (admission) => {
+                this.ingress.setAdmission(admission);
+                this.sharedStateServer?.setAdmission(admission);
+                if (admission === "owned_only") this.suspendRecovery();
+            },
+            blockers: () => this.maintenanceBlockers(),
+            close: async () => {
+                this.ingress.endObservations();
+                const activeId = this.ingress.getStatus().activeGenerationId;
+                if (activeId && (await this.workerFences.get(activeId)?.close()) !== "confirmed") return false;
+                return (await this.sharedStateServer?.persistNow()) === true;
+            },
+            reopen: async () => {
+                const activeId = this.ingress.getStatus().activeGenerationId;
+                // A fence on a worker that is gone, or that a successor has
+                // displaced, belongs to that worker's exit or retirement.
+                return activeId ? ((await this.workerFences.get(activeId)?.reopen()) ?? true) : true;
+            },
+            onReopened: () => {
+                if (this.selected) this.scheduleRecovery(this.selected.id);
+            }
+        };
+    }
+
+    /**
+    A pending unattended start would only be refused while maintenance holds.
+    `onReopened` schedules it again.
+    */
+    private suspendRecovery(): void {
+        if (this.recoveryTimer !== null) clearTimeout(this.recoveryTimer);
+        this.recoveryTimer = null;
+        this.nextRecoveryAt = null;
+        this.backgroundRecovery?.abort();
+    }
+
+    private maintenanceBlockers(): IngressMaintenanceBlocker[] {
+        const blockers: IngressMaintenanceBlocker[] = [];
+        const add = (kind: IngressMaintenanceBlocker["kind"], count: number, detail?: string, isSettling = true): void => {
+            if (count > 0) blockers.push({ kind, count, isSettling, ...(detail && { detail }) });
+        };
+        const { activeGenerationId: activeId, generations } = this.ingress.getStatus();
+        const known = new Set(generations.map((generation) => generation.id));
+        add(
+            "worker_starting",
+            Math.max(
+                this.startingWorkers,
+                this.workers
+                    .keys()
+                    .filter((id) => !known.has(id))
+                    .toArray().length
+            )
+        );
+        add("worker_recovering", this.recoveringReleases.size);
+        for (const id of this.workers.keys()) if (id !== activeId && known.has(id)) add("generation_retiring", 1, id);
+
+        const owned = this.ingress.activeOwnership((session) =>
+            hasXacpxCoordinatorJournal(this.xacpxJournalDirectory, session) ? isXacpxCheckpointRestorable(this.xacpxJournalDirectory, session) : null
+        );
+        add("http_requests", owned.requests);
+        add("delegated_executions", owned.activeExecutions);
+        for (const [kind, count] of owned.unrestorableSessions) add("session_affinity", count, kind, false);
+        if (activeId && !this.workerFences.has(activeId)) add("worker_protocol_unsupported", 1, activeId, false);
+
+        const allocations = this.sharedStateServer?.outstandingAllocations() ?? null;
+        if (!allocations) {
+            add("shared_state_unavailable", 1, undefined, false);
+            return blockers;
+        }
+        add("managed_turns", allocations.managedTurns);
+        add("provider_requests", allocations.providerRequests);
+        add("subagent_slots", allocations.subagentSlots);
+        return blockers;
     }
 
     /**
@@ -847,6 +999,7 @@ export class RouterIngressSupervisor {
                 signal
             });
             this.ingress.failGeneration(id);
+            if (wasActive) this.maintenance.onWorkerLost();
             if (wasActive) {
                 // Keep the crashed active release protected while its restart is
                 // pending. A successful activation prunes it when no longer needed.
@@ -867,7 +1020,8 @@ export class RouterIngressSupervisor {
 
     private async restart(failedId: string, uptimeMs: number): Promise<void> {
         const release = this.releases.get(failedId);
-        if (release === undefined || this.lifetime.signal.aborted) return;
+        // A maintenance hold starts no worker; its release schedules recovery.
+        if (release === undefined || this.lifetime.signal.aborted || this.maintenance.isHolding()) return;
         this.crashStreak = uptimeMs >= WORKER_STABLE_MS ? 1 : this.crashStreak + 1;
         if (this.crashStreak > MAX_CONSECUTIVE_CRASH_RESTARTS) {
             this.ingress.report({
@@ -947,7 +1101,7 @@ export class RouterIngressSupervisor {
     }
 
     private scheduleRecovery(sourceGenerationId: string): void {
-        if (this.lifetime.signal.aborted || this.recoveryTimer !== null || this.backgroundRecovery !== null) return;
+        if (this.lifetime.signal.aborted || this.maintenance.isHolding() || this.recoveryTimer !== null || this.backgroundRecovery !== null) return;
         if (!this.selected && this.rollbackGenerationId === null) return;
         if (this.ingress.getStatus().activeGenerationId !== null) return;
         const index = Math.min(this.recoveryAttempts, this.recoveryBackoffMs.length - 1);
@@ -1031,7 +1185,9 @@ export class RouterIngressSupervisor {
     }
 
     private async checkActiveWorkerHealth(): Promise<void> {
-        if (this.lifetime.signal.aborted || this.isHealthProbeInFlight) return;
+        // A fenced worker answers its readiness probe with a refusal, which
+        // is maintenance and not ill health.
+        if (this.lifetime.signal.aborted || this.isHealthProbeInFlight || this.maintenance.isHolding()) return;
         const activeId = this.ingress.getStatus().activeGenerationId;
         if (!activeId) {
             this.consecutiveHealthFailures = 0;
@@ -1188,6 +1344,15 @@ export class RouterIngressSupervisor {
             this.json(response, 200, this.getStatus());
             return;
         }
+        if (pathname === INGRESS_MAINTENANCE_PATH && request.method === "GET") {
+            this.json(response, 200, this.maintenance.getStatus());
+            return;
+        }
+        const maintenanceAction = MAINTENANCE_ACTION_PATH_PATTERN.exec(pathname)?.[1];
+        if (maintenanceAction && request.method === "POST") {
+            await this.handleMaintenance(maintenanceAction, request, response);
+            return;
+        }
         const retirement = GENERATION_RETIREMENT_PATH_PATTERN.exec(pathname);
         if (retirement && request.method === "GET") {
             this.handleRetirementStatus(retirement, response);
@@ -1211,10 +1376,32 @@ export class RouterIngressSupervisor {
         this.json(response, 404, { error: "not_found" });
     }
 
+    private async handleMaintenance(action: string, request: IncomingMessage, response: ServerResponse): Promise<void> {
+        const input = maintenanceRequestSchema.safeParse(await this.readBodyOrNull(request, response));
+        if (!input.success) {
+            this.json(response, 400, { error: "invalid_maintenance_request" });
+            return;
+        }
+        try {
+            let status: IngressMaintenanceStatus;
+            if (action === "prepare") status = this.maintenance.prepare(input.data, input.data.leaseMs);
+            else if (action === "commit") status = await this.maintenance.commit(input.data, input.data.leaseMs);
+            else status = await this.maintenance.release(input.data);
+            this.json(response, 200, status);
+        } catch (error) {
+            if (!(error instanceof MaintenanceRefusedError)) throw error;
+            this.json(response, 409, { error: error.code });
+        }
+    }
+
     private async handleXacpxOperatorRecovery(request: IncomingMessage, response: ServerResponse): Promise<void> {
         const input = operatorRecoveryRequestSchema.safeParse(await this.readBodyOrNull(request, response));
         if (!input.success) {
             this.json(response, 400, { error: "invalid_xacpx_recovery_request" });
+            return;
+        }
+        if (this.maintenance.isHolding()) {
+            this.json(response, 409, { error: "maintenance_in_progress", message: new MaintenanceHoldError().message });
             return;
         }
         const admission = this.ingress.admitXacpxOwnerControl(input.data.coordinatorSession);
@@ -1316,6 +1503,10 @@ export class RouterIngressSupervisor {
                 this.json(response, 409, { error: "no_rollback_target" });
                 return;
             }
+            if (error instanceof MaintenanceHoldError) {
+                this.json(response, 409, { error: "maintenance_in_progress", message: error.message });
+                return;
+            }
             this.json(response, 422, {
                 error: "activation_failed",
                 message: error instanceof Error ? error.message : "Unknown activation error"
@@ -1406,6 +1597,27 @@ export class RouterIngressSupervisor {
     }
 
     /**
+    State what stopping now means, before any listener closes. Only a proof
+    that is still held makes this a completed drain; every other stop cuts
+    off whatever is owned and leaves its outcome unknown.
+    */
+    reportStop(): void {
+        if (this.maintenance.isCommitted()) {
+            writeErrorLine("Router ingress stopping after verified planned maintenance; no owned work remained.");
+            return;
+        }
+        this.ingress.reportInterruption();
+        const { generations } = this.ingress.getStatus();
+        const requests = generations.reduce((total, generation) => total + generation.inFlight, 0);
+        const executions = generations.reduce((total, generation) => total + generation.activeExecutions, 0);
+        const scope =
+            requests + executions === 0
+                ? "no owned work was observed, but none was proved settled"
+                : `${requests} HTTP or orchestration requests and ${executions} reported delegated executions are cut off with unknown outcomes`;
+        writeErrorLine(`Router ingress stopping without a maintenance commit: ${scope}.`);
+    }
+
+    /**
   Explicit process teardown for tests and ingress shutdown. This is not
   called during generation cutover: retiring workers retain their admitted
   HTTP/SSE and XACPX requests until completion or the ingress drain deadline.
@@ -1415,6 +1627,7 @@ export class RouterIngressSupervisor {
         if (!closeControlSocket) return;
         this.closeControlSocket = null;
         this.acceptingControlRequests = false;
+        this.maintenance.stop();
         this.stopHealthMonitor();
         this.clearRecoveryState();
         this.lifetime.abort();

@@ -86,6 +86,10 @@ export class ManagedTurnReservations {
         return true;
     }
 
+    get size(): number {
+        return this.entries.size;
+    }
+
     hasOwner(owner: string): boolean {
         return this.entries.values().some(({ reservation }) => reservation.owner === owner);
     }

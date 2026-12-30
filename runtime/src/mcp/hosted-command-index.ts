@@ -36,7 +36,7 @@ How long a submission stays bound to its canonical request. The binding is
 what makes a repeated submission key resolve to the original submission
 instead of starting a new run.
 */
-export const HOSTED_SUBMISSION_RETENTION_MS = 24 * 60 * 60_000;
+const HOSTED_SUBMISSION_RETENTION_MS = 24 * 60 * 60_000;
 // Unresolved submissions and durable retained bindings have separate capacity
 // budgets. Neither a verified settlement nor an expired no-replay fence may
 // crowd out current execution or be evicted early to make space.

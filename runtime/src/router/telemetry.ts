@@ -1290,6 +1290,7 @@ const ROUTER_INGRESS_FAILURE_PHASES: ReadonlySet<RouterIngressEvent["phase"]> = 
     "generation_worker_unhealthy",
     "generation_restart_exhausted",
     "generation_drain_deadline_expired",
+    "generation_interrupted",
     "backend_connection_failed"
 ]);
 

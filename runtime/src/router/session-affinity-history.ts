@@ -17,6 +17,7 @@ export class SessionAffinityHistory {
     private readonly insert: StatementSync;
     private readonly remove: StatementSync;
     private readonly idleLookup: StatementSync;
+    private readonly idleClaimLookup: StatementSync;
     private readonly idleInsert: StatementSync;
     private readonly idleRemove: StatementSync;
 
@@ -40,6 +41,7 @@ export class SessionAffinityHistory {
             this.insert = this.database.prepare("INSERT INTO session_claim(digest) VALUES (?) ON CONFLICT DO NOTHING");
             this.remove = this.database.prepare("DELETE FROM session_claim WHERE digest = ?");
             this.idleLookup = this.database.prepare("SELECT 1 FROM xacpx_idle_coordinator WHERE digest = ? AND workspace_digest = ?");
+            this.idleClaimLookup = this.database.prepare("SELECT 1 FROM xacpx_idle_coordinator WHERE digest = ?");
             this.idleInsert = this.database.prepare(
                 "INSERT INTO xacpx_idle_coordinator(digest, workspace_digest) VALUES (?, ?) ON CONFLICT(digest) DO UPDATE SET workspace_digest = excluded.workspace_digest"
             );
@@ -73,6 +75,13 @@ export class SessionAffinityHistory {
 
     isIdleXacpx(key: string, workspace: string): boolean {
         return this.idleLookup.get(digest(key), digest(workspace)) !== undefined;
+    }
+
+    /**
+    Whether the claim carries idle evidence for whichever workspace it registered.
+    */
+    hasIdleXacpx(key: string): boolean {
+        return this.idleClaimLookup.get(digest(key)) !== undefined;
     }
 
     invalidateIdleXacpx(key: string): void {

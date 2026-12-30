@@ -5,6 +5,7 @@ import path from "node:path";
 
 import { createSerialQueue } from "../shared/serial-queue.ts";
 import { isControlApiPath } from "./control-plane-config.ts";
+import type { IngressAdmission } from "./ingress-maintenance.ts";
 import { SessionAffinityHistory } from "./session-affinity-history.ts";
 
 export const DEFAULT_RETIREMENT_DRAIN_TIMEOUT_MS = 30_000;
@@ -25,7 +26,14 @@ type RetirementProbe = () => Promise<RetirementProof>;
 export const SESSION_GENERATION_LOST = Symbol("session_generation_lost");
 export const SESSION_AFFINITY_UNAVAILABLE = Symbol("session_affinity_unavailable");
 export const SESSION_RETIREMENT_PENDING = Symbol("session_retirement_pending");
-export type SessionAffinityFailure = typeof SESSION_GENERATION_LOST | typeof SESSION_AFFINITY_UNAVAILABLE | typeof SESSION_RETIREMENT_PENDING;
+export const INGRESS_MAINTENANCE = Symbol("ingress_maintenance");
+export type SessionAffinityFailure =
+    typeof SESSION_GENERATION_LOST | typeof SESSION_AFFINITY_UNAVAILABLE | typeof SESSION_RETIREMENT_PENDING | typeof INGRESS_MAINTENANCE;
+
+const RETRYABLE_FAILURE_CODES = new Map<SessionAffinityFailure, string>([
+    [SESSION_RETIREMENT_PENDING, "router_generation_retirement_pending"],
+    [INGRESS_MAINTENANCE, "router_maintenance"]
+]);
 
 const HOP_BY_HOP_HEADERS = [
     "connection",
@@ -72,6 +80,12 @@ export type RouterIngressEvent =
           phase: "generation_drain_deadline_expired";
           generationId: string;
           inFlight: number;
+      }
+    | {
+          phase: "generation_interrupted";
+          generationId: string;
+          inFlight: number;
+          activeExecutions: number;
       }
     | {
           phase: "generation_drain_held";
@@ -132,6 +146,12 @@ export interface GenerationRequestAdmission {
 }
 
 const MCP_SESSION_KEY_PREFIX = "mcp:";
+const XACPX_SESSION_KEY_PREFIX = "xacpx:";
+
+function xacpxAffinityKey(coordinatorSession: string): string {
+    return XACPX_SESSION_KEY_PREFIX + coordinatorSession;
+}
+
 const ACP_SESSION_PATH_PATTERN = /^\/v1\/acp\/sessions\/([^/]+)(?:\/(?:prompt|cancel))?$/u;
 const SESSION_AFFINITY_HEADERS: ReadonlyArray<readonly [header: string, prefix: string]> = [
     ["x-autodev-session-id", "autodev"],
@@ -149,13 +169,14 @@ interface SessionAffinity {
 
 function writeAffinityFailure(response: ServerResponse, failure: SessionAffinityFailure, isMcp: boolean): void {
     const isUnavailable = failure !== SESSION_GENERATION_LOST;
+    const retryableCode = RETRYABLE_FAILURE_CODES.get(failure);
     response.writeHead(isUnavailable ? 503 : isMcp ? 404 : 410, {
         "content-type": "application/json",
         "cache-control": "no-store",
-        ...(failure === SESSION_RETIREMENT_PENDING && { "retry-after": "1" })
+        ...(retryableCode !== undefined && { "retry-after": "1" })
     });
     const body = isUnavailable
-        ? { error: { code: failure === SESSION_RETIREMENT_PENDING ? "router_generation_retirement_pending" : "router_session_affinity_unavailable" } }
+        ? { error: { code: retryableCode ?? "router_session_affinity_unavailable" } }
         : isMcp
           ? {
                 jsonrpc: "2.0",
@@ -248,6 +269,12 @@ export class RouterIngress {
     private readonly sessionGenerations = new Map<string, string>();
     private sessionHistory?: SessionAffinityHistory;
     private active: Generation | null = null;
+    private admission: IngressAdmission = "open";
+    /**
+    Admitted Control API reads. They observe and own nothing, so planned
+    maintenance ends them instead of waiting on a stream that never settles.
+    */
+    private readonly observations = new Set<AbortController>();
     private readonly serialized = createSerialQueue();
     private readonly readinessTimeoutMs: number;
     private readonly healthProbeTimeoutMs: number;
@@ -398,13 +425,15 @@ export class RouterIngress {
         generation.sessions.clear();
     }
 
-    private admitRequest(generation: Generation): GenerationRequestAdmission {
+    private admitRequest(generation: Generation, isObservation = false): GenerationRequestAdmission {
         const request = new AbortController();
         generation.requests.add(request);
+        if (isObservation) this.observations.add(request);
         return {
             generationId: generation.endpoint.id,
             signal: request.signal,
             finish: () => {
+                this.observations.delete(request);
                 if (generation.requests.delete(request)) {
                     this.finishRetirement(generation);
                 }
@@ -636,6 +665,15 @@ export class RouterIngress {
         }
     }
 
+    /**
+    Whether planned maintenance still admits this session. A session some
+    generation already owns may settle its work; anything else is fresh.
+    */
+    private isAdmitting(key: string | null, isStartingWork = false): boolean {
+        if (this.admission === "open") return true;
+        return !isStartingWork && this.admission === "owned_only" && key !== null && this.sessionGenerations.has(key);
+    }
+
     private forward(request: IncomingMessage, response: ServerResponse): void {
         // The stable listener owns its readiness; ordinary health, Control API and
         // model routes pass unchanged to the selected worker generation.
@@ -650,6 +688,10 @@ export class RouterIngress {
         }
         const headers = endToEndHeaders(request.headers);
         const affinity = extractSessionAffinity(request, headers);
+        if (!this.isAdmitting(affinity?.key ?? null)) {
+            writeAffinityFailure(response, INGRESS_MAINTENANCE, false);
+            return;
+        }
         const generation = this.resolveTargetGeneration(affinity);
         if (typeof generation === "symbol") {
             writeAffinityFailure(response, generation, affinity?.isMcp === true);
@@ -663,7 +705,8 @@ export class RouterIngress {
         request: IncomingMessage,
         response: ServerResponse,
         headers: IncomingHttpHeaders,
-        requestAffinity: SessionAffinity | null
+        requestAffinity: SessionAffinity | null,
+        isObservation = false
     ): void {
         if (!generation) {
             response.writeHead(503, {
@@ -707,7 +750,7 @@ export class RouterIngress {
                 upstream.once("error", () => response.destroy());
             }
         );
-        const { signal, finish } = this.admitRequest(generation);
+        const { signal, finish } = this.admitRequest(generation, isObservation);
         signal.addEventListener(
             "abort",
             () => {
@@ -781,7 +824,7 @@ export class RouterIngress {
         }>;
     } {
         return {
-            ready: this.active?.isReady === true,
+            ready: this.active?.isReady === true && this.admission === "open",
             activeGenerationId: this.active?.endpoint.id ?? null,
             generations: Array.from(this.generations.values(), (generation) => ({
                 id: generation.endpoint.id,
@@ -790,6 +833,56 @@ export class RouterIngress {
                 activeExecutions: generation.activeExecutions
             }))
         };
+    }
+
+    setAdmission(admission: IngressAdmission): void {
+        this.admission = admission;
+    }
+
+    endObservations(): void {
+        for (const observation of this.observations) observation.abort();
+    }
+
+    /**
+    What the active generation owns beyond its reported counts: requests that
+    are not mere observation, and sessions no successor could restore. The
+    caller judges a coordinator's journal, and answers null when it has none;
+    only then can the durable empty-session evidence speak for it.
+    */
+    activeOwnership(isJournalRestorable: (coordinatorSession: string) => boolean | null): {
+        readonly requests: number;
+        readonly activeExecutions: number;
+        readonly unrestorableSessions: ReadonlyMap<string, number>;
+    } {
+        const unrestorableSessions = new Map<string, number>();
+        const sessions = this.active?.sessions ?? new Set<string>();
+        for (const key of sessions) {
+            const separator = key.indexOf(":");
+            const isRestorable =
+                key.startsWith(XACPX_SESSION_KEY_PREFIX) &&
+                (isJournalRestorable(key.slice(XACPX_SESSION_KEY_PREFIX.length)) ?? this.sessionHistory?.hasIdleXacpx(key) === true);
+            if (isRestorable) continue;
+            const kind = key.slice(0, separator);
+            unrestorableSessions.set(kind, (unrestorableSessions.get(kind) ?? 0) + 1);
+        }
+        const requests = this.active?.requests ?? new Set<AbortController>();
+        return {
+            requests: requests.difference(this.observations).size,
+            activeExecutions: this.active?.activeExecutions ?? 0,
+            unrestorableSessions
+        };
+    }
+
+    /**
+    An unplanned stop is about to cut off whatever is still owned. Report each
+    kind of work apart; neither count claims that anything settled.
+    */
+    reportInterruption(): void {
+        for (const generation of this.generations.values()) {
+            const { activeExecutions, endpoint, requests, state } = generation;
+            if (state === "retired" || (activeExecutions === 0 && requests.size === 0)) continue;
+            this.report({ phase: "generation_interrupted", generationId: endpoint.id, inFlight: requests.size, activeExecutions });
+        }
     }
 
     /**
@@ -928,7 +1021,7 @@ export class RouterIngress {
   Operator management must use the existing owner, never create affinity.
   */
     admitXacpxOwnerControl(coordinatorSession: string): GenerationRequestAdmission | null {
-        const id = this.sessionGenerations.get(`xacpx:${coordinatorSession}`);
+        const id = this.sessionGenerations.get(xacpxAffinityKey(coordinatorSession));
         const generation = id ? this.generations.get(id) : undefined;
         return generation &&
             generation.state !== "retired" &&
@@ -953,12 +1046,14 @@ export class RouterIngress {
         request?: {
             readonly registrationWorkspace?: string;
             readonly readOnly: boolean;
+            readonly startsWork?: boolean;
             readonly checkpointAvailable?: boolean;
             readonly checkpointVersion?: 1 | 2;
             readonly journalExists?: boolean;
         }
     ): GenerationRequestAdmission | SessionAffinityFailure | null {
-        const key = coordinatorSession ? `xacpx:${coordinatorSession}` : null;
+        const key = coordinatorSession ? xacpxAffinityKey(coordinatorSession) : null;
+        if (!this.isAdmitting(key, request?.startsWork)) return INGRESS_MAINTENANCE;
         const history = this.sessionHistory;
         try {
             const registeredWorkspace = request?.registrationWorkspace;
@@ -1018,7 +1113,7 @@ export class RouterIngress {
     releaseXacpxCoordinator(coordinatorSession: string, generationId: string): void {
         const generation = this.generations.get(generationId);
         if (!generation) return;
-        this.unpinSession(generation, `xacpx:${coordinatorSession}`);
+        this.unpinSession(generation, xacpxAffinityKey(coordinatorSession));
         this.finishRetirement(generation);
     }
 
@@ -1031,7 +1126,11 @@ export class RouterIngress {
             response.writeHead(404, { "cache-control": "no-store" }).end();
             return;
         }
+        if (this.admission !== "open") {
+            writeAffinityFailure(response, INGRESS_MAINTENANCE, false);
+            return;
+        }
         const headers = endToEndHeaders(request.headers);
-        this.forwardToGeneration(this.active, request, response, headers, null);
+        this.forwardToGeneration(this.active, request, response, headers, null, request.method === "GET");
     }
 }

@@ -26,6 +26,7 @@ import {
     mergeObservedCooldownDelta,
     overlayCooldownUpserts
 } from "./cooldown/shared-delta.ts";
+import type { IngressAdmission } from "./ingress-maintenance.ts";
 import type { ManagedTransportReadiness } from "./managed-transport-readiness.ts";
 import { mergeQuotaPollPersistence, QuotaPoll } from "./quota-poll.ts";
 import { type DiscoveredProviderModel, loadRoutingConfig, NO_EXCLUDED_CANDIDATES, type RoutingConfig, RoutingPolicy } from "./routing.ts";
@@ -271,6 +272,7 @@ export class SharedRouterStateServer {
     private subagentSlotSeq = 0;
     private readonly managedTurns = new ManagedTurnReservations();
     private readonly closedGenerationAdmissions = new Set<string>();
+    private admission: IngressAdmission = "open";
     private readonly recoveryDirectory: string;
     private specializedRecovery: SpecializedTurnRecovery | null = null;
     private recoveryTimer: NodeJS.Timeout | undefined;
@@ -476,13 +478,20 @@ export class SharedRouterStateServer {
     }
 
     private isGenerationAdmissionClosed(id: string): boolean {
-        return this.closedGenerationAdmissions.has(id) || this.isGenerationRetired(id);
+        return this.admission === "closed" || this.closedGenerationAdmissions.has(id) || this.isGenerationRetired(id);
     }
 
     private handleRpc(socket: Socket, action: string, payload: Record<string, unknown>): Promise<unknown> | unknown {
         const client = this.clients.get(socket);
         if (client?.isStandalone && !STANDALONE_ALLOWED_ACTIONS.has(action)) {
             throw new Error("Standalone allocation client cannot mutate Router state.");
+        }
+        // A launcher outside every worker reserves here with no generation to
+        // fence, so planned maintenance closes its path at this authority.
+        if (
+            action === "reserve_specialized_turn" ? this.admission !== "open" : action === "authorize_specialized_turn" && this.admission === "closed"
+        ) {
+            throw new Error("Router admission is closed for planned maintenance; nothing was reserved. Retry shortly.");
         }
         if (client?.generationId && this.isGenerationAdmissionClosed(client.generationId) && GENERATION_ADMISSION_ACTIONS.has(action)) {
             throw new Error("Router generation admission is closed for retirement.");
@@ -919,6 +928,34 @@ export class SharedRouterStateServer {
         if (!this.canCloseGenerationAdmission(generationId)) return false;
         this.closedGenerationAdmissions.add(generationId);
         return true;
+    }
+
+    reopenGenerationAdmission(generationId: string): void {
+        this.closedGenerationAdmissions.delete(generationId);
+    }
+
+    setAdmission(admission: IngressAdmission): void {
+        this.admission = admission;
+    }
+
+    /**
+    Every allocation the authority still holds, whichever generation or
+    standalone launcher owns it. A reservation whose settlement is uncertain
+    is held here too, so it counts until its own evidence settles it.
+    */
+    outstandingAllocations(): { readonly managedTurns: number; readonly providerRequests: number; readonly subagentSlots: number } | null {
+        if (this.specializedRecovery === null) return null;
+        this.reconcileSpecializedReservations();
+        const counts = this.activeProviderRequestsByGeneration.values().flatMap((byProvider) => byProvider.values());
+        return {
+            managedTurns: this.managedTurns.size,
+            providerRequests: counts.reduce((total, count) => total + count, 0),
+            subagentSlots: this.subagentSlotsBySession.values().reduce((total, slots) => total + slots.length, 0)
+        };
+    }
+
+    persistNow(): Promise<boolean> {
+        return this.persistence.persistNow();
     }
 
     /**

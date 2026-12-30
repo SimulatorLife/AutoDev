@@ -22,7 +22,7 @@ export const ROUTER_LAUNCHD_EXIT_TIMEOUT_SECONDS = Math.ceil((ROUTER_WORKER_STAR
 // Increment when the stable ingress must be replaced to support a new
 // required ownership, listener, shared-state RPC or lifecycle contract.
 // Worker-only changes do not change this version.
-export const ROUTER_INGRESS_CONTRACT_VERSION = 19;
+export const ROUTER_INGRESS_CONTRACT_VERSION = 20;
 
 // Shared-state wire version is independent of the ingress lifecycle version.
 // Both the worker handshake and installer consume this single declaration.
@@ -88,6 +88,48 @@ export function ingressControlSocketPath(codexHome: string): string {
 export function routerSharedStateSocketPath(controlSocket: string): string {
     return path.join(path.dirname(controlSocket), "shared-state.sock");
 }
+
+/**
+One ingress process. Its identity changes with every start, so an answer from
+a predecessor can never authorize an effect on its successor.
+*/
+export interface IngressIncarnation {
+    readonly id: string;
+    readonly pid: number;
+}
+
+export type IngressMaintenanceState = "open" | "draining" | "committing" | "committed" | "reopening";
+
+/**
+One owner a whole-ingress replacement would lose or leave uncertain.
+`isSettling` says it ends by itself, so waiting for it can succeed.
+*/
+export interface IngressMaintenanceBlocker {
+    readonly kind:
+        | "worker_starting"
+        | "worker_recovering"
+        | "generation_retiring"
+        | "http_requests"
+        | "delegated_executions"
+        | "session_affinity"
+        | "managed_turns"
+        | "provider_requests"
+        | "subagent_slots"
+        | "worker_protocol_unsupported"
+        | "shared_state_unavailable";
+    readonly count: number;
+    readonly detail?: string;
+    readonly isSettling: boolean;
+}
+
+export interface IngressMaintenanceStatus {
+    readonly incarnation: IngressIncarnation;
+    readonly state: IngressMaintenanceState;
+    readonly expiresInMs: number | null;
+    readonly blockers: readonly IngressMaintenanceBlocker[];
+}
+
+export const INGRESS_MAINTENANCE_PATH = "/v1/maintenance";
 
 export interface IngressStatusResponse {
     readonly ingressContractVersion?: number;
@@ -188,6 +230,43 @@ export async function requestLiveXacpxRecovery(controlSocket: string, controlTok
         timeoutMs: 10_000
     });
     if (result.status !== 200) throw new Error(result.body.message ?? result.body.error ?? `XACPX owner recovery failed (${result.status})`);
+    return result.body;
+}
+
+/**
+The ingress's maintenance status, or null when it has none to give: it cannot
+be reached, or it runs a release without the maintenance contract.
+*/
+export async function queryIngressMaintenance(controlSocket: string, controlToken: string): Promise<IngressMaintenanceStatus | null> {
+    try {
+        const result = await controlRequest<IngressMaintenanceStatus>({
+            controlSocket,
+            controlToken,
+            method: "GET",
+            pathname: INGRESS_MAINTENANCE_PATH,
+            timeoutMs: 3000
+        });
+        return result.status === 200 ? result.body : null;
+    } catch {
+        return null;
+    }
+}
+
+export async function requestIngressMaintenance(
+    controlSocket: string,
+    controlToken: string,
+    action: "prepare" | "commit" | "release",
+    request: { readonly incarnation: string; readonly nonce: string; readonly leaseMs?: number }
+): Promise<IngressMaintenanceStatus> {
+    const result = await controlRequest<IngressMaintenanceStatus & { error?: string }>({
+        controlSocket,
+        controlToken,
+        method: "POST",
+        pathname: `${INGRESS_MAINTENANCE_PATH}/${action}`,
+        body: request,
+        timeoutMs: 10_000
+    });
+    if (result.status !== 200) throw new Error(`Router ingress maintenance ${action} was refused: ${result.body.error ?? result.status}`);
     return result.body;
 }
 
