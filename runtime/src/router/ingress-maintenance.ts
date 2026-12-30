@@ -9,11 +9,13 @@ Nothing here stops a process: a committed answer is permission, not an effect.
 */
 import { randomUUID } from "node:crypto";
 
-import type {
-    IngressIncarnation,
-    IngressMaintenanceBlocker,
-    IngressMaintenanceState,
-    IngressMaintenanceStatus
+import {
+    INGRESS_MAINTENANCE_PROTOCOL_VERSION,
+    type IngressIncarnation,
+    type IngressMaintenanceBlocker,
+    type IngressMaintenanceRequest,
+    type IngressMaintenanceState,
+    type IngressMaintenanceStatus
 } from "../shared/router-ingress-client.ts";
 
 /**
@@ -60,6 +62,7 @@ export interface IngressMaintenanceOwners {
 }
 
 interface Transaction {
+    readonly challenge: string;
     readonly nonce: string;
     state: Exclude<IngressMaintenanceState, "open">;
     deadlineAt: number;
@@ -68,15 +71,13 @@ interface Transaction {
     reopening?: Promise<void>;
 }
 
-export interface MaintenanceRequest {
-    readonly incarnation: string;
-    readonly nonce: string;
-}
-
 export class IngressMaintenance {
     private readonly owners: IngressMaintenanceOwners;
     private transaction: Transaction | null = null;
-    private lastEndedNonce: string | null = null;
+    // One open-cycle challenge, plus only the latest exact release receipt.
+    // Every older cycle is rejected without retaining an unbounded nonce set.
+    private challenge = randomUUID();
+    private lastEnded: Pick<Transaction, "challenge" | "nonce"> | null = null;
     private isStopped = false;
 
     readonly incarnation: IngressIncarnation = { id: randomUUID(), pid: process.pid };
@@ -85,14 +86,15 @@ export class IngressMaintenance {
         this.owners = owners;
     }
 
-    private assertIncarnation(request: MaintenanceRequest): void {
+    private assertIncarnation(request: IngressMaintenanceRequest): void {
         if (request.incarnation !== this.incarnation.id) throw new MaintenanceRefusedError("incarnation_mismatch");
     }
 
-    private current(request: MaintenanceRequest): Transaction {
+    private current(request: IngressMaintenanceRequest): Transaction {
         this.assertIncarnation(request);
         const transaction = this.transaction;
-        if (!transaction) throw new MaintenanceRefusedError("maintenance_not_prepared");
+        if (!transaction || this.isStopped || transaction.challenge !== request.challenge)
+            throw new MaintenanceRefusedError("maintenance_not_prepared");
         if (transaction.nonce !== request.nonce) throw new MaintenanceRefusedError("maintenance_in_progress");
         return transaction;
     }
@@ -176,9 +178,14 @@ export class IngressMaintenance {
             return;
         }
         this.transaction = null;
-        this.lastEndedNonce = transaction.nonce;
+        this.spendChallenge(transaction);
         this.owners.setAdmission("open");
         this.owners.onReopened();
+    }
+
+    private spendChallenge({ challenge, nonce }: Pick<Transaction, "challenge" | "nonce">): void {
+        this.lastEnded = { challenge, nonce };
+        this.challenge = randomUUID();
     }
 
     /**
@@ -195,7 +202,9 @@ export class IngressMaintenance {
     getStatus(): IngressMaintenanceStatus {
         const transaction = this.transaction;
         return {
+            protocolVersion: INGRESS_MAINTENANCE_PROTOCOL_VERSION,
             incarnation: this.incarnation,
+            challenge: this.challenge,
             state: transaction?.state ?? "open",
             expiresInMs:
                 transaction && transaction.state !== "reopening" ? Math.max(0, Math.round(transaction.deadlineAt - performance.now())) : null,
@@ -204,20 +213,20 @@ export class IngressMaintenance {
     }
 
     /**
-    Close fresh admission, or renew the lease this nonce already holds. A
-    nonce whose transaction ended is spent: a delayed duplicate cannot close
-    admission again after its caller stopped waiting.
+    Close fresh admission only for the server-issued current challenge, or
+    renew the lease that challenge and nonce already hold. Every ended cycle
+    spends its challenge; delayed duplicates cannot close it again.
     */
-    prepare(request: MaintenanceRequest, leaseMs = DEFAULT_MAINTENANCE_LEASE_MS): IngressMaintenanceStatus {
+    prepare(request: IngressMaintenanceRequest, leaseMs = DEFAULT_MAINTENANCE_LEASE_MS): IngressMaintenanceStatus {
         this.assertIncarnation(request);
+        if (this.isStopped || request.challenge !== this.challenge) throw new MaintenanceRefusedError("maintenance_not_prepared");
         const existing = this.transaction;
         if (existing) {
             if (existing.nonce !== request.nonce || !this.isLive(existing)) throw new MaintenanceRefusedError("maintenance_in_progress");
             this.renew(existing, leaseMs);
             return this.getStatus();
         }
-        if (this.isStopped || request.nonce === this.lastEndedNonce) throw new MaintenanceRefusedError("maintenance_not_prepared");
-        const transaction: Transaction = { nonce: request.nonce, state: "draining", deadlineAt: 0 };
+        const transaction: Transaction = { challenge: request.challenge, nonce: request.nonce, state: "draining", deadlineAt: 0 };
         this.transaction = transaction;
         this.renew(transaction, leaseMs);
         this.owners.setAdmission("owned_only");
@@ -229,7 +238,7 @@ export class IngressMaintenance {
     repeated commit of the same nonce renews the proof it already holds, so a
     lost acknowledgement is safe to ask for again.
     */
-    async commit(request: MaintenanceRequest, leaseMs = DEFAULT_MAINTENANCE_LEASE_MS): Promise<IngressMaintenanceStatus> {
+    async commit(request: IngressMaintenanceRequest, leaseMs = DEFAULT_MAINTENANCE_LEASE_MS): Promise<IngressMaintenanceStatus> {
         const transaction = this.current(request);
         if (!this.isLive(transaction)) throw new MaintenanceRefusedError("maintenance_not_prepared");
         this.renew(transaction, leaseMs);
@@ -237,6 +246,8 @@ export class IngressMaintenance {
             transaction.committing = this.attemptCommit(transaction);
         }
         if (transaction.state === "committing") await transaction.committing;
+        // A delayed result must never describe another caller's committed lease.
+        if (this.transaction && this.transaction !== transaction) throw new MaintenanceRefusedError("maintenance_not_prepared");
         return this.getStatus();
     }
 
@@ -244,10 +255,21 @@ export class IngressMaintenance {
     Idempotent: releasing a transaction that already ended reports the open
     ingress, so a lost acknowledgement is safe to ask for again.
     */
-    async release(request: MaintenanceRequest): Promise<IngressMaintenanceStatus> {
+    async release(request: IngressMaintenanceRequest): Promise<IngressMaintenanceStatus> {
         this.assertIncarnation(request);
-        if (!this.transaction && request.nonce === this.lastEndedNonce) return this.getStatus();
-        await this.end(this.current(request));
+        if (this.isStopped) throw new MaintenanceRefusedError("maintenance_not_prepared");
+        if (!this.transaction) {
+            const ended = this.lastEnded;
+            if (ended && request.challenge === ended.challenge && request.nonce === ended.nonce) return this.getStatus();
+            if (request.challenge !== this.challenge) throw new MaintenanceRefusedError("maintenance_not_prepared");
+            // A caller may abandon a prepare whose delivery is unknown. Consume
+            // its still-open challenge before that delayed prepare can arrive.
+            this.spendChallenge(request);
+            return this.getStatus();
+        }
+        const transaction = this.current(request);
+        await this.end(transaction);
+        if (this.transaction && this.transaction !== transaction) throw new MaintenanceRefusedError("maintenance_not_prepared");
         return this.getStatus();
     }
 

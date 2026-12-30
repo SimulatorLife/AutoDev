@@ -19,6 +19,7 @@ import {
 import { SharedRouterStateClient } from "../src/router/shared-state-ipc.ts";
 import { didWaitForProbe } from "../src/shared/bounded-wait.ts";
 import {
+    INGRESS_MAINTENANCE_PROTOCOL_VERSION,
     type IngressMaintenanceBlocker,
     type IngressMaintenanceStatus,
     queryIngressMaintenance,
@@ -67,7 +68,11 @@ function fakeOwners() {
         }
     };
     const maintenance = new IngressMaintenance(owners);
-    return { state, maintenance, request: { incarnation: maintenance.incarnation.id, nonce: randomUUID() } };
+    return {
+        state,
+        maintenance,
+        request: { incarnation: maintenance.incarnation.id, challenge: maintenance.getStatus().challenge, nonce: randomUUID() }
+    };
 }
 
 test("maintenance is bound to one incarnation and one unspent nonce, and lost acknowledgements are safe to ask for again", async () => {
@@ -133,6 +138,8 @@ test("expiry reopens a draining and a committed ingress, and a renewal outlives 
         assert.ok(await didEventually(async () => state.admission === "open", 2000));
         assert.equal(maintenance.isCommitted(), false);
         await assert.rejects(maintenance.commit(request), refusal("maintenance_not_prepared"));
+        assert.throws(() => maintenance.prepare(request), refusal("maintenance_not_prepared"));
+        assert.notEqual(maintenance.getStatus().challenge, request.challenge);
     }
 });
 
@@ -177,7 +184,7 @@ test("a lost worker ends an unproven drain but not one that already proved it id
     maintenance.prepare(request);
     maintenance.onWorkerLost();
     assert.ok(await didEventually(async () => state.admission === "open", 1000));
-    const next = { ...request, nonce: randomUUID() };
+    const next = { ...request, challenge: maintenance.getStatus().challenge, nonce: randomUUID() };
     maintenance.prepare(next);
     await maintenance.commit(next);
     maintenance.onWorkerLost();
@@ -230,7 +237,7 @@ async function ingressFixture(t: TestContext, retirementProbe?: "delay_ack" | "l
     assert.ok(observed);
     assert.deepEqual(observed.blockers, []);
     assert.equal(observed.incarnation.pid, process.pid);
-    const request = { incarnation: observed.incarnation.id, nonce: randomUUID() };
+    const request = { incarnation: observed.incarnation.id, challenge: observed.challenge, nonce: randomUUID() };
     const act = (action: "prepare" | "commit" | "release", leaseMs?: number): Promise<IngressMaintenanceStatus> =>
         requestIngressMaintenance(handle.socket, TOKEN, action, { ...request, ...(leaseMs !== undefined && { leaseMs }) });
     return { ...handle, act, directory, entry, releases, request };
@@ -254,7 +261,9 @@ test("a real drain refuses fresh work on every surface, serves owned work, and r
     for (const [token, body, status] of [
         ["wrong-token", request, 401],
         [TOKEN, { ...request, extra: true }, 400],
-        [TOKEN, { ...request, incarnation: randomUUID() }, 409]
+        [TOKEN, { incarnation: request.incarnation, nonce: request.nonce }, 400],
+        [TOKEN, { ...request, incarnation: randomUUID() }, 409],
+        [TOKEN, { ...request, challenge: randomUUID() }, 409]
     ] as const) {
         assert.equal((await controlRequest(socket, "POST", "/v1/maintenance/prepare", token, body)).status, status);
     }
@@ -338,10 +347,14 @@ test("a worker crash during a drain ends it, and the Router recovers", { timeout
 });
 
 test("the client refuses unsettling work without closing admission, and releases a drain that times out", async () => {
+    const challenge = randomUUID();
+    const incarnation = { id: randomUUID(), pid: 42 };
     const status = (state: IngressMaintenanceStatus["state"], blockers: readonly IngressMaintenanceBlocker[] = []): IngressMaintenanceStatus => ({
-        incarnation: { id: "incarnation", pid: 42 },
+        protocolVersion: INGRESS_MAINTENANCE_PROTOCOL_VERSION,
+        incarnation,
+        challenge,
         state,
-        expiresInMs: null,
+        expiresInMs: state === "open" || state === "reopening" ? null : 30_000,
         blockers
     });
     const run = async (overrides: Partial<RouterMaintenanceControl>) => {
@@ -384,6 +397,44 @@ test("the client refuses unsettling work without closing admission, and releases
     assert.match(busy.outcome.refusal, /1 http_requests/u);
     assert.equal(requested.at(0), "prepare");
     assert.equal(requested.at(-1), "release");
+});
+
+test("the client never adopts another challenge's committed lease or stale confirmation", async () => {
+    const initial: IngressMaintenanceStatus = {
+        protocolVersion: INGRESS_MAINTENANCE_PROTOCOL_VERSION,
+        incarnation: { id: randomUUID(), pid: 42 },
+        challenge: randomUUID(),
+        state: "open",
+        expiresInMs: null,
+        blockers: []
+    };
+    const unrelated = { ...initial, challenge: randomUUID(), state: "committed" as const, expiresInMs: 30_000 };
+    const prepare = { ...initial, state: "draining" as const, expiresInMs: 30_000 };
+    const committed = { ...prepare, state: "committed" as const };
+    let nextCommit: IngressMaintenanceStatus = unrelated;
+    let releases = 0;
+    const control: RouterMaintenanceControl = {
+        query: async () => initial,
+        request: async (action, request) => {
+            assert.equal(request.challenge, initial.challenge);
+            if (action === "prepare") return prepare;
+            if (action === "commit") return nextCommit;
+            releases += 1;
+            return { ...initial, challenge: randomUUID() };
+        },
+        sleep: async () => {}
+    };
+    assert.ok("refusal" in (await drainRouterIngress(control)));
+    assert.equal(releases, 1, "a foreign committed acknowledgement is not a replacement lease");
+    nextCommit = committed;
+    const outcome = await drainRouterIngress(control);
+    assert.ok("lease" in outcome);
+    assert.equal(await outcome.lease.confirm(), true);
+    nextCommit = unrelated;
+    assert.equal(await outcome.lease.confirm(), false);
+    nextCommit = { ...committed, expiresInMs: 0 };
+    assert.equal(await outcome.lease.confirm(), false);
+    await outcome.lease.release();
 });
 
 function spawnIngress(directory: string, releases: string, socket: string, entry: string): { child: ChildProcess; stderr: () => string } {

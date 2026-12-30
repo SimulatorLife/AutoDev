@@ -147,6 +147,7 @@ class MaintenanceHoldError extends Error {
 
 const maintenanceRequestSchema = z.strictObject({
     incarnation: z.uuid(),
+    challenge: z.uuid(),
     nonce: z.uuid(),
     leaseMs: z.number().int().min(MINIMUM_MAINTENANCE_LEASE_MS).max(MAXIMUM_MAINTENANCE_LEASE_MS).optional()
 });

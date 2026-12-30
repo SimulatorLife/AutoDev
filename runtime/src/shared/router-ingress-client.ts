@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import path from "node:path";
 
+import { z } from "zod";
+
 import { errorMessage } from "./error-message.ts";
 import type { HostPressureReading } from "./host-pressure/host-pressure-monitor.ts";
 import type { XacpxOperatorRecoveryRequest } from "./xacpx-recovery-contract.ts";
@@ -22,7 +24,7 @@ export const ROUTER_LAUNCHD_EXIT_TIMEOUT_SECONDS = Math.ceil((ROUTER_WORKER_STAR
 // Increment when the stable ingress must be replaced to support a new
 // required ownership, listener, shared-state RPC or lifecycle contract.
 // Worker-only changes do not change this version.
-export const ROUTER_INGRESS_CONTRACT_VERSION = 20;
+export const ROUTER_INGRESS_CONTRACT_VERSION = 21;
 
 // Shared-state wire version is independent of the ingress lifecycle version.
 // Both the worker handshake and installer consume this single declaration.
@@ -98,35 +100,62 @@ export interface IngressIncarnation {
     readonly pid: number;
 }
 
-export type IngressMaintenanceState = "open" | "draining" | "committing" | "committed" | "reopening";
+export const INGRESS_MAINTENANCE_PROTOCOL_VERSION = 2;
+const ingressMaintenanceStateSchema = z.enum(["open", "draining", "committing", "committed", "reopening"]);
+export type IngressMaintenanceState = z.infer<typeof ingressMaintenanceStateSchema>;
 
 /**
 One owner a whole-ingress replacement would lose or leave uncertain.
 `isSettling` says it ends by itself, so waiting for it can succeed.
 */
-export interface IngressMaintenanceBlocker {
-    readonly kind:
-        | "worker_starting"
-        | "worker_recovering"
-        | "generation_retiring"
-        | "http_requests"
-        | "delegated_executions"
-        | "session_affinity"
-        | "managed_turns"
-        | "provider_requests"
-        | "subagent_slots"
-        | "worker_protocol_unsupported"
-        | "shared_state_unavailable";
-    readonly count: number;
-    readonly detail?: string;
-    readonly isSettling: boolean;
-}
+const ingressMaintenanceBlockerSchema = z.strictObject({
+    kind: z.enum([
+        "worker_starting",
+        "worker_recovering",
+        "generation_retiring",
+        "http_requests",
+        "delegated_executions",
+        "session_affinity",
+        "managed_turns",
+        "provider_requests",
+        "subagent_slots",
+        "worker_protocol_unsupported",
+        "shared_state_unavailable"
+    ]),
+    count: z.number().int().positive(),
+    detail: z.string().optional(),
+    isSettling: z.boolean()
+});
+export type IngressMaintenanceBlocker = Readonly<z.infer<typeof ingressMaintenanceBlockerSchema>>;
+
+const ingressMaintenanceStatusSchema = z
+    .strictObject({
+        protocolVersion: z.literal(INGRESS_MAINTENANCE_PROTOCOL_VERSION),
+        incarnation: z.strictObject({ id: z.uuid(), pid: z.number().int().positive() }),
+        challenge: z.uuid(),
+        state: ingressMaintenanceStateSchema,
+        expiresInMs: z.number().int().nonnegative().nullable(),
+        blockers: z.array(ingressMaintenanceBlockerSchema)
+    })
+    .refine(({ state, expiresInMs }) => (state === "open" || state === "reopening") === (expiresInMs === null));
 
 export interface IngressMaintenanceStatus {
+    readonly protocolVersion: typeof INGRESS_MAINTENANCE_PROTOCOL_VERSION;
     readonly incarnation: IngressIncarnation;
+    /**
+    The server issues a new challenge only after the prior cycle reopens.
+    */
+    readonly challenge: string;
     readonly state: IngressMaintenanceState;
     readonly expiresInMs: number | null;
     readonly blockers: readonly IngressMaintenanceBlocker[];
+}
+
+export interface IngressMaintenanceRequest {
+    readonly incarnation: string;
+    readonly challenge: string;
+    readonly nonce: string;
+    readonly leaseMs?: number | undefined;
 }
 
 export const INGRESS_MAINTENANCE_PATH = "/v1/maintenance";
@@ -239,14 +268,15 @@ be reached, or it runs a release without the maintenance contract.
 */
 export async function queryIngressMaintenance(controlSocket: string, controlToken: string): Promise<IngressMaintenanceStatus | null> {
     try {
-        const result = await controlRequest<IngressMaintenanceStatus>({
+        const result = await controlRequest<unknown>({
             controlSocket,
             controlToken,
             method: "GET",
             pathname: INGRESS_MAINTENANCE_PATH,
             timeoutMs: 3000
         });
-        return result.status === 200 ? result.body : null;
+        const status = ingressMaintenanceStatusSchema.safeParse(result.body);
+        return result.status === 200 && status.success ? status.data : null;
     } catch {
         return null;
     }
@@ -256,9 +286,10 @@ export async function requestIngressMaintenance(
     controlSocket: string,
     controlToken: string,
     action: "prepare" | "commit" | "release",
-    request: { readonly incarnation: string; readonly nonce: string; readonly leaseMs?: number }
+    request: IngressMaintenanceRequest
 ): Promise<IngressMaintenanceStatus> {
-    const result = await controlRequest<IngressMaintenanceStatus & { error?: string }>({
+    const startedAt = performance.now();
+    const result = await controlRequest<unknown>({
         controlSocket,
         controlToken,
         method: "POST",
@@ -266,8 +297,28 @@ export async function requestIngressMaintenance(
         body: request,
         timeoutMs: 10_000
     });
-    if (result.status !== 200) throw new Error(`Router ingress maintenance ${action} was refused: ${result.body.error ?? result.status}`);
-    return result.body;
+    if (result.status !== 200) throw new Error(`Router ingress maintenance ${action} was refused (HTTP ${result.status}).`);
+    const status = ingressMaintenanceStatusSchema.safeParse(result.body);
+    if (!status.success || status.data.incarnation.id !== request.incarnation) {
+        throw new Error("Router ingress maintenance acknowledgement is unverifiable.");
+    }
+    const isSameChallenge = status.data.challenge === request.challenge;
+    if (action === "release") {
+        const isReopened = status.data.state === "open" && !isSameChallenge;
+        const isReopening = status.data.state === "reopening" && isSameChallenge;
+        if (!isReopened && !isReopening) {
+            throw new Error("Router ingress maintenance release acknowledgement is unverifiable.");
+        }
+    } else if (!isSameChallenge || status.data.state === "open") {
+        throw new Error("Router ingress maintenance acknowledgement does not match the requested challenge.");
+    }
+    // Subtract the whole observed round trip conservatively; a delayed response
+    // must never extend the server's lease in the installer's local view.
+    const expiresInMs = status.data.expiresInMs === null ? null : Math.max(0, status.data.expiresInMs - Math.ceil(performance.now() - startedAt));
+    if (status.data.state === "committed" && ((expiresInMs ?? 0) <= 0 || status.data.blockers.length > 0)) {
+        throw new Error("Router ingress maintenance committed acknowledgement is no longer verified.");
+    }
+    return { ...status.data, expiresInMs };
 }
 
 export async function rotateIngressControlSecret(controlSocket: string, controlToken: string): Promise<void> {
