@@ -1219,10 +1219,8 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         reportActiveOperations(1);
         let isFinished = false;
         return () => {
-            if (!isFinished) {
-                isFinished = true;
-                reportActiveOperations(-1);
-            }
+            if (isFinished) return;
+            isFinished = true;
             operations.delete(completion.promise);
             if (operations.size === 0) workerOperations.delete(workerSession);
             try {
@@ -1231,6 +1229,9 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                 checkpointSettledCoordinator(coordinatorSession);
             } finally {
                 completion.resolve();
+                // Publish completion only after the checkpoint attempt. This count
+                // describes activity, not proof that persistent ownership is clean.
+                reportActiveOperations(-1);
             }
         };
     };
