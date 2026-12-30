@@ -170,6 +170,16 @@ interface ExecutorStartOptions {
     readonly inheritInput?: boolean;
 }
 
+/**
+Launch the detached executor for one delegated session and return its child
+process, idempotent `close`, `exited` promise, and liveness check. Startup
+verifies the executable, spawns the gated Runtime, observes the process tree,
+and only then releases the provider launch; any failure throws
+`ExecutorStartFailure` after reaping a gate that never received the provider
+launch. Once released, a child exit, stdio error, or persistent observation
+failure closes the executor, and `close` rejects with `ExecutorCleanupFailure`
+when process-tree settlement cannot be verified.
+*/
 export async function startExecutor(
     launch: ExecutorLaunch,
     { diagnostics, signal, inheritOutput = false, inheritInput = false }: ExecutorStartOptions = {}
