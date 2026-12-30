@@ -115,9 +115,12 @@ interface DelegatedExecution {
     readonly controller: AbortController;
     readonly finished: Promise<void>;
     cancellation?: Promise<{ readonly error: unknown } | undefined>;
+    cancellationOrigin?: DelegatedCancellationOrigin;
     interruptedForMessage?: boolean;
     isFinishing: boolean;
 }
+
+type DelegatedCancellationOrigin = "by coordinator request" | "by peer interrupt" | "during orchestration shutdown";
 
 interface RegisteredCoordinator {
     readonly coordinatorSession: string;
@@ -1034,6 +1037,20 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         notifyWaiters(task.taskId);
     };
 
+    /**
+    Record the first owned cancellation request before signalling the executor. Origin is represented in
+    the durable event and summary using the existing journal schema; a later shutdown must not overwrite
+    an earlier coordinator cancellation or peer interruption.
+    */
+    function requestDelegatedCancellation(task: XacpxTaskRecord, execution: DelegatedExecution, origin: DelegatedCancellationOrigin): void {
+        if (execution.isFinishing || execution.controller.signal.aborted) return;
+        execution.cancellationOrigin = origin;
+        task.cancelRequestedAt = new Date().toISOString();
+        task.summary = `Delegated task cancellation requested ${origin}`;
+        appendEvent(task, { type: "cancel_requested", status: task.status, summary: task.summary });
+        execution.controller.abort();
+    }
+
     function recordAllocationFailure(task: XacpxTaskRecord, error: unknown): void {
         if (!(error instanceof AllocationUnavailableError)) return;
         task.allocationUnavailable = true;
@@ -1044,6 +1061,16 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         if (task.role !== "validator") return;
         const verdict = parseValidatorVerdict(outputText);
         if (verdict !== null) task.verdict = verdict;
+    }
+
+    function settleCancelledDelegatedTask(task: XacpxTaskRecord, execution: DelegatedExecution, error: unknown): void {
+        task.status = "cancelled";
+        task.failureKind = "cancelled";
+        if (task.cancelRequestedAt) task.cancelCompletedAt = new Date().toISOString();
+        task.summary = execution.cancellationOrigin ? `Delegated task cancelled ${execution.cancellationOrigin}` : "Delegated task cancelled";
+        if (error instanceof AcpTurnFailure && error.partialOutput.trim()) {
+            task.resultText = `${error.partialOutput}\n\n[Incomplete: ${task.summary}]`;
+        }
     }
 
     const applyDelegatedTurnOutcome = (
@@ -1083,12 +1110,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
             return null;
         }
         if (execution.controller.signal.aborted) {
-            task.status = "cancelled";
-            task.failureKind = "cancelled";
-            if (task.cancelRequestedAt) {
-                task.cancelCompletedAt = new Date().toISOString();
-            }
-            task.summary = "Delegated task cancelled";
+            settleCancelledDelegatedTask(task, execution, outcome.error);
             return null;
         }
         task.status = "failed";
@@ -2219,17 +2241,10 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         }
         const execution = executions.get(taskId);
         if (!execution) return task;
-        if (!execution.isFinishing && !execution.cancellation) {
-            task.cancelRequestedAt = new Date().toISOString();
-            task.summary = "Delegated task cancellation requested";
+        if (!execution.isFinishing && !execution.cancellation && !execution.controller.signal.aborted) {
             const cleanup = Promise.withResolvers<{ error: unknown } | undefined>();
             execution.cancellation = cleanup.promise;
-            appendEvent(task, {
-                type: "cancel_requested",
-                status: task.status,
-                summary: task.summary
-            });
-            execution.controller.abort();
+            requestDelegatedCancellation(task, execution, "by coordinator request");
             void manager
                 .closeSession(task.workerSession)
                 .then(() => cleanup.resolve(undefined))
@@ -2559,9 +2574,9 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
             if (record.mode === "interrupt") {
                 const task = latestTaskByWorker.get(target.sessionId);
                 const execution = task && executions.get(task.taskId);
-                if (execution && !execution.isFinishing && !execution.cancellation) {
+                if (task && execution && !execution.isFinishing && !execution.cancellation && !execution.controller.signal.aborted) {
                     execution.interruptedForMessage = true;
-                    execution.controller.abort();
+                    requestDelegatedCancellation(task, execution, "by peer interrupt");
                 }
             }
             const cancellation = record.mode === "interrupt" ? requestMessageInterrupt(target.sessionId) : undefined;
@@ -2929,8 +2944,10 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         for (const session of recoveryRechecks.keys()) cancelRecoveryRecheck(session);
         peerController.close();
         agentMessages.close();
-        for (const execution of executions.values()) {
-            execution.controller.abort();
+        for (const [taskId, execution] of executions) {
+            const task = tasks.get(taskId);
+            if (task) requestDelegatedCancellation(task, execution, "during orchestration shutdown");
+            else execution.controller.abort();
         }
         for (const taskId of waiters.keys()) {
             notifyWaiters(taskId);

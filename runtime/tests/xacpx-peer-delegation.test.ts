@@ -1856,7 +1856,7 @@ test("shutdown checkpoints idle coordinators independently of unsettled work in 
             });
         }
         const idle = await spawnWorker(socketPath, "idle", "explorer", root);
-        await rpcOk(socketPath, "delegate.request", {
+        const busy = await rpcOk<{ taskId: string }>(socketPath, "delegate.request", {
             sourceHandle: "busy",
             targetAgent: "explorer",
             cwd: root,
@@ -1883,6 +1883,21 @@ test("shutdown checkpoints idle coordinators independently of unsettled work in 
         }
         release.resolve();
         await closing;
+        const settled = openXacpxCoordinatorJournal(journal, "busy", root);
+        try {
+            const task = settled.previous?.tasks.find(({ taskId }) => taskId === busy.taskId);
+            assert.ok(task);
+            assert.equal(task.status, "cancelled");
+            assert.equal(task.failureKind, "cancelled");
+            assert.match(task.summary, /orchestration shutdown/iu);
+            assert.ok(task.cancelRequestedAt && task.cancelCompletedAt && task.cancelCompletedAt >= task.cancelRequestedAt);
+            assert.ok(task.events.some(({ type, summary }) => type === "cancel_requested" && /orchestration shutdown/iu.test(summary ?? "")));
+            assert.match(task.resultText, /fixture result/u);
+            assert.match(task.resultText, /Incomplete/u);
+            assert.equal(settled.previous?.mayHaveExecuted, false);
+        } finally {
+            settled.close();
+        }
     } finally {
         release.resolve();
         await ipc.close();

@@ -594,7 +594,7 @@ export function verifyAcpTurnCompletion(
     signal?: AbortSignal,
     routedProvider?: string
 ): void {
-    if (signal?.aborted) throw new AcpTurnFailure("ACP turn cancelled.");
+    if (signal?.aborted) throw new AcpTurnFailure("ACP turn cancelled.", null, outputText);
     const diagnostic = classifyAcpDiagnostic(executor, outputText, routedProvider);
     if (diagnostic) throw diagnostic;
     // ACP distinguishes end_turn from cancellation, token/request limits

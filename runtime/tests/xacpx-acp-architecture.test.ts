@@ -1249,6 +1249,15 @@ test("Codex ACP reports full error envelopes as failed turns, not quoted diagnos
     assert.doesNotThrow(() => verifyAcpTurnCompletion("claude", "end_turn", "Authentication required for the example."));
 });
 
+test("ACP cancellation preserves the actual response received before settlement without accepting completion", () => {
+    const controller = new AbortController();
+    controller.abort();
+    assert.throws(
+        () => verifyAcpTurnCompletion("codex", "end_turn", "partial provider report", controller.signal),
+        (failure: unknown) => failure instanceof AcpTurnFailure && failure.partialOutput === "partial provider report"
+    );
+});
+
 test("Codex ACP disables native multi-agent tools and keeps XACPX available", () => {
     const spec = buildAcpProviderLaunchSpec({
         provider: "codex",

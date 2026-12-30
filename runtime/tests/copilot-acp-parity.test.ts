@@ -585,11 +585,13 @@ test(
             });
             const cancelled = cancelledState.result as {
                 status: string;
+                summary: string;
                 cancelRequestedAt: string;
                 cancelCompletedAt: string;
                 events: Array<{ type: string }>;
             };
             assert.equal(cancelled.status, "cancelled");
+            assert.match(cancelled.summary, /by coordinator request/u);
             assert.ok(cancelled.cancelCompletedAt >= cancelled.cancelRequestedAt);
             assert.deepEqual(
                 cancelled.events.filter(({ type }) => type !== "progress").map(({ type }) => type),
