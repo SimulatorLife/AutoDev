@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { compareStrings } from "@simulatorlife/autodev-core";
 import * as ts from "typescript6";
+import { parse, parseAllDocuments } from "yaml";
 
 const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -374,6 +375,10 @@ interface DependencyDeclaration {
   The version the workspace states.
   */
     readonly specifier: string;
+    /**
+  The manifest section that declares the dependency.
+  */
+    readonly section: (typeof DEPENDENCY_SECTIONS)[number];
 }
 
 /**
@@ -389,7 +394,7 @@ function dependencyDeclarations(): DependencyDeclaration[] {
         for (const section of DEPENDENCY_SECTIONS) {
             const entries = Object.entries(manifest[section] ?? {});
             for (const [name, specifier] of entries) {
-                declarations.push({ name, workspace: workspace.directory, specifier });
+                declarations.push({ name, workspace: workspace.directory, specifier, section });
             }
         }
     }
@@ -423,85 +428,102 @@ function catalogReferences(group: readonly DependencyDeclaration[]): string[] {
 }
 
 /**
-One entry of the default catalog: an indented key and the version it states.
-
-The workspace file states its own indentation width, so an entry is matched
-by the indentation it carries, not by a fixed number of spaces.
+A parsed pnpm workspace config used by the pin checks.
 */
-const CATALOG_ENTRY = /^[ \t]+['"]?([^'":\s]+)['"]?:[ \t]*(\S+)[ \t]*$/u;
-
-/**
-One named catalog's own line: an indented name and nothing else.
-*/
-const NAMED_CATALOG = /^[ \t]+([^:'"\s]+):[ \t]*$/u;
-
-/**
-One entry of a named catalog: a deeper indented key and its version.
-*/
-const NAMED_CATALOG_ENTRY = /^[ \t]+['"]?([^'":\s]+)['"]?:[ \t]*(\S+)[ \t]*$/u;
-
-/**
-The entries of the default catalog.
-*/
-function readDefaultCatalog(lines: readonly string[]): Map<string, string> {
-    const entries = new Map<string, string>();
-    const start = lines.findIndex((line) => /^catalog:[ \t]*$/u.test(line));
-    if (start === -1) return entries;
-    const block = lines.slice(start + 1);
-    for (const line of block) {
-        // A line in the first column ends the block.
-        if (/^\S/u.test(line)) break;
-        const entry = CATALOG_ENTRY.exec(line);
-        if (entry?.[1] && entry[2]) entries.set(entry[1], entry[2]);
-    }
-    return entries;
+interface WorkspaceConfig {
+    readonly catalogs: ReadonlyMap<string, ReadonlyMap<string, string>>;
+    readonly overrides: Readonly<Record<string, unknown>>;
+    readonly packageExtensions: Readonly<Record<string, unknown>>;
 }
 
-/**
-The named catalogs: each is an indented name followed by its own entries.
-*/
-function readNamedCatalogs(lines: readonly string[]): Map<string, Map<string, string>> {
-    const catalogs = new Map<string, Map<string, string>>();
-    const start = lines.findIndex((line) => /^catalogs:[ \t]*$/u.test(line));
-    if (start === -1) return catalogs;
-    const block = lines.slice(start + 1);
-    let entries: Map<string, string> | undefined;
-    for (const line of block) {
-        // A line in the first column ends the block.
-        if (/^\S/u.test(line)) break;
-        const named = NAMED_CATALOG.exec(line);
-        if (named?.[1]) {
-            entries = new Map<string, string>();
-            catalogs.set(named[1], entries);
-            continue;
+function yamlMapping(value: unknown, location: string): Readonly<Record<string, unknown>> {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+        throw new TypeError(`${location} must be a YAML mapping`);
+    }
+    return value as Readonly<Record<string, unknown>>;
+}
+
+function yamlStringMapping(value: unknown, location: string): ReadonlyMap<string, string> {
+    const entries = Object.entries(yamlMapping(value, location));
+    const result = new Map<string, string>();
+    for (const [name, specifier] of entries) {
+        if (typeof specifier !== "string" || specifier.length === 0 || name.length === 0) {
+            throw new TypeError(`${location} must map package names to nonempty version specifiers`);
         }
-        const entry = NAMED_CATALOG_ENTRY.exec(line);
-        if (entry?.[1] && entry[2]) entries?.set(entry[1], entry[2]);
+        result.set(name, specifier);
     }
-    return catalogs;
+    return result;
 }
 
-/**
-The catalogs of a pnpm workspace file, by catalog name.
-
-The blocks are maps of a package name to a version, so they are read line by
-line rather than with a YAML parser: the repository does not depend on one to
-read its workspace file, and a map of string pairs needs none.
-*/
-function readCatalogs(workspaceYaml: string): Map<string, Map<string, string>> {
-    const lines = workspaceYaml.split("\n");
-    const catalogs: [string, Map<string, string>][] = [["default", readDefaultCatalog(lines)]];
-    for (const [name, entries] of readNamedCatalogs(lines)) {
-        catalogs.push([name, entries]);
+function readWorkspaceConfig(workspaceYaml: string): WorkspaceConfig {
+    const root = yamlMapping(parse(workspaceYaml) as unknown, "pnpm-workspace.yaml");
+    const catalogs = new Map<string, ReadonlyMap<string, string>>([
+        ["default", yamlStringMapping(root.catalog, "pnpm-workspace.yaml catalog")]
+    ]);
+    const namedCatalogs = yamlMapping(root.catalogs, "pnpm-workspace.yaml catalogs");
+    for (const [name, entries] of Object.entries(namedCatalogs)) {
+        if (name.length === 0 || catalogs.has(name)) {
+            throw new TypeError(`pnpm-workspace.yaml has an invalid or duplicate catalog name: ${name}`);
+        }
+        catalogs.set(name, yamlStringMapping(entries, `pnpm-workspace.yaml catalogs.${name}`));
     }
-    return new Map(catalogs);
+
+    return {
+        catalogs,
+        overrides: yamlMapping(root.overrides, "pnpm-workspace.yaml overrides"),
+        packageExtensions: yamlMapping(root.packageExtensions, "pnpm-workspace.yaml packageExtensions")
+    };
 }
 
 /**
 The workspace file's catalogs.
 */
 function workspaceCatalogs(): Map<string, Map<string, string>> {
-    return readCatalogs(readFileSync(path.join(repositoryRoot, "pnpm-workspace.yaml"), "utf8"));
+    const catalogs = readWorkspaceConfig(readFileSync(path.join(repositoryRoot, "pnpm-workspace.yaml"), "utf8")).catalogs;
+    return new Map(Array.from(catalogs, ([name, entries]) => [name, new Map(entries)]));
+}
+
+type WorkspaceDependencySpecifier = {
+    section: "overrides" | "packageExtensions";
+    name: string;
+    specifier: string;
+};
+
+/**
+Dependency specifiers owned by pnpm overrides and package extensions.
+*/
+function workspaceOverrideSpecifiers(workspaceYaml: string): WorkspaceDependencySpecifier[] {
+    const config = readWorkspaceConfig(workspaceYaml);
+    const specifiers: WorkspaceDependencySpecifier[] = [];
+
+    const visitOverride = (name: string, value: unknown): void => {
+        if (typeof value === "string") {
+            specifiers.push({ section: "overrides", name, specifier: value });
+            return;
+        }
+        const nestedOverrides = yamlMapping(value, `pnpm-workspace.yaml overrides.${name}`);
+        for (const [nestedName, nestedValue] of Object.entries(nestedOverrides)) {
+            visitOverride(`${name}>${nestedName}`, nestedValue);
+        }
+    };
+    for (const [name, value] of Object.entries(config.overrides)) {
+        visitOverride(name, value);
+    }
+
+    for (const [extensionName, value] of Object.entries(config.packageExtensions)) {
+        const extension = yamlMapping(value, `pnpm-workspace.yaml packageExtensions.${extensionName}`);
+        for (const section of ["dependencies", "optionalDependencies", "peerDependencies"] as const) {
+            if (!Object.hasOwn(extension, section)) continue;
+            const dependencies = yamlStringMapping(
+                extension[section],
+                `pnpm-workspace.yaml packageExtensions.${extensionName}.${section}`
+            );
+            for (const [name, specifier] of dependencies) {
+                specifiers.push({ section: "packageExtensions", name: `${extensionName}>${section}>${name}`, specifier });
+            }
+        }
+    }
+    return specifiers;
 }
 
 /**
@@ -572,6 +594,295 @@ test("a dependency more than one workspace declares states its version once", ()
     assert.deepEqual(offenders, []);
 });
 
+function isAsciiIdentifier(value: string, canHaveLeadingZeroes: boolean): boolean {
+    if (value.length === 0) return false;
+    let isNumeric = true;
+    for (const character of value) {
+        const code = character.charCodeAt(0);
+        const isDigit = code >= 48 && code <= 57;
+        const isLetter = (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+        if (!isDigit && !isLetter && character !== "-") return false;
+        if (!isDigit) isNumeric = false;
+    }
+    return canHaveLeadingZeroes || !isNumeric || value === "0" || value[0] !== "0";
+}
+
+function hasExactVersion(value: string): boolean {
+    let core = value;
+    const buildSeparator = core.indexOf("+");
+    if (buildSeparator !== -1) {
+        if (core.lastIndexOf("+") !== buildSeparator) return false;
+        const build = core.slice(buildSeparator + 1);
+        if (build.split(".").some((identifier) => !isAsciiIdentifier(identifier, true))) return false;
+        core = core.slice(0, buildSeparator);
+    }
+    const prereleaseSeparator = core.indexOf("-");
+    if (prereleaseSeparator !== -1) {
+        const prerelease = core.slice(prereleaseSeparator + 1);
+        if (prerelease.split(".").some((identifier) => !isAsciiIdentifier(identifier, false))) return false;
+        core = core.slice(0, prereleaseSeparator);
+    }
+    const release = core.split(".");
+    return (
+        release.length === 3 &&
+        release.every((identifier) => identifier.length > 0 && [...identifier].every((character) => character >= "0" && character <= "9")) &&
+        release.every((identifier) => identifier === "0" || identifier[0] !== "0")
+    );
+}
+
+function exactReleaseVersion(specifier: string): string | undefined {
+    if (!specifier.startsWith("npm:")) return hasExactVersion(specifier) ? specifier : undefined;
+    const aliasSeparator = specifier.lastIndexOf("@");
+    const version = specifier.slice(aliasSeparator + 1);
+    return aliasSeparator > "npm:".length && hasExactVersion(version) ? version : undefined;
+}
+
+function hasExactReleaseSpecifier(specifier: string): boolean {
+    return exactReleaseVersion(specifier) !== undefined;
+}
+
+function catalogReleaseVersion(
+    specifier: string,
+    packageName: string,
+    catalogs: ReadonlyMap<string, ReadonlyMap<string, string>>
+): string | undefined {
+    let catalogName: string | undefined;
+    if (specifier === "catalog:") catalogName = "default";
+    else if (specifier.startsWith("catalog:")) catalogName = specifier.slice("catalog:".length);
+    return catalogName === undefined ? undefined : catalogs.get(catalogName)?.get(packageName);
+}
+
+function hasCatalogReference(
+    specifier: string,
+    packageName: string,
+    catalogs: ReadonlyMap<string, ReadonlyMap<string, string>>
+): boolean {
+    const version = catalogReleaseVersion(specifier, packageName, catalogs);
+    return version !== undefined && hasExactReleaseSpecifier(version);
+}
+
+function overrideTargetPackageName(selector: string): string {
+    let target = selector;
+    for (let index = selector.length - 1; index >= 0; index -= 1) {
+        if (selector[index] === ">" && selector[index + 1] !== "=") {
+            target = selector.slice(index + 1);
+            break;
+        }
+    }
+    if (!target.startsWith("@")) {
+        const versionSeparator = target.indexOf("@");
+        return versionSeparator === -1 ? target : target.slice(0, versionSeparator);
+    }
+    const versionSeparator = target.indexOf("@", target.indexOf("/") + 1);
+    return versionSeparator === -1 ? target : target.slice(0, versionSeparator);
+}
+
+function resolvedWorkspaceOverrides(
+    config: WorkspaceConfig,
+    catalogs: ReadonlyMap<string, ReadonlyMap<string, string>>
+): Readonly<Record<string, unknown>> {
+    const resolve = (selector: string, value: unknown): unknown => {
+        if (typeof value === "string") {
+            if (!value.startsWith("catalog:")) return value;
+            const packageName = overrideTargetPackageName(selector);
+            const version = catalogReleaseVersion(value, packageName, catalogs);
+            if (!version || !hasExactReleaseSpecifier(version)) {
+                throw new Error(`pnpm-workspace.yaml override ${selector} does not resolve to an exact catalog release`);
+            }
+            return version;
+        }
+        const nested = yamlMapping(value, `pnpm-workspace.yaml overrides.${selector}`);
+        return Object.fromEntries(
+            Object.entries(nested).map(([nestedSelector, nestedValue]) => [
+                nestedSelector,
+                resolve(`${selector}>${nestedSelector}`, nestedValue)
+            ])
+        );
+    };
+
+    return Object.fromEntries(
+        Object.entries(config.overrides).map(([selector, value]) => [selector, resolve(selector, value)])
+    );
+}
+
+function nonExactWorkspaceSpecifiers(workspaceYaml: string): string[] {
+    return workspaceOverrideSpecifiers(workspaceYaml)
+        .filter(({ specifier }) => !hasExactReleaseSpecifier(specifier))
+        .map(({ section, name, specifier }) => `${section} ${name} ${specifier}`);
+}
+
+function workspaceLockfile(lockYaml: string): Readonly<Record<string, unknown>> {
+    const documents = parseAllDocuments(lockYaml);
+    const parseErrors = documents.flatMap((document) => document.errors.map((error) => error.message));
+    if (parseErrors.length > 0) throw new Error(`pnpm-lock.yaml contains invalid YAML: ${parseErrors.join("; ")}`);
+
+    const candidates = documents
+        .map((document) => document.toJS() as unknown)
+        .filter(
+            (value): value is Readonly<Record<string, unknown>> =>
+                value !== null &&
+                typeof value === "object" &&
+                !Array.isArray(value) &&
+                Object.hasOwn(value, "catalogs") &&
+                Object.hasOwn(value, "importers")
+        );
+    const [candidate] = candidates;
+    if (!candidate || candidates.length !== 1) {
+        throw new Error(`pnpm-lock.yaml must contain one workspace lock document; found ${candidates.length}`);
+    }
+    return candidate;
+}
+
+test("parsed workspace pins cover exact flow, block, comment, and quoted-selector YAML", () => {
+    const exactFlowYaml = [
+        'catalog: { "shared": "1.2.3" }',
+        'catalogs: { tooling: { "shared": "2.3.4" } }',
+        'overrides: { "foo@>=1 <2>bar": "3.4.5", flow: "4.5.6", alias: "npm:dependency@2.0.0" }',
+        "packageExtensions: { 'fixture@1.0.0': { dependencies: { inline: '5.6.7' } } }"
+    ].join("\n");
+    assert.deepEqual(nonExactWorkspaceSpecifiers(exactFlowYaml), []);
+
+    const exactBlockYaml = [
+        "catalog:",
+        "    shared: 1.2.3 # comments belong to YAML, not a line parser",
+        "catalogs:",
+        "  tooling:",
+        "    shared: 2.3.4",
+        "overrides: # a comment after the mapping key",
+        '    "foo@>=1 <2>bar": "3.4.5"',
+        "packageExtensions:",
+        '    "fixture@1.0.0":',
+        "        dependencies:",
+        "            block: 5.6.7"
+    ].join("\n");
+    assert.deepEqual(nonExactWorkspaceSpecifiers(exactBlockYaml), []);
+});
+
+test("parsed workspace pins report ranged flow, block, and package-extension values", () => {
+    const flowYaml = [
+        "catalog: { shared: 1.2.3 }",
+        "catalogs: { tooling: { shared: 2.3.4 } }",
+        'overrides: { foo: "^1.2.3", "foo@>=1 <2>bar": "^3.4.5", alias: "npm:dependency@^2.0.0" }',
+        "packageExtensions: { 'fixture@1.0.0': { dependencies: { inline: latest } } }"
+    ].join("\n");
+    assert.deepEqual(nonExactWorkspaceSpecifiers(flowYaml), [
+        "overrides foo ^1.2.3",
+        "overrides foo@>=1 <2>bar ^3.4.5",
+        "overrides alias npm:dependency@^2.0.0",
+        "packageExtensions fixture@1.0.0>dependencies>inline latest"
+    ]);
+
+    const commentedBlockYaml = [
+        "catalog: { shared: 1.2.3 }",
+        "catalogs: { tooling: { shared: 2.3.4 } }",
+        "overrides: # range remains visible after this comment",
+        '    "quoted@>=1 <2>bar": "^4.5.6"',
+        "packageExtensions: { 'fixture@1.0.0': { dependencies: { block: '5.6.7 || 6.0.0' } } }"
+    ].join("\n");
+    assert.deepEqual(nonExactWorkspaceSpecifiers(commentedBlockYaml), [
+        "overrides quoted@>=1 <2>bar ^4.5.6",
+        "packageExtensions fixture@1.0.0>dependencies>block 5.6.7 || 6.0.0"
+    ]);
+});
+
+test("workspace pin parsing fails closed on malformed YAML and missing sections", () => {
+    assert.throws(() => readWorkspaceConfig("catalog: [unclosed"));
+    assert.throws(
+        () => readWorkspaceConfig("catalog: {}\noverrides: {}\npackageExtensions: {}"),
+        /pnpm-workspace.yaml catalogs/u
+    );
+    assert.throws(
+        () => readWorkspaceConfig("catalog: {}\ncatalogs: {}\npackageExtensions: {}"),
+        /pnpm-workspace.yaml overrides/u
+    );
+    assert.throws(
+        () => readWorkspaceConfig("catalog: {}\ncatalogs: {}\noverrides: []\npackageExtensions: {}"),
+        /pnpm-workspace.yaml overrides must be a YAML mapping/u
+    );
+});
+
+test("external dependency and catalog specifiers pin exact releases", () => {
+    const catalogs = workspaceCatalogs();
+    const manifestOffenders = dependencyDeclarations()
+        .filter(({ name, specifier }) => !specifier.startsWith("workspace:") && !hasCatalogReference(specifier, name, catalogs))
+        .filter(({ specifier }) => !hasExactReleaseSpecifier(specifier))
+        .map(({ name, workspace, specifier }) => [workspace || "root", name, specifier].join(" "));
+    const catalogOffenders = [...catalogs].flatMap(([catalog, entries]) =>
+        [...entries]
+            .filter(([, specifier]) => !hasExactReleaseSpecifier(specifier))
+            .map(([name, specifier]) => ["catalog", catalog, name, specifier].join(" "))
+    );
+    const workspaceYaml = readFileSync(path.join(repositoryRoot, "pnpm-workspace.yaml"), "utf8");
+    const workspaceOffenders = workspaceOverrideSpecifiers(workspaceYaml)
+        .filter(
+            ({ name, specifier }) =>
+                !hasCatalogReference(specifier, overrideTargetPackageName(name), catalogs) && !hasExactReleaseSpecifier(specifier)
+        )
+        .map(({ section, name, specifier }) => ["pnpm-workspace.yaml", section, name, specifier].join(" "));
+
+    assert.deepEqual([...manifestOffenders, ...catalogOffenders, ...workspaceOffenders], []);
+});
+
+test("workspace manifests and parsed pin config agree with the pnpm lockfile", () => {
+    const workspaceYaml = readFileSync(path.join(repositoryRoot, "pnpm-workspace.yaml"), "utf8");
+    const config = readWorkspaceConfig(workspaceYaml);
+    const lockfile = workspaceLockfile(readFileSync(path.join(repositoryRoot, "pnpm-lock.yaml"), "utf8"));
+    const lockCatalogs = yamlMapping(lockfile.catalogs, "pnpm-lock.yaml catalogs");
+
+    assert.deepEqual(Object.keys(lockCatalogs).sort(compareStrings), config.catalogs.keys().toArray().sort(compareStrings));
+    for (const [catalogName, entries] of config.catalogs) {
+        const lockedEntries = yamlMapping(lockCatalogs[catalogName], `pnpm-lock.yaml catalogs.${catalogName}`);
+        assert.deepEqual(Object.keys(lockedEntries).sort(compareStrings), entries.keys().toArray().sort(compareStrings));
+        for (const [name, specifier] of entries) {
+            const locked = yamlMapping(lockedEntries[name], `pnpm-lock.yaml catalogs.${catalogName}.${name}`);
+            assert.equal(locked.specifier, specifier, `${catalogName} catalog specifier for ${name}`);
+            const resolvedVersion = exactReleaseVersion(specifier);
+            assert.ok(resolvedVersion, `${catalogName} catalog specifier for ${name} is exact`);
+            assert.equal(locked.version, resolvedVersion, `${catalogName} catalog resolution for ${name}`);
+        }
+    }
+
+    assert.deepEqual(
+        lockfile.overrides,
+        resolvedWorkspaceOverrides(config, config.catalogs),
+        "pnpm-lock.yaml preserves resolved workspace overrides"
+    );
+    assert.ok(
+        typeof lockfile.packageExtensionsChecksum === "string" &&
+            /^sha256-[A-Za-z0-9+/]+={0,2}$/u.test(lockfile.packageExtensionsChecksum),
+        "pnpm-lock.yaml records a package extension checksum"
+    );
+
+    const importers = yamlMapping(lockfile.importers, "pnpm-lock.yaml importers");
+    const declarations = dependencyDeclarations();
+    for (const workspace of WORKSPACES) {
+        const importerName = workspace.directory || ".";
+        const importer = yamlMapping(importers[importerName], `pnpm-lock.yaml importers.${importerName}`);
+        for (const section of ["dependencies", "devDependencies", "optionalDependencies"] as const) {
+            const expected = declarations.filter(
+                (declaration) => declaration.workspace === workspace.directory && declaration.section === section
+            );
+            const lockedValue = importer[section];
+            const lockedEntries = lockedValue === undefined ? {} : yamlMapping(lockedValue, `pnpm-lock.yaml importers.${importerName}.${section}`);
+            assert.deepEqual(
+                Object.keys(lockedEntries).sort(compareStrings),
+                expected.map(({ name }) => name).sort(compareStrings),
+                `${importerName} ${section} dependency names match`
+            );
+            for (const declaration of expected) {
+                const locked = yamlMapping(
+                    lockedEntries[declaration.name],
+                    `pnpm-lock.yaml importers.${importerName}.${section}.${declaration.name}`
+                );
+                assert.equal(
+                    locked.specifier,
+                    declaration.specifier,
+                    `${importerName} ${section} specifier for ${declaration.name}`
+                );
+            }
+        }
+    }
+});
 test("the catalog states only versions more than one workspace declares", () => {
     // A catalog entry no second workspace reads is a version nobody keeps in
     // step, and it reads as shared when it is not.

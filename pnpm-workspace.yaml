@@ -10,18 +10,18 @@ storeDir: .pnpm-store
 # Dependency changes are explicit; a failed implicit install must never run a check.
 verifyDepsBeforeRun: error
 
-# The one place a shared dependency's version is stated. A workspace that
+# The one place a shared dependency's exact release is stated. A workspace that
 # declares a dependency another workspace declares reads its version from
 # here with `catalog:`, so the two can never disagree.
 catalog:
-    "@opentelemetry/api": ^1.10.0
-    "@opentelemetry/sdk-metrics": ^3.2.0
-    "@opentelemetry/sdk-trace": ^3.2.0
+    "@opentelemetry/api": 1.10.0
+    "@opentelemetry/sdk-metrics": 3.2.0
+    "@opentelemetry/sdk-trace": 3.2.0
     # Same release as playwright-core: the two launch one Chromium revision, the
     # one the AutoDev installer provisions.
     "@playwright/test": 1.66.1
     "@types/fs-ext": 2.0.3
-    "@types/node": ^26.6.12
+    "@types/node": 26.6.12
     cockatiel: 4.0.0
     # Runtime and Data share this native addon; keep its exact version here.
     fs-ext: 2.1.1
@@ -30,12 +30,12 @@ catalog:
     # React DOM peers on React; keep both packages on the same release.
     react: 19.3.1
     react-dom: 19.3.1
-    smol-toml: ^1.9.1
+    smol-toml: 1.9.1
     typescript: 7.1.2
     typescript7: npm:typescript@7.1.2
-    yaml: ^2.9.1
+    yaml: 2.9.1
     # Shared by the Runtime and root MCP SDK peers; v4.6.6+ contains the collection-size validation fix.
-    zod: ^4.6.7
+    zod: 4.6.7
 
 # Tools that require the TypeScript 5 peer range use its latest release. The
 # Runtime's AST scanner uses the classic TypeScript 6 API through an explicit
@@ -55,7 +55,6 @@ allowBuilds:
     fs-ext: true
     node-pty: true
     protobufjs: true
-    unrs-resolver: true
 patchedDependencies:
     "@agentclientprotocol/claude-agent-acp@0.118.1": patches/@agentclientprotocol__claude-agent-acp@0.118.1.patch
     "@agentclientprotocol/codex-acp@2.16.1": patches/@agentclientprotocol__codex-acp@2.16.1.patch
@@ -75,11 +74,11 @@ overrides:
     # cross-spawn < 7.1.0 spawns batch files through cmd.exe on Windows
     # (GHSA-1250823, critical). ESLint and the MCP SDK both call its stable
     # `spawn(command, arguments, options)` signature.
-    cross-spawn: ^7.1.2
+    cross-spawn: 7.1.2
     # @toon-format/toon < 2.3.1 can pollute a prototype while decoding
     # (GHSA-1164819). quota-axi pins 2.1.0 and its local patch does not touch
     # the decoder; rulesync stays on the 4.x line it was published against.
-    "quota-axi>@toon-format/toon": ^2.3.1
+    "quota-axi>@toon-format/toon": 2.3.1
 # The dependencies that ship agent skills (acpx, quota-axi, @jackwener/opencli,
 # @tanstack/react-table) are installed for their CLIs and libraries, not for
 # their skills. RuleSync owns every skill this repository distributes: it
@@ -91,15 +90,14 @@ overrides:
 skills:
     dirs: []
 # Dependencies whose published manifest omits a package their published code
-# imports. Each entry declares only that missing edge, at the range the
-# package's own release line declares; report it upstream and drop the entry
-# once a release declares it.
+# imports. Each entry declares only that missing edge at the exact resolved
+# release; report it upstream and drop the entry once a release declares it.
 packageExtensions:
     # 3.9.0's dist/util/resolution/cargo-targets.js imports smol-toml, which
     # only the full @lzehrung/codegraph package declares.
     "@lzehrung/codegraph-core@3.9.0":
         dependencies:
-            smol-toml: ^1.9.1
+            smol-toml: 1.9.1
 minimumReleaseAgeExclude:
     - "@types/node@26.6.12"
     - "@lzehrung/codegraph-core@3.9.0"

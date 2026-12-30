@@ -30,7 +30,7 @@
     "fs-ext": "catalog:",
     "jsonc-parser": "3.3.1",
     "smol-toml": "catalog:",
-    "write-file-atomic": "^8.0.0",
+    "write-file-atomic": "8.0.0",
     "yaml": "catalog:"
   },
   "scripts": {
@@ -42,7 +42,7 @@
   "devDependencies": {
     "@types/fs-ext": "catalog:",
     "@types/node": "catalog:",
-    "@types/write-file-atomic": "^4.0.3",
+    "@types/write-file-atomic": "4.0.3",
     "typescript": "catalog:"
   }
 }
