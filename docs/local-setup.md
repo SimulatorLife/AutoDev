@@ -230,8 +230,8 @@ A release that changes the ingress itself goes live only by replacing it, and
 the running ingress allows that only when nothing it owns would be lost.
 
 1. **Before anything is built or published**, the installer asks the running
-   ingress what it owns. Work that never ends by itself refuses the install
-   there, with nothing changed. Work that is still running is announced.
+   ingress what it owns. Work that never ends by itself, or an ingress that
+   serves but does not say what it owns, refuses the install there, with nothing changed. Work that is still running is announced.
 2. **At the hand-over**, the installer waits up to 10 minutes for running work,
    with the Router still admitting new work. It then closes admission and waits
    up to 30 seconds for the rest. A refusal reopens admission.

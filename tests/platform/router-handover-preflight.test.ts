@@ -45,10 +45,10 @@ function maintenance(blockers: readonly IngressMaintenanceBlocker[]): IngressMai
 }
 
 test("only a release that replaces the Router is refused for work the Router would lose, or announced as waiting", async () => {
-    const check = async (blockers: readonly IngressMaintenanceBlocker[] | null, isIngressChanging: boolean) => {
+    const check = async (blockers: readonly IngressMaintenanceBlocker[] | "silent" | null, isIngressChanging: boolean) => {
         let comparisons = 0;
         const evidence: RouterHandoverEvidence = {
-            query: async () => (blockers ? { status: STATUS, maintenance: maintenance(blockers) } : null),
+            query: async () => (blockers ? { status: STATUS, maintenance: blockers === "silent" ? null : maintenance(blockers) } : null),
             doesIngressChange: async () => {
                 comparisons += 1;
                 return isIngressChanging;
@@ -66,6 +66,9 @@ test("only a release that replaces the Router is refused for work the Router wou
     assert.deepEqual(await check([STUCK, RUNNING], false), { comparisons: 1, error: null, stderr: "" }, "a worker-only release needs no hand-over");
     const refused = await check([STUCK, RUNNING], true);
     assert.match(refused.error?.message ?? "", /chatgpt:stuck.*autodev xacpx inspect.*Nothing was installed or changed/su);
+    const silent = await check("silent", true);
+    assert.match(silent.error?.message ?? "", /does not report the work it owns.*Nothing was installed or changed/su);
+    assert.deepEqual(await check("silent", false), { comparisons: 1, error: null, stderr: "" });
     const waiting = await check([RUNNING], true);
     assert.equal(waiting.error, null);
     assert.match(waiting.stderr, /2 delegated_executions.*waits up to 10 minutes/su);

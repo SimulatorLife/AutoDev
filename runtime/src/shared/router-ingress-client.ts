@@ -285,6 +285,12 @@ export async function requestLiveXacpxRecovery(controlSocket: string, controlTok
 }
 
 /**
+Answering takes the ingress a round trip to its worker, which a busy host can
+hold up for seconds.
+*/
+export const INGRESS_MAINTENANCE_TIMEOUT_MS = 10_000;
+
+/**
 The ingress's maintenance status, or null when it has none to give: it cannot
 be reached, or it runs a release without the maintenance contract.
 */
@@ -295,7 +301,7 @@ export async function queryIngressMaintenance(controlSocket: string, controlToke
             controlToken,
             method: "GET",
             pathname: INGRESS_MAINTENANCE_PATH,
-            timeoutMs: 3000
+            timeoutMs: INGRESS_MAINTENANCE_TIMEOUT_MS
         });
         const status = ingressMaintenanceStatusSchema.safeParse(result.body);
         return result.status === 200 && status.success ? status.data : null;
@@ -317,7 +323,7 @@ export async function requestIngressMaintenance(
         method: "POST",
         pathname: `${INGRESS_MAINTENANCE_PATH}/${action}`,
         body: request,
-        timeoutMs: 10_000
+        timeoutMs: INGRESS_MAINTENANCE_TIMEOUT_MS
     });
     if (result.status !== 200) throw new Error(`Router ingress maintenance ${action} was refused (HTTP ${result.status}).`);
     const status = ingressMaintenanceStatusSchema.safeParse(result.body);

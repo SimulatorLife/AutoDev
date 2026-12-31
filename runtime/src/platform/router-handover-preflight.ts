@@ -9,6 +9,7 @@ import { ConfigError } from "@simulatorlife/autodev-runtime/config";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 
 import {
+    INGRESS_MAINTENANCE_TIMEOUT_MS,
     ingressControlSocketPath,
     type IngressMaintenanceStatus,
     type IngressStatusResponse,
@@ -23,9 +24,10 @@ import { doesServingIngressDiffer } from "./service-restart.ts";
 export interface RouterHandoverEvidence {
     /**
     The serving ingress, or null when none can be asked. Starting or repairing
-    that Router is the service restart's decision, not this check's.
+    that Router is the service restart's decision, not this check's. Its
+    `maintenance` is null when it serves but does not say what it owns.
     */
-    readonly query: () => Promise<{ readonly status: IngressStatusResponse; readonly maintenance: IngressMaintenanceStatus } | null>;
+    readonly query: () => Promise<{ readonly status: IngressStatusResponse; readonly maintenance: IngressMaintenanceStatus | null } | null>;
     /**
     Whether this checkout would give the Router a different ingress.
     */
@@ -38,8 +40,11 @@ function installedRouterEvidence(repositoryRoot: string, codexHome: string): Rou
             const token = readIngressControlSecret(codexHome);
             if (!token) return null;
             const socket = ingressControlSocketPath(codexHome);
-            const [status, maintenance] = await Promise.all([queryIngressStatus(socket, token), queryIngressMaintenance(socket, token)]);
-            return status && maintenance ? { status, maintenance } : null;
+            const [status, maintenance] = await Promise.all([
+                queryIngressStatus(socket, token, INGRESS_MAINTENANCE_TIMEOUT_MS),
+                queryIngressMaintenance(socket, token)
+            ]);
+            return status ? { status, maintenance } : null;
         },
         doesIngressChange: async (status) => {
             const tree = runtimeSourceTree(repositoryRoot, codexHome);
@@ -64,8 +69,9 @@ export async function assertRouterCanBeHandedOver(
 ): Promise<void> {
     const observed = await evidence.query();
     if (!observed) return;
-    const refusal = unsettlingRefusal(observed.maintenance);
-    const running = runningWork(observed.maintenance);
+    const { maintenance } = observed;
+    const refusal = maintenance ? unsettlingRefusal(maintenance) : "it serves, but does not report the work it owns";
+    const running = maintenance ? runningWork(maintenance) : null;
     if ((!refusal && !running) || !(await evidence.doesIngressChange(observed.status))) return;
     if (refusal) {
         throw new ConfigError(
