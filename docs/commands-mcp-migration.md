@@ -47,11 +47,11 @@ Requiring XACPX to allocate another model for every such operation introduces la
 
 ### Alternatives considered
 
-| Approach | Benefits | Costs and decision |
-| --- | --- | --- |
-| DesktopCommanderMCP replacing filesystem | Maintained TypeScript project; filesystem, search, interactive terminal and background process management in one backend | Different file schemas/edit semantics; command blocklist rather than proven exact argv grants; extra configuration, process ownership and confinement work; larger surface. Not selected. |
-| Separate third-party allowlisted shell MCP | Potentially less first-party registration code | Evaluated candidates have limited adoption, maintenance or authorization/lifecycle fit; generic shell tools require additional parsing and enforcement. Not selected absent better evidence. |
-| SDK + Execa, retain filesystem | Reuses maintained dependencies and existing authorization; distinct named tools; no new shell parser or task runner | Requires a thin domain-specific integration and proof of lifecycle/confinement. Selected. |
+| Approach                                   | Benefits                                                                                                                 | Costs and decision                                                                                                                                                                           |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| DesktopCommanderMCP replacing filesystem   | Maintained TypeScript project; filesystem, search, interactive terminal and background process management in one backend | Different file schemas/edit semantics; command blocklist rather than proven exact argv grants; extra configuration, process ownership and confinement work; larger surface. Not selected.    |
+| Separate third-party allowlisted shell MCP | Potentially less first-party registration code                                                                           | Evaluated candidates have limited adoption, maintenance or authorization/lifecycle fit; generic shell tools require additional parsing and enforcement. Not selected absent better evidence. |
+| SDK + Execa, retain filesystem             | Reuses maintained dependencies and existing authorization; distinct named tools; no new shell parser or task runner      | Requires a thin domain-specific integration and proof of lifecycle/confinement. Selected.                                                                                                    |
 
 Dependency-first development means minimizing owned implementation, not adding a dependency merely to avoid a small composition layer. Avoid reimplementing subprocess handling, MCP transports, schema validation, telemetry or agent orchestration.
 
@@ -70,20 +70,20 @@ flowchart TD
 
 The same role and workspace receive the same semantic command capabilities across providers and enrolled desktop, IDE, standalone CLI and web interfaces, whether Runtime-initiated or externally initiated. See the canonical [unified client integration target](autodev-console-target-state.md#unified-desktop-ide-cli-and-external-agent-integration). ChatGPT is not a special execution path. The backend does not require an AI provider or delegation to execute a command. There is no direct-provider connection or unsandboxed fallback.
 
-| Responsibility | Owner |
-| --- | --- |
-| Task bodies | Existing project configuration (e.g. package.json scripts, Makefile) |
-| Approved executable/argv definitions | One operator-controlled command catalogue |
-| Roles, workspace grants, revocation | Canonical Runtime execution contract and authenticated ingress |
-| Backend declaration | RuleSync MCP catalogue |
-| MCP protocol, discovery, task primitives | Official MCP TypeScript SDK |
-| Process execution and cancellation | Execa |
-| Schema validation | Zod |
-| Transport and routing | Supergateway |
-| Filesystem, process, network and credential confinement | Existing OS sandbox infrastructure, generalized where necessary |
-| Observed execution | Existing OpenTelemetry/OpenLIT pipeline |
-| Installation, health, reconciliation | Runtime installer and existing MCP management surface |
-| Agent delegation | XACPX, unchanged |
+| Responsibility                                          | Owner                                                                |
+| ------------------------------------------------------- | -------------------------------------------------------------------- |
+| Task bodies                                             | Existing project configuration (e.g. package.json scripts, Makefile) |
+| Approved executable/argv definitions                    | One operator-controlled command catalogue                            |
+| Roles, workspace grants, revocation                     | Canonical Runtime execution contract and authenticated ingress       |
+| Backend declaration                                     | RuleSync MCP catalogue                                               |
+| MCP protocol, discovery, task primitives                | Official MCP TypeScript SDK                                          |
+| Process execution and cancellation                      | Execa                                                                |
+| Schema validation                                       | Zod                                                                  |
+| Transport and routing                                   | Supergateway                                                         |
+| Filesystem, process, network and credential confinement | Existing OS sandbox infrastructure, generalized where necessary      |
+| Observed execution                                      | Existing OpenTelemetry/OpenLIT pipeline                              |
+| Installation, health, reconciliation                    | Runtime installer and existing MCP management surface                |
+| Agent delegation                                        | XACPX, unchanged                                                     |
 
 Retain `@modelcontextprotocol/server-filesystem` as the file-interaction surface for reads and edits. The Commands MCP also exposes `delete_file` and `delete_directory` as catalogued, single-path workspace mutations; it is not a substitute for ordinary file access. This migration does not by itself require removing provider-native shell tools; they remain subject to the existing execution contract.
 
@@ -178,25 +178,26 @@ launchd services and the live provider surfaces still carry the previous state.
   same checkout: the Commands workspace lease serializes Commands operations,
   not arbitrary host processes.
 
-  The `autodev` and `pnpm-node` install commands expose a validated optional
-  `workspaces` selector: pnpm installs the selected package directories and their
-  transitive workspace dependencies, while a call without a selector retains the
-  full-workspace install. Explicit installs disable pnpm's optimistic repeat
-  shortcut so the real layout is checked. Validation uses `verifyDepsBeforeRun:
-  error` rather than implicitly installing dependencies. The broker marks an
-  installation incomplete in private workspace-specific state before starting it
-  under the exclusive lease; failure or interruption leaves the marker in place.
-  The marker is recovery state, not a command admission restriction. All
-  commands, including builds, formatting, lint fixes and filtered installs,
-  remain available under their normal authorization and lease rules. Native
-  pnpm verification rejects stale manifest or lockfile state; missing files
-  needed by a command surface through its actual execution result. Neither
-  successful checks nor successful filtered retries clear a pre-existing
-  marker, since they cannot certify the whole dependency tree. A full
-  `install_dependencies({})` after an incomplete install enables pnpm's
-  native force mode and clears the marker on success. Ordinary filtered
-  installs do not force a workspace-wide repair. The selector does not grant
-  control over package proxies or stores belonging to another workspace.
+    The `autodev` and `pnpm-node` install commands expose a validated optional
+    `workspaces` selector: pnpm installs the selected package directories and their
+    transitive workspace dependencies, while a call without a selector retains the
+    full-workspace install. Explicit installs disable pnpm's optimistic repeat
+    shortcut so the real layout is checked. Validation uses `verifyDepsBeforeRun:
+error` rather than implicitly installing dependencies. The broker marks an
+    installation incomplete in private workspace-specific state before starting it
+    under the exclusive lease; failure or interruption leaves the marker in place.
+    The marker is recovery state, not a command admission restriction. All
+    commands, including builds, formatting, lint fixes and filtered installs,
+    remain available under their normal authorization and lease rules. Native
+    pnpm verification rejects stale manifest or lockfile state; missing files
+    needed by a command surface through its actual execution result. Neither
+    successful checks nor successful filtered retries clear a pre-existing
+    marker, since they cannot certify the whole dependency tree. A full
+    `install_dependencies({})` after an incomplete install enables pnpm's
+    native force mode and clears the marker on success. Ordinary filtered
+    installs do not force a workspace-wide repair. The selector does not grant
+    control over package proxies or stores belonging to another workspace.
+
 - **Local IPC is an explicitly approved command capability, separate from
   workspace effects.** A non-Git validation or workspace mutation command
   that declares `allowsLocalListening` may bind, accept and connect on
@@ -486,61 +487,61 @@ the evidence.
 
 #### Fixed by this audit
 
-| Criterion | Gap found | Fix and evidence |
-| --- | --- | --- |
-| Valid/invalid catalogue, **duplicate names** -> actionable rejection | `JSON.parse` silently kept the last of two equal keys in both the backend's approved-catalogue read and the installer's approval read, so a reviewed definition could differ from the granted one | `parseCommandCatalogueText` rejects any key declared twice in one object (`DUPLICATE_CATALOGUE_KEY`), used by `commands-main.ts` and `command-catalogue-install.ts`. Tests: "a catalogue that declares one key twice is rejected, not silently resolved", "an installed catalogue that declares a key twice grants nothing", "a checkout catalogue that declares a command twice is never installed" |
-| Exit codes and **startup failure** -> truthful distinct outcomes; missing executables distinguishable from infrastructure errors | An executable that vanished after admission was reported as a generic `infrastructure_error` | `prepareCommand` raises `CommandExecutableUnavailableError`; the result is `startup_failure` with `exitCode: null`. Test: "an approved executable that disappeared is a startup failure, not a command that ran" |
-| Native task status semantics | A non-succeeded command made a `failed` task whose result did not set `isError`, so the result and the task disagreed | Non-succeeded results carry `isError: true`. Test: "a command that fails is a failed task, and never a completed one" |
-| Excess output/expired retention -> bounded storage, **secure cleanup** | A backend that died between writing and renaming a record left a `.tmp` file holding a result body forever | Reconciliation removes temporary records whose writer process is gone and keeps a live writer's. Test: "a partial record a dead backend left behind is removed, a live writer's is kept" |
-| Access **host IPC** -> denied | Only asserted on the profile text | Real-OS test with a positive control: "a confined command cannot reach a host IPC service" (`notifyutil` answers on the host and fails under the profile; adding `(allow mach-lookup)` makes it answer, so the test can go red) |
+| Criterion                                                                                                                        | Gap found                                                                                                                                                                                         | Fix and evidence                                                                                                                                                                                                                                                                                                                                                                                     |
+| -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Valid/invalid catalogue, **duplicate names** -> actionable rejection                                                             | `JSON.parse` silently kept the last of two equal keys in both the backend's approved-catalogue read and the installer's approval read, so a reviewed definition could differ from the granted one | `parseCommandCatalogueText` rejects any key declared twice in one object (`DUPLICATE_CATALOGUE_KEY`), used by `commands-main.ts` and `command-catalogue-install.ts`. Tests: "a catalogue that declares one key twice is rejected, not silently resolved", "an installed catalogue that declares a key twice grants nothing", "a checkout catalogue that declares a command twice is never installed" |
+| Exit codes and **startup failure** -> truthful distinct outcomes; missing executables distinguishable from infrastructure errors | An executable that vanished after admission was reported as a generic `infrastructure_error`                                                                                                      | `prepareCommand` raises `CommandExecutableUnavailableError`; the result is `startup_failure` with `exitCode: null`. Test: "an approved executable that disappeared is a startup failure, not a command that ran"                                                                                                                                                                                     |
+| Native task status semantics                                                                                                     | A non-succeeded command made a `failed` task whose result did not set `isError`, so the result and the task disagreed                                                                             | Non-succeeded results carry `isError: true`. Test: "a command that fails is a failed task, and never a completed one"                                                                                                                                                                                                                                                                                |
+| Excess output/expired retention -> bounded storage, **secure cleanup**                                                           | A backend that died between writing and renaming a record left a `.tmp` file holding a result body forever                                                                                        | Reconciliation removes temporary records whose writer process is gone and keeps a live writer's. Test: "a partial record a dead backend left behind is removed, a live writer's is kept"                                                                                                                                                                                                             |
+| Access **host IPC** -> denied                                                                                                    | Only asserted on the profile text                                                                                                                                                                 | Real-OS test with a positive control: "a confined command cannot reach a host IPC service" (`notifyutil` answers on the host and fails under the profile; adding `(allow mach-lookup)` makes it answer, so the test can go red)                                                                                                                                                                      |
 
 #### Verified
 
-| Criterion | Evidence (test names) |
-| --- | --- |
-| Registration/discovery: only effective named definitions | "a client discovers exactly the commands its role holds, and runs one"; "a role with a narrower grant sees only its own commands"; "registered commands match discovery, ..."; "a command may be restricted to the workspaces it names" |
-| Extra input, executable, argv, cwd, env overrides rejected before subprocess | "parameters are validated, substituted literally, and never interpolated"; "the catalogue is strict, and a parameter is only ever a whole argument" |
-| Trusted executable resolution; PATH/workspace shadowing denied | "trusted executables never resolve out of the workspace"; "the confined PATH prefers an admitted Runtime Node over workspace shims" |
-| Shell interpolation | "a confined command keeps literal arguments, ..." |
-| Output bounds | "output beyond the bound is reported as truncated ..."; "a command's output is bounded and its exit status is the observed one" |
-| Deadline and cancellation | "a command that outlives its deadline is stopped and reported as timed out"; "a cancelled command is stopped and reported as cancelled"; "registered commands match discovery, and request cancellation and revocation stop execution" |
-| Env filtering | "a command's environment carries no operator credentials and no host paths"; "a confined command cannot read the operator's Git configuration" |
-| Concurrent requests: workspace serialization | "a workspace lease is exclusive across sessions and released on completion"; "an old lease is not proof that its command stopped"; "a settled lease whose holder and command are both gone is taken over"; "a lease whose command is still running is never taken over". Busy admission is rejected, not queued (no queue exists, so no queue time is observed) |
-| Configuration drift | execution-contract `--check` above; "the installed catalogue is a valid, generic catalogue"; approval suite |
-| Unlisted command, unknown role, read-only role | "a read-only role is refused the command surface entirely"; "a role's grant decides the effective command set, ..." |
-| Traversal and symlink escape | "a symlink in the workspace cannot be used to reach outside it"; "the admitted command workspace cannot be redirected after scope resolution"; "workspace keys are physical, ..." |
-| Replace executable or edit effective policy; no self-escalation | "replacing the approved catalogue revokes the grant"; "approved catalogue reads reject symlinks, shared hard links and writable modes"; "the server refuses to start when the approved catalogue is inside the workspace"; "an agent's edit to the checkout catalogue is not approved by a reinstall" |
-| Workspace is AutoDev's own checkout | "a command in AutoDev's own checkout cannot change the effective policy" |
-| Read secrets, write outside workspace | "a confined command keeps literal arguments, cannot write outside the workspace and cannot read secrets"; "confined commands can use private Runtime roots without reading sibling Runtime state" |
-| Unauthorized network | "a confined command reaches the registry proxy's port and nothing else"; "only a dependency install may reach the network, and only the registry proxy" |
-| Scoped GitHub push | "a broker-owned GitHub proxy pushes only one explicit branch through a local Git HTTP fixture"; "GitHub push policy rejects unsupported remotes and malformed catalogue branches"; "cancelling a scoped GitHub proxy aborts its upstream request". The fixture uses a local bare repository and has no live remote effect. |
-| Descendant escape and detached descendants | the four `command-process-tree` tests |
-| Shared cache cross-contamination | "two workspaces never share a writable cache" |
-| Revoked or forged grant | "a command whose grant ends mid-flight is failed, not left running"; "the task store refuses every operation once the grant is revoked" |
-| List/read/result/cancel another session's task | Backend: "the task store isolates explicit and absent transport sessions". Gateway pool: "a task is visible only to the session or conversation that created it" |
-| Sandbox available and really confining | "the host's sandbox tooling really confines, so the negative tests mean something" |
-| Short command; long command as native task | "the native task lifecycle is available to a client that drives it"; a client that requests progress receives bounded live output updates, then a terminal task result with nonempty content and matching structured status; hosted command results with structured status are given a text result when an upstream omits content |
-| Pool reaping, idle and session timeouts | "native task handles retain their backend past idle and unrelated RPC timeout"; "a retained task prevents conversation eviction until its retention expires"; "a native terminal status notification releases retention without a client poll" |
-| Crash/restart: no false completion or replay | "a task whose backend ended is failed, never completed, and is not replayed"; "a finished task keeps its result ..."; "a live backend's task is not reconciled by a sibling backend"; "a command that is still running when the backend closes is failed, never completed" |
-| Duplicate/uncertain submission | "an uncertain task creation is not treated as idle or safe to retry"; no automatic retry exists in the backend |
-| Bounded retention | "the task store is bounded by count and by retention"; "the task store's records are private to their scope" |
-| Commit attribution (temporary repository) | "a commit made through the command surface is attributed to the agent" |
-| Execution spans without content | "command execution spans reuse the MCP tracer without double-counting or leaking command content" |
-| Approval state on `get-mcp-catalog` | the four `control-api-commands-approval` tests |
+| Criterion                                                                    | Evidence (test names)                                                                                                                                                                                                                                                                                                                                           |
+| ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Registration/discovery: only effective named definitions                     | "a client discovers exactly the commands its role holds, and runs one"; "a role with a narrower grant sees only its own commands"; "registered commands match discovery, ..."; "a command may be restricted to the workspaces it names"                                                                                                                         |
+| Extra input, executable, argv, cwd, env overrides rejected before subprocess | "parameters are validated, substituted literally, and never interpolated"; "the catalogue is strict, and a parameter is only ever a whole argument"                                                                                                                                                                                                             |
+| Trusted executable resolution; PATH/workspace shadowing denied               | "trusted executables never resolve out of the workspace"; "the confined PATH prefers an admitted Runtime Node over workspace shims"                                                                                                                                                                                                                             |
+| Shell interpolation                                                          | "a confined command keeps literal arguments, ..."                                                                                                                                                                                                                                                                                                               |
+| Output bounds                                                                | "output beyond the bound is reported as truncated ..."; "a command's output is bounded and its exit status is the observed one"                                                                                                                                                                                                                                 |
+| Deadline and cancellation                                                    | "a command that outlives its deadline is stopped and reported as timed out"; "a cancelled command is stopped and reported as cancelled"; "registered commands match discovery, and request cancellation and revocation stop execution"                                                                                                                          |
+| Env filtering                                                                | "a command's environment carries no operator credentials and no host paths"; "a confined command cannot read the operator's Git configuration"                                                                                                                                                                                                                  |
+| Concurrent requests: workspace serialization                                 | "a workspace lease is exclusive across sessions and released on completion"; "an old lease is not proof that its command stopped"; "a settled lease whose holder and command are both gone is taken over"; "a lease whose command is still running is never taken over". Busy admission is rejected, not queued (no queue exists, so no queue time is observed) |
+| Configuration drift                                                          | execution-contract `--check` above; "the installed catalogue is a valid, generic catalogue"; approval suite                                                                                                                                                                                                                                                     |
+| Unlisted command, unknown role, read-only role                               | "a read-only role is refused the command surface entirely"; "a role's grant decides the effective command set, ..."                                                                                                                                                                                                                                             |
+| Traversal and symlink escape                                                 | "a symlink in the workspace cannot be used to reach outside it"; "the admitted command workspace cannot be redirected after scope resolution"; "workspace keys are physical, ..."                                                                                                                                                                               |
+| Replace executable or edit effective policy; no self-escalation              | "replacing the approved catalogue revokes the grant"; "approved catalogue reads reject symlinks, shared hard links and writable modes"; "the server refuses to start when the approved catalogue is inside the workspace"; "an agent's edit to the checkout catalogue is not approved by a reinstall"                                                           |
+| Workspace is AutoDev's own checkout                                          | "a command in AutoDev's own checkout cannot change the effective policy"                                                                                                                                                                                                                                                                                        |
+| Read secrets, write outside workspace                                        | "a confined command keeps literal arguments, cannot write outside the workspace and cannot read secrets"; "confined commands can use private Runtime roots without reading sibling Runtime state"                                                                                                                                                               |
+| Unauthorized network                                                         | "a confined command reaches the registry proxy's port and nothing else"; "only a dependency install may reach the network, and only the registry proxy"                                                                                                                                                                                                         |
+| Scoped GitHub push                                                           | "a broker-owned GitHub proxy pushes only one explicit branch through a local Git HTTP fixture"; "GitHub push policy rejects unsupported remotes and malformed catalogue branches"; "cancelling a scoped GitHub proxy aborts its upstream request". The fixture uses a local bare repository and has no live remote effect.                                      |
+| Descendant escape and detached descendants                                   | the four `command-process-tree` tests                                                                                                                                                                                                                                                                                                                           |
+| Shared cache cross-contamination                                             | "two workspaces never share a writable cache"                                                                                                                                                                                                                                                                                                                   |
+| Revoked or forged grant                                                      | "a command whose grant ends mid-flight is failed, not left running"; "the task store refuses every operation once the grant is revoked"                                                                                                                                                                                                                         |
+| List/read/result/cancel another session's task                               | Backend: "the task store isolates explicit and absent transport sessions". Gateway pool: "a task is visible only to the session or conversation that created it"                                                                                                                                                                                                |
+| Sandbox available and really confining                                       | "the host's sandbox tooling really confines, so the negative tests mean something"                                                                                                                                                                                                                                                                              |
+| Short command; long command as native task                                   | "the native task lifecycle is available to a client that drives it"; a client that requests progress receives bounded live output updates, then a terminal task result with nonempty content and matching structured status; hosted command results with structured status are given a text result when an upstream omits content                               |
+| Pool reaping, idle and session timeouts                                      | "native task handles retain their backend past idle and unrelated RPC timeout"; "a retained task prevents conversation eviction until its retention expires"; "a native terminal status notification releases retention without a client poll"                                                                                                                  |
+| Crash/restart: no false completion or replay                                 | "a task whose backend ended is failed, never completed, and is not replayed"; "a finished task keeps its result ..."; "a live backend's task is not reconciled by a sibling backend"; "a command that is still running when the backend closes is failed, never completed"                                                                                      |
+| Duplicate/uncertain submission                                               | "an uncertain task creation is not treated as idle or safe to retry"; no automatic retry exists in the backend                                                                                                                                                                                                                                                  |
+| Bounded retention                                                            | "the task store is bounded by count and by retention"; "the task store's records are private to their scope"                                                                                                                                                                                                                                                    |
+| Commit attribution (temporary repository)                                    | "a commit made through the command surface is attributed to the agent"                                                                                                                                                                                                                                                                                          |
+| Execution spans without content                                              | "command execution spans reuse the MCP tracer without double-counting or leaking command content"                                                                                                                                                                                                                                                               |
+| Approval state on `get-mcp-catalog`                                          | the four `control-api-commands-approval` tests                                                                                                                                                                                                                                                                                                                  |
 
 #### Blocked
 
-| Criterion | Reason |
-| --- | --- |
-| Gateway and provider acceptance (ChatGPT ingress, Codex, Claude, Antigravity, MiniMax Code, Copilot, OpenCLI ChatGPT/Gemini); concrete ChatGPT development scenario | Needs an installed deployment: the installer restarts launchd services and reconnects live sessions. Not done here by constraint |
-| Live GitHub push and catalogue rollout | The implementation is exercised against a local Git HTTP backend only. No live GitHub credentials or remote effects were used; the catalogue revision still needs installation before live acceptance. |
-| Native task negotiation through Supergateway, tunnel and real clients; client disconnect/reconnect over the live gateway | Same: requires the installed gateway. The pool and backend behaviour is proven in source tests only |
-| Metrics (counts, latency, active work, denials, cleanup) | Implemented in `runtime/src/mcp/mcp-telemetry.ts` (`autodev.command.executions`, `autodev.command.duration`, `autodev.command.active`, `autodev.command.denials`, `autodev.command.cleanups` plus `autodev.mcp.tool_calls` and `autodev.mcp.tool_call.duration`) with bounded dimensions and in-memory metric reader regression coverage; live collector reachability from the confined backend remains an installed-acceptance check |
-| Installer reconciliation, rollback, health and Console MCP management live | Installed-state evidence; the source surfaces are tested (approval suite, `get-mcp-catalog` publication) |
-| Mount escape | Not testable without privileged mount creation; covered only by physical-path canonicalization and the default-deny profile |
-| `sandbox-exec` exec failure after admission | `sandbox-exec` exits 71 when it cannot exec the approved executable, which a command can also exit with, so a failure in the microseconds between `prepareCommand`'s check and the exec is reported as `failed` with exit 71 rather than `startup_failure` |
-| Retention limit shared across sessions | The 32-task bound is per role/workspace scope, not per session, so one session can fill it and make another's submission fail with "retention limit reached" until records expire. Fails closed; fairness needs per-conversation identity the backend does not receive (the pool owns it) |
-| Hostile registry body; detached descendant whose parent exits between sweeps; one state home across providers | Residuals already recorded in section 13 and "Command state admission" |
+| Criterion                                                                                                                                                           | Reason                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Gateway and provider acceptance (ChatGPT ingress, Codex, Claude, Antigravity, MiniMax Code, Copilot, OpenCLI ChatGPT/Gemini); concrete ChatGPT development scenario | Needs an installed deployment: the installer restarts launchd services and reconnects live sessions. Not done here by constraint                                                                                                                                                                                                                                                                                                      |
+| Live GitHub push and catalogue rollout                                                                                                                              | The implementation is exercised against a local Git HTTP backend only. No live GitHub credentials or remote effects were used; the catalogue revision still needs installation before live acceptance.                                                                                                                                                                                                                                |
+| Native task negotiation through Supergateway, tunnel and real clients; client disconnect/reconnect over the live gateway                                            | Same: requires the installed gateway. The pool and backend behaviour is proven in source tests only                                                                                                                                                                                                                                                                                                                                   |
+| Metrics (counts, latency, active work, denials, cleanup)                                                                                                            | Implemented in `runtime/src/mcp/mcp-telemetry.ts` (`autodev.command.executions`, `autodev.command.duration`, `autodev.command.active`, `autodev.command.denials`, `autodev.command.cleanups` plus `autodev.mcp.tool_calls` and `autodev.mcp.tool_call.duration`) with bounded dimensions and in-memory metric reader regression coverage; live collector reachability from the confined backend remains an installed-acceptance check |
+| Installer reconciliation, rollback, health and Console MCP management live                                                                                          | Installed-state evidence; the source surfaces are tested (approval suite, `get-mcp-catalog` publication)                                                                                                                                                                                                                                                                                                                              |
+| Mount escape                                                                                                                                                        | Not testable without privileged mount creation; covered only by physical-path canonicalization and the default-deny profile                                                                                                                                                                                                                                                                                                           |
+| `sandbox-exec` exec failure after admission                                                                                                                         | `sandbox-exec` exits 71 when it cannot exec the approved executable, which a command can also exit with, so a failure in the microseconds between `prepareCommand`'s check and the exec is reported as `failed` with exit 71 rather than `startup_failure`                                                                                                                                                                            |
+| Retention limit shared across sessions                                                                                                                              | The 32-task bound is per role/workspace scope, not per session, so one session can fill it and make another's submission fail with "retention limit reached" until records expire. Fails closed; fairness needs per-conversation identity the backend does not receive (the pool owns it)                                                                                                                                             |
+| Hostile registry body; detached descendant whose parent exits between sweeps; one state home across providers                                                       | Residuals already recorded in section 13 and "Command state admission"                                                                                                                                                                                                                                                                                                                                                                |
 
 ### What is still open
 
@@ -636,34 +637,34 @@ Illustrative YAML (not currently supported configuration):
 ```yaml
 version: 1
 commands:
-  install_dependencies:
-    description: Install dependencies and regenerate the lockfile.
-    executable: pnpm
-    args: ["install", "--no-frozen-lockfile"]
-    timeoutMs: 600000
-    executionClass: dependency_install
-    concurrency: exclusive
-  typecheck:
-    description: Run project type checking.
-    executable: pnpm
-    args: ["run", "typecheck"]
-    timeoutMs: 300000
-    executionClass: validation
-    concurrency: exclusive
-  test:
-    description: Run the regression suite.
-    executable: pnpm
-    args: ["test"]
-    timeoutMs: 900000
-    executionClass: validation
-    concurrency: exclusive
-  lint_fix:
-    description: Apply automated lint corrections.
-    executable: pnpm
-    args: ["run", "lint:fix"]
-    timeoutMs: 300000
-    executionClass: workspace_mutation
-    concurrency: exclusive
+    install_dependencies:
+        description: Install dependencies and regenerate the lockfile.
+        executable: pnpm
+        args: ["install", "--no-frozen-lockfile"]
+        timeoutMs: 600000
+        executionClass: dependency_install
+        concurrency: exclusive
+    typecheck:
+        description: Run project type checking.
+        executable: pnpm
+        args: ["run", "typecheck"]
+        timeoutMs: 300000
+        executionClass: validation
+        concurrency: exclusive
+    test:
+        description: Run the regression suite.
+        executable: pnpm
+        args: ["test"]
+        timeoutMs: 900000
+        executionClass: validation
+        concurrency: exclusive
+    lint_fix:
+        description: Apply automated lint corrections.
+        executable: pnpm
+        args: ["run", "lint:fix"]
+        timeoutMs: 300000
+        executionClass: workspace_mutation
+        concurrency: exclusive
 ```
 
 Calibrate these provisional maximum durations using observed runs. They are not a mandate to weaken test performance thresholds. Configuration must be generic enough to express e.g. uv run pytest, cargo check --workspace or make build without changing server code. Project-declared scripts are untrusted candidates, not automatic grants.
@@ -684,19 +685,19 @@ Register each command through the SDK as an individually discoverable named MCP 
 
 A no-argument call keeps the command's whole-project default where one is meaningful. Commands whose default would be ambiguous or destructive have none: `git_add` and `git_unstage` take `paths` or `all: true` (exactly one), `git_blame` exactly one existing file, and `git_show`, `git_merge_base` and `git_commit` their required options.
 
-| Command | Selectors and options | Scoped execution |
-| --- | --- | --- |
-| `test` | `workspaces`, `paths` (test files or directories containing tests), `testNamePattern` | `pnpm run check:scoped -- test` |
-| `typecheck` | `workspaces` (plus dependents and root), `paths` resolved to owning packages | `check:scoped -- typecheck` |
-| `lint`, `lint_fix`, `format_check`, `format_fix` | `workspaces`, `paths` | `check:scoped -- lint` / `lint:fix` / `format:check` / `format` |
-| `build` | `workspaces` | `check:scoped -- build` |
-| `knip` | `workspaces`, `production` | `check:scoped -- knip` |
-| `duplicates` | `paths`, `similarity` | `check:scoped -- duplicates` |
-| `git_status`, `git_log`, `git_ls_files` | `paths` (literal pathspecs) | |
-| `git_diff` | `paths`, `staged`, `format` (`patch`, `stat`, `name_only`, `name_status`) | |
-| `git_show` | `revision`, `paths` | |
-| `git_blame` | exactly one existing file | |
-| `git_add`, `git_unstage` | exactly one of `paths` or `all` | |
+| Command                                          | Selectors and options                                                                 | Scoped execution                                                |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `test`                                           | `workspaces`, `paths` (test files or directories containing tests), `testNamePattern` | `pnpm run check:scoped -- test`                                 |
+| `typecheck`                                      | `workspaces` (plus dependents and root), `paths` resolved to owning packages          | `check:scoped -- typecheck`                                     |
+| `lint`, `lint_fix`, `format_check`, `format_fix` | `workspaces`, `paths`                                                                 | `check:scoped -- lint` / `lint:fix` / `format:check` / `format` |
+| `build`                                          | `workspaces`                                                                          | `check:scoped -- build`                                         |
+| `knip`                                           | `workspaces`, `production`                                                            | `check:scoped -- knip`                                          |
+| `duplicates`                                     | `paths`, `similarity`                                                                 | `check:scoped -- duplicates`                                    |
+| `git_status`, `git_log`, `git_ls_files`          | `paths` (literal pathspecs)                                                           |                                                                 |
+| `git_diff`                                       | `paths`, `staged`, `format` (`patch`, `stat`, `name_only`, `name_status`)             |                                                                 |
+| `git_show`                                       | `revision`, `paths`                                                                   |                                                                 |
+| `git_blame`                                      | exactly one existing file                                                             |                                                                 |
+| `git_add`, `git_unstage`                         | exactly one of `paths` or `all`                                                       |                                                                 |
 
 `scripts/run-scoped-check.ts` (`pnpm run check:scoped`) is the zero-shell runner behind every scoped run. It resolves packages the same way, runs tests per package with the Runtime's state-isolation preload and the `[host] ` skip pattern, runs each package's own `typecheck`/`build` script (the root's `<check>:root` script when present), and keeps lint and format within the canonical source scope. The canonical `lint`, `lint:fix`, `format` and `format:check` scripts call the same runner. The server resolves workspace, executable, argv, environment and policy from trusted context. Do not expose a generic execute(command, args, cwd, env) tool, shell string, arbitrary stdin or PID manipulation.
 
@@ -704,13 +705,13 @@ Return structured results using native MCP structured content and task contracts
 
 ```json
 {
-  "commandId": "typecheck",
-  "status": "failed",
-  "exitCode": 2,
-  "durationMs": 18432,
-  "stdout": "...",
-  "stderr": "...",
-  "outputTruncated": false
+    "commandId": "typecheck",
+    "status": "failed",
+    "exitCode": 2,
+    "durationMs": 18432,
+    "stdout": "...",
+    "stderr": "...",
+    "outputTruncated": false
 }
 ```
 
@@ -724,14 +725,14 @@ Use Execa's public executable-and-argument-array interface, not a shell parser. 
 
 ```ts
 const result = await execa(resolvedExecutable, definition.args, {
-  cwd: authorizedWorkspace,
-  shell: false,
-  extendEnv: false,
-  env: authorizedEnvironment,
-  timeout: definition.timeoutMs,
-  cancelSignal: signal,
-  reject: false,
-  maxBuffer: configuredOutputLimit
+    cwd: authorizedWorkspace,
+    shell: false,
+    extendEnv: false,
+    env: authorizedEnvironment,
+    timeout: definition.timeoutMs,
+    cancelSignal: signal,
+    reject: false,
+    maxBuffer: configuredOutputLimit
 });
 ```
 
@@ -747,22 +748,22 @@ scheduler already exists. A command execution and a caller's task are
 different objects: one sandboxed process may have multiple authorized
 subscribers. Never cache a completed build/test as validation of future edits.
 
-| Decision | Condition |
-| --- | --- |
-| Execute | Authorized; compatible resource capacity available; no equivalent in-flight execution |
-| Join | Authorized; explicitly shareable command; matching execution semantics, inputs and result access; execution still accepting subscribers |
-| Queue | Authorized; overlapping resources conflict or an existing execution validates older inputs |
-| Reject | Authorization/confinement fails, state cannot be reconciled safely, unsupported required lifecycle or bounded admission limit exceeded |
+| Decision | Condition                                                                                                                               |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Execute  | Authorized; compatible resource capacity available; no equivalent in-flight execution                                                   |
+| Join     | Authorized; explicitly shareable command; matching execution semantics, inputs and result access; execution still accepting subscribers |
+| Queue    | Authorized; overlapping resources conflict or an existing execution validates older inputs                                              |
+| Reject   | Authorization/confinement fails, state cannot be reconciled safely, unsupported required lifecycle or bounded admission limit exceeded  |
 
 Policy belongs to the approved catalogue, not provider names or tool-call
 arguments. Start conservatively:
 
-| Operation | Sharing and resource policy |
-| --- | --- |
-| Build, test, typecheck, lint, Knip, duplicate detection | In-flight equivalent requests share; serialize conflicts over outputs, caches and test state until independently qualified |
-| Install dependencies | Share only after qualifying input/dependency/registry equivalence and effects; exclusive against incompatible work |
+| Operation                                                         | Sharing and resource policy                                                                                                                                                                                                                                                          |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Build, test, typecheck, lint, Knip, duplicate detection           | In-flight equivalent requests share; serialize conflicts over outputs, caches and test state until independently qualified                                                                                                                                                           |
+| Install dependencies                                              | Share only after qualifying input/dependency/registry equivalence and effects; exclusive against incompatible work                                                                                                                                                                   |
 | Git status, diff, log, show, blame and other qualified inspection | Bounded concurrent read-only execution, including during active or cleanup-uncertain writers; never acquire the mutation recovery guard. Seatbelt denies workspace/scratch/cache writes, optional Git locks are disabled, and results describe the live tree rather than a snapshot. |
-| Format/lint fix, Git stage/unstage/commit | Never join by default; serialize writes; preserve caller identity and independent side effects |
+| Format/lint fix, Git stage/unstage/commit                         | Never join by default; serialize writes; preserve caller identity and independent side effects                                                                                                                                                                                       |
 
 Do not infer resource independence or read-only behavior from the existing
 `validation` class. The current sandbox permits workspace/scratch/cache
@@ -784,17 +785,17 @@ unconfined execution framework. Evaluate consolidating Commands frontends
 at the existing gateway owner before adding IPC. Do not expose a scheduler
 socket or execution ticket to project subprocesses.
 
-| Current source owner | Required adjustment |
-| --- | --- |
-| `config/commands.json`, `runtime/src/mcp/commands-catalogue.ts` | Replace literal exclusive policy with reviewed sharing and conflict/resource declarations; reject unsupported combinations; regenerate/approve through existing catalogue workflow. |
-| `runtime/src/mcp/commands-main.ts` (`createWorkspaceLease`, `resolveCommandsScope`, `startCommandsServer`) | Move process-wide competing lease admission and shared scratch/cache coordination to the scheduler. Retain durable execution/cleanup evidence and explicit uncertain recovery. Do not delete old locks during migration without quiescing/reconciling them. |
-| `runtime/src/mcp/commands-server.ts` (`createCommandsMcpServer`, `createTask`, `ActiveCommand`) | Authorize and resolve argv before scheduler admission; create independently owned subscriptions and fan out bounded progress/result. Replace immediate lease refusal and one-task/one-process cancellation with subscriber detach and last-subscriber cleanup. Revalidate queued grants and inputs before launch. |
-| `runtime/src/mcp/commands-execution.ts` (`prepareCommand`, `runApprovedCommand`), `command-process-tree.ts` | Keep execution and descendant cleanup single-owned per actual run. Derive trusted effective execution semantics, resources and input identity; qualify read-only Git profile, isolate or serialize cache/output writes; report input freshness. Preserve OS confinement and cleanup uncertainty. |
-| `runtime/src/mcp/command-task-store.ts` (`DurableCommandTaskStore`) | Model separate subscriber task records and one execution lifecycle; preserve owner checks, durable terminal results, bounded retention and independent cancellation/revocation. A subscriber cancellation must not mark a still-needed execution settled. Reconcile interrupted execution once, then project each authorized task outcome. |
-| `runtime/src/mcp/chatgpt-backend-pool.ts` (`ScopedController`, `admitted`, `PooledBackendController`) and `gateway-admission.ts` | All combined external and locally admitted Commands routes use the same scheduling owner. Preserve trusted conversation/session/workspace/role binding, private grant handling, independent task pins, idle/retirement behavior, and actual execution affinity across generation cutover. Do not implement generic MCP request coalescing here: unrelated tools have different effects. |
-| `runtime/src/platform/mcp-gateway-service.ts`, `runtime/src/config/render-chatgpt-supergateway.ts`, `runtime/src/shared/autodev-home.ts`, `runtime/src/cli/lease.ts` | Provision a single protected scheduler state location and generation owner; align CLI inspection and gateway environment rather than relying on inherited provider-home defaults. Ensure old/new generations cannot execute conflicting work during migration or restart. Replace lease operations with scheduler recovery/inspection of actual execution evidence. |
-| `runtime/src/mcp/mcp-telemetry.ts`, `gateway-observations.ts`, `runtime/src/control-api/`, `core/`, `console/src/features/mcps/` | Separate execution counts from tool-call/subscriber counts; publish live running, joining, queued, cleanup-uncertain and unavailable states through existing MCP runtime observations and authenticated Console resource. Bound dimensions and retention; do not expose other sessions' task IDs or raw output to agents. |
-| `runtime/tests/commands-mcp.test.ts`, `commands-mcp-integration.test.ts`, `command-workspace-lease.test.ts`, `command-task-store.test.ts`, `gateway-local-admission.integration.test.ts`, `chatgpt-supergateway.integration.test.ts` | Migrate exclusive-admission assertions to real single-flight, independent ownership, conflict queue, changed-input, cancellation, crash and generation-handoff fixtures. Keep all existing confinement/approval/uncertain-cleanup negative tests. |
+| Current source owner                                                                                                                                                                                                                 | Required adjustment                                                                                                                                                                                                                                                                                                                                                                     |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `config/commands.json`, `runtime/src/mcp/commands-catalogue.ts`                                                                                                                                                                      | Replace literal exclusive policy with reviewed sharing and conflict/resource declarations; reject unsupported combinations; regenerate/approve through existing catalogue workflow.                                                                                                                                                                                                     |
+| `runtime/src/mcp/commands-main.ts` (`createWorkspaceLease`, `resolveCommandsScope`, `startCommandsServer`)                                                                                                                           | Move process-wide competing lease admission and shared scratch/cache coordination to the scheduler. Retain durable execution/cleanup evidence and explicit uncertain recovery. Do not delete old locks during migration without quiescing/reconciling them.                                                                                                                             |
+| `runtime/src/mcp/commands-server.ts` (`createCommandsMcpServer`, `createTask`, `ActiveCommand`)                                                                                                                                      | Authorize and resolve argv before scheduler admission; create independently owned subscriptions and fan out bounded progress/result. Replace immediate lease refusal and one-task/one-process cancellation with subscriber detach and last-subscriber cleanup. Revalidate queued grants and inputs before launch.                                                                       |
+| `runtime/src/mcp/commands-execution.ts` (`prepareCommand`, `runApprovedCommand`), `command-process-tree.ts`                                                                                                                          | Keep execution and descendant cleanup single-owned per actual run. Derive trusted effective execution semantics, resources and input identity; qualify read-only Git profile, isolate or serialize cache/output writes; report input freshness. Preserve OS confinement and cleanup uncertainty.                                                                                        |
+| `runtime/src/mcp/command-task-store.ts` (`DurableCommandTaskStore`)                                                                                                                                                                  | Model separate subscriber task records and one execution lifecycle; preserve owner checks, durable terminal results, bounded retention and independent cancellation/revocation. A subscriber cancellation must not mark a still-needed execution settled. Reconcile interrupted execution once, then project each authorized task outcome.                                              |
+| `runtime/src/mcp/chatgpt-backend-pool.ts` (`ScopedController`, `admitted`, `PooledBackendController`) and `gateway-admission.ts`                                                                                                     | All combined external and locally admitted Commands routes use the same scheduling owner. Preserve trusted conversation/session/workspace/role binding, private grant handling, independent task pins, idle/retirement behavior, and actual execution affinity across generation cutover. Do not implement generic MCP request coalescing here: unrelated tools have different effects. |
+| `runtime/src/platform/mcp-gateway-service.ts`, `runtime/src/config/render-chatgpt-supergateway.ts`, `runtime/src/shared/autodev-home.ts`, `runtime/src/cli/lease.ts`                                                                 | Provision a single protected scheduler state location and generation owner; align CLI inspection and gateway environment rather than relying on inherited provider-home defaults. Ensure old/new generations cannot execute conflicting work during migration or restart. Replace lease operations with scheduler recovery/inspection of actual execution evidence.                     |
+| `runtime/src/mcp/mcp-telemetry.ts`, `gateway-observations.ts`, `runtime/src/control-api/`, `core/`, `console/src/features/mcps/`                                                                                                     | Separate execution counts from tool-call/subscriber counts; publish live running, joining, queued, cleanup-uncertain and unavailable states through existing MCP runtime observations and authenticated Console resource. Bound dimensions and retention; do not expose other sessions' task IDs or raw output to agents.                                                               |
+| `runtime/tests/commands-mcp.test.ts`, `commands-mcp-integration.test.ts`, `command-workspace-lease.test.ts`, `command-task-store.test.ts`, `gateway-local-admission.integration.test.ts`, `chatgpt-supergateway.integration.test.ts` | Migrate exclusive-admission assertions to real single-flight, independent ownership, conflict queue, changed-input, cancellation, crash and generation-handoff fixtures. Keep all existing confinement/approval/uncertain-cleanup negative tests.                                                                                                                                       |
 
 #### Equivalence and freshness
 
@@ -844,6 +845,8 @@ weakening input equivalence, authorization or confinement.
 **Source follow-up (2026-12-16):** Goal invalidation is now path-aware. A filesystem mutation whose effect is proven to be confined to one resolved workspace path scopes the goal's mutation fence to that path; a mutation that could touch more than one path -- a directory creation, a move, a copy, a tool that creates the parent directory, a link, or an unobservable target -- stays broad and invalidates every check it precedes. The fence reaches only the checks whose measured coverage includes the mutated path. A path a check's coverage excludes is that command's own declared output rather than one of its inputs, so a mutation confined to it leaves the check's evidence intact; a check without a comparable coverage cannot prove it is unaffected and is still invalidated. The scoped fence is persisted with the goal and survives a restart. Completion still re-observes each distinct coverage, so this preserves unaffected evidence rather than removing the completion-time re-observation.
 
 **Source follow-up (2026-12-16):** The revision authority is now coverage-scoped. An observation produces one digest over the inputs it covered, and the coverage itself -- the workspace-relative roots observed and the workspace entries excluded -- is a durable descriptor recorded with the result and with each goal check. Goal completion observes each distinct coverage once and compares a check only against a fresh observation of its own coverage; a revision of one coverage is never compared with another. A command whose coverage reaches outside the workspace (a shared persistent cache) projects no goal evidence at all: it previously projected the workspace part of a combined digest, which was not independently reobservable. Persisted goal records written under the previous workspace-only digest format keep their process outcome but lose the incomparable revision, are marked stale, and must be re-run to regain comparable evidence. The coverage descriptor alone does not enforce an input boundary; narrowing it must be paired with approved execution confinement or an independently proved non-interference contract. Until then, commands retain whole-workspace readable coverage. Focused suites pass: the observer (32), goal store (63), scheduler coalescing (14), command catalogue and the external-workspace goal flow (17).
+
+**Dependency generation (source, 2026-12-31):** A command-aware coverage identifies the installed dependency generation by its set and its resolution. `installedResolution` in `runtime/src/mcp/dependency-closure.ts` lists every `node_modules` directory the covered packages may load from, with the names each offers and the target of each link, so moving a declared or hoisted link between two installed versions ends the evidence. Package contents are still proved by the observer, which stats every covered file and rehashes the changed ones. Coverage roots accept any name an installed package has, and the sandbox grants the workspace directory's own listing so that a confined process can start there. AutoDev's own checks do not use a narrowed coverage yet: their arguments are conditional, and packages they leave out hold shared configuration.
 
 **Refreshed installed/source follow-up (2026-12-16):** The refreshed Runtime admitted the two deletion-admission/persisted-evidence tests (2/2, execution `43f4dc357f81489088f0426b640ef109`); process success was accompanied by `unverified/unsupported_input`, coverage/filesystem_race, zero entries. The committed observer compared separately constructed coverage objects by reference, rejecting even unchanged coverage before the probe. The exploratory jscpd selector/manifest planner also proposed partial roots without an enforced read boundary, and the Git configuration guard used path-based stat on a file descriptor. Source removes that speculative narrowing, retains the canonical descriptor and bounded explicit-root probe machinery, rejects re-certification of historical partial descriptors until confinement is independently enforced, and uses descriptor-based fstat for the guard. A readable symlink to excluded generated output or a directory target with only a selected descendant observed cannot establish unchanged inputs. The independent audit confirmed that the current sandbox permits all non-denied workspace reads, the nested .claude/worktrees checkout has no node_modules, and toolchain directory identity and install markers are not complete generation attestations. Do not blindly exclude the nested checkout, dependencies or Git metadata. The three initial observer failures were reproduced (41/44, `aadad98bb01543fbba67a40821980d07`); after correction the observer, scheduler, goal store and hosted-evidence suite passed 108/108 (`574fddc4a122439aad6ae645297013fd`), including new alias and conservative-coverage regressions. Explicit-root fixture cold/warm: 7 inspected entries, 65/0 content bytes, 6/4 ms, three warm content hits; the missing root lookup and its parent are both counted. The installed gateway still used the pre-fix observer, so the successful test result was unverified, not current input proof. Scoped typecheck exposed the file-descriptor error (corrected in source) and an independent CodeGraphContext test type error. A concurrently modified ACP patch blocked the final formatting and regression repeat with pnpm dependency-verification failure; host qualification and redeployment remain pending. No limits or confinement requirements were relaxed.
 
@@ -937,16 +940,16 @@ membership, excluded-output churn and superseded observations.
 
 Live installed Commands MCP measurements on the AutoDev checkout:
 
-| Metric | Before private-cache policy | After private-cache policy |
-| --- | ---: | ---: |
-| Coverage entries inspected | 225,000 (entry limit) | 100,332 (complete) |
-| Source | 17,409 | 17,409 |
-| Installed dependencies | 75,715 | 75,715 |
-| VCS | 7,208 | 7,208 |
-| Persistent cache | 124,668 | 0 |
-| Cold content bytes processed | 0 (failed before hashing) | 4,642,755,772 |
-| Cold/warm observation time | 4,841 ms (failed) | 14,884 / 3,951 ms |
-| Warm directory listings avoided | Not measured | 11,862 |
+| Metric                          | Before private-cache policy | After private-cache policy |
+| ------------------------------- | --------------------------: | -------------------------: |
+| Coverage entries inspected      |       225,000 (entry limit) |         100,332 (complete) |
+| Source                          |                      17,409 |                     17,409 |
+| Installed dependencies          |                      75,715 |                     75,715 |
+| VCS                             |                       7,208 |                      7,208 |
+| Persistent cache                |                     124,668 |                          0 |
+| Cold content bytes processed    |   0 (failed before hashing) |              4,642,755,772 |
+| Cold/warm observation time      |           4,841 ms (failed) |          14,884 / 3,951 ms |
+| Warm directory listings avoided |                Not measured |                     11,862 |
 
 Subsequent live scoped lint, format and full typecheck returned
 `inputFreshness: unchanged`. A concurrent VCS change during a different
@@ -1224,13 +1227,13 @@ Enforce all of these boundaries:
 
 Proposed policy only; reconcile with the actual canonical role contracts before exposure.
 
-| Tool | Orchestrator | Worker | Validator | Explorer |
-| --- | --- | --- | --- | --- |
-| install_dependencies | Allow | Allow | Deny | Deny |
-| typecheck | Allow | Allow | Conditional | Deny |
-| test | Allow | Allow | Conditional | Deny |
-| lint_fix | Allow | Allow | Deny | Deny |
-| run_script | Allow | Deny | Deny | Deny |
+| Tool                 | Orchestrator | Worker | Validator   | Explorer |
+| -------------------- | ------------ | ------ | ----------- | -------- |
+| install_dependencies | Allow        | Allow  | Deny        | Deny     |
+| typecheck            | Allow        | Allow  | Conditional | Deny     |
+| test                 | Allow        | Allow  | Conditional | Deny     |
+| lint_fix             | Allow        | Allow  | Deny        | Deny     |
+| run_script           | Allow        | Deny   | Deny        | Deny     |
 
 A validator may run tests/typecheck only if its role explicitly authorizes the required writes, execution and confinement. No read-only role receives implicit executable access; no sealed playtest role receives a new file or command surface by implication. Other roles default to deny until reviewed. Provider choice never changes these semantics.
 
@@ -1240,19 +1243,19 @@ Profiles name meaning-based operations. A repository's own installer, deploy or 
 
 ```jsonc
 {
-  "schema": "autodev-workspace-config-v1",
-  "commands": {
-    "scripts": {
-      "install:autodev": {
-        "description": "Materialize this checkout as the live AutoDev installation, then restart its services.",
-        "args": ["--materialize-only"],
-        "executionClass": "host_install",
-        "hostWriteRoots": ["."],
-        "postSettle": "service_restart",
-        "timeoutMs": 600000
-      }
+    "schema": "autodev-workspace-config-v1",
+    "commands": {
+        "scripts": {
+            "install:autodev": {
+                "description": "Materialize this checkout as the live AutoDev installation, then restart its services.",
+                "args": ["--materialize-only"],
+                "executionClass": "host_install",
+                "hostWriteRoots": ["."],
+                "postSettle": "service_restart",
+                "timeoutMs": 600000
+            }
+        }
     }
-  }
 }
 ```
 
@@ -1361,21 +1364,21 @@ Integrate backend configuration, applied revision, health, discovery, effective 
 
 Paths below are source-navigation starting points, not a mandate to create additional modules or duplicate existing owners. Inspect current files before editing.
 
-| Area | Integration |
-| --- | --- |
-| runtime/src/mcp/ | Register and execute declarative command tools using SDK and Execa |
-| runtime/src/mcp/launcher.ts | Launch backend through existing managed path |
-| runtime/src/shared/tool-names.ts | Canonical commands server identity |
-| .rulesync/mcp.jsonc | One canonical backend declaration |
-| .rulesync/permissions.jsonc and .rulesync/subagents/*.md | Portable and role-specific grants |
-| config/execution-contract.json | Regenerate from canonical source, never hand-edit |
-| runtime/src/shared/execution-contract.ts | Reuse effective role/workspace contract |
-| runtime/src/mcp/chatgpt-backend-pool.ts | Discovery, invocation, task operation authorization; task lifetime, ownership, timeouts, isolation |
-| runtime/src/config/render-chatgpt-supergateway.ts | Existing role-contracted gateway projections |
-| runtime/src/mcp/chatgpt-filesystem-sandbox.ts | Reuse/generalize confinement; verify trusted executables and descendants |
-| runtime/src/platform/ | Installation, health and reconciliation |
-| console/ and existing Control API | Existing MCP resource for command availability, approval revision, effective grants, health and evidence; command definitions/permission policy remain repository-owned and read-only, not a new command-authoring product |
-| tests/ and runtime/tests/ | Behavioral, isolation, security and acceptance coverage |
+| Area                                                     | Integration                                                                                                                                                                                                                |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| runtime/src/mcp/                                         | Register and execute declarative command tools using SDK and Execa                                                                                                                                                         |
+| runtime/src/mcp/launcher.ts                              | Launch backend through existing managed path                                                                                                                                                                               |
+| runtime/src/shared/tool-names.ts                         | Canonical commands server identity                                                                                                                                                                                         |
+| .rulesync/mcp.jsonc                                      | One canonical backend declaration                                                                                                                                                                                          |
+| .rulesync/permissions.jsonc and .rulesync/subagents/*.md | Portable and role-specific grants                                                                                                                                                                                          |
+| config/execution-contract.json                           | Regenerate from canonical source, never hand-edit                                                                                                                                                                          |
+| runtime/src/shared/execution-contract.ts                 | Reuse effective role/workspace contract                                                                                                                                                                                    |
+| runtime/src/mcp/chatgpt-backend-pool.ts                  | Discovery, invocation, task operation authorization; task lifetime, ownership, timeouts, isolation                                                                                                                         |
+| runtime/src/config/render-chatgpt-supergateway.ts        | Existing role-contracted gateway projections                                                                                                                                                                               |
+| runtime/src/mcp/chatgpt-filesystem-sandbox.ts            | Reuse/generalize confinement; verify trusted executables and descendants                                                                                                                                                   |
+| runtime/src/platform/                                    | Installation, health and reconciliation                                                                                                                                                                                    |
+| console/ and existing Control API                        | Existing MCP resource for command availability, approval revision, effective grants, health and evidence; command definitions/permission policy remain repository-owned and read-only, not a new command-authoring product |
+| tests/ and runtime/tests/                                | Behavioral, isolation, security and acceptance coverage                                                                                                                                                                    |
 
 Do not expand the existing shell command classification/parser just to authorize fixed argv invocations. Do not duplicate an inventory in prompts, generated projections or tests. Derive role grants and provider projections from their owners.
 
@@ -1397,61 +1400,61 @@ Use synthetic fixtures for unit tests and independent canonical-source validatio
 
 ### Unit and contract tests
 
-| Case | Expected evidence |
-| --- | --- |
-| Valid/invalid catalogue, duplicate names | Typed valid definitions; actionable rejection |
-| Registration/discovery | Only effective named definitions visible |
-| Extra input, executable, argv, cwd, env overrides | Rejected before subprocess |
-| Trusted executable resolution | Correct executable; PATH/workspace shadowing denied |
-| Shell interpolation | Literal fixed argv, no shell interpretation at entry |
-| Exit codes and startup failure | Truthful distinct outcomes |
-| Output bounds | Bounded buffers and truthful truncation/failure |
-| Deadline and cancellation | Bounded termination and explicit status |
-| Env filtering | No unauthorized inherited variables |
-| Concurrent requests | One subprocess for equivalent authorized in-flight calls; independent subscriber receipts; bounded fair conflict queue and compatible parallel work |
-| Configuration drift | Native generation/check and independent expected policy |
+| Case                                              | Expected evidence                                                                                                                                   |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Valid/invalid catalogue, duplicate names          | Typed valid definitions; actionable rejection                                                                                                       |
+| Registration/discovery                            | Only effective named definitions visible                                                                                                            |
+| Extra input, executable, argv, cwd, env overrides | Rejected before subprocess                                                                                                                          |
+| Trusted executable resolution                     | Correct executable; PATH/workspace shadowing denied                                                                                                 |
+| Shell interpolation                               | Literal fixed argv, no shell interpretation at entry                                                                                                |
+| Exit codes and startup failure                    | Truthful distinct outcomes                                                                                                                          |
+| Output bounds                                     | Bounded buffers and truthful truncation/failure                                                                                                     |
+| Deadline and cancellation                         | Bounded termination and explicit status                                                                                                             |
+| Env filtering                                     | No unauthorized inherited variables                                                                                                                 |
+| Concurrent requests                               | One subprocess for equivalent authorized in-flight calls; independent subscriber receipts; bounded fair conflict queue and compatible parallel work |
+| Configuration drift                               | Native generation/check and independent expected policy                                                                                             |
 
 ### Security acceptance (real OS subprocesses, not only mocks)
 
-| Attempt | Expected result |
-| --- | --- |
-| Unlisted command or unknown role/workspace | Denied |
-| Add/change argv or arbitrary execution input | Denied |
-| Traversal, symlink or mount escape | Denied |
-| Replace launcher/executable or edit effective policy | Denied; no self-escalation on reload |
-| Workspace is AutoDev's own checkout | The installed catalogue and the installed Runtime stay unreadable and unwritable to ordinary commands; the checkout's own catalogue stays editable and takes effect through the next install |
-| Read SSH/cloud/API secrets, unrelated repo or protected env | Denied |
-| Write outside workspace/approved scratch | Denied |
-| Access unauthorized network or host IPC | Denied |
-| Dependency/test descendant attempts escape | Denied |
-| Descendant detaches into its own session | Terminated with the command; not left running |
-| Registry answers with a crafted body naming another host | The named host is never contacted; the child's attempt to reach it is refused |
-| A real package manager installs through the proxy under the real profile | The package is installed from the proxy; the store and its coordination lock stay in the private cache; no other package manager is downloaded |
-| Shared cache or workspace cross-contamination | Prevented |
-| Invoke from read-only, revoked or forged grant | Denied |
-| List/read/result/cancel another session's task | Denied |
-| Sandbox unavailable | Fail closed |
+| Attempt                                                                  | Expected result                                                                                                                                                                              |
+| ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Unlisted command or unknown role/workspace                               | Denied                                                                                                                                                                                       |
+| Add/change argv or arbitrary execution input                             | Denied                                                                                                                                                                                       |
+| Traversal, symlink or mount escape                                       | Denied                                                                                                                                                                                       |
+| Replace launcher/executable or edit effective policy                     | Denied; no self-escalation on reload                                                                                                                                                         |
+| Workspace is AutoDev's own checkout                                      | The installed catalogue and the installed Runtime stay unreadable and unwritable to ordinary commands; the checkout's own catalogue stays editable and takes effect through the next install |
+| Read SSH/cloud/API secrets, unrelated repo or protected env              | Denied                                                                                                                                                                                       |
+| Write outside workspace/approved scratch                                 | Denied                                                                                                                                                                                       |
+| Access unauthorized network or host IPC                                  | Denied                                                                                                                                                                                       |
+| Dependency/test descendant attempts escape                               | Denied                                                                                                                                                                                       |
+| Descendant detaches into its own session                                 | Terminated with the command; not left running                                                                                                                                                |
+| Registry answers with a crafted body naming another host                 | The named host is never contacted; the child's attempt to reach it is refused                                                                                                                |
+| A real package manager installs through the proxy under the real profile | The package is installed from the proxy; the store and its coordination lock stay in the private cache; no other package manager is downloaded                                               |
+| Shared cache or workspace cross-contamination                            | Prevented                                                                                                                                                                                    |
+| Invoke from read-only, revoked or forged grant                           | Denied                                                                                                                                                                                       |
+| List/read/result/cancel another session's task                           | Denied                                                                                                                                                                                       |
+| Sandbox unavailable                                                      | Fail closed                                                                                                                                                                                  |
 
 ### Lifecycle acceptance
 
-| Scenario | Expected result |
-| --- | --- |
-| Short command | Actual result returned |
-| Long command beyond ordinary request deadline | Native task continues where negotiated |
-| Client disconnect/reconnect | Documented policy; authorized access only |
-| Gateway session/idle timeout | No premature task loss or leaked ownership |
-| Backend pool sees no active tools/call | Running task still protected from reaping |
-| Cancel/timeout | Command and descendants terminated or uncertainty explicitly surfaced |
-| Runtime/backend crash/restart | Defined termination/recovery; no false completion or replay |
-| Revocation or shutdown | No new work; bounded cleanup |
-| Equivalent build/test from two sessions/providers | One observed subprocess; independently owned progress/results; no second launch |
-| Same command after dirty/untracked/dependency input change | Does not join older execution; fresh validation; changing inputs marked non-conclusive |
-| Non-equivalent arguments, policy, confinement or result visibility | No sharing; authorize and schedule independently |
-| Joiner cancels/revokes/disconnects | Other authorized subscriber continues; last subscriber cleanup verified |
-| Queue timeout/cancellation and writer fairness | Bounded wait; cancelled/expired work never launches; conflicting writer not starved |
-| Scheduler crash, generation cutover, uncertain cleanup | No conflicting launch or automatic mutation replay; independently owned outcomes/recovery visible |
-| Duplicate/uncertain submission | No silent duplicate mutation |
-| Excess output/expired retention | Bounded storage, secure cleanup |
+| Scenario                                                           | Expected result                                                                                   |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| Short command                                                      | Actual result returned                                                                            |
+| Long command beyond ordinary request deadline                      | Native task continues where negotiated                                                            |
+| Client disconnect/reconnect                                        | Documented policy; authorized access only                                                         |
+| Gateway session/idle timeout                                       | No premature task loss or leaked ownership                                                        |
+| Backend pool sees no active tools/call                             | Running task still protected from reaping                                                         |
+| Cancel/timeout                                                     | Command and descendants terminated or uncertainty explicitly surfaced                             |
+| Runtime/backend crash/restart                                      | Defined termination/recovery; no false completion or replay                                       |
+| Revocation or shutdown                                             | No new work; bounded cleanup                                                                      |
+| Equivalent build/test from two sessions/providers                  | One observed subprocess; independently owned progress/results; no second launch                   |
+| Same command after dirty/untracked/dependency input change         | Does not join older execution; fresh validation; changing inputs marked non-conclusive            |
+| Non-equivalent arguments, policy, confinement or result visibility | No sharing; authorize and schedule independently                                                  |
+| Joiner cancels/revokes/disconnects                                 | Other authorized subscriber continues; last subscriber cleanup verified                           |
+| Queue timeout/cancellation and writer fairness                     | Bounded wait; cancelled/expired work never launches; conflicting writer not starved               |
+| Scheduler crash, generation cutover, uncertain cleanup             | No conflicting launch or automatic mutation replay; independently owned outcomes/recovery visible |
+| Duplicate/uncertain submission                                     | No silent duplicate mutation                                                                      |
+| Excess output/expired retention                                    | Bounded storage, secure cleanup                                                                   |
 
 ### Gateway and provider acceptance
 
@@ -2034,7 +2037,6 @@ than documented:
 
 Until these gates pass, the command capability is proposed, not production-ready.
 
-
 ### Shared observed executor launch gate
 
 Commands and ACP supervisors use the same trusted Node gate and process
@@ -2076,7 +2078,6 @@ remains required.
 - **Source changes:** persisted continuation obligation and wait/recovery state (`chatgpt-goals.ts`, `chatgpt-browser-turns.ts`, `chatgpt-browser-enrollments.ts`); delegated-deliverable evidence reconciled into the goal before accounting and counted by `countObservedProgress`; trustworthy conversation-to-tab identity with ambiguous-delivery fences retained; transient or prolonged tab/bridge absence no longer revokes the enrollment. Absence beyond the 5-minute recovery window now records a `transport_suspended` liveness (overdue, operator-visible) while capped-backoff recovery continues and the original tab re-verifies automatically on return. Definite tab closure and confirmed refusal still record `transport_unavailable`.
 - **Source test evidence (not live):** `runtime/tests/chatgpt-browser-continuation.test.ts` (22 pass) covers recovery after reopen, wrong-tab refusal, human pause during recovery, and return after the window without revocation; `runtime/tests/chatgpt-goals.test.ts` covers obligation persistence and progress accounting. Fake-driver tests only; they are not installed-Runtime or native-client evidence.
 - **Unmet live gates:** installed Runtime with this build, a real ChatGPT conversation whose turn ends before a delegated child settles, navigating away and back after >5 minutes, Runtime/Router restart during the wait, and exactly-once native follow-up. Status: unavailable until qualified.
-
 
 ### Hosted command admission saturation (2026-12-30)
 

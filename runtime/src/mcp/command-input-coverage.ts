@@ -14,7 +14,7 @@ import { sha256Hex } from "../shared/secure-digest.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import { type CommandInputCoverage, type ExcludedInput } from "./commands-catalogue.ts";
 import { commandSandboxReadRoots } from "./commands-execution.ts";
-import { installedDependencyClosure } from "./dependency-closure.ts";
+import { installedDependencyClosure, installedResolution } from "./dependency-closure.ts";
 import { discoverWorkspacePackages, isWithin, type WorkspacePackage } from "./workspace-packages.ts";
 
 const MAX_COMMAND_COVERAGE_ROOTS = 2048;
@@ -264,9 +264,19 @@ function addInstalledDependencyRoots(workspace: string, closure: SelectedDepende
     return externalRoots;
 }
 
-function dependencyClosureIdentity(closure: SelectedDependencyCoverage["closure"]): string {
+/**
+The identity of the installed dependency generation: which packages are
+installed, what is missing, and which of them each name leads to.
+*/
+function dependencyClosureIdentity(workspace: string, { closure, includedPackages }: SelectedDependencyCoverage): string {
+    const packageDirectories = [
+        workspace,
+        ...Array.from(includedPackages, (directory) => path.join(workspace, directory)),
+        ...closure.dependencies.map((entry) => entry.directory)
+    ];
     return sha256Hex(
         JSON.stringify({
+            resolution: installedResolution(packageDirectories),
             dependencies: closure.dependencies.map((entry) => [
                 entry.requestedName,
                 entry.name,
@@ -346,7 +356,7 @@ export function commandAwareInputCoverage(
                 commandAware: {
                     workspaceSelection: [...selected.workspaces],
                     externalRoots: canonicalExternalRoots,
-                    dependencyClosure: dependencyClosureIdentity(selected.closure),
+                    dependencyClosure: dependencyClosureIdentity(workspace, selected),
                     toolchainRoots: canonicalToolchainRoots,
                     enforcedBoundary: boundary
                 }

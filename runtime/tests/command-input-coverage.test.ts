@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -310,6 +311,123 @@ test(
         }
     }
 );
+
+/**
+Installs two versions of `gamma` in a package-manager store, both of them
+part of `packages/app`'s closure, and returns the links that choose between
+them: the one its dependency `alpha` declares, and the hoisted one that
+serves a package loading `gamma` without declaring it.
+*/
+function installTwoGammas(workspace: string): {
+    readonly declared: string;
+    readonly hoisted: string;
+    readonly other: string;
+    readonly store: string;
+} {
+    const store = path.join(workspace, "node_modules", ".pnpm");
+    const install = (name: string, version: string, dependencies: Record<string, string>): string => {
+        const directory = path.join(store, `${name}@${version}`, "node_modules", name);
+        mkdirSync(directory, { recursive: true });
+        writeFileSync(path.join(directory, "package.json"), JSON.stringify({ name, version, dependencies }));
+        return directory;
+    };
+    const link = (target: string, ...segments: string[]): string => {
+        const alias = path.join(...segments);
+        mkdirSync(path.dirname(alias), { recursive: true });
+        symlinkSync(target, alias, "dir");
+        return alias;
+    };
+    const first = install("gamma", "1.0.0", {});
+    const other = install("gamma", "2.0.0", {});
+    const alpha = install("alpha", "1.0.0", { gamma: "*" });
+    const beta = install("beta", "1.0.0", { gamma: "2.0.0" });
+    // Keeps the first version installed and in use whichever way the links move.
+    const delta = install("delta", "1.0.0", { gamma: "1.0.0" });
+    const declared = link(first, path.dirname(alpha), "gamma");
+    link(other, path.dirname(beta), "gamma");
+    link(first, path.dirname(delta), "gamma");
+    const hoisted = link(first, store, "node_modules", "gamma");
+    const app = path.join(workspace, "packages", "app");
+    link(alpha, app, "node_modules", "alpha");
+    link(beta, app, "node_modules", "beta");
+    link(delta, app, "node_modules", "delta");
+    writeFileSync(
+        path.join(app, "package.json"),
+        JSON.stringify({ name: "@fixture/app", dependencies: { "@fixture/shared": "workspace:*", alpha: "1.0.0", beta: "1.0.0", delta: "1.0.0" } })
+    );
+    return { declared, hoisted, other, store };
+}
+
+test(
+    "[host] a process confined to a narrowed coverage starts in the workspace, loads its installed closure and reads nothing else",
+    { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec") },
+    () => {
+        const fixture = createFixture();
+        try {
+            const { store } = installTwoGammas(fixture.workspace);
+            for (const version of ["1.0.0", "2.0.0"]) {
+                writeFileSync(path.join(store, `gamma@${version}`, "node_modules", "gamma", "index.js"), `module.exports = "${version}";`);
+            }
+            for (const name of ["alpha", "beta"]) {
+                writeFileSync(path.join(store, `${name}@1.0.0`, "node_modules", name, "index.js"), 'module.exports = require("gamma");');
+            }
+            const plan = commandAwareInputCoverage(fixture.workspace, ["packages/app"], [], fixture.scope.toolchainRoots);
+            assert.ok(plan);
+            const profile = commandSandboxProfile(fixture.workspace, fixture.scratch, fixture.cache, fixture.scope.toolchainRoots, {
+                readOnly: true,
+                workspaceReadRoots: plan.workspaceReadRoots
+            });
+            const program = `
+                const load = require("node:module").createRequire(process.cwd() + "/packages/app/src/index.js");
+                const read = (file) => { try { require("node:fs").readFileSync(file); return "read"; } catch (error) { return error.code; } };
+                console.log(JSON.stringify([load("alpha"), load("beta"), read(${JSON.stringify(fixture.unusedSource)}), read(${JSON.stringify(fixture.outsideFile)})]));
+            `;
+            const output = execFileSync("/usr/bin/sandbox-exec", ["-p", profile, realpathSync(process.execPath), "--eval", program], {
+                cwd: fixture.workspace,
+                env: {},
+                encoding: "utf8"
+            });
+            assert.deepEqual(JSON.parse(output), ["1.0.0", "2.0.0", "EPERM", "EPERM"]);
+        } finally {
+            fixture.dispose();
+        }
+    }
+);
+
+for (const kind of ["declared", "hoisted"] as const) {
+    test(
+        `[host] a ${kind} link moved to another installed version ends the evidence, though the installed set is the same`,
+        { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec") },
+        async () => {
+            const fixture = createFixture();
+            try {
+                const { other, ...links } = installTwoGammas(fixture.workspace);
+                const observation = commandInputObservation(
+                    "revision",
+                    "validate",
+                    validationDefinition,
+                    selectedArguments("packages/app"),
+                    fixture.scope,
+                    false,
+                    [],
+                    ["packages/app"]
+                );
+                assert.ok(observation?.coverage?.commandAware);
+                const before = await observeCommandWorkspaceRevision(fixture.workspace, undefined, false, observation.coverage);
+                assert.ok(before.revision, JSON.stringify(before));
+
+                unlinkSync(links[kind]);
+                symlinkSync(other, links[kind], "dir");
+
+                const after = await observeCommandWorkspaceRevision(fixture.workspace, undefined, false, observation.coverage);
+                assert.equal(after.revision, null);
+                assert.equal(after.failure, "execution_identity_changed");
+            } finally {
+                fixture.dispose();
+            }
+        }
+    );
+}
 
 test("Seatbelt profile binds the command-aware roots and denies omitted and outside alias targets", () => {
     const fixture = createFixture();

@@ -472,6 +472,9 @@ export function commandSandboxProfile(
                 ...readRoots.map(subtree),
                 ...(observationCacheRoot ? [subtree(observationCacheRoot)] : []),
                 ...(options.readOnlyRoots ?? []).map(subtree),
+                // A process cannot start in a directory it may not read. This
+                // grants the workspace's own listing, not what is in it.
+                literal(workspace),
                 ...["/dev/null", "/dev/zero", "/dev/random", "/dev/urandom", "/private/etc/localtime"].map(literal),
                 // The host's public TLS configuration and trust store. LibreSSL
                 // reads openssl.cnf at initialisation, so Git and openssl fail

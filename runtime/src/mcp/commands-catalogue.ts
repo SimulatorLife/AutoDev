@@ -278,11 +278,20 @@ const commandAwareCoverageSchema = z.strictObject({
     enforcedBoundary: z.string().regex(/^[a-f0-9]{64}$/u)
 });
 
+const MAX_COVERAGE_ROOT_PATH_LENGTH = 1024;
+
 /**
 A workspace-relative input the coverage names. "." is the workspace root
 itself; every other value names a file or directory below it.
+
+The observer reads these from the tree, and nobody writes them in a
+configuration file, so a root may have any name an installed package has: a
+package manager's store names its directories `@scope+name@1.0.0`.
 */
-const coverageRootPathSchema = z.union([z.literal("."), generatedOutputPathSchema]);
+const coverageRootPathSchema = z
+    .string()
+    .max(MAX_COVERAGE_ROOT_PATH_LENGTH)
+    .refine((value) => value === "." || (!hasControlCharacters(value) && value.split("/").every((segment) => !["", ".", ".."].includes(segment))));
 
 /**
 The exact inputs one command's revision covers: the workspace-relative

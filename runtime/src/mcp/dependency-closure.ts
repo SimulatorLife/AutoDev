@@ -17,7 +17,7 @@ absent -- a platform binary, a peer a platform does not need -- is not a
 defect, and a development dependency of an installed package is not part of
 the closure at all, because the package manager never installs it.
 */
-import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import path from "node:path";
 
 import { compareStrings } from "../shared/sorting.ts";
@@ -170,6 +170,52 @@ function resolveInstalledPackage(fromDirectory: string, name: string): string | 
         current = parent;
     }
     return resolved;
+}
+
+/**
+Every `node_modules` directory a package in one of these directories may load
+from, in a canonical order. The bases are the ones `resolveInstalledPackage`
+looks in.
+*/
+function lookupDirectories(packageDirectories: readonly string[]): string[] {
+    const visited = new Set<string>();
+    const lookups: string[] = [];
+    for (const directory of packageDirectories) {
+        for (let current = directory; !visited.has(current); current = path.dirname(current)) {
+            visited.add(current);
+            if (path.basename(current) !== "node_modules") lookups.push(path.join(current, "node_modules"));
+        }
+    }
+    return lookups.sort(compareStrings);
+}
+
+/**
+The names one lookup directory offers and where each of them leads.
+*/
+function offeredNames(directory: string): string[][] {
+    return readdirSync(directory, { withFileTypes: true })
+        .sort((left, right) => compareStrings(left.name, right.name))
+        .flatMap((entry) => {
+            const file = path.join(directory, entry.name);
+            if (entry.isSymbolicLink()) return [[entry.name, readlinkSync(file)]];
+            if (!entry.isDirectory()) return [];
+            return entry.name.startsWith("@") ? [[entry.name], ...offeredNames(file)] : [[entry.name]];
+        });
+}
+
+/**
+How the packages in these directories resolve a name: every lookup directory
+they reach, with the names it offers and the target of each link.
+
+The set of installed packages does not say this. Two versions of one package
+can both be installed while a repair or an interrupted install moves a link
+from one to the other, and a package can load a name it never declared
+through the store's hoisted links.
+*/
+export function installedResolution(packageDirectories: readonly string[]): readonly (readonly [string, readonly (readonly string[])[]])[] {
+    return lookupDirectories(packageDirectories)
+        .filter((directory) => physicalDirectory(directory) !== undefined)
+        .map((directory) => [directory, offeredNames(directory)] as const);
 }
 
 /**
