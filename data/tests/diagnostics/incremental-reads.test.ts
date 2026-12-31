@@ -12,11 +12,11 @@ import test from "node:test";
 
 import { compareStrings } from "@simulatorlife/autodev-core";
 
-import { readAppendedLines } from "../../src/diagnostics/appended-lines.ts";
 import { scanRecentSessions } from "../../src/diagnostics/fleet-scan.ts";
 import { listRecentSessions, rolloutFiles, rolloutRoots } from "../../src/diagnostics/rollout-discovery.ts";
 import { readRouterEvents } from "../../src/diagnostics/router-events.ts";
 import { clearThreadTraceCache, traceThread } from "../../src/diagnostics/thread-tracer.ts";
+import { readAppendedLines } from "../../src/files/appended-lines.ts";
 import { CHILD, fixture, OTHER, rolloutLine, ROOT, routerEvent } from "./fixture.ts";
 
 function readLines(file: string, cursor: Parameters<typeof readAppendedLines>[1]) {

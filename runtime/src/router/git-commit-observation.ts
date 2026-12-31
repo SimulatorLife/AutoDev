@@ -14,7 +14,7 @@ import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { isDirectory } from "@simulatorlife/autodev-runtime/shared/resolve-workspace";
 import { safeAutoDevelopmentWorkspaceKey } from "@simulatorlife/autodev-runtime/telemetry/resource-context";
 
-import type { RecordGitCommitOptions } from "../telemetry/git-change-metrics.ts";
+import type { RecordGitCommit } from "../telemetry/git-change-metrics.ts";
 import {
     createWorkspaceCommitObserver,
     gitCommitObservationToRecordOptions,
@@ -77,7 +77,7 @@ first observation of a workspace records its baseline; later ones measure
 every commit since. The observer serializes events for the same working
 tree; the shared metric emitter owns cross-observer SHA idempotency.
 */
-export function createRouterWorkspaceGitCommitObserver(didRecordGitCommit: (options: RecordGitCommitOptions) => boolean): (arguments_: {
+export function createRouterWorkspaceGitCommitObserver(recordGitCommit: RecordGitCommit): (arguments_: {
     /**
   Bounded workspace identity: a canonical key or a directory label.
   */
@@ -107,7 +107,7 @@ export function createRouterWorkspaceGitCommitObserver(didRecordGitCommit: (opti
         try {
             const observation = await observer.observe();
             for (const commit of observation.recordableCommits) {
-                didRecordGitCommit(gitCommitObservationToRecordOptions(observation, commit));
+                recordGitCommit(gitCommitObservationToRecordOptions(observation, commit));
             }
             if (observation.error) {
                 reportObservationFailure(workspace, observation.error, arguments_.routerInstanceId);

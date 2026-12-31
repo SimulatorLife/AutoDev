@@ -56,6 +56,15 @@ export interface AppendedLinesRead {
     the complete lines and is not covered by the returned cursor.
     */
     readonly tail: string | null;
+    /**
+    True when the visitor stopped the read; the cursor then points at the line
+    it stopped on, so the next read visits that line again.
+    */
+    readonly wasStopped: boolean;
+    /**
+    How many lines were longer than the caller's limit and were not visited.
+    */
+    readonly oversizedLines: number;
 }
 
 /**
@@ -87,12 +96,61 @@ function canResume(fd: number, stats: Stats, identity: string, cursor: AppendedL
 }
 
 /**
-Visit every complete, non-empty line appended since `cursor`.
+Visit every complete, non-empty line appended since `cursor` to the open file.
 
 With no cursor, or a cursor that no longer describes the file, every line
-from the first byte is visited and `wasResumed` is false. Returns null when
-the file cannot be opened. Lines are split on `\n` only, as `JSON.parse`
-already tolerates a trailing `\r`.
+from the first byte is visited and `wasResumed` is false. The read stops
+before the line on which `didVisit` returns false. No more than one chunk and
+one line of `maxLineBytes` is held at a time. Lines are split on `\n` only,
+as `JSON.parse` already tolerates a trailing `\r`.
+*/
+export function readAppendedLinesFrom(
+    fd: number,
+    cursor: AppendedLinesCursor | null,
+    didVisit: (line: string) => boolean,
+    maxLineBytes = Infinity
+): AppendedLinesRead {
+    const stats = fstatSync(fd);
+    const identity = fileIdentity(stats);
+    const wasResumed = canResume(fd, stats, identity, cursor);
+    // The size is read once: bytes a writer appends during this read are left
+    // for the next one rather than read half-written.
+    const end = stats.size;
+    let lineEnd = wasResumed ? cursor.offset : 0;
+    let position = lineEnd;
+    let carry: Buffer | null = null;
+    let isOversized = false;
+    let oversizedLines = 0;
+    const finish = (tail: Buffer | null, wasStopped: boolean): AppendedLinesRead => ({
+        cursor: { identity, offset: lineEnd, fingerprint: fingerprintAt(fd, lineEnd) },
+        wasResumed,
+        tail: tail && tail.length > 0 ? tail.toString("utf8") : null,
+        wasStopped,
+        oversizedLines
+    });
+    while (position < end) {
+        const chunk = readExactly(fd, Math.min(CHUNK_BYTES, end - position), position);
+        if (chunk.length === 0) break;
+        const buffer: Buffer = carry ? Buffer.concat([carry, chunk]) : chunk;
+        const bufferStart = position - (carry?.length ?? 0);
+        let lineStart = 0;
+        for (let newline = buffer.indexOf(NEWLINE); newline !== -1; newline = buffer.indexOf(NEWLINE, lineStart)) {
+            if (isOversized || newline - lineStart > maxLineBytes) oversizedLines += 1;
+            else if (newline > lineStart && !didVisit(buffer.toString("utf8", lineStart, newline))) return finish(null, true);
+            isOversized = false;
+            lineStart = newline + 1;
+            lineEnd = bufferStart + lineStart;
+        }
+        position += chunk.length;
+        // The start of a line already past the limit is dropped, not carried.
+        isOversized ||= buffer.length - lineStart > maxLineBytes;
+        carry = isOversized || lineStart === buffer.length ? null : buffer.subarray(lineStart);
+    }
+    return finish(carry, false);
+}
+
+/**
+`readAppendedLinesFrom` for a path. Returns null when it cannot be opened.
 */
 export function readAppendedLines(file: string, cursor: AppendedLinesCursor | null, visit: (line: string) => void): AppendedLinesRead | null {
     let fd: number;
@@ -102,34 +160,10 @@ export function readAppendedLines(file: string, cursor: AppendedLinesCursor | nu
         return null;
     }
     try {
-        const stats = fstatSync(fd);
-        const identity = fileIdentity(stats);
-        const wasResumed = canResume(fd, stats, identity, cursor);
-        const start = wasResumed ? cursor.offset : 0;
-        // The size is read once: bytes a writer appends during this read are
-        // left for the next one rather than read half-written.
-        const end = stats.size;
-        let lineEnd = start;
-        let carry: Buffer | null = null;
-        for (let position = start; position < end;) {
-            const chunk = readExactly(fd, Math.min(CHUNK_BYTES, end - position), position);
-            if (chunk.length === 0) break;
-            const buffer: Buffer = carry ? Buffer.concat([carry, chunk]) : chunk;
-            const bufferStart = position - (carry?.length ?? 0);
-            let lineStart = 0;
-            for (let newline = buffer.indexOf(NEWLINE); newline !== -1; newline = buffer.indexOf(NEWLINE, lineStart)) {
-                if (newline > lineStart) visit(buffer.toString("utf8", lineStart, newline));
-                lineStart = newline + 1;
-            }
-            lineEnd = bufferStart + lineStart;
-            carry = lineStart < buffer.length ? buffer.subarray(lineStart) : null;
-            position += chunk.length;
-        }
-        return {
-            cursor: { identity, offset: lineEnd, fingerprint: fingerprintAt(fd, lineEnd) },
-            wasResumed,
-            tail: carry && carry.length > 0 ? carry.toString("utf8") : null
-        };
+        return readAppendedLinesFrom(fd, cursor, (line) => {
+            visit(line);
+            return true;
+        });
     } finally {
         closeSync(fd);
     }

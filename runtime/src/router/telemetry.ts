@@ -52,8 +52,8 @@ import { safeAutoDevelopmentWorkspaceKey } from "@simulatorlife/autodev-runtime/
 import { buildOtlpSpanProcessors, registerTracerProvider } from "@simulatorlife/autodev-runtime/telemetry/tracer-provider";
 
 import { SKILL_READ_SOURCE } from "../shared/skill-read-observation.ts";
-import type { RecordGitCommitOptions } from "../telemetry/git-change-metrics.ts";
-import { didClaimGitCommit } from "../telemetry/git-commit-claims.ts";
+import type { GitCommitRecordOutcome, RecordGitCommitOptions } from "../telemetry/git-change-metrics.ts";
+import { claimGitCommit } from "../telemetry/git-commit-claims.ts";
 import { createRouterWorkspaceGitCommitObserver } from "./git-commit-observation.ts";
 import type { RouterIngressEvent } from "./ingress.ts";
 import { safeMetricLabel } from "./metric-label.ts";
@@ -637,23 +637,23 @@ it is unbounded and identifies a specific object, both of which the privacy
 rules forbid. File paths, repository URLs, and branch names never reach here
 because the measurement never carries them.
 
-Returns false when the commit was already recorded, was not measurable, or
-telemetry is unavailable -- so a caller can tell "not counted" from "counted".
+The outcome tells a caller holding a durable source whether to offer the
+commit again.
 */
-export function didRecordGitCommit(options: RecordGitCommitOptions): boolean {
-    if (!options.commit) return false;
+export function recordGitCommit(options: RecordGitCommitOptions): GitCommitRecordOutcome {
     const counters = [options.filesChanged, options.filesAdded, options.filesDeleted, options.linesAdded, options.linesRemoved];
     if (counters.some((value) => !Number.isFinite(value) || value < 0)) {
-        return false;
+        return "invalid";
     }
 
     ensureOtelInitialized();
 
     // Claim only after the measurement and telemetry sink are usable. A failed
     // or unavailable observation must not consume the commit's one idempotency
-    // slot before any counters were emitted. The short circuit keeps the claim
-    // behind the sink check.
-    if (!routerInstruments.current || !didClaimGitCommit(options.commit)) return false;
+    // slot before any counters were emitted.
+    if (!routerInstruments.current) return "unavailable";
+    const claim = claimGitCommit(options.commit);
+    if (claim !== "claimed") return claim;
 
     const attributes: Record<string, string> = metricAttributes({
         // Actor dimensions are only carried when the commit itself established
@@ -674,22 +674,24 @@ export function didRecordGitCommit(options: RecordGitCommitOptions): boolean {
         routerInstruments.current.gitFilesDeleted.add(options.filesDeleted, attributes);
         routerInstruments.current.gitLinesAdded.add(options.linesAdded, attributes);
         routerInstruments.current.gitLinesRemoved.add(options.linesRemoved, attributes);
-        return true;
+        return "recorded";
     } catch {
-        logTelemetryError("git_commit_recording_failed");
-        return false;
+        logTelemetryError("git_commit_recording_uncertain");
+        return "uncertain";
     }
 }
 
 /**
 Router event listener for commit observations; this module owns the metric emitter.
 */
-export const observeRouterWorkspaceGitCommits = createRouterWorkspaceGitCommitObserver(didRecordGitCommit);
+export const observeRouterWorkspaceGitCommits = createRouterWorkspaceGitCommitObserver(recordGitCommit);
 
 /**
 Counts the commits the shared gateway recorded since the last call.
 */
-export const countRecordedGitCommits = createRecordedCommitCounter(didRecordGitCommit);
+export const countRecordedGitCommits = createRecordedCommitCounter(recordGitCommit, {
+    reportGap: (gap) => logTelemetryError(`recorded_commit_gap:${gap}`)
+});
 
 export interface LogicalRequestSpanOptions {
     requestId: string | null;

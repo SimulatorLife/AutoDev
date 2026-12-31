@@ -31,6 +31,14 @@ export interface WorkerPeriodicReads {
     settled(): Promise<void>;
 }
 
+function countCommits(): void {
+    try {
+        countRecordedGitCommits();
+    } catch (error) {
+        writeErrorLine(`AutoDev could not read recorded commits: ${errorMessage(error)}`);
+    }
+}
+
 export function createWorkerPeriodicReads(onQuotaAccepted: () => void): WorkerPeriodicReads {
     const quotaAbort = new AbortController();
     let quotaRead: Promise<void> | null = null;
@@ -45,16 +53,9 @@ export function createWorkerPeriodicReads(onQuotaAccepted: () => void): WorkerPe
             quotaRead = null;
         }
     };
-    const countCommits = async (): Promise<void> => {
-        try {
-            await countRecordedGitCommits();
-        } catch (error) {
-            writeErrorLine(`AutoDev could not read recorded commits: ${errorMessage(error)}`);
-        }
-    };
     const readAll = (): void => {
         quotaRead ??= readQuota();
-        void countCommits();
+        countCommits();
     };
 
     return {

@@ -1,3 +1,4 @@
+export * from "./appended-lines.ts";
 export * from "./atomic-write.ts";
 export * from "./bounded-log.ts";
 export * from "./directory-lease.ts";

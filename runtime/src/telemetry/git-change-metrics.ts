@@ -54,6 +54,17 @@ export interface RecordGitCommitOptions {
     readonly actorFromCommitIdentity?: boolean | undefined;
 }
 
+/**
+What became of one commit offered to the metric emitter.
+
+`unavailable` consumed nothing, so the same commit may be offered again.
+`uncertain` means some counters were added before one failed: offering it
+again would count those twice, so it stays claimed.
+*/
+export type GitCommitRecordOutcome = "recorded" | "duplicate" | "unavailable" | "uncertain" | "invalid";
+
+export type RecordGitCommit = (options: RecordGitCommitOptions) => GitCommitRecordOutcome;
+
 export interface GitCommitChange {
     /**
   The commit object that was actually created. Never a metric dimension.

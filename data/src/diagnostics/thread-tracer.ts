@@ -28,8 +28,8 @@ import {
     type SessionThreadTrace
 } from "@simulatorlife/autodev-core";
 
+import { type AppendedLinesCursor, fileIdentity, readAppendedLines } from "../files/appended-lines.ts";
 import { isPathWithin } from "../files/path-containment.ts";
-import { type AppendedLinesCursor, fileIdentity, readAppendedLines } from "./appended-lines.ts";
 import {
     type CodexRolloutTurnState,
     createCodexRolloutTurnState,

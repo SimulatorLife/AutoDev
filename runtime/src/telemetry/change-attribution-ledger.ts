@@ -142,17 +142,31 @@ function sanitizeContext(context: AuthenticatedAttributionContext) {
     };
 }
 
-function readPersistedEventIds(filePath: string, target: Set<string>): void {
-    if (!existsSync(filePath)) return;
+/**
+Open one ledger file for reading, or null when it is missing or is not a
+private regular file. The caller closes it.
+*/
+export function openPrivateLedgerForRead(filePath: string): number | null {
     let fileDescriptor: number;
     try {
         fileDescriptor = openSync(filePath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     } catch {
-        return;
+        return null;
     }
     try {
         const stats = fstatSync(fileDescriptor);
-        if (!stats.isFile() || stats.nlink !== 1 || hasModeBits(stats.mode, 0o077, process.platform)) return;
+        if (stats.isFile() && stats.nlink === 1 && !hasModeBits(stats.mode, 0o077, process.platform)) return fileDescriptor;
+    } catch {
+        // An open file that cannot be inspected is not known to be private.
+    }
+    closeSync(fileDescriptor);
+    return null;
+}
+
+function readPersistedEventIds(filePath: string, target: Set<string>): void {
+    const fileDescriptor = openPrivateLedgerForRead(filePath);
+    if (fileDescriptor === null) return;
+    try {
         const raw = readFileSync(fileDescriptor, "utf8");
         const slice = Buffer.byteLength(raw, "utf8") > MAX_SEED_READ_BYTES ? raw.slice(-MAX_SEED_READ_BYTES) : raw;
         for (const line of slice.split("\n")) {

@@ -11,7 +11,6 @@ import {
     ATTR_AUTODEV_GIT_ATTRIBUTION,
     ATTR_AUTODEV_GIT_PARTIAL,
     createOtlpMetricExporter,
-    didRecordGitCommit,
     didRecordSkillReadTelemetry,
     endAttemptSpan,
     endLogicalRequestSpan,
@@ -23,6 +22,7 @@ import {
     METRIC_GIT_FILES_DELETED,
     METRIC_GIT_LINES_ADDED,
     METRIC_GIT_LINES_REMOVED,
+    recordGitCommit,
     recordRouterAllocationDecision,
     resetTelemetryExporter,
     sanitizeCategoricalLabel,
@@ -373,7 +373,7 @@ test("a git commit's change output is recorded once, with no identity in dimensi
     resetGitCommitClaimsForTest();
 
     const commit = "a".repeat(40);
-    const recorded = didRecordGitCommit({
+    const recorded = recordGitCommit({
         commit,
         filesChanged: 3,
         filesAdded: 1,
@@ -385,11 +385,11 @@ test("a git commit's change output is recorded once, with no identity in dimensi
         // Established by the commit's own committer identity, not by the observer.
         actorFromCommitIdentity: true
     });
-    assert.equal(recorded, true, "a first observation must be recorded");
+    assert.equal(recorded, "recorded", "a first observation must be recorded");
 
     // A second producer observing the same commit must not double-count it.
     assert.equal(
-        didRecordGitCommit({
+        recordGitCommit({
             commit,
             filesChanged: 3,
             filesAdded: 1,
@@ -397,7 +397,7 @@ test("a git commit's change output is recorded once, with no identity in dimensi
             linesAdded: 42,
             linesRemoved: 7
         }),
-        false,
+        "duplicate",
         "an already-recorded commit must be refused"
     );
 
@@ -444,7 +444,7 @@ test("an actor the observer merely guessed is dropped, not blended onto a role",
 
     // An actor the observing Runtime merely guessed is dropped, so a commit made
     // in a workspace shared with subagents cannot be blended onto the root role.
-    didRecordGitCommit({
+    recordGitCommit({
         commit: "d".repeat(40),
         filesChanged: 1,
         filesAdded: 1,
@@ -474,7 +474,7 @@ test("a partially measurable commit is labelled rather than silently shrunk", as
     installExporter();
     resetGitCommitClaimsForTest();
 
-    didRecordGitCommit({
+    recordGitCommit({
         commit: "b".repeat(40),
         filesChanged: 2,
         filesAdded: 1,
@@ -501,7 +501,7 @@ test("an unmeasurable commit is refused rather than recorded as zero changes", a
     // Negative counts cannot come from git, so they are rejected instead of
     // being clamped into a plausible-looking zero.
     assert.equal(
-        didRecordGitCommit({
+        recordGitCommit({
             commit: "c".repeat(40),
             filesChanged: -1,
             filesAdded: 0,
@@ -509,10 +509,10 @@ test("an unmeasurable commit is refused rather than recorded as zero changes", a
             linesAdded: 0,
             linesRemoved: 0
         }),
-        false
+        "invalid"
     );
     assert.equal(
-        didRecordGitCommit({
+        recordGitCommit({
             commit: "",
             filesChanged: 1,
             filesAdded: 1,
@@ -520,7 +520,7 @@ test("an unmeasurable commit is refused rather than recorded as zero changes", a
             linesAdded: 1,
             linesRemoved: 0
         }),
-        false
+        "invalid"
     );
 
     // Re-measure the same way: the exporter keeps every collection snapshot, so
@@ -541,7 +541,7 @@ test("an invalid observation does not consume the commit's idempotency claim", a
     const commit = "e".repeat(40);
 
     assert.equal(
-        didRecordGitCommit({
+        recordGitCommit({
             commit,
             filesChanged: -1,
             filesAdded: 0,
@@ -549,10 +549,10 @@ test("an invalid observation does not consume the commit's idempotency claim", a
             linesAdded: 0,
             linesRemoved: 0
         }),
-        false
+        "invalid"
     );
     assert.equal(
-        didRecordGitCommit({
+        recordGitCommit({
             commit,
             filesChanged: 1,
             filesAdded: 1,
@@ -563,7 +563,7 @@ test("an invalid observation does not consume the commit's idempotency claim", a
             role: "worker",
             provider: "codex"
         }),
-        true,
+        "recorded",
         "a valid remeasurement must be recordable after an invalid attempt"
     );
 

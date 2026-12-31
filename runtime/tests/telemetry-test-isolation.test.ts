@@ -26,7 +26,7 @@ const spans = new InMemorySpanExporter();
 const metrics = new InMemoryMetricExporter(AggregationTemporality.CUMULATIVE);
 telemetry.setTelemetryExporter(spans);
 telemetry.setTelemetryMetricExporterForTest(metrics);
-const recorded = telemetry.didRecordGitCommit({
+const recorded = telemetry.recordGitCommit({
   commit: "f".repeat(40),
   filesChanged: 1,
   filesAdded: 1,
@@ -78,7 +78,7 @@ test("test exporters keep a producer with an inherited OTLP endpoint from export
         const [exitCode] = (await once(child, "close")) as [number | null];
         assert.equal(exitCode, 0, stderr);
         assert.deepEqual(JSON.parse(stdout), {
-            recorded: true,
+            recorded: "recorded",
             otlp: false,
             spans: 1,
             metricBatches: 1

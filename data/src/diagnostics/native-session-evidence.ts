@@ -23,7 +23,7 @@ import {
     safeAutoDevelopmentSessionId
 } from "@simulatorlife/autodev-core";
 
-import { type AppendedLinesCursor, fileIdentity, readAppendedLines } from "./appended-lines.ts";
+import { type AppendedLinesCursor, fileIdentity, readAppendedLines } from "../files/appended-lines.ts";
 import { routerLogFiles } from "./router-events.ts";
 
 const MAX_LOG_FILES = 4;
