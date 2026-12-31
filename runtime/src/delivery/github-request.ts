@@ -36,7 +36,7 @@ export interface GithubRequestOptions {
 }
 
 interface GithubRequest {
-    readonly method: "GET" | "POST" | "PUT" | "DELETE";
+    readonly method: "GET" | "POST" | "PUT";
     readonly path: string;
     readonly body?: Readonly<Record<string, unknown>>;
     /**
@@ -99,7 +99,7 @@ export async function requestGithub(
     if (response.status === 404) throw new PullRequestError("not_found", "GitHub has no such repository, branch or pull request for this token.");
     if (REFUSED_STATUSES.has(response.status)) throw new PullRequestError("refused", refusalMessage(await readJson(response, true)));
     if (!response.ok) throw unanswered(`GitHub answered HTTP ${response.status}.`, isReadOnly);
-    return response.status === 204 ? null : readJson(response, isReadOnly);
+    return readJson(response, isReadOnly);
 }
 
 const responseErrorSchema = z.object({ type: z.string().optional() });

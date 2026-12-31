@@ -136,17 +136,41 @@ export async function answerReviewThread(
 
 export interface MergedPullRequest {
     readonly mergeCommit: string;
+    /**
+    False when the branch has moved, is protected or already gone, or when
+    GitHub did not confirm the deletion.
+    */
     readonly isBranchDeleted: boolean;
 }
 
+const REPOSITORY_ID_QUERY = `
+query DeliveryRepository($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) { id }
+}`;
+const repositoryIdSchema = z.object({ repository: z.object({ id: z.string() }) });
+
 /**
-Delete a merged branch. The work is merged by then, so a branch that is already
-gone or protected is reported rather than failing the merge.
+GitHub changes the ref only while it still points at `$head`. The REST endpoint
+deletes whatever the name points at by then.
 */
-async function isDeliveryBranchDeleted(target: DeliveryTarget, branch: string): Promise<boolean> {
+const DELETE_BRANCH_MUTATION = `
+mutation DeleteDeliveryBranch($repository: ID!, $branch: GitRefname!, $head: GitObjectID!) {
+  updateRefs(input: { repositoryId: $repository, refUpdates: [{ name: $branch, beforeOid: $head, afterOid: "${"0".repeat(40)}" }] }) {
+    clientMutationId
+  }
+}`;
+
+/**
+Delete a merged branch, unless someone has pushed to it since. The work is
+merged by then, so a branch that stays is reported rather than failing the
+merge.
+*/
+async function isMergedBranchDeleted(target: DeliveryTarget, branch: string, head: string): Promise<boolean> {
     try {
-        await requestGithub({ method: "DELETE", path: `${repositoryPath(target)}/git/refs/heads/${branch}` }, target);
-        return true;
+        const found = await queryGithub(REPOSITORY_ID_QUERY, { owner: target.owner, name: target.repository }, target);
+        const { repository } = parseAnswer(repositoryIdSchema, found);
+        const answer = await queryGithub(DELETE_BRANCH_MUTATION, { repository: repository.id, branch: `refs/heads/${branch}`, head }, target);
+        return answer !== null;
     } catch {
         return false;
     }
@@ -167,6 +191,6 @@ export async function mergePullRequest(
     const path = repositoryPath(target);
     const request = { method: "PUT", path: `${path}/pulls/${number}/merge`, body: { sha: head, merge_method: "squash" } } as const;
     const { sha } = parseAnswer(mergedSchema, await requestGithub(request, target));
-    const isBranchDeleted = await isDeliveryBranchDeleted(target, state.headBranch);
+    const isBranchDeleted = await isMergedBranchDeleted(target, state.headBranch, head);
     return { mergeCommit: sha, isBranchDeleted };
 }

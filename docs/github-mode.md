@@ -121,6 +121,8 @@ The work happens in the registered checkout itself, on its `autodev/` branch, on
 
 ## Limits
 
+- GitHub takes only the head commit as a condition of a merge. The base branch, the review and the checks are read immediately before it, so a pull request retargeted or vetoed in that moment is still merged. Branch protection on GitHub closes that gap.
+- A merged branch is deleted only while it still points at the merged commit (`updateRefs` with `beforeOid`); otherwise it stays, and the tool says so.
 - One GitHub account does all the work, so a repository whose branch protection requires an approving review cannot be merged this way. `get_pull_request` says so.
 - A repository without checks on pull requests is blocked: configure CI for it, or use local delivery.
 

@@ -42,6 +42,14 @@ class FixtureGithub {
     checks = "SUCCESS";
     isOpened = false;
     /**
+    What the branch points at. Null once it is deleted.
+    */
+    branchHead: string | null = HEAD;
+    /**
+    What happens to the branch between the merge and its deletion.
+    */
+    afterMerge: string | null = HEAD;
+    /**
     The kind of GraphQL document GitHub fails to answer.
     */
     failure: "query" | "mutation" | null = null;
@@ -92,11 +100,21 @@ class FixtureGithub {
 
     private graphql(body: { readonly query: string; readonly variables: Record<string, string> }): Response {
         if (this.failure && body.query.trimStart().startsWith(this.failure)) return new Response("bad gateway", { status: 502 });
+        if (body.query.includes("query DeliveryRepository")) return Response.json({ data: { repository: { id: "R_fixture" } } });
+        if (body.query.includes("updateRefs")) return this.deleteBranch(body.variables);
         if (!body.query.includes("mutation")) return Response.json({ data: { repository: { pullRequest: this.pullRequest() } } });
         const reply = { body: body.variables.body ?? "", viewerDidAuthor: true };
         this.threads.find((thread) => thread.id === body.variables.thread)?.replies.push(reply);
         this.changes.push("reply");
         return Response.json({ data: { addPullRequestReviewThreadReply: { comment: { id: "reply" } } } });
+    }
+
+    private deleteBranch({ repository, branch, head }: Record<string, string>): Response {
+        assert.deepEqual([repository, branch], ["R_fixture", `refs/heads/${this.branch}`]);
+        if (this.branchHead !== head) return Response.json({ data: { updateRefs: null }, errors: [{ type: "UNPROCESSABLE" }] });
+        this.branchHead = null;
+        this.changes.push("delete branch");
+        return Response.json({ data: { updateRefs: { clientMutationId: null } } });
     }
 
     private change(method: string, pathname: string, body: Record<string, unknown>): Response {
@@ -109,9 +127,9 @@ class FixtureGithub {
         if (pathname.endsWith("/merge")) {
             assert.deepEqual(body, { sha: HEAD, merge_method: "squash" });
             this.state = "MERGED";
+            this.branchHead = this.afterMerge;
             return Response.json({ sha: "c".repeat(40), merged: true });
         }
-        if (method === "DELETE") return new Response(null, { status: 204 });
         this.isOpened = true;
         return Response.json({ number: 7, html_url: PULL_REQUEST_URL }, { status: 201 });
     }
@@ -186,7 +204,7 @@ test("work goes from an open pull request through review and an answer to a merg
         "reply",
         "POST /repos/fixture/project/pulls/7/reviews",
         "PUT /repos/fixture/project/pulls/7/merge",
-        "DELETE /repos/fixture/project/git/refs/heads/autodev/fix-login"
+        "delete branch"
     ]);
     assert.equal(github.reviews.at(-1)?.body, `${formatReviewVerdict({ verdict: "approve", head: HEAD, round: 1 })}\nRead the whole diff.`);
     assert.equal(github.threads[0]?.replies[0]?.body, `${formatAddressedReply(HEAD)}\nHandled in src/login.ts:3.`);
@@ -259,6 +277,17 @@ test("a change GitHub refuses reports GitHub's own reason, and a lost answer is 
         reason: "unavailable",
         message: "GitHub could not be reached. The change may have been made; read the pull request before trying again."
     });
+});
+
+test("a merged branch that moved, or is already gone, is left as it is", async (t) => {
+    for (const afterMerge of [OLD_HEAD, null]) {
+        const { call, github } = await connect(t);
+        github.afterMerge = afterMerge;
+        await call("review_pull_request", APPROVE);
+        const merged = await call("merge_pull_request", { number: 7, head: HEAD });
+        assert.deepEqual(merged.value, { mergeCommit: "c".repeat(40), isBranchDeleted: false });
+        assert.equal(github.branchHead, afterMerge, "work pushed after the merge survives");
+    }
 });
 
 test("only a lost answer to a change says that the change may have been made", async (t) => {

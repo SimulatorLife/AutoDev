@@ -214,7 +214,7 @@ export function createDeliveryServer(options: DeliveryServerOptions): McpServer 
         "merge_pull_request",
         {
             description:
-                "Squash-merge one reviewed commit into the base branch and delete its branch. Refused, with the reasons, unless get_pull_request says merge for exactly this commit.",
+                "Squash-merge one reviewed commit into the base branch and delete its branch if nobody has pushed to it since. Refused, with the reasons, unless get_pull_request says merge for exactly this commit.",
             inputSchema: { number, head },
             annotations: { ...WRITE, destructiveHint: true }
         },
