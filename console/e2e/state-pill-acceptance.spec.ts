@@ -51,7 +51,9 @@ test.describe("by touch, while a change is pending", () => {
         { kind: "agent", path: "/agents" },
         { kind: "provider", path: "/providers" },
         { kind: "model", path: "/providers/claude" },
-        { kind: "workspace", path: "/workspaces" }
+        { kind: "workspace", path: "/workspaces" },
+        { kind: "github-workflow", path: "/github" },
+        { kind: "github-managed-job", path: "/github" }
     ]) {
         test(`a ${kind} switch submits once and does not run ahead of the answer`, async ({ page }) => {
             const answer = Promise.withResolvers<undefined>();
