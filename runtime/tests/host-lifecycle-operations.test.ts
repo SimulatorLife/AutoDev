@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import test from "node:test";
 
@@ -155,6 +156,14 @@ test("XACPX recovery uses shared validated arguments and injected local/live aut
         reconcile: async (target, mode) => {
             calls.push({ action: "reconcile", target, mode });
             return "reconciled";
+        },
+        inspectTurn: async (reservationId) => {
+            calls.push({ action: "inspect-turn", reservationId });
+            throw new Error("No such retained turn reservation.");
+        },
+        settleTurn: async (settlement) => {
+            calls.push({ action: "settle-turn", settlement });
+            return "settled";
         }
     };
     const cli = createXacpxRecoveryCli(backend);
@@ -194,4 +203,21 @@ test("XACPX recovery uses shared validated arguments and injected local/live aut
             mode: "offline"
         }
     ]);
+    calls.length = 0;
+
+    const reservationId = randomUUID();
+    await captureCli(cli, ["inspect-turn", "not-an-id"]);
+    await captureCli(cli, ["settle-turn", reservationId, "not-a-digest", "checked"]);
+    assert.equal(calls.length, 0, "an invalid turn or digest never reaches the Router");
+    const missing = await captureCli(cli, ["inspect-turn", reservationId]);
+    assert.match(missing.output, /No such retained turn/u);
+    const settled = await captureCli(cli, ["settle-turn", reservationId, "b".repeat(64), "operator verified cleanup"]);
+    assert.equal(settled.status, 0);
+    assert.deepEqual(calls, [
+        { action: "inspect-turn", reservationId },
+        { action: "settle-turn", settlement: { reservationId, evidenceDigest: "b".repeat(64), evidence: "operator verified cleanup" } }
+    ]);
+    const commands = Cli.toCommands.get(cli);
+    assert.ok(commands);
+    assert.deepEqual(Mcp.collectTools(commands, []), [], "no agent can inspect or settle a turn");
 });

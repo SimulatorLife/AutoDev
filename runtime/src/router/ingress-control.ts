@@ -26,7 +26,8 @@ import {
     ROUTER_WORKER_STARTUP_TIMEOUT_MS,
     routerSharedStateSocketPath,
     SHARED_ROUTER_STATE_CONTRACT_VERSION,
-    SHARED_ROUTER_STATE_RPC_ACTIONS
+    SHARED_ROUTER_STATE_RPC_ACTIONS,
+    TURN_RECOVERY_PATH
 } from "../shared/router-ingress-client.ts";
 import {
     isRuntimeSourceGenerationName,
@@ -37,6 +38,7 @@ import {
 } from "../shared/runtime-source-release.ts";
 import { createSerialQueue } from "../shared/serial-queue.ts";
 import { compareStrings } from "../shared/sorting.ts";
+import { type TurnInspection, turnRecoveryRequestSchema } from "../shared/turn-recovery-contract.ts";
 import { isIpcEndpointListening, listenOnOwnedIpcEndpoint } from "../shared/unix-socket-ownership.ts";
 import { operatorRecoveryRequestSchema, type XacpxOperatorRecoveryRequest } from "../shared/xacpx-recovery-contract.ts";
 import { isWindowsNamedPipePath, resolveXacpxWorkerSocketPath } from "../shared/xacpx-socket-path.ts";
@@ -44,6 +46,7 @@ import {
     findCoordinatorForPeerRequest,
     hasXacpxCoordinatorJournal,
     lastOperatorExecutorReconciliationAt,
+    listCoordinatorJournals,
     readXacpxCheckpointSuccession,
     XACPX_COORDINATOR_JOURNAL_ENV,
     xacpxCheckpointRequiredVersion,
@@ -349,6 +352,7 @@ export class RouterIngressSupervisor {
                       isActiveGeneration: (id) => this.ingress.getStatus().activeGenerationId === id,
                       isGenerationRetired: (id) => this.ingress.isGenerationRetired(id),
                       reconciledAt: (query) => lastOperatorExecutorReconciliationAt(this.xacpxJournalDirectory, query),
+                      coordinatorCheckpoint: (session) => this.coordinatorCheckpoint(session),
                       ...(options.managedTransportReadiness && { managedTransportReadiness: options.managedTransportReadiness })
                   });
         this.xacpxSocketRouter = options.xacpxSocketPath
@@ -1351,6 +1355,15 @@ export class RouterIngressSupervisor {
         return stopped;
     }
 
+    private coordinatorCheckpoint(session: string): TurnInspection["coordinator"] {
+        try {
+            const journal = listCoordinatorJournals(this.xacpxJournalDirectory).find(({ coordinatorSession }) => coordinatorSession === session);
+            return journal ? { workspace: journal.workspace, checkpointDigest: journal.checkpointDigest } : null;
+        } catch {
+            return null;
+        }
+    }
+
     private async retire(id: string): Promise<void> {
         await this.ingress.waitForRetirement(id);
         const worker = this.workers.get(id);
@@ -1373,6 +1386,10 @@ export class RouterIngressSupervisor {
         const pathname = new URL(request.url ?? "/", "http://localhost").pathname;
         if (pathname === "/v1/xacpx/recovery" && request.method === "POST") {
             await this.handleXacpxOperatorRecovery(request, response);
+            return;
+        }
+        if (pathname === TURN_RECOVERY_PATH && request.method === "POST") {
+            await this.handleTurnRecovery(request, response);
             return;
         }
         if (pathname === STATUS_PATH && request.method === "GET") {
@@ -1426,6 +1443,23 @@ export class RouterIngressSupervisor {
         } catch (error) {
             if (!(error instanceof MaintenanceRefusedError)) throw error;
             this.json(response, 409, { error: error.code });
+        }
+    }
+
+    private async handleTurnRecovery(request: IncomingMessage, response: ServerResponse): Promise<void> {
+        const input = turnRecoveryRequestSchema.safeParse(await this.readBodyOrNull(request, response));
+        if (!input.success) {
+            this.json(response, 400, { error: "invalid_turn_recovery_request" });
+            return;
+        }
+        if (!this.sharedStateServer) {
+            this.json(response, 409, { error: "recovery_refused", message: "This ingress owns no turn reservations." });
+            return;
+        }
+        try {
+            this.json(response, 200, this.sharedStateServer.recoverTurn(input.data));
+        } catch (error) {
+            this.json(response, 409, { error: "recovery_refused", message: errorMessage(error) });
         }
     }
 

@@ -16,7 +16,14 @@ import {
     listCoordinatorJournalSummaries,
     reconcileCoordinatorJournal
 } from "../router/xacpx-journal.ts";
-import { readIngressControlSecret, requestLiveXacpxRecovery } from "../shared/router-ingress-client.ts";
+import { readIngressControlSecret, requestLiveXacpxRecovery, requestTurnRecovery } from "../shared/router-ingress-client.ts";
+import {
+    type TurnInspection,
+    turnInspectionSchema,
+    type TurnRecoveryRequest,
+    turnSettledSchema,
+    type TurnSettlement
+} from "../shared/turn-recovery-contract.ts";
 import { operatorRecoveryRequestSchema, type XacpxOperatorRecoveryRequest } from "../shared/xacpx-recovery-contract.ts";
 
 type XacpxRecoveryTarget = {
@@ -39,15 +46,22 @@ export interface XacpxRecoveryCommandBackend {
     list(isDirtyOnly: boolean): readonly unknown[];
     inspect(target: XacpxRecoveryTarget, mode: XacpxRecoveryMode): Promise<unknown>;
     reconcile(target: XacpxRecoveryReconciliation, mode: XacpxRecoveryMode): Promise<string>;
+    inspectTurn(reservationId: string): Promise<TurnInspection>;
+    settleTurn(settlement: TurnSettlement): Promise<string>;
 }
 
 const RECONCILED = "Coordinator reconciled by recorded operator attestation; original receipt evidence preserved and no task replayed.";
 
-function requestOwnerRecovery(request: XacpxOperatorRecoveryRequest): Promise<unknown> {
-    const codexHome = process.env.CODEX_HOME?.trim() || path.join(homedir(), ".codex");
-    const token = readIngressControlSecret(codexHome);
-    if (!token) throw new ConfigError("Router ingress control secret is not installed.");
-    return requestLiveXacpxRecovery(ingressControlSocketPath(codexHome), token, request);
+/**
+Send one request over the private control socket with the operator's own secret.
+*/
+function askIngress<Request>(send: (socket: string, token: string, request: Request) => Promise<unknown>): (request: Request) => Promise<unknown> {
+    return (request) => {
+        const codexHome = process.env.CODEX_HOME?.trim() || path.join(homedir(), ".codex");
+        const token = readIngressControlSecret(codexHome);
+        if (!token) throw new ConfigError("Router ingress control secret is not installed.");
+        return send(ingressControlSocketPath(codexHome), token, request);
+    };
 }
 
 function validateLiveRecoveryResponse(result: unknown, target: XacpxRecoveryTarget, isReconcile: boolean): void {
@@ -70,7 +84,8 @@ authority.
 */
 export function createXacpxRecoveryCommandBackend(
     root = coordinatorJournalDirectory(process.env.CODEX_HOME?.trim() || path.join(homedir(), ".codex")),
-    requestOwner: (request: XacpxOperatorRecoveryRequest) => Promise<unknown> = requestOwnerRecovery
+    requestOwner: (request: XacpxOperatorRecoveryRequest) => Promise<unknown> = askIngress(requestLiveXacpxRecovery),
+    requestTurn: (request: TurnRecoveryRequest) => Promise<unknown> = askIngress(requestTurnRecovery)
 ): XacpxRecoveryCommandBackend {
     const inspectLive = async (target: XacpxRecoveryTarget): Promise<unknown> => {
         const request = operatorRecoveryRequestSchema.parse({ action: "inspect", ...target });
@@ -105,6 +120,11 @@ export function createXacpxRecoveryCommandBackend(
                     throw error;
                 }
             });
+        },
+        inspectTurn: async (reservationId) => turnInspectionSchema.parse(await requestTurn({ action: "inspect", reservationId })),
+        settleTurn: async (settlement) => {
+            turnSettledSchema.parse(await requestTurn({ action: "settle", ...settlement }));
+            return `Turn ${settlement.reservationId} settled on your recorded statement; the capacity it held is free and nothing was replayed.`;
         },
         reconcile(target, mode) {
             return Promise.try(() => {

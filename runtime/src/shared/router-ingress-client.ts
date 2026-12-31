@@ -8,6 +8,7 @@ import { z } from "zod";
 import { errorMessage } from "./error-message.ts";
 import { remainingMaintenanceLeaseMs } from "./maintenance-challenge.ts";
 import { controlTokenFileForSocket, readControlTokenFile } from "./private-service-files.ts";
+import type { TurnRecoveryRequest } from "./turn-recovery-contract.ts";
 import type { XacpxOperatorRecoveryRequest } from "./xacpx-recovery-contract.ts";
 
 /** Default managed Router lifecycle budgets. The outer launchd job must
@@ -269,6 +270,25 @@ export async function queryIngressStatus(controlSocket: string, controlToken: st
     } catch {
         return null;
     }
+}
+
+export const TURN_RECOVERY_PATH = "/v1/turns/recovery";
+
+/**
+Inspect or settle one retained turn at the ingress that owns it.
+*/
+export async function requestTurnRecovery(controlSocket: string, controlToken: string, request: TurnRecoveryRequest): Promise<unknown> {
+    const result = await controlRequest<{ error?: string; message?: string }>({
+        controlSocket,
+        controlToken,
+        method: "POST",
+        pathname: TURN_RECOVERY_PATH,
+        body: request,
+        timeoutMs: 10_000
+    });
+    if (result.status === 200) return result.body;
+    if (result.status === 404) throw new Error("The running Router ingress has no turn recovery; install this release first.");
+    throw new Error(result.body.message ?? result.body.error ?? `Turn recovery failed (${result.status})`);
 }
 
 export async function requestLiveXacpxRecovery(controlSocket: string, controlToken: string, request: XacpxOperatorRecoveryRequest): Promise<unknown> {

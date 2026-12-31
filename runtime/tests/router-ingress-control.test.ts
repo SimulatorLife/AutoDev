@@ -15,6 +15,7 @@ import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 import { compareStrings, type HostPressureReading } from "@simulatorlife/autodev-core";
 import { isProcessAlive } from "@simulatorlife/autodev-data/subprocess";
 
+import { createXacpxRecoveryCommandBackend } from "../src/cli/xacpx-recovery.ts";
 import { runtimeSourceTree } from "../src/platform/install-materializer.ts";
 import { ingressControlSocketPath } from "../src/platform/install-state.ts";
 import { GENERATION_RETENTION_MS, materializeRuntimeSourceGeneration } from "../src/platform/runtime-source-generation.ts";
@@ -33,6 +34,7 @@ import { didStopChild, didWaitForProbe } from "../src/shared/bounded-wait.ts";
 import { authorizeManagedTurnReceipt, openManagedTurnReceipt, settleManagedTurnReceipt } from "../src/shared/managed-turn-receipt.ts";
 import {
     queryIngressStatus,
+    requestTurnRecovery,
     ROUTER_WORKER_STARTUP_TIMEOUT_MS,
     routerSharedStateSocketPath,
     uniqueGenerationId
@@ -103,6 +105,62 @@ test("XACPX recovery uses authenticated control IPC and never claims an unknown 
         await close();
         await removeTestDirectory(directory);
     }
+});
+
+test("one stuck turn is inspected and settled only through the authenticated control socket", async (t) => {
+    const directory = createShortTemporaryDirectory("adi-", DAEMON_SOCKET_RESERVED_BYTES);
+    const releases = path.join(directory, "releases");
+    await mkdir(releases);
+    const entry = publishRouterWorker(releases, workerSource());
+    const { close, socket } = await startIngress(directory, releases, { initial: { id: "generation-a", entry } });
+    const client = new SharedRouterStateClient({
+        socketPath: routerSharedStateSocketPath(socket),
+        generationId: "generation-a",
+        onSync: () => {}
+    });
+    const supervisor = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    t.after(async () => {
+        supervisor.kill("SIGKILL");
+        client.close();
+        await close();
+        await removeTestDirectory(directory);
+    });
+    await client.connectAndSync();
+    const id = randomUUID();
+    const turn = { id, role: "worker", subject: "stuck", sessionId: "coordinator", provider: "claude", model: "sonnet", pid: process.pid };
+    const { receiptPath } = (await client.call("reserve_managed_turn", turn)) as { receiptPath: string };
+    const fd = openManagedTurnReceipt(receiptPath, id);
+    authorizeManagedTurnReceipt(fd);
+    const executor = (await client.call("bind_managed_executor", { id })) as { receiptPath: string };
+    assert.deepEqual(await client.call("register_managed_executor", { id, pid: supervisor.pid }), { ok: true });
+    await writeFile(executor.receiptPath, "failed=observation_failed\n");
+    settleManagedTurnReceipt(fd, false);
+    closeSync(fd);
+
+    const recover = (request: object, token: string | undefined = TOKEN) => controlRequest(socket, "POST", "/v1/turns/recovery", token, request);
+    const inspect = { action: "inspect", reservationId: id };
+    assert.equal((await controlRequest(socket, "POST", "/v1/turns/recovery", undefined, inspect)).status, 401);
+    assert.equal((await recover({ ...inspect, reservationId: "not-an-id" })).status, 400);
+    assert.equal((await recover({ ...inspect, reservationId: randomUUID() })).status, 409);
+
+    // The operator's own commands, over the same socket and secret.
+    const backend = createXacpxRecoveryCommandBackend(path.join(directory, "journals"), undefined, (request) =>
+        requestTurnRecovery(socket, TOKEN, request)
+    );
+    const running = await backend.inspectTurn(id);
+    assert.equal(running.executor?.supervisor?.isAlive, true);
+    const settlement = { reservationId: id, evidence: "verified that nothing is left" };
+    await assert.rejects(backend.settleTurn({ ...settlement, evidenceDigest: running.evidenceDigest }), /supervisor is still running/u);
+
+    const exited = once(supervisor, "exit");
+    supervisor.kill("SIGKILL");
+    await exited;
+    await assert.rejects(backend.settleTurn({ ...settlement, evidenceDigest: running.evidenceDigest }), /evidence changed/u);
+    const ready = await backend.inspectTurn(id);
+    assert.deepEqual(ready.blockers, []);
+    assert.match(await backend.settleTurn({ ...settlement, evidenceDigest: ready.evidenceDigest }), /capacity it held is free/u);
+    assert.match(await backend.settleTurn({ ...settlement, evidenceDigest: ready.evidenceDigest }), /capacity it held is free/u);
+    await assert.rejects(backend.inspectTurn(id), /No such retained turn/u);
 });
 
 test(

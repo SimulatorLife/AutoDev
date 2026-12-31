@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, existsSync, mkdtempSync, openSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, linkSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -18,6 +18,22 @@ const LIMIT = { perSession: null, acrossSessions: 1 };
 function reservation(): ManagedTurnReservation {
     const id = randomUUID();
     return { id, owner: "standalone:" + id, provider: "fixture", model: "fixture", subject: id, sessionId: id };
+}
+
+/**
+An ACP turn whose supervisor ran, tried to clean up and could not prove it.
+*/
+function failedAcpTurn(store: SpecializedTurnRecovery, capacity: ManagedTurnReservations, pid: number) {
+    const turn = { ...reservation(), sessionId: "coordinator" };
+    assert.equal(capacity.acquire(turn, { perSession: null, acrossSessions: 2 }), null);
+    const fd = openManagedTurnReceipt(store.reserveManaged(turn, 123, "acp"), turn.id);
+    authorizeManagedTurnReceipt(fd);
+    const executor = store.bindExecutor(turn.id, turn.owner);
+    assert.equal(store.registerExecutor(turn.id, turn.owner, pid), true);
+    writeFileSync(executor.receiptPath, "failed=observation_failed\n");
+    settleManagedTurnReceipt(fd, false);
+    closeSync(fd);
+    return { turn, executor };
 }
 
 test("registered specialized turns retain capacity on disconnect and restart until the supervisor settles and exits", (t) => {
@@ -409,20 +425,8 @@ test("operator reconciliation covers one exact failed ACP executor, not every tu
     t.after(() => store.close());
     const coordinator = "coordinator";
     const failure = "failed=observation_failed";
-    const admit = (pid: number) => {
-        const turn = { ...reservation(), sessionId: coordinator };
-        assert.equal(capacity.acquire(turn, { perSession: null, acrossSessions: 2 }), null);
-        const fd = openManagedTurnReceipt(store.reserveManaged(turn, 123, "acp"), turn.id);
-        authorizeManagedTurnReceipt(fd);
-        const executor = store.bindExecutor(turn.id, turn.owner);
-        assert.equal(store.registerExecutor(turn.id, turn.owner, pid), true);
-        writeFileSync(executor.receiptPath, failure + "\n");
-        settleManagedTurnReceipt(fd, false);
-        closeSync(fd);
-        return { turn, executor };
-    };
-    const a = admit(456);
-    const b = admit(457);
+    const a = failedAcpTurn(store, capacity, 456);
+    const b = failedAcpTurn(store, capacity, 457);
     const query = {
         coordinatorSession: coordinator,
         executorId: a.executor.id,
@@ -465,5 +469,123 @@ test("operator reconciliation covers one exact failed ACP executor, not every tu
     attest(Date.now() + 3000);
     assert.equal(isHeld(a.turn.id), false);
     assert.equal(isHeld(b.turn.id), true);
-    assert.match(inspectSpecializedTurns(directory).reservations[0]?.recommendedAction ?? "", /autodev xacpx reconcile/u);
+    assert.match(inspectSpecializedTurns(directory).reservations[0]?.recommendedAction ?? "", /autodev xacpx inspect-turn/u);
+});
+
+test("an operator settles exactly one inspected turn, and only while its evidence still stands", (t) => {
+    const directory = mkdtempSync(path.join(tmpdir(), "autodev-settle-turn-"));
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    const live = new Set([123, 456]);
+    let checkpointDigest = "1".repeat(64);
+    const open = (reservations: ManagedTurnReservations) =>
+        new SpecializedTurnRecovery(
+            directory,
+            reservations,
+            { readStart: (pid) => `start-${String(pid)}`, isAlive: (pid, start) => live.has(pid) && start === `start-${String(pid)}` },
+            () => null,
+            (session) => (session === "coordinator" ? { workspace: "/work", checkpointDigest } : null)
+        );
+    let capacity = new ManagedTurnReservations();
+    let store = open(capacity);
+    t.after(() => store.close());
+    const a = failedAcpTurn(store, capacity, 456);
+    const b = failedAcpTurn(store, capacity, 457);
+    const inspect = (id = a.turn.id) => {
+        const inspection = store.inspectTurn(id);
+        assert.ok(inspection);
+        return inspection;
+    };
+    const settle = (evidenceDigest: string, reservationId = a.turn.id) =>
+        store.settleTurn({ reservationId, evidenceDigest, evidence: "no process of this turn is left" });
+
+    const running = inspect();
+    assert.deepEqual(running.executor?.supervisor, { pid: 456, start: "start-456", isAlive: true });
+    assert.match(running.blockers.join(" "), /supervisor is still running/u);
+    assert.throws(() => settle(running.evidenceDigest), /supervisor is still running/u);
+
+    live.delete(456);
+    const ready = inspect();
+    assert.deepEqual(ready.blockers, []);
+    assert.deepEqual(ready.coordinator, { workspace: "/work", checkpointDigest });
+    assert.equal(ready.executor?.failure, "observation_failed");
+    assert.match(ready.recommendedAction, new RegExp(`settle-turn ${a.turn.id} ${ready.evidenceDigest}`, "u"));
+    store.reconcile(() => false);
+    assert.equal(store.owns(a.turn.id), true, "a supervisor that is gone settles nothing by itself");
+
+    assert.throws(() => settle(running.evidenceDigest), /evidence changed/u, "the process identity is part of the evidence");
+    assert.throws(() => settle(inspect(b.turn.id).evidenceDigest), /evidence changed/u, "a sibling's evidence does not cover this turn");
+    checkpointDigest = "2".repeat(64);
+    assert.throws(() => settle(ready.evidenceDigest), /evidence changed/u, "the coordinator moved on");
+    checkpointDigest = "1".repeat(64);
+    writeFileSync(a.executor.receiptPath, "failed=termination_failed\n");
+    assert.throws(() => settle(ready.evidenceDigest), /evidence changed/u, "the receipt changed");
+    writeFileSync(a.executor.receiptPath, "malformed");
+    assert.throws(() => settle(inspect().evidenceDigest), /no readable failed-cleanup receipt/u);
+    writeFileSync(a.executor.receiptPath, "failed=observation_failed\n");
+    const registration = path.join(directory, "executors", a.executor.id + ".json");
+    const registered = readFileSync(registration, "utf8");
+    writeFileSync(registration, registered.replace("start-456", "start-of-another-process"));
+    assert.throws(() => settle(ready.evidenceDigest), /evidence changed/u, "the registration changed");
+    writeFileSync(registration, registered);
+    assert.equal(store.owns(a.turn.id), true);
+    assert.equal(existsSync(path.join(directory, "attestations", a.turn.id + ".json")), false, "a refusal records nothing");
+
+    const index = readFileSync(path.join(directory, "reservations.json"), "utf8");
+    const receipt = path.join(directory, a.turn.id + ".receipt");
+    const keptReceipt = path.join(directory, "kept");
+    linkSync(receipt, keptReceipt);
+    settle(inspect().evidenceDigest);
+    assert.equal(store.owns(a.turn.id), false);
+    assert.equal(store.owns(b.turn.id), true, "the coordinator's other turn keeps its slot");
+    assert.equal(capacity.denial(reservation(), { perSession: null, acrossSessions: 2 }), null);
+    settle(ready.evidenceDigest);
+    assert.throws(() => settle("f".repeat(64)), /No such retained turn/u);
+    assert.equal(store.inspectTurn(a.turn.id), null);
+
+    // A stop between recording the statement and releasing the slot.
+    store.close();
+    writeFileSync(path.join(directory, "reservations.json"), index);
+    renameSync(keptReceipt, receipt);
+    checkpointDigest = "3".repeat(64);
+    capacity = new ManagedTurnReservations();
+    store = open(capacity);
+    assert.equal(store.owns(a.turn.id), true, "a recorded statement covers only the evidence it named");
+    checkpointDigest = "1".repeat(64);
+    store.reconcile(() => false);
+    assert.equal(store.owns(a.turn.id), false);
+    assert.equal(store.owns(b.turn.id), true);
+});
+
+test("an operator cannot settle a turn that nothing identifies", (t) => {
+    const directory = mkdtempSync(path.join(tmpdir(), "autodev-settle-turn-"));
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    const capacity = new ManagedTurnReservations();
+    const store = new SpecializedTurnRecovery(directory, capacity, { readStart: () => "start", isAlive: () => false });
+    t.after(() => store.close());
+    const admit = (transport: "acp" | "opencli") => {
+        const turn = reservation();
+        const fd = openManagedTurnReceipt(store.reserveManaged(turn, 123, transport), turn.id);
+        authorizeManagedTurnReceipt(fd);
+        closeSync(fd);
+        return turn;
+    };
+    const unlinked = admit("acp");
+    const unregistered = admit("acp");
+    store.bindExecutor(unregistered.id, unregistered.owner);
+    const browser = admit("opencli");
+    const blockers = new Map([
+        [unlinked.id, /No executor record matches/u],
+        [unregistered.id, /No supervisor registered/u],
+        [browser.id, /No executor record matches/u]
+    ]);
+    for (const [reservationId, reason] of blockers) {
+        const inspection = store.inspectTurn(reservationId);
+        assert.match(inspection?.blockers.join(" ") ?? "", reason);
+        assert.equal(inspection?.coordinator, null);
+        assert.throws(
+            () => store.settleTurn({ reservationId, evidenceDigest: inspection?.evidenceDigest ?? "", evidence: "checked" }),
+            /cannot be settled/u
+        );
+        assert.equal(store.owns(reservationId), true);
+    }
 });

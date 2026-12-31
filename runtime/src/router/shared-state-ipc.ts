@@ -41,6 +41,7 @@ import {
     SHARED_ROUTER_STATE_RPC_ACTIONS,
     type SharedRouterStateAction
 } from "../shared/router-ingress-client.ts";
+import type { TurnInspection, TurnRecoveryRequest, turnSettledSchema } from "../shared/turn-recovery-contract.ts";
 import { listenOnOwnedIpcEndpoint } from "../shared/unix-socket-ownership.ts";
 import type { ReconciledAcpExecutorQuery } from "../xacpx/coordinator-journal.ts";
 import {
@@ -335,6 +336,7 @@ export class SharedRouterStateServer {
     private agentOccupancy: AgentOccupancy = NO_AGENT_OCCUPANCY;
     private readonly closedGenerationAdmissions = new Set<string>();
     private admission: IngressAdmission = "open";
+    private readonly coordinatorCheckpoint: (session: string) => TurnInspection["coordinator"];
     private readonly recoveryDirectory: string;
     private readonly reconciledAt: (query: ReconciledAcpExecutorQuery) => number | null;
     private specializedRecovery: SpecializedTurnRecovery | null = null;
@@ -353,7 +355,12 @@ export class SharedRouterStateServer {
         When an operator last attested a coordinator's cleanup; null if never.
         */
         reconciledAt?: (query: ReconciledAcpExecutorQuery) => number | null;
+        /**
+        The coordinator journal a retained turn belongs to; null when unreadable.
+        */
+        coordinatorCheckpoint?: (session: string) => TurnInspection["coordinator"];
     }) {
+        this.coordinatorCheckpoint = options.coordinatorCheckpoint ?? (() => null);
         this.reconciledAt = options.reconciledAt ?? (() => null);
         this.isActiveGeneration = options.isActiveGeneration ?? (() => false);
         this.isGenerationRetired = options.isGenerationRetired ?? (() => false);
@@ -1131,6 +1138,22 @@ export class SharedRouterStateServer {
         };
     }
 
+    /**
+    An operator's exact recovery of one retained turn. Only the authenticated
+    control socket reaches it: no worker or launcher RPC does.
+    */
+    recoverTurn(request: TurnRecoveryRequest): TurnInspection | z.infer<typeof turnSettledSchema> {
+        if (request.action === "settle") {
+            const { action: _action, ...settlement } = request;
+            this.recovery().settleTurn(settlement);
+            this.refreshUnsettledTurns();
+            return { reservationId: request.reservationId, settled: true };
+        }
+        const inspection = this.recovery().inspectTurn(request.reservationId);
+        if (!inspection) throw new Error("No such retained turn reservation.");
+        return inspection;
+    }
+
     persistNow(): Promise<boolean> {
         return this.persistence.persistNow();
     }
@@ -1237,7 +1260,13 @@ export class SharedRouterStateServer {
         });
         this.closeSocket = await listenOnOwnedIpcEndpoint(server, this.socketPath);
         try {
-            this.specializedRecovery ??= new SpecializedTurnRecovery(this.recoveryDirectory, this.managedTurns, undefined, this.reconciledAt);
+            this.specializedRecovery ??= new SpecializedTurnRecovery(
+                this.recoveryDirectory,
+                this.managedTurns,
+                undefined,
+                this.reconciledAt,
+                this.coordinatorCheckpoint
+            );
             this.reconcileSpecializedReservations();
             this.unseenSessionsUntil = Date.now() + AGENT_ACTIVITY_TTL_MS;
             this.persistence.load();

@@ -5,6 +5,7 @@ import { createInstallCommandBackend, type InstallCommandBackend } from "../../c
 import { createLeaseCommandBackend, type LeaseCommandBackend } from "../../cli/lease.ts";
 import { createRouterCommandBackend, type RouterCommandBackend } from "../../cli/router.ts";
 import { createXacpxRecoveryCommandBackend, type XacpxRecoveryCommandBackend } from "../../cli/xacpx-recovery.ts";
+import { turnInspectInputSchema, turnInspectionSchema, turnSettleInputSchema } from "../../shared/turn-recovery-contract.ts";
 import { operatorRecoveryInspectInputSchema, operatorRecoveryReconcileInputSchema } from "../../shared/xacpx-recovery-contract.ts";
 
 const emptyOptionsSchema = z.strictObject({});
@@ -160,6 +161,22 @@ export function createXacpxRecoveryCli(backend: XacpxRecoveryCommandBackend = cr
             output: z.unknown(),
             ...(!isMcpVisible && { mcp: false }),
             run: ({ args }) => backend.inspect(args, "offline")
+        })
+        .command("inspect-turn", {
+            description: "Read the evidence behind one retained turn reservation, and whether an operator may settle it.",
+            args: turnInspectInputSchema,
+            options: emptyOptionsSchema,
+            output: turnInspectionSchema,
+            ...(!isMcpVisible && { mcp: false }),
+            run: ({ args }) => backend.inspectTurn(args.reservationId)
+        })
+        .command("settle-turn", {
+            description: "Free the capacity of one inspected turn after you verified that nothing it started is still running.",
+            args: turnSettleInputSchema,
+            options: emptyOptionsSchema,
+            output: z.string(),
+            ...(!isMcpVisible && { mcp: false }),
+            run: ({ args }) => backend.settleTurn(args)
         })
         .command("reconcile", {
             description: "Reconcile the inspected checkpoint through the offline journal or its authenticated live owner.",

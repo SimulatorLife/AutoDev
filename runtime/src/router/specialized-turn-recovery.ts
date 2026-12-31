@@ -17,6 +17,7 @@ import { isRecordedProcessAlive, readProcessStartIdentitySync } from "../mcp/com
 import { type OpencliExecutionLookupResult, verifiedOpencliSettlement } from "../providers/opencli-role.ts";
 import { MANAGED_TURN_AUTHORIZED, MANAGED_TURN_SETTLED, MANAGED_TURN_UNCERTAIN } from "../shared/managed-turn-receipt.ts";
 import { assertPrivateDirectory, ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
+import { type TurnInspection, turnInspectionSchema, turnSettleInputSchema, type TurnSettlement } from "../shared/turn-recovery-contract.ts";
 import type { ReconciledAcpExecutorQuery } from "../xacpx/coordinator-journal.ts";
 import { ACP_EXECUTOR_FAILURE_REASONS, ACP_EXECUTOR_SETTLED } from "../xacpx/executor-supervisor.ts";
 
@@ -120,6 +121,65 @@ function readExecutorRecord(directory: string, id: string): ExecutorRecoveryReco
     }
 }
 
+const attestationSchema = turnSettleInputSchema.extend({
+    recordedAt: z.iso.datetime(),
+    inspection: turnInspectionSchema
+});
+
+function attestationDirectory(directory: string): string {
+    return path.join(directory, "attestations");
+}
+
+function attestationPath(directory: string, id: string): string {
+    return path.join(attestationDirectory(directory), id + ".json");
+}
+
+function readAttestation(directory: string, id: string): z.infer<typeof attestationSchema> | null {
+    const file = attestationPath(directory, id);
+    if (!lstatSync(file, { throwIfNoEntry: false })) return null;
+    try {
+        assertPrivateDirectory(attestationDirectory(directory));
+        return attestationSchema.parse(JSON.parse(privateRead(file, 64 * 1024)));
+    } catch {
+        // A record that cannot be read attests nothing.
+        return null;
+    }
+}
+
+function digestOf(value: string): string {
+    return createHash("sha256").update(value).digest("hex");
+}
+
+function failureReason(evidence: string | null): string | null {
+    return ACP_EXECUTOR_FAILURE_REASONS.find((reason) => evidence === `failed=${reason}\n`) ?? null;
+}
+
+function describeTurnReceipt(receipt: string | null): TurnInspection["turnReceipt"] {
+    if (receipt === null) return "unreadable";
+    if (receipt === "") return "not_started";
+    if (receipt === MANAGED_TURN_AUTHORIZED) return "authorized";
+    if (receipt === MANAGED_TURN_SETTLED || receipt === ACP_EXECUTOR_SETTLED) return "settled";
+    if (receipt === MANAGED_TURN_UNCERTAIN) return "uncertain";
+    return failureReason(receipt) === null ? "unreadable" : "failed";
+}
+
+/**
+What still stands between a retained turn and an operator's settlement. The
+operator vouches only for a cleanup that a supervisor tried and could not prove.
+*/
+function settlementBlockers({ worker, turnReceipt, executor }: Pick<TurnInspection, "worker" | "turnReceipt" | "executor">): string[] {
+    const blockers: string[] = [];
+    if (turnReceipt === "unreadable") blockers.push("The turn's own receipt is missing, replaced or unreadable.");
+    if (turnReceipt === "settled") blockers.push("The turn settled; the ingress reclaims it by itself.");
+    if (turnReceipt === "not_started") blockers.push("The turn was never authorized to start; the ingress reclaims it when its owner is gone.");
+    if (turnReceipt === "authorized" && worker?.isAlive) blockers.push("The worker that owns the turn is still running it.");
+    if (!executor) return [...blockers, "No executor record matches this turn, so nothing identifies what it started."];
+    if (!executor.supervisor) blockers.push("No supervisor registered for the executor.");
+    else if (executor.supervisor.isAlive) blockers.push("The executor's supervisor is still running, or its process cannot be observed.");
+    if (executor.failure === null) blockers.push("The executor left no readable failed-cleanup receipt.");
+    return blockers;
+}
+
 function isExecutorMatchingTurn(executor: ExecutorRecoveryRecord, turn: RecoveryRecord): boolean {
     const { reservation, worker } = turn;
     return (
@@ -174,7 +234,7 @@ export function inspectSpecializedTurns(directory: string): SpecializedTurnRecov
                             record.worker.transport === "opencli"
                                 ? "Waiting for durable OpenCLI execution settlement. Do not replay or delete the reservation."
                                 : record.worker.transport === "acp"
-                                  ? `Waiting for verified executor supervisor settlement. If it reported a failure, verify that nothing it started is still running, then run \`autodev xacpx reconcile\` for ${record.reservation.sessionId}; only a matching executor-bound failed receipt can free this slot. Automatic reclaim is unavailable for older unbound receipts; retain executor ${record.executorId ?? "identity unavailable"} for exact operator recovery. Do not replay or delete the reservation.`
+                                  ? `Waiting for verified executor supervisor settlement. If its cleanup failed, run \`autodev xacpx inspect-turn ${id}\` for the evidence and the exact next step. Do not replay or delete the reservation.`
                                   : "Managed turn settlement has not been acknowledged. Reconcile the original execution evidence; do not replay or delete the reservation."
                     };
                 }
@@ -200,8 +260,7 @@ export function inspectSpecializedTurns(directory: string): SpecializedTurnRecov
                 return {
                     ...identity,
                     state: "unverified",
-                    recommendedAction:
-                        "Inspect the registered supervisor and descendant settlement evidence. Do not delete or replay the reservation."
+                    recommendedAction: `Run \`autodev xacpx inspect-turn ${id}\` for the evidence and the exact next step. Do not delete or replay the reservation.`
                 };
             })
         };
@@ -217,6 +276,7 @@ export class SpecializedTurnRecovery {
     private readonly reservations: ManagedTurnReservations;
     private readonly processObservation: ProcessObservation;
     private readonly reconciledAt: (query: ReconciledAcpExecutorQuery) => number | null;
+    private readonly coordinatorCheckpoint: (session: string) => TurnInspection["coordinator"];
     private lease: number | null;
     private opencliCursor = 0;
     private isOpencliReconciling = false;
@@ -228,18 +288,21 @@ export class SpecializedTurnRecovery {
         directory: string,
         reservations: ManagedTurnReservations,
         processObservation: ProcessObservation = HOST_PROCESS_OBSERVATION,
-        reconciledAt: (query: ReconciledAcpExecutorQuery) => number | null = () => null
+        reconciledAt: (query: ReconciledAcpExecutorQuery) => number | null = () => null,
+        coordinatorCheckpoint: (session: string) => TurnInspection["coordinator"] = () => null
     ) {
         this.directory = directory;
         this.reservations = reservations;
         this.processObservation = processObservation;
         this.reconciledAt = reconciledAt;
+        this.coordinatorCheckpoint = coordinatorCheckpoint;
         ensurePrivateDirectory(directory);
         this.indexFile = path.join(directory, "reservations.json");
         this.lease = tryAcquireDirectoryLease(directory, "exclusive");
         if (this.lease === null) throw new Error("Specialized turn recovery already has an owner.");
         try {
             ensurePrivateDirectory(executorDirectory(directory));
+            ensurePrivateDirectory(attestationDirectory(directory));
             this.restore();
         } catch (error) {
             this.close();
@@ -299,6 +362,101 @@ export class SpecializedTurnRecovery {
     }
 
     private canRelease(record: RecoveryRecord): boolean {
+        return this.isSettled(record) || this.isAttestedByOperator(record);
+    }
+
+    /**
+    Whether an operator's recorded settlement still describes this exact turn.
+    The record is written before the release, so a crash between them resumes.
+    */
+    private isAttestedByOperator(record: RecoveryRecord): boolean {
+        const attestation = readAttestation(this.directory, record.reservation.id);
+        if (!attestation) return false;
+        const current = this.inspectRecord(record);
+        return current.blockers.length === 0 && current.evidenceDigest === attestation.evidenceDigest;
+    }
+
+    private observe(process: { readonly pid: number; readonly start: string | null } | null | undefined) {
+        return process ? { pid: process.pid, start: process.start, isAlive: this.processObservation.isAlive(process.pid, process.start) } : null;
+    }
+
+    private inspectExecutor(record: RecoveryRecord, turnReceipt: string | null): TurnInspection["executor"] {
+        // A dedicated launch is supervised directly: its reservation is the registration.
+        if (!record.worker) {
+            const { id } = record.reservation;
+            const failure = failureReason(turnReceipt);
+            const receiptDigest = turnReceipt === null ? null : digestOf(turnReceipt.trim());
+            return { id, registrationDigest: digestOf(JSON.stringify(record)), supervisor: this.observe(record.supervisor), receiptDigest, failure };
+        }
+        const executor = record.executorId ? readExecutorRecord(this.directory, record.executorId) : null;
+        if (!executor || !isExecutorMatchingTurn(executor, record)) return null;
+        const evidence = readPrivateReceipt(executorReceiptPath(this.directory, executor.id), executor.receipt);
+        return {
+            id: executor.id,
+            registrationDigest: digestOf(JSON.stringify(executor)),
+            supervisor: this.observe(executor.supervisor),
+            receiptDigest: evidence === null ? null : digestOf(evidence.trim()),
+            failure: failureReason(evidence)
+        };
+    }
+
+    private inspectRecord(record: RecoveryRecord): TurnInspection {
+        const { reservation } = record;
+        const receipt = this.readReceipt(record);
+        const evidence = {
+            reservationId: reservation.id,
+            provider: reservation.provider,
+            model: reservation.model,
+            role: reservation.role ?? null,
+            workerSession: reservation.subject,
+            coordinatorSession: reservation.sessionId,
+            coordinator: this.coordinatorCheckpoint(reservation.sessionId),
+            worker: this.observe(record.worker),
+            turnReceipt: describeTurnReceipt(receipt),
+            executor: this.inspectExecutor(record, receipt)
+        };
+        const blockers = settlementBlockers(evidence);
+        const evidenceDigest = digestOf(JSON.stringify({ ...evidence, owner: reservation.owner }));
+        const recommendedAction =
+            blockers.length > 0
+                ? "Keep the reservation. It cannot be settled by an operator while a blocker remains; inspect it again once that changes."
+                : `The supervisor could not prove that everything it started has ended. Verify that no process from this turn is still running${evidence.coordinator ? ` in ${evidence.coordinator.workspace}` : ""}, including detached and remote ones; a supervisor that is gone does not show it. Then run \`autodev xacpx settle-turn ${reservation.id} ${evidenceDigest} "<what you checked>"\`.`;
+        return { ...evidence, blockers, recommendedAction, evidenceDigest };
+    }
+
+    /**
+    One reservation's evidence and whether an operator may settle it; null when
+    this ingress holds no such reservation.
+    */
+    inspectTurn(id: string): TurnInspection | null {
+        const record = this.records.get(id);
+        return record ? this.inspectRecord(record) : null;
+    }
+
+    /**
+    Release one reservation on an operator's word that its cleanup is complete.
+    The evidence is read again here, without yielding, and must be exactly what
+    was inspected. The word is recorded first; repeating a settlement whose
+    answer was lost succeeds without a second effect.
+    */
+    settleTurn(settlement: TurnSettlement): void {
+        this.assertOwnedDirectory();
+        const { reservationId, evidenceDigest } = settlement;
+        const record = this.records.get(reservationId);
+        if (!record) {
+            if (readAttestation(this.directory, reservationId)?.evidenceDigest === evidenceDigest) return;
+            throw new Error("No such retained turn reservation; nothing was changed.");
+        }
+        const inspection = this.inspectRecord(record);
+        if (inspection.blockers.length > 0) throw new Error(`This turn cannot be settled: ${inspection.blockers.join(" ")}`);
+        if (inspection.evidenceDigest !== evidenceDigest)
+            throw new Error("The evidence changed since it was inspected; inspect the turn again. Nothing was changed.");
+        const attestation = attestationSchema.parse({ ...settlement, recordedAt: new Date().toISOString(), inspection });
+        privateWrite(attestationPath(this.directory, reservationId), JSON.stringify(attestation));
+        this.remove(record);
+    }
+
+    private isSettled(record: RecoveryRecord): boolean {
         if (record.worker) {
             const receipt = this.readReceipt(record);
             if (receipt === MANAGED_TURN_SETTLED) return true;
@@ -333,15 +491,14 @@ export class SpecializedTurnRecovery {
     implicitly reconciled.
     */
     private isCleanupAttested(record: RecoveryRecord, executor: ExecutorRecoveryRecord, evidence: string): boolean {
-        const failure = ACP_EXECUTOR_FAILURE_REASONS.some((reason) => evidence === `failed=${reason}\n`);
-        if (!failure) return false;
+        if (failureReason(evidence) === null) return false;
         const attestedAt = this.reconciledAt({
             coordinatorSession: record.reservation.sessionId,
             executorId: executor.id,
             workerSession: executor.subject,
             provider: executor.provider,
             model: executor.model,
-            receiptDigest: createHash("sha256").update(evidence.trim()).digest("hex")
+            receiptDigest: digestOf(evidence.trim())
         });
         if (attestedAt === null) return false;
         return [
