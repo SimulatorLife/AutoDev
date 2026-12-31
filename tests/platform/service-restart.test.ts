@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { type ChildProcess, fork } from "node:child_process";
+import { once } from "node:events";
+import { mkdirSync, mkdtempDisposableSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { setTimeout as wait } from "node:timers/promises";
 
 import { resolveDurationMs, resolveServicePort } from "@simulatorlife/autodev-core";
 import { LABEL_AUTODEV_CONSOLE } from "@simulatorlife/autodev-runtime/platform/console-ensure";
@@ -29,7 +32,13 @@ import {
 } from "@simulatorlife/autodev-runtime/shared/router-ingress-client";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "@simulatorlife/autodev-runtime/shared/short-temporary-directory";
 
-import { observed, unavailable as unobserved } from "../../runtime/src/shared/os-observation.ts";
+import {
+    observed,
+    observeProcessCommandLine,
+    observeProcessStart,
+    observeTcpListeners,
+    unavailable as unobserved
+} from "../../runtime/src/shared/os-observation.ts";
 import { runtimeSourceGenerationName, type RuntimeSourceTree } from "../../runtime/src/shared/runtime-source-release.ts";
 
 test("service restart options strictly validate Console address and bounded retry settings", () => {
@@ -224,7 +233,8 @@ function dependencies(overrides: Partial<ServiceRestartDependencies>, initial: P
         commandLine: () => observed(null),
         processStart: (pid) => {
             const label = MANAGED_SERVICE_LABELS.find((name) => JOB_PIDS[name] === pid);
-            return observed(label && !state.loaded.has(label) ? null : "start");
+            const isAlive = label ? state.loaded.has(label) : state.strays.values().some((stray) => stray === pid);
+            return observed(isAlive ? "start" : null);
         },
         workingDirectory: () => observed(null),
         kill: (pid, signal) => {
@@ -806,7 +816,7 @@ test("a failed staged Console build leaves every running service untouched", asy
     );
 });
 
-test("an unmanaged listener from this CODEX_HOME is stopped and gone before its label is bootstrapped", async () => {
+test("a detached OpenCLI service from this CODEX_HOME is stopped and gone before its label is bootstrapped", async () => {
     const fake = dependencies({}, { strays: new Map([[4004, 68_804]]) });
     let releasedAfter = 0;
     const [status, stderr] = await captureStderr(() =>
@@ -824,7 +834,7 @@ test("an unmanaged listener from this CODEX_HOME is stopped and gone before its 
         })
     );
     assert.equal(status, 0);
-    assert.match(stderr, /reaping unmanaged com\.codex\.opencli-proxy on port 4004 \(pid 68804\)/u);
+    assert.match(stderr, /com\.codex\.opencli-proxy retired after a verified drain/u);
     assert.deepEqual(fake.kills, [{ pid: 68_804, signal: "SIGTERM" }]);
     assert.ok(
         fake.calls.indexOf("kill:68804:SIGTERM") < fake.calls.indexOf(`bootstrap:/home/Library/LaunchAgents/${LABEL_OPENCLI_PROXY}.plist`),
@@ -864,23 +874,182 @@ test("the Router is preserved and the OpenCLI proxy retains owned executable cle
     }
 });
 
-test("an unmanaged listener that ignores SIGTERM is killed before its label is bootstrapped", async () => {
-    const fake = dependencies({}, { strays: new Map([[4004, 68_804]]) });
-    const [status] = await captureStderr(() =>
-        restartServices(options(), {
-            ...fake,
-            commandLine: () => observed("node /home/.codex/src/providers/opencli.ts"),
-            kill: (pid, signal) => {
-                fake.kills.push({ pid, signal });
-                if (signal === "SIGKILL") fake.state.strays.delete(4004);
-            }
-        })
+/**
+A detached OpenCLI service that holds its drain, with hooks that change the
+host between the observations a planned stop makes.
+*/
+function detachedOpencli(
+    change: {
+        onConfirm?: (fake: FakeDependencies, count: number) => void;
+        onKill?: (fake: FakeDependencies) => void;
+        isConfirmed?: (count: number) => boolean;
+        overrides?: Partial<ServiceRestartDependencies>;
+    } = {}
+) {
+    const pid = 68_804;
+    const events: string[] = [];
+    const fake = dependencies(
+        { commandLine: (candidate) => observed(candidate === pid ? "node /home/.codex/src/providers/opencli.ts" : null), ...change.overrides },
+        { strays: new Map([[4004, pid]]) }
     );
-    assert.equal(status, 0);
-    assert.deepEqual(fake.kills, [
-        { pid: 68_804, signal: "SIGTERM" },
-        { pid: 68_804, signal: "SIGKILL" }
-    ]);
+    let confirmations = 0;
+    const restart = (): Promise<[number, string]> =>
+        captureStderr(() =>
+            restartServices(options(), {
+                ...fake,
+                kill: (candidate, signal) => {
+                    fake.kills.push({ pid: candidate, signal });
+                    change.onKill?.(fake);
+                },
+                drainOpencliProxy: async () => ({
+                    lease: {
+                        pid,
+                        confirm: async () => {
+                            confirmations += 1;
+                            change.onConfirm?.(fake, confirmations);
+                            return change.isConfirmed?.(confirmations) ?? true;
+                        },
+                        release: async () => {
+                            events.push("release");
+                        }
+                    }
+                })
+            })
+        );
+    const didBootstrap = (): boolean => fake.calls.some((call) => call.startsWith("bootstrap:") && call.includes(LABEL_OPENCLI_PROXY));
+    return { pid, events, fake, restart, didBootstrap };
+}
+
+test("a drained detached service that ignores SIGTERM is never killed and nothing starts beside it", async () => {
+    const { pid, fake, restart, didBootstrap } = detachedOpencli();
+    const [, stderr] = await restart();
+    assert.deepEqual(fake.kills, [{ pid, signal: "SIGTERM" }]);
+    assert.equal(didBootstrap(), false);
+    assert.match(stderr, /has not exited/u);
+});
+
+test("a detached service is stopped only while the exact process that holds the drain owns the port", async () => {
+    let isReused = false;
+    const cases: readonly [string, Parameters<typeof detachedOpencli>[0]][] = [
+        ["the drain lapsed", { isConfirmed: () => false }],
+        ["the drain lapsed while the empty job was unloaded", { isConfirmed: (count) => count === 1 }],
+        ["another process took the port", { onConfirm: (fake) => fake.state.strays.set(4004, 42) }],
+        ["another process took the port after the first proof", { onConfirm: (fake, count) => count === 2 && fake.state.strays.set(4004, 42) }],
+        ["launchd started the job meanwhile", { onConfirm: (fake) => fake.state.loaded.add(LABEL_OPENCLI_PROXY) }],
+        [
+            "the PID was reused during confirmation",
+            {
+                onConfirm: () => {
+                    isReused = true;
+                },
+                overrides: { processStart: () => observed(isReused ? "later" : "start") }
+            }
+        ],
+        ["the process identity is unobserved", { overrides: { processStart: () => unobserved("timeout", "fixture") } }],
+        ["the holder is not this runtime's", { overrides: { commandLine: () => observed("node /other/opencli.ts") } }]
+    ];
+    for (const [name, change] of cases) {
+        const { events, fake, restart, didBootstrap } = detachedOpencli(change);
+        const [status, stderr] = await restart();
+        assert.equal(status, 0, name);
+        assert.deepEqual(fake.kills, [], name);
+        assert.deepEqual(events, ["release"], name);
+        assert.equal(didBootstrap(), false, name);
+        assert.match(stderr, /not verifiably the only process on its port; preserving it/u, name);
+    }
+});
+
+test(
+    "a real detached service is stopped through its own exit, and a real process that replaced it is not touched",
+    { timeout: 60_000 },
+    async (t) => {
+        using home = mkdtempDisposableSync(path.join(tmpdir(), "autodev-planned-stop-"));
+        const codexHome = path.join(home.path, ".codex");
+        const script = path.join(codexHome, "src/providers/opencli.ts");
+        mkdirSync(path.dirname(script), { recursive: true });
+        writeFileSync(
+            script,
+            `import { createServer } from "node:net";
+const server = createServer().listen(Number(process.argv[2] ?? 0), "127.0.0.1", () => process.send?.(server.address().port));
+process.on("SIGTERM", () => server.close(() => process.exit(0)));
+`
+        );
+        const start = async (port = 0): Promise<{ child: ChildProcess; port: number }> => {
+            const child = fork(script, [String(port)], { stdio: ["ignore", "ignore", "inherit", "ipc"] });
+            t.after(() => child.kill("SIGKILL"));
+            const [listening] = (await once(child, "message")) as [number];
+            return { child, port: listening };
+        };
+        const service = await start();
+        let owner = service;
+        const signalled: number[] = [];
+        const restart = (pid: number, onConfirm: () => Promise<void> = async () => {}) => {
+            const fake = dependencies({
+                commandLine: observeProcessCommandLine,
+                processStart: observeProcessStart,
+                listeningPids: (port) => (port === PORTS[LABEL_OPENCLI_PROXY] ? observeTcpListeners(owner.port) : observed([])),
+                sleep: (ms) => wait(ms),
+                kill: (candidate, signal) => {
+                    signalled.push(candidate);
+                    process.kill(candidate, signal);
+                },
+                drainOpencliProxy: async () => ({
+                    lease: {
+                        pid,
+                        confirm: async () => {
+                            await onConfirm();
+                            return true;
+                        },
+                        release: async () => {}
+                    }
+                })
+            });
+            return captureStderr(() => restartServices(options({ codexHome }), fake));
+        };
+
+        // The drained service exits by itself and another takes its port while the drain is being confirmed.
+        let isReplaced = false;
+    const [, raced] = await restart(service.child.pid!, async () => {
+        if (isReplaced) return;
+        isReplaced = true;
+        const exited = once(service.child, "exit");
+        service.child.kill("SIGTERM");
+        await exited;
+        owner = await start(service.port);
+    });
+    assert.match(raced, /not verifiably the only process on its port; preserving it/u);
+        assert.deepEqual(signalled, []);
+        assert.deepEqual(observeTcpListeners(owner.port), observed([owner.child.pid!]), "the replacement keeps serving");
+
+        const exited = once(owner.child, "exit");
+        const [, stopped] = await restart(owner.child.pid!);
+        assert.match(stopped, /opencli-proxy retired after a verified drain/u);
+        assert.deepEqual(signalled, [owner.child.pid]);
+        assert.deepEqual(await exited, [0, null], "an orderly exit, not a kill");
+    }
+);
+
+test("a job that starts or cannot be read behind a free port is not unloaded as if it were empty", async () => {
+    for (const [name, print] of [
+        ["started but not listening yet", () => "\tpid = 700"],
+        ["loaded but unreadable", () => ""]
+    ] as const) {
+        const fake = dependencies(
+            {
+                listeningPids: () => observed([]),
+                drainOpencliProxy: async () => ({ refusal: "the running service offers no verifiable maintenance drain" })
+            },
+            { loaded: new Set([LABEL_OPENCLI_PROXY]) }
+        );
+        const [, stderr] = await captureStderr(() =>
+            restartServices(options(), {
+                ...fake,
+                launchd: { ...fake.launchd, print: (label) => (label === LABEL_OPENCLI_PROXY ? print() : fake.launchd.print(label)) }
+            })
+        );
+        assert.equal(fake.calls.includes(`bootout:${LABEL_OPENCLI_PROXY}`), false, name);
+        assert.match(stderr, /opencli-proxy/u, name);
+    }
 });
 
 test("an OpenCLI service that is busy, foreign or unverifiable keeps serving through an install", async () => {
@@ -1392,11 +1561,23 @@ test("a Router needing a new ingress is replaced once its own drain is committed
     assert.match(stderr, /retired after a verified drain/u);
 });
 
+/**
+A PID whose process changes between two consecutive observations.
+*/
+function startOfReusedPid(): ServiceRestartDependencies["processStart"] {
+    let reads = 0;
+    return () => {
+        reads += 1;
+        return observed(reads % 2 === 1 ? "start" : "later");
+    };
+}
+
 test("a drain that is not provably held by launchd's exact Router process stops nothing", async () => {
     for (const [name, overrides] of [
         ["another process answered", { leasePid: 101 }],
         ["the proof lapsed", { isConfirmed: false }],
-        ["the process identity is unobserved", { processStart: () => unobserved("timeout", "fixture") }]
+        ["the process identity is unobserved", { processStart: () => unobserved("timeout", "fixture") }],
+        ["the PID was reused during confirmation", { processStart: startOfReusedPid() }]
     ] as const) {
         const { events, fake, restart } = drainedRouter(overrides);
         const [status, stderr] = await restart();

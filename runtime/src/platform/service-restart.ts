@@ -53,7 +53,7 @@ import { LABEL_AUTODEV_CONSOLE as CONSOLE_SERVICE_LABEL } from "./console-ensure
 import { BRIDGE_ROUTER_AUTH_VARIABLES, ingressControlSocketPath, readIngressControlSecret } from "./install-state.ts";
 import { LaunchdClient } from "./macos/launchd.ts";
 import { drainOpencliProxy } from "./opencli-maintenance.ts";
-import { drainRouterIngress, type ServiceDrainOutcome } from "./router-maintenance.ts";
+import { drainRouterIngress, type ServiceDrainLease, type ServiceDrainOutcome } from "./router-maintenance.ts";
 import { ingressRuntimeFingerprint } from "./runtime-module-closure.ts";
 import { RUNTIME_SOURCE_LINK } from "./runtime-source-generation.ts";
 import { sleep } from "./sleep.ts";
@@ -716,17 +716,12 @@ Stop a process this CODEX_HOME's hook runs outside launchd, and wait until
 it has let go of the port: bootstrapping while it still listens starts a
 KeepAlive EADDRINUSE crash loop.
 */
-function didReapUnmanaged(
-    options: ServiceRestartOptions,
-    label: ManagedServiceLabel,
-    dependencies: ServiceRestartDependencies,
-    holders: readonly number[] | null = observedListeners(dependencies, servicePort(options, label))
-): Promise<boolean> {
-    if (holders === null) {
+function didReapUnmanaged(options: ServiceRestartOptions, label: ManagedServiceLabel, dependencies: ServiceRestartDependencies): Promise<boolean> {
+    const pids = observedListeners(dependencies, servicePort(options, label));
+    if (pids === null) {
         writeErrorLine(`could not observe the listeners on port ${servicePort(options, label)}; ${label} not started`);
         return Promise.resolve(false);
     }
-    const pids = holders;
     // Each port holder is reaped in turn, and the next one is only reaped
     // after the previous one has let the port go.
     const didReapNext = async (remaining: readonly number[]): Promise<boolean> => {
@@ -1044,6 +1039,35 @@ async function didProcessExit(dependencies: ServiceRestartDependencies, pid: num
 }
 
 /**
+The start identity of the process a planned stop may act on, or null.
+
+The lease's own process answers the confirmation; the start identity observed
+on both sides of it, and the owner check between them, tie that answer to the
+one process the service manager or port shows now. Nothing is awaited after the
+last observation, so the caller acts on it at once.
+*/
+async function confirmedOwnerStart(
+    dependencies: ServiceRestartDependencies,
+    lease: ServiceDrainLease,
+    isOwner: () => boolean
+): Promise<string | null> {
+    const before = dependencies.processStart(lease.pid);
+    if (before.status !== "observed" || before.value === null || !(await lease.confirm()) || !isOwner()) return null;
+    const after = dependencies.processStart(lease.pid);
+    return after.status === "observed" && after.value === before.value ? before.value : null;
+}
+
+/**
+The process launchd runs for a label, null when it runs none, or `unobserved`
+when the job is loaded but cannot be read.
+*/
+function observedJobPid(dependencies: ServiceRestartDependencies, label: ManagedServiceLabel): number | null | "unobserved" {
+    if (!dependencies.launchd.isLoaded(label)) return null;
+    const dump = readLaunchdJobDump(dependencies, label);
+    return dump.trim() === "" ? "unobserved" : parseJobState(dump).pid;
+}
+
+/**
 Unload a job only while its process holds a drain it confirms again right
 before the unload, and only when launchd's job is that same process. Anything
 unobserved or changed releases the drain and leaves the job running.
@@ -1058,10 +1082,8 @@ async function didRetireDrainedJob(
         return false;
     }
     const { lease } = outcome;
-    const start = dependencies.processStart(lease.pid);
-    const isConfirmed = start.status === "observed" && start.value !== null && (await lease.confirm());
-    const job = parseJobState(readLaunchdJobDump(dependencies, label));
-    if (!isConfirmed || job.pid !== lease.pid) {
+    const start = await confirmedOwnerStart(dependencies, lease, () => observedJobPid(dependencies, label) === lease.pid);
+    if (start === null) {
         await lease.release();
         writeErrorLine(`The drained ${label} is not verifiably the process launchd runs; preserving the running service.`);
         return false;
@@ -1075,11 +1097,56 @@ async function didRetireDrainedJob(
         writeErrorLine(`could not unload ${label} after its drain: ${errorText(error)}`);
         return false;
     }
-    if (await didProcessExit(dependencies, lease.pid, start.value, REAP_TERM_ATTEMPTS)) {
+    return didDrainedOwnerExit(dependencies, label, lease.pid, start);
+}
+
+async function didDrainedOwnerExit(
+    dependencies: ServiceRestartDependencies,
+    label: ManagedServiceLabel,
+    pid: number,
+    start: string
+): Promise<boolean> {
+    if (await didProcessExit(dependencies, pid, start, REAP_TERM_ATTEMPTS)) {
         writeErrorLine(`${label} retired after a verified drain.`);
         return true;
     }
-    writeErrorLine(`The drained ${label} was unloaded but has not exited; not starting a replacement beside it.`);
+    writeErrorLine(`The drained ${label} was told to stop but has not exited; not starting a replacement beside it.`);
+    return false;
+}
+
+/**
+Stop a drained service that runs outside launchd. It is asked to stop and never
+killed: the drain covers an orderly exit, not one that outlives it.
+*/
+async function didRetireDrainedListener(
+    dependencies: ServiceRestartDependencies,
+    options: ServiceRestartOptions,
+    label: ManagedServiceLabel,
+    lease: ServiceDrainLease
+): Promise<boolean> {
+    const port = servicePort(options, label);
+    const isSoleOwner = (): boolean => {
+        const listeners = observedListeners(dependencies, port);
+        return (
+            listeners?.length === 1 &&
+            listeners[0] === lease.pid &&
+            observedJobPid(dependencies, label) === null &&
+            isOwnedServiceProcess(options, label, lease.pid, dependencies)
+        );
+    };
+    // A loaded job with no process would start beside the one being stopped.
+    // Unloading it takes time, so the owner is confirmed again before the stop.
+    const isJobClear = (await confirmedOwnerStart(dependencies, lease, isSoleOwner)) !== null && didUnloadJob(dependencies, label);
+    const start = isJobClear ? await confirmedOwnerStart(dependencies, lease, isSoleOwner) : null;
+    if (start === null) {
+        await lease.release();
+        writeErrorLine(`The drained ${label} is not verifiably the only process on its port; preserving it.`);
+        return false;
+    }
+    dependencies.kill(lease.pid, "SIGTERM");
+    if (!(await didDrainedOwnerExit(dependencies, label, lease.pid, start))) return false;
+    if (observedListeners(dependencies, port)?.length === 0) return true;
+    writeErrorLine(`could not verify that port ${port} is clear; ${label} not started`);
     return false;
 }
 
@@ -1100,24 +1167,13 @@ holds its own drain; otherwise it goes on serving and the install continues.
 */
 async function didClearOpencliProxy(dependencies: ServiceRestartDependencies, options: ServiceRestartOptions): Promise<boolean> {
     const label = LABEL_OPENCLI_PROXY;
-    const job = parseJobState(dependencies.launchd.isLoaded(label) ? readLaunchdJobDump(dependencies, label) : "");
-    const listeners = observedListeners(dependencies, servicePort(options, label));
-    if (job.pid === null && listeners?.length === 0) return didUnloadJob(dependencies, label);
+    // The job is read last: one that started meanwhile may not listen yet.
+    const isPortFree = observedListeners(dependencies, servicePort(options, label))?.length === 0;
+    const jobPid = observedJobPid(dependencies, label);
+    if (isPortFree && jobPid === null) return didUnloadJob(dependencies, label);
     const outcome = await dependencies.drainOpencliProxy(options);
-    if (job.pid !== null || "refusal" in outcome) return didRetireDrainedJob(dependencies, label, outcome);
-    const { lease } = outcome;
-    // A loaded job with no process would start beside the one being stopped.
-    if (
-        listeners?.length === 1 &&
-        listeners[0] === lease.pid &&
-        (await lease.confirm()) &&
-        didUnloadJob(dependencies, label) &&
-        (await didReapUnmanaged(options, label, dependencies, [lease.pid]))
-    )
-        return true;
-    await lease.release();
-    writeErrorLine(`The drained ${label} is not verifiably the only process on its port; preserving it.`);
-    return false;
+    if (jobPid !== null || "refusal" in outcome) return didRetireDrainedJob(dependencies, label, outcome);
+    return didRetireDrainedListener(dependencies, options, label, outcome.lease);
 }
 
 /**
