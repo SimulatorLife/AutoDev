@@ -190,16 +190,23 @@ function lookupDirectories(packageDirectories: readonly string[]): string[] {
 }
 
 /**
-The names one lookup directory offers and where each of them leads.
+The names one lookup directory offers and where each of them leads. A scope
+is one directory level, even when a package manager links that directory.
+Names inside it retain the scope; a link to an unverifiable scope cannot
+provide verified command input evidence.
 */
-function offeredNames(directory: string): string[][] {
+function offeredNames(directory: string, scope?: string): string[][] {
     return readdirSync(directory, { withFileTypes: true })
         .sort((left, right) => compareStrings(left.name, right.name))
         .flatMap((entry) => {
+            if (!entry.isSymbolicLink() && !entry.isDirectory()) return [];
             const file = path.join(directory, entry.name);
-            if (entry.isSymbolicLink()) return [[entry.name, readlinkSync(file)]];
-            if (!entry.isDirectory()) return [];
-            return entry.name.startsWith("@") ? [[entry.name], ...offeredNames(file)] : [[entry.name]];
+            const name = scope === undefined ? entry.name : `${scope}/${entry.name}`;
+            const identity = entry.isSymbolicLink() ? [name, readlinkSync(file)] : [name];
+            if (scope !== undefined || !entry.name.startsWith("@")) return [identity];
+            const physical = physicalDirectory(file);
+            if (physical === undefined) throw new Error("Cannot verify installed package scope.");
+            return [[...identity, physical], ...offeredNames(physical, name)];
         });
 }
 

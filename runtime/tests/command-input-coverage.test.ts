@@ -9,6 +9,7 @@ import { commandAwareInputCoverage } from "../src/mcp/command-input-coverage.ts"
 import { commandInputObservation, observeCommandWorkspaceRevision } from "../src/mcp/command-input-revision.ts";
 import type { CommandDefinition } from "../src/mcp/commands-catalogue.ts";
 import { type CommandExecutionScope, commandSandboxProfile } from "../src/mcp/commands-execution.ts";
+import { installedResolution } from "../src/mcp/dependency-closure.ts";
 
 interface WorkspaceFixture {
     readonly root: string;
@@ -457,6 +458,84 @@ test("Seatbelt profile binds the command-aware roots and denies omitted and outs
         for (const denied of [fixture.unusedSource, fixture.outsideFile, fixture.outsideAlias]) {
             assert.ok(!profile.includes(`(subpath ${JSON.stringify(denied)})`), `Seatbelt profile must omit ${denied}`);
         }
+    } finally {
+        fixture.dispose();
+    }
+});
+
+test("installed-resolution identity retains the scope of every resolvable name", () => {
+    const fixture = createFixture();
+    try {
+        const lookup = path.join(fixture.workspace, "node_modules");
+        const scope = path.join(lookup, "@scope");
+        const scoped = path.join(scope, "same");
+        const unscoped = path.join(lookup, "same");
+        mkdirSync(scope, { recursive: true });
+        symlinkSync(fixture.externalDependency, scoped, "dir");
+        const before = installedResolution([fixture.workspace]);
+        const beforePlan = commandAwareInputCoverage(fixture.workspace, ["packages/app"], [], fixture.scope.toolchainRoots);
+        assert.ok(beforePlan?.coverage.commandAware);
+        unlinkSync(scoped);
+        symlinkSync(fixture.externalDependency, unscoped, "dir");
+        const afterPlan = commandAwareInputCoverage(fixture.workspace, ["packages/app"], [], fixture.scope.toolchainRoots);
+        assert.ok(afterPlan?.coverage.commandAware);
+        assert.notDeepEqual(installedResolution([fixture.workspace]), before);
+        assert.notEqual(afterPlan.coverage.commandAware.dependencyClosure, beforePlan.coverage.commandAware.dependencyClosure);
+    } finally {
+        fixture.dispose();
+    }
+});
+
+test("installed-resolution identity sees package links inside a symlinked scope", () => {
+    const fixture = createFixture();
+    try {
+        const lookup = path.join(fixture.workspace, "node_modules");
+        const scope = path.join(lookup, "@scope");
+        const scopeTarget = path.join(lookup, ".linked-scope");
+        const hoisted = path.join(scopeTarget, "hoisted");
+        mkdirSync(scopeTarget, { recursive: true });
+        symlinkSync(scopeTarget, scope, "dir");
+        symlinkSync(fixture.externalDependency, hoisted, "dir");
+        const before = installedResolution([fixture.workspace]);
+        const beforePlan = commandAwareInputCoverage(fixture.workspace, ["packages/app"], [], fixture.scope.toolchainRoots);
+        assert.ok(beforePlan?.coverage.commandAware);
+        unlinkSync(hoisted);
+        symlinkSync(path.join(fixture.workspace, "packages", "shared"), hoisted, "dir");
+        const afterPlan = commandAwareInputCoverage(fixture.workspace, ["packages/app"], [], fixture.scope.toolchainRoots);
+        assert.ok(afterPlan?.coverage.commandAware);
+        assert.notDeepEqual(installedResolution([fixture.workspace]), before);
+        assert.notEqual(afterPlan.coverage.commandAware.dependencyClosure, beforePlan.coverage.commandAware.dependencyClosure);
+    } finally {
+        fixture.dispose();
+    }
+});
+
+test("a scope link that cannot be inspected prevents verified command-aware coverage", () => {
+    const fixture = createFixture();
+    try {
+        const lookup = path.join(fixture.workspace, "node_modules");
+        mkdirSync(lookup, { recursive: true });
+        symlinkSync(path.join(lookup, ".missing-scope"), path.join(lookup, "@scope"), "dir");
+        assert.equal(commandAwareInputCoverage(fixture.workspace, ["packages/app"], [], fixture.scope.toolchainRoots), null);
+    } finally {
+        fixture.dispose();
+    }
+});
+
+test("installed-resolution scope traversal stops at the package name level", () => {
+    const fixture = createFixture();
+    try {
+        const lookup = path.join(fixture.workspace, "node_modules");
+        const scope = path.join(lookup, "@scope");
+        mkdirSync(scope, { recursive: true });
+        // The scope points back at the lookup as a child package. Its own
+        // children are not additional offered package names at this level.
+        symlinkSync(lookup, path.join(scope, "@nested"), "dir");
+        const offered = installedResolution([fixture.workspace]).find(([directory]) => directory === lookup)?.[1];
+        assert.deepEqual(offered, [
+            ["@scope", scope],
+            ["@scope/@nested", lookup]
+        ]);
     } finally {
         fixture.dispose();
     }
