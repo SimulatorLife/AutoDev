@@ -75,3 +75,22 @@ test("every provider row offers a re-check control that asks Runtime to re-check
     expect(body).toContain(`provider=${first}`);
     expect(body).toContain("returnTo=%2Fproviders");
 });
+
+test("a provider that is not ready explains why by keyboard, inside its own cell", async ({ page }) => {
+    await page.goto("/providers");
+    await waitForPageContent(page);
+
+    const reason = page.locator("[data-provider-status-reason]").first();
+    const explanation = reason.locator("p");
+    await expect(explanation).toBeHidden();
+    await reason.locator("summary").focus();
+    await page.keyboard.press("Enter");
+    await expect(explanation).toBeVisible();
+    await expect(explanation).not.toBeEmpty();
+
+    const isContained = await explanation.evaluate((element) => {
+        const cell = element.closest("td");
+        return cell !== null && element.getBoundingClientRect().right <= cell.getBoundingClientRect().right;
+    });
+    expect(isContained, "the explanation wraps instead of running into the next column").toBe(true);
+});

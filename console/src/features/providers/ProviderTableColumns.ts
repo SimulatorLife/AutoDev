@@ -144,13 +144,9 @@ export function providerColumns(
                 // 168 holds it. "Ready" (88px) and "Disabled" (102px) fit inside it as
                 // well.
                 //
-                // A longer verdict does not fit, and did not fit before the control was
-                // on every row either: "Unavailable (probe_unavailable)" measures 237px
-                // with the control and 219px without it. A column sized for it bought
-                // nothing and took 50px from the five columns that have to be read, so
-                // the badge ellipsizes instead and keeps the whole verdict on its hover
-                // title. The control is `shrink-0`, so it stays whole and visible at the
-                // badge's right-hand end however far the word is cut.
+                // A longer verdict wraps inside the badge, and its reason opens
+                // under it. The control is `shrink-0`, so it stays whole at the
+                // badge's right-hand end.
                 weight: 168
             }
         },

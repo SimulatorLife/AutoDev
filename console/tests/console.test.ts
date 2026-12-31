@@ -3441,7 +3441,10 @@ test("every provider verdict carries a re-check control that spins while it runs
         })
     );
     // The form wraps the badge; its busy state is what the icons follow.
-    assert.match(markup, /^<form class="group /u);
+    assert.match(markup, /<form class="group /u);
+    // The explanation is reachable without hovering.
+    assert.match(markup, /<summary[^>]*aria-label="Why opencli-chatgpt is not ready">Why<\/summary>/u);
+    assert.match(markup, /<p[^>]*>The latest provider health evidence is a failure\.<\/p><\/details>/u);
     assert.match(markup, /action="\/api\/providers\/opencli-chatgpt\/check" method="POST"/u);
     assert.match(markup, /name="returnTo" value="\/providers"/u);
     assert.match(markup, /aria-label="Re-check provider opencli-chatgpt"/u);
@@ -3513,6 +3516,8 @@ test("every provider verdict carries a re-check control that spins while it runs
         );
         assert.match(verdictMarkup, /data-provider-check-form="opencli-chatgpt"/u, `the ${verdict} verdict carries no re-check form`);
         assert.match(verdictMarkup, /aria-label="Re-check provider opencli-chatgpt"/u, `the ${verdict} verdict carries no re-check control`);
+        assert.equal(verdictMarkup.includes("data-provider-status-reason"), verdict !== "Ready", `${verdict} reason`);
+        assert.equal(verdictMarkup.includes('Until <time dateTime="2026-11-07T12:05:00.000Z"'), verdict === "Cooling down", `${verdict} hold`);
     }
 });
 
@@ -15398,7 +15403,9 @@ test("ProviderRoleControls wires role priority and model dropdowns to auto-submi
         returnTo: "/providers"
     });
 
-    const listItems = React.Children.toArray(controls.props.children) as React.ReactElement<{ readonly children?: React.ReactNode }>[];
+    const [columnHeader, roleList] = React.Children.toArray(controls.props.children) as React.ReactElement<{ readonly children?: React.ReactNode }>[];
+    assert.match(renderToStaticMarkup(columnHeader), />Role<.*>Priority<.*>Model<.*>Effort</u, "the strip names its columns on the page");
+    const listItems = React.Children.toArray(roleList?.props.children) as React.ReactElement<{ readonly children?: React.ReactNode }>[];
     assert.equal(listItems.length, 2);
 
     for (const item of listItems) {

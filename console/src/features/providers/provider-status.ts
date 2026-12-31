@@ -11,6 +11,8 @@ import React from "react";
 import { Button } from "../../components/forms/Button.ts";
 import { Icon } from "../../components/icons/Icon.ts";
 import { NOT_OBSERVED_LABEL, StatusBadge, type StatusBadgeVariant } from "../../components/status/StatusBadge.ts";
+import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
+import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 
 /**
 One provider's overall usability, as a single verdict.
@@ -46,7 +48,11 @@ export type ProviderStatus = {
     readonly verdict: ProviderVerdict;
     readonly tone: StatusBadgeVariant;
     readonly label: string;
-    readonly title?: string;
+    readonly title: string;
+    /**
+  When the Runtime's own hold on this route ends, for a verdict that has one.
+  */
+    readonly heldUntil?: string;
 };
 
 /**
@@ -69,6 +75,7 @@ export function quotaCooldownStatus(provider: ControlApiProviderRecord): Provide
         verdict: "cooling-down",
         tone: "unavailable",
         label: "Quota cooldown",
+        heldUntil: cooldown.until,
         title:
             `A previous request hit a quota limit. Runtime is holding this route until ${cooldown.until}.` +
             latestFailure +
@@ -100,7 +107,8 @@ function activeFailureStatus(activeFailure: ProviderActiveFailure, provider: Con
             verdict: "cooling-down",
             tone: "unavailable",
             label: failureClass === null ? "Cooling down" : `Cooling down (${failureClass})`,
-            title: "This provider is in cooldown and will not serve requests until it passes."
+            title: "This provider is in cooldown and will not serve requests until it passes.",
+            ...(provider.health?.cooldown && { heldUntil: provider.health.cooldown.until })
         };
     }
     return {
@@ -181,10 +189,7 @@ export function resolveProviderStatus(provider: ControlApiProviderRecord, quotaE
             verdict: "missing-credential",
             tone: "invalid",
             label: `Missing ${provider.credential.envKey}`,
-            // An environment key is longer than the Status column is wide, so the
-            // badge ellipsizes; the full key stays on the hover title rather than
-            // being cut to a name that no longer identifies the missing variable.
-            title: `Missing ${provider.credential.envKey}`
+            title: `The environment variable ${provider.credential.envKey} is not set for the Runtime, so no request can be authenticated.`
         };
     }
     const activeFailure = providerActiveFailure(provider.health);
@@ -280,20 +285,9 @@ export function ProviderStatusBadge({
         // operator who wants a provider's status re-checked should not have to
         // wait for it to look broken first.
         action: React.createElement(ProviderCheckButton, { provider: provider.id }),
-        // The title carries the verdict as well as the explanation of it.
-        //
-        // A badge's title is the only way back to a label the column could not
-        // hold: the Status column gives "Unavailable (probe_unavailable)" a box
-        // narrower than the verdict, so the verdict's tail is cut and what is left
-        // is "Unavailable (probe…". A title that only explains the verdict --
-        // "The latest provider health evidence is a failure" -- leaves the part
-        // that was cut unavailable, so the verdict is named in the title and the
-        // explanation follows it.
-        ...(status.title !== undefined && {
-            title: `${status.label} — ${status.title}`
-        })
+        title: `${status.label} — ${status.title}`
     });
-    return React.createElement(
+    const checkForm = React.createElement(
         "form",
         {
             className: "group inline-flex max-w-full",
@@ -317,6 +311,36 @@ export function ProviderStatusBadge({
             value: returnTo
         }),
         badge
+    );
+    if (status.verdict === "ready") return checkForm;
+    return React.createElement(
+        "div",
+        { className: "flex min-w-0 max-w-full flex-col items-start gap-1" },
+        checkForm,
+        status.heldUntil === undefined
+            ? null
+            : React.createElement(
+                  "span",
+                  { className: MUTED_META_CLASS },
+                  "Until ",
+                  React.createElement(InstantDisplay, { value: status.heldUntil, label: "Cooldown end" })
+              ),
+        React.createElement(ProviderStatusReason, { provider: provider.id, status })
+    );
+}
+
+/**
+Why a provider is not ready, opened by click, tap or keyboard.
+
+The badge shows the verdict; its explanation is a sentence or more, and a hover
+title alone would keep it from touch and keyboard.
+*/
+function ProviderStatusReason({ provider, status }: { readonly provider: string; readonly status: ProviderStatus }): React.JSX.Element {
+    return React.createElement(
+        "details",
+        { className: "max-w-full text-xs", "data-provider-status-reason": provider },
+        React.createElement("summary", { className: "cursor-pointer text-fg-secondary", "aria-label": `Why ${provider} is not ready` }, "Why"),
+        React.createElement("p", { className: "mt-1 whitespace-normal break-words text-fg-secondary" }, status.title)
     );
 }
 

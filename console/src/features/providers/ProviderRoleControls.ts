@@ -669,6 +669,22 @@ function HierarchicalSelectForms({
 }
 
 /**
+The strip's visible column names, on the same tracks as the rows below.
+
+Two selects in a row can both read "Auto", so the column says which one is the
+priority, the model or the effort. Every control already carries its role and
+field as its accessible name, so the header is hidden from assistive technology
+rather than announced a second time.
+*/
+function roleColumnHeader(): React.JSX.Element {
+    return React.createElement(
+        "div",
+        { className: `${ROLE_GRID_CLASS} ${MUTED_META_CLASS}`, "aria-hidden": true, "data-role-columns": true },
+        ...["Role", "Priority", "Model", "Effort"].map((name) => React.createElement("span", { key: name }, name))
+    );
+}
+
+/**
 The roles for one provider, in the fixed order the target state names:
 Orchestrator, Subagent. The order is read from `PROVIDER_ROLES` rather than
 restated here so a role added to Core cannot go missing from this column.
@@ -687,7 +703,7 @@ export function ProviderRoleControls({
 }): React.JSX.Element {
     const models = availableModels(modelDiscovery, provider.id);
     return React.createElement(
-        "ul",
+        "div",
         {
             // The role strip is a wide, aligned configuration: a label and three
             // controls per role, in columns that line up across the four roles. On
@@ -705,54 +721,58 @@ export function ProviderRoleControls({
             // pixels outside the control it belongs to, and this strip scrolls, so
             // a control flush against the strip's edge would lose the top and the
             // bottom of its ring to the clip -- a ring with its own edges cut off.
-            className: "flex list-none flex-col items-start gap-1.5 overflow-x-auto p-0 py-1.5 m-0",
-            "data-provider-roles": provider.id
+            className: "flex flex-col items-start gap-1.5 overflow-x-auto py-1.5"
         },
-        ...PROVIDER_ROLES.flatMap((role) => [
-            React.createElement(
-                "li",
-                { key: role, className: "flex min-w-0" },
-                role === "subagent" && subagentLayout === "hierarchical"
-                    ? React.createElement(
-                          HierarchicalSelectForms,
-                          subagentModelSelect({
-                              provider: provider.id,
-                              assignment: provider.roles.subagent,
-                              agentModels: provider.agentModels,
-                              models,
-                              discovery: modelDiscovery,
-                              returnTo
-                          })
+        roleColumnHeader(),
+        React.createElement(
+            "ul",
+            { className: "m-0 flex list-none flex-col items-start gap-1.5 p-0", "data-provider-roles": provider.id },
+            ...PROVIDER_ROLES.flatMap((role) => [
+                React.createElement(
+                    "li",
+                    { key: role, className: "flex min-w-0" },
+                    role === "subagent" && subagentLayout === "hierarchical"
+                        ? React.createElement(
+                              HierarchicalSelectForms,
+                              subagentModelSelect({
+                                  provider: provider.id,
+                                  assignment: provider.roles.subagent,
+                                  agentModels: provider.agentModels,
+                                  models,
+                                  discovery: modelDiscovery,
+                                  returnTo
+                              })
+                          )
+                        : null,
+                    React.createElement(RoleRow, {
+                        provider: provider.id,
+                        role,
+                        assignment: provider.roles[role],
+                        agentModels: provider.agentModels,
+                        models,
+                        discovery: modelDiscovery,
+                        subagentLayout,
+                        returnTo
+                    })
+                ),
+                ...(role === "subagent" && subagentLayout === "rows"
+                    ? provider.agentModels.map((entry) =>
+                          React.createElement(
+                              "li",
+                              { key: `agent-${entry.role}`, className: "flex min-w-0" },
+                              React.createElement(AgentModelRow, {
+                                  provider: provider.id,
+                                  entry,
+                                  subagent: provider.roles.subagent,
+                                  models,
+                                  discovery: modelDiscovery,
+                                  returnTo
+                              })
+                          )
                       )
-                    : null,
-                React.createElement(RoleRow, {
-                    provider: provider.id,
-                    role,
-                    assignment: provider.roles[role],
-                    agentModels: provider.agentModels,
-                    models,
-                    discovery: modelDiscovery,
-                    subagentLayout,
-                    returnTo
-                })
-            ),
-            ...(role === "subagent" && subagentLayout === "rows"
-                ? provider.agentModels.map((entry) =>
-                      React.createElement(
-                          "li",
-                          { key: `agent-${entry.role}`, className: "flex min-w-0" },
-                          React.createElement(AgentModelRow, {
-                              provider: provider.id,
-                              entry,
-                              subagent: provider.roles.subagent,
-                              models,
-                              discovery: modelDiscovery,
-                              returnTo
-                          })
-                      )
-                  )
-                : [])
-        ])
+                    : [])
+            ])
+        )
     );
 }
 

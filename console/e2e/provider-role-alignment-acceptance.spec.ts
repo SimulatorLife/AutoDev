@@ -27,8 +27,13 @@ the column it sits in.
 const ROUTES = ["/providers", "/providers/claude"];
 const FIXTURE_BASE_URL = `http://127.0.0.1:${process.env.AUTODEV_PLAYTEST_FIXTURE_PORT ?? "4311"}`;
 
-for (const route of ROUTES) {
-    test(`${route} lines the role strip's columns up`, async ({ page }) => {
+const WIDTHS = [390, 768, 1280];
+
+const LAYOUTS = ROUTES.flatMap((route) => WIDTHS.map((width) => ({ route, width })));
+
+for (const { route, width } of LAYOUTS) {
+    test(`${route} lines the role strip's columns up at ${width}px`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 900 });
         await page.goto(route);
         await waitForPageContent(page);
 
@@ -51,7 +56,11 @@ for (const route of ROUTES) {
                     .filter((label): label is HTMLElement => label !== null)
                     .filter((label) => label.scrollWidth > label.clientWidth + 0.5)
                     .map((label) => (label.textContent ?? "").trim());
+                const headerLefts = Array.from(strip.parentElement?.querySelectorAll(":scope > [data-role-columns] > span") ?? [], (name) =>
+                    Math.round(name.getBoundingClientRect().left)
+                );
                 return {
+                    headerLefts,
                     roles: rows.length,
                     priorityLefts: leftsOf("priority"),
                     modelLefts: leftsOf("model"),
@@ -69,6 +78,10 @@ for (const route of ROUTES) {
             }
             expect(new Set(strip.priorityLefts).size, `the priority column starts at one x position, not ${strip.priorityLefts.join(", ")}`).toBe(1);
             expect(new Set(strip.modelLefts).size, `the model column starts at one x position, not ${strip.modelLefts.join(", ")}`).toBe(1);
+            expect(strip.headerLefts.slice(1, 3), "the Priority and Model headers start where their controls do").toEqual([
+                strip.priorityLefts[0],
+                strip.modelLefts[0]
+            ]);
             expect(strip.clippedLabels, "a role label is cut by the column it sits in").toEqual([]);
         }
     });
