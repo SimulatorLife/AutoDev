@@ -1378,6 +1378,59 @@ export function canonicalCommandInputCoverage(coverage: CommandInputCoverage): C
 }
 
 /**
+What a narrowed coverage omits from a package the command did not select: that
+package's source, tests, documentation and output.
+*/
+export const PACKAGE_OWN_DIRECTORIES: ReadonlySet<string> = new Set([
+    "build",
+    "dist",
+    "docs",
+    "examples",
+    "fixtures",
+    "lib",
+    "node_modules",
+    "src",
+    "test",
+    "tests",
+    "types",
+    "__tests__"
+]);
+
+/**
+Whether a path lies in what a narrowed coverage omits. Such a coverage lists
+an unselected package by its own files, so its manifest appears as a root. A
+manifest below an omitted directory may still add a package to the workspace.
+*/
+function isOmittedPackageContent(roots: readonly string[], affectedPath: string): boolean {
+    const manifest = "/package.json";
+    if (affectedPath.endsWith(manifest)) return false;
+    return roots.some((root) => {
+        const packagePrefix = root.endsWith(manifest) ? root.slice(0, 1 - manifest.length) : null;
+        if (packagePrefix === null || !affectedPath.startsWith(packagePrefix)) return false;
+        const [directory = "", ...rest] = affectedPath.slice(packagePrefix.length).split("/");
+        return rest.length > 0 && PACKAGE_OWN_DIRECTORIES.has(directory);
+    });
+}
+
+/**
+Whether a change at one path can reach the inputs a check was measured under.
+
+A path the coverage excludes is the command's own declared output. A narrowed
+coverage records the inputs that existed, so a path outside them may still be
+a new input: only one inside content the coverage omits cannot reach it. A
+check without a comparable coverage cannot prove it is unaffected.
+*/
+export function canPathReachCoverage(coverage: CommandInputCoverage | undefined, affectedPath: string): boolean {
+    if (!coverage) return true;
+    const isExcluded = coverage.excluded.some(
+        (entry) => entry.path === affectedPath || (entry.kind !== "file" && affectedPath.startsWith(`${entry.path}/`))
+    );
+    if (isExcluded) return false;
+    const isCovered = coverage.roots.some((root) => root === "." || affectedPath === root || affectedPath.startsWith(`${root}/`));
+    return isCovered || !isOmittedPackageContent(coverage.roots, affectedPath);
+}
+
+/**
 The identity of one coverage. Observations of the same coverage share it, so
 they can share one observation, and a check is compared only with an
 observation of its own coverage.

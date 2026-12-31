@@ -24,7 +24,7 @@ import { isSha256DigestMatch, sha256Hex } from "../shared/secure-digest.ts";
 import { MOUNTED_GET_GOAL_TOOL } from "../shared/tool-names.ts";
 import type { SettleWorkspaceCommand } from "./command-scheduler.ts";
 import {
-    canonicalCommandInputCoverage,
+    canPathReachCoverage,
     type CommandInputCoverage,
     commandInputCoverageKey,
     commandInputCoverageSchema,
@@ -1769,23 +1769,6 @@ function goalMutationFence(
 }
 
 /**
-Whether a mutation's effect can reach one check's measured inputs.
-
-A check's coverage names the inputs it covered and the workspace entries it
-left out. A path the coverage excludes is that command's own declared output,
-not one of its inputs, so a mutation confined to it does not reach the
-check. A check without a comparable coverage cannot prove it is unaffected,
-so it is invalidated.
-*/
-function isPathInCoverage(coverage: CommandInputCoverage | undefined, affectedPath: string): boolean {
-    if (!coverage) return true;
-    const roots = canonicalCommandInputCoverage(coverage).roots;
-    const isCovered = roots.some((root) => root === "." || affectedPath === root || affectedPath.startsWith(`${root}/`));
-    if (!isCovered) return false;
-    return coverage.excluded.every((entry) => entry.path !== affectedPath && (entry.kind === "file" || !affectedPath.startsWith(`${entry.path}/`)));
-}
-
-/**
 The time at which this fence invalidates one check, or null when it does
 not reach it.
 */
@@ -1798,7 +1781,7 @@ function fenceInvalidatesCheck(
         return fence.preservedInput.priorMutationAt;
     }
     if (typeof fence !== "string" && fence.affectedPaths) {
-        return fence.affectedPaths.some((affectedPath) => isPathInCoverage(check.inputCoverage, affectedPath)) ? fence.at : null;
+        return fence.affectedPaths.some((affectedPath) => canPathReachCoverage(check.inputCoverage, affectedPath)) ? fence.at : null;
     }
     return mutationFenceAt(fence);
 }

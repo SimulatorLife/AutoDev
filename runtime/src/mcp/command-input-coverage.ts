@@ -12,7 +12,7 @@ import path from "node:path";
 
 import { sha256Hex } from "../shared/secure-digest.ts";
 import { compareStrings } from "../shared/sorting.ts";
-import { type CommandInputCoverage, type ExcludedInput } from "./commands-catalogue.ts";
+import { type CommandInputCoverage, type ExcludedInput, PACKAGE_OWN_DIRECTORIES } from "./commands-catalogue.ts";
 import { commandSandboxReadRoots } from "./commands-execution.ts";
 import { installedDependencyClosure, installedResolution } from "./dependency-closure.ts";
 import { discoverWorkspacePackages, isWithin, type WorkspacePackage } from "./workspace-packages.ts";
@@ -20,20 +20,7 @@ import { discoverWorkspacePackages, isWithin, type WorkspacePackage } from "./wo
 const MAX_COMMAND_COVERAGE_ROOTS = 2048;
 const MAX_COMMAND_COVERAGE_PATH_BYTES = 128 * 1024;
 const MAX_SHARED_ROOT_ENTRIES = 20_000;
-const NON_SHARED_PACKAGE_DIRECTORIES = new Set([
-    "build",
-    "dist",
-    "docs",
-    "examples",
-    "fixtures",
-    "lib",
-    "node_modules",
-    "src",
-    "test",
-    "tests",
-    "types",
-    "__tests__"
-]);
+
 export interface CommandAwareInputCoveragePlan {
     readonly coverage: CommandInputCoverage;
     /**
@@ -89,7 +76,7 @@ package alone. Anything else, such as a compiler or linter configuration, may
 be read on behalf of a selected package.
 */
 function isPackageOwnContent(entry: Dirent): boolean {
-    return entry.isDirectory() && NON_SHARED_PACKAGE_DIRECTORIES.has(entry.name);
+    return entry.isDirectory() && PACKAGE_OWN_DIRECTORIES.has(entry.name);
 }
 
 function canConsumeRootEntry(state: WorkspaceRootCollection): boolean {

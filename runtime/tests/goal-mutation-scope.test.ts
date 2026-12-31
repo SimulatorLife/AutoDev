@@ -115,6 +115,50 @@ test("a mutation confined to excluded scratch preserves the checks whose coverag
     );
 });
 
+test("a new file outside a narrowed coverage's recorded roots counts unless the coverage omits its place", () => {
+    const hash = "c".repeat(64);
+    const inputCoverage = {
+        version: 1 as const,
+        // `packages/app` is selected; of `packages/unused` only its own configuration is an input.
+        roots: ["package.json", "packages/app", "packages/unused/package.json"],
+        excluded: [],
+        commandAware: {
+            workspaceSelection: ["packages/app"],
+            externalRoots: [],
+            dependencyClosure: hash,
+            toolchainRoots: [],
+            enforcedBoundary: hash
+        }
+    };
+    const isStaleAfter = (affectedPath: string) => {
+        using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-mutation-narrowed-"));
+        const store = createChatgptGoalStore(path.join(root.path, "goals"));
+        store.set(BINDING, setInput);
+        const createdAt = Date.parse(store.get(BINDING).goal!.createdAt);
+        const at = (offset: number) => new Date(createdAt + offset).toISOString();
+        const check = { source: "gateway_command" as const, name: "test", outcome: "passed" as const, inputRevision: hash, inputCoverage };
+        store.recordObservedCheck(BINDING, { ...check, startedAt: at(1), observedAt: at(2) });
+        store.recordWorkspaceMutation(BINDING, { observedAt: at(10), affectedPaths: [affectedPath] });
+        return store.get(BINDING).goal?.observedChecks[0]?.stale;
+    };
+    for (const omitted of ["packages/unused/src/index.ts", "packages/unused/tests/unit/a.test.ts", "packages/unused/dist/index.js"]) {
+        assert.equal(isStaleAfter(omitted), false, omitted);
+    }
+    for (const input of [
+        "packages/app/src/new.ts",
+        "packages/unused/package.json",
+        "packages/unused/tsconfig.json",
+        "packages/unused/presets/base.mjs",
+        "packages/unused/src",
+        "packages/unused/src/nested/package.json",
+        "packages/added/src/index.ts",
+        "src/index.ts",
+        ".npmrc"
+    ]) {
+        assert.equal(isStaleAfter(input), true, input);
+    }
+});
+
 test("a shared scratch mutation stays scoped to exact workspace roots", () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-shared-mutation-scope-"));
     const sibling = { ...BINDING, conversationKey: "234567890abcdef123456789", session: "session-beta" };

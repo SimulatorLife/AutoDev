@@ -271,13 +271,22 @@ test(
                 );
                 const revision = await observation.revision(AbortSignal.timeout(20_000));
                 assert.ok(revision, observation.failure?.() ?? "no revision");
-                return revision;
+                return { revision, coverage: observation.coverage };
             };
-            const before = await observe();
+            const { revision: before, coverage } = await observe();
+            // What goal completion does: observe the recorded coverage again.
+            const reobserve = () => observeCommandWorkspaceRevision(fixture.workspace, AbortSignal.timeout(20_000), true, coverage);
             writeFileSync(fixture.unusedSource, "export const unused = false;");
-            assert.equal(await observe(), before);
+            assert.equal((await observe()).revision, before);
+            assert.equal((await reobserve()).revision, before);
+            const added = path.join(unused, ".npmrc");
+            writeFileSync(added, "");
+            assert.equal((await reobserve()).failure, "execution_identity_changed", "a new input ends the evidence");
+            unlinkSync(added);
+            assert.equal((await reobserve()).revision, before);
             writeFileSync(config, JSON.stringify({ compilerOptions: { strict: false } }));
-            assert.notEqual(await observe(), before);
+            assert.notEqual((await observe()).revision, before);
+            assert.notEqual((await reobserve()).revision, before);
         } finally {
             fixture.dispose();
         }
