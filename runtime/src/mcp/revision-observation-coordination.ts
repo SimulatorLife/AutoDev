@@ -24,6 +24,11 @@ export type WorkspaceRevisionObservation =
     | {
           readonly revision: null;
           readonly failure: CommandInputObservationFailure;
+          /**
+          The covered workspace entry the pass stopped at, for a local operator
+          to act on. The diagnostics that leave the host carry only its class.
+          */
+          readonly stoppedAt?: string;
           readonly diagnostics?: CommandInputObservationDiagnostics;
       };
 

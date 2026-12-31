@@ -181,7 +181,9 @@ function summarize(observation: Awaited<ReturnType<typeof observeCommandWorkspac
     const diagnostics = observation.diagnostics;
     return {
         revision: observation.revision,
-        ...(observation.failure !== undefined && { failure: observation.failure }),
+        ...(observation.failure !== undefined && {
+            failure: observation.stoppedAt ? `${observation.failure} at ${observation.stoppedAt}` : observation.failure
+        }),
         entriesInspected: diagnostics?.entriesInspected ?? 0,
         bytesProcessed: diagnostics?.bytesProcessed ?? 0,
         elapsedMs: diagnostics?.elapsedMs ?? 0,

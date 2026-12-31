@@ -298,8 +298,8 @@ function classify(reason) {
   return "unknown";
 }
 
-// The kind of input a failed pass stopped at, never the path: enough to say
-// whether dependencies, version control or sources were moving.
+// The kind of input a failed pass stopped at: enough for the diagnostics to say
+// whether dependencies, version control or sources were moving, without a path.
 function inputClassOf(file) {
   if (typeof file !== "string") return undefined;
   if (!roots.some((root) => within(root, file))) return undefined;
@@ -316,11 +316,13 @@ function inputClassOf(file) {
 
 function emit(revision, failure, kind, inputPath) {
   const inputClass = failure ? inputClassOf(inputPath) : undefined;
+  const stoppedAt = inputClass && within(workspaceRoot, inputPath) ? path.relative(workspaceRoot, inputPath) : undefined;
   // Synchronous: the process exits right after, with walks possibly still
   // pending, and an asynchronous pipe write could be lost.
   writeSync(1, JSON.stringify({
     revision,
     failure,
+    stoppedAt,
     diagnostics: {
       stage,
       classification: kind,

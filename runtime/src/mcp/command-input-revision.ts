@@ -143,6 +143,7 @@ function parseProbeOutput(value: string, purpose: CommandInputObservationDiagnos
         const parsed = JSON.parse(value) as {
             revision?: unknown;
             failure?: unknown;
+            stoppedAt?: unknown;
             diagnostics?: Record<string, unknown>;
         };
         const diagnostics = commandInputObservationDiagnosticsSchema.safeParse({
@@ -160,6 +161,7 @@ function parseProbeOutput(value: string, purpose: CommandInputObservationDiagnos
         return {
             revision: null,
             failure: failure.success ? failure.data : "observation_failed",
+            ...(typeof parsed.stoppedAt === "string" && { stoppedAt: parsed.stoppedAt }),
             diagnostics: diagnostics.success ? diagnostics.data : fallback
         };
     } catch {

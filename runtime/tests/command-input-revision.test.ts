@@ -1221,6 +1221,8 @@ test(
                 const observation = await observeCommandWorkspaceRevision(workspace);
                 assert.equal(observation.revision, null);
                 assert.equal(observation.failure, "uncovered_link");
+                assert.equal(observation.stoppedAt, path.relative(workspace, link));
+                assert.ok(!JSON.stringify(observation.diagnostics).includes(path.basename(link)), "diagnostics leave the host without a path");
             }
         } finally {
             dispose();
@@ -1476,7 +1478,7 @@ test("a raced observation pass is repeated within the original deadline only", a
     assert.equal(passes, 1);
 });
 
-test("a failed pass names the kind of input it stopped at, never the path", { skip: process.platform === "win32" }, () => {
+test("a failed pass names the entry it stopped at beside the diagnostics, which carry only its kind", { skip: process.platform === "win32" }, () => {
     const { workspace, dispose } = fixture();
     try {
         mkdirSync(path.join(workspace, "node_modules", "package"), { recursive: true });
@@ -1487,10 +1489,11 @@ test("a failed pass names the kind of input it stopped at, never the path", { sk
         } catch (error) {
             output = (error as { stdout?: string }).stdout ?? "";
         }
-        const reported = JSON.parse(output) as { failure: string; diagnostics: { inputClass?: string } };
+        const reported = JSON.parse(output) as { failure: string; stoppedAt: string; diagnostics: { inputClass?: string } };
         assert.equal(reported.failure, "unsupported_input");
+        assert.equal(reported.stoppedAt, path.join("node_modules", "package", "pipe"));
         assert.equal(reported.diagnostics.inputClass, "dependencies");
-        assert.doesNotMatch(output, /node_modules|package|pipe/u);
+        assert.doesNotMatch(JSON.stringify(reported.diagnostics), /node_modules|package|pipe/u);
     } finally {
         dispose();
     }
