@@ -203,6 +203,44 @@ body {
 }
 
 /*
+ * A table that scrolls sideways keeps the operator oriented.
+ *
+ * The scrollbar sits under the last row, so a tall table also fades the edge
+ * that hides more columns. The two fades scroll with the region and the two
+ * covers scroll with the content, so an edge with nothing beyond it is covered
+ * and a table that fits shows neither.
+ *
+ * The first column names the row. It stays in view on a region wide enough to
+ * leave the other columns room; on a phone it would take most of the screen,
+ * so there it scrolls away with the rest. Its surface is opaque because the
+ * other columns pass beneath it.
+ */
+[data-table-region] {
+  --table-surface: color-mix(in srgb, var(--color-surface) 50%, var(--color-background));
+  --table-edge: color-mix(in srgb, var(--color-border-strong) 45%, transparent);
+  container: table-region / inline-size;
+  background:
+    linear-gradient(to right, var(--table-surface) 50%, transparent) left / 2.5rem 100% no-repeat local,
+    linear-gradient(to left, var(--table-surface) 50%, transparent) right / 2.5rem 100% no-repeat local,
+    linear-gradient(to right, var(--table-edge), transparent) left / 0.875rem 100% no-repeat scroll,
+    linear-gradient(to left, var(--table-edge), transparent) right / 0.875rem 100% no-repeat scroll,
+    var(--table-surface);
+}
+
+@container table-region (min-width: 40rem) {
+  [data-table-region="pinned"] > table > * > tr > :first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--table-surface);
+  }
+
+  [data-table-region="pinned"] > table > thead > tr > :first-child {
+    background: color-mix(in srgb, var(--color-background) 50%, var(--table-surface));
+  }
+}
+
+/*
  * The navigation's narrow-viewport default.
  *
  * The sidebar's default depends on the viewport: a rail on a narrow screen, the

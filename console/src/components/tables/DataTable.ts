@@ -383,6 +383,7 @@ function resolveColumnRenderSpecs<T extends RowData>(
 ): {
     readonly specs: readonly ColumnRenderSpec<T>[];
     readonly minWidthPx: number;
+    readonly firstColumnPx: number;
 } {
     const count = columns.length;
     const weights: number[] = [];
@@ -427,7 +428,7 @@ function resolveColumnRenderSpecs<T extends RowData>(
         });
     }
 
-    return { specs, minWidthPx: totalWeight };
+    return { specs, minWidthPx: totalWeight, firstColumnPx: weights[0] ?? 0 };
 }
 
 function buildBodyCellProperties<T extends RowData>(key: string, spec: ColumnRenderSpec<T>, title: string | undefined) {
@@ -497,6 +498,14 @@ function headerLabel<T extends RowData>(column: Column<DataTableFeatures, T, unk
     return header;
 }
 
+/**
+The widest first column that may stay in view while the rest scroll.
+
+A wider one would leave the scrolled columns less room than it takes itself on
+the narrowest region that pins it (40rem, in `globals.css`).
+*/
+const MAX_PINNED_COLUMN_PX = 280;
+
 export function DataTable<T extends RowData>({ data, columns, keyExtractor, emptyMessage, label }: DataTableProperties<T>): React.JSX.Element {
     if (data.length === 0) {
         return React.createElement(EmptyState, {
@@ -507,14 +516,20 @@ export function DataTable<T extends RowData>({ data, columns, keyExtractor, empt
 
     const table = buildTable(data, columns, keyExtractor);
     const leafColumns = table.getAllLeafColumns();
-    const { specs, minWidthPx } = resolveColumnRenderSpecs(leafColumns);
+    const { specs, minWidthPx, firstColumnPx } = resolveColumnRenderSpecs(leafColumns);
     const specById = new Map<string, ColumnRenderSpec<T>>();
     for (const spec of specs) {
         specById.set(spec.id, spec);
     }
 
+    const isIdentityPinned = firstColumnPx <= MAX_PINNED_COLUMN_PX;
     const tableRegionProperties = {
-        className: "overflow-x-auto rounded-lg border border-border bg-surface/50 shadow",
+        className: "overflow-x-auto rounded-lg border border-border shadow",
+        // `globals.css` owns the region's surface, its edge cue, and the first
+        // column that stays in view while the others scroll.
+        "data-table-region": isIdentityPinned ? "pinned" : "plain",
+        // A control focused under the pinned column is scrolled clear of it.
+        ...(isIdentityPinned && { style: { scrollPaddingInlineStart: `${firstColumnPx}px` } }),
         // The region scrolls sideways when the viewport cannot hold the table's
         // content budget, and a region that scrolls has to be reachable by
         // keyboard. The permission matrix was the case that needed it: its cells

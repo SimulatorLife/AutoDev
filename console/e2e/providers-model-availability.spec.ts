@@ -255,7 +255,7 @@ test("the model detail is the model's own page, not its provider's", async ({ pa
     await page.goto(`/providers/${CLAUDE_PROVIDER_ID}/models/${MODEL_ID}`);
 
     // The page is about this model.
-    await expect(page.getByRole("heading", { name: MODEL_ID, exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: MODEL_ID, exact: true, level: 1 })).toBeVisible();
     const details = page.locator("[data-detail-grid]");
     await expect(details.locator('dt:text-is("Provider")').locator("xpath=following-sibling::dd[1]")).toHaveText(CLAUDE_PROVIDER_ID);
     await expect(details.locator('dt:text-is("Tiers")').locator("xpath=following-sibling::dd[1]")).toHaveText("default, smart, subagent");
