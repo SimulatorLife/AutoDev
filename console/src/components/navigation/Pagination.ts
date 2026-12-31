@@ -70,6 +70,37 @@ export interface PaginationProperties extends PagePosition {
   Marks the navigation for tests and stable browser assertions.
   */
     readonly testId?: string | undefined;
+    /**
+    Names the set the total counts when it is narrower than the collection, such
+    as "in this view". A named set states its range even when it fits one page.
+    */
+    readonly scopeNote?: string | undefined;
+}
+
+/**
+One direction of a pager. A null `href` means there is nothing that way.
+*/
+export interface PagerStep {
+    readonly label: string;
+    readonly href: string | null;
+}
+
+export interface PagerProperties {
+    /**
+    What is being paged: "Records", "Sessions". Names the navigation.
+    */
+    readonly label: string;
+    /**
+    What this page holds, in the terms its source can vouch for.
+    */
+    readonly summary: string;
+    readonly previous: PagerStep;
+    readonly next: PagerStep;
+    /**
+    The page numbers between the two steps, for a collection whose size is known.
+    */
+    readonly pages?: React.ReactNode;
+    readonly testId?: string | undefined;
 }
 
 const NAV_CLASS = "flex flex-wrap items-center gap-3 border-t border-border pt-3 text-sm text-fg-muted";
@@ -193,27 +224,42 @@ function currentPageNumber(page: PagePosition): number {
     return Math.floor(page.offset / page.limit) + 1;
 }
 
-export function Pagination({ label, offset, limit, total, hrefForOffset, testId }: PaginationProperties): React.JSX.Element | null {
+function pagerStep(step: PagerStep, relationship: "prev" | "next"): React.JSX.Element {
+    return step.href === null
+        ? React.createElement("span", { "aria-disabled": "true", className: INERT_CLASS }, step.label)
+        : React.createElement(NavigationLink, { href: step.href, rel: relationship, className: LINK_CLASS }, step.label);
+}
+
+/**
+The presentation every paged list shares: what this page holds, and a step each
+way.
+
+It makes no claim about the collection's size. `Pagination` adds page numbers
+where the total is known; a cursor stream or an open-ended history passes only
+the steps it really has. A list with nowhere to go shows its summary alone.
+*/
+export function Pager({ label, summary, previous, next, pages, testId }: PagerProperties): React.JSX.Element {
+    const hasSteps = previous.href !== null || next.href !== null;
+    return React.createElement(
+        hasSteps ? "nav" : "div",
+        {
+            ...(hasSteps && { "aria-label": `${label} pagination` }),
+            className: NAV_CLASS,
+            ...(testId !== undefined && { "data-pagination": testId })
+        },
+        React.createElement("span", { className: "mr-auto", "data-page-range": "true" }, summary),
+        hasSteps ? React.createElement(React.Fragment, null, pagerStep(previous, "prev"), pages, pagerStep(next, "next")) : null
+    );
+}
+
+export function Pagination({ label, offset, limit, total, hrefForOffset, testId, scopeNote }: PaginationProperties): React.JSX.Element | null {
     // A collection that fits in one page needs no navigation, *unless* the reader
     // is not on the first page of it: a bookmark past the end of a small
     // collection is exactly the state with nothing to act on and something to
     // recover from, so the bar stays to carry a recovery action.
-    if (offset === 0 && total <= limit) return null;
+    if (scopeNote === undefined && offset === 0 && total <= limit) return null;
     const page = { offset, limit, total };
     const { hasPrevious, previousLabel, previousTarget, hasNext } = pageDirections(page);
-
-    const direction = (text: string, target: number, relationship: "prev" | "next", isAvailable: boolean): React.JSX.Element =>
-        isAvailable
-            ? React.createElement(
-                  NavigationLink,
-                  {
-                      href: hrefForOffset(target),
-                      rel: relationship,
-                      className: LINK_CLASS
-                  },
-                  text
-              )
-            : React.createElement("span", { "aria-disabled": "true", className: INERT_CLASS }, text);
 
     /**
   The pages themselves.
@@ -257,16 +303,12 @@ export function Pagination({ label, offset, limit, total, hrefForOffset, testId 
                 )
     );
 
-    return React.createElement(
-        "nav",
-        {
-            "aria-label": `${label} pagination`,
-            className: NAV_CLASS,
-            ...(testId !== undefined && { "data-pagination": testId })
-        },
-        React.createElement("span", { className: "ml-auto" }, pageRangeLabel(page)),
-        direction(previousLabel, previousTarget, "prev", hasPrevious),
-        React.createElement("span", { className: "flex items-center gap-0.5" }, ...strip),
-        direction("Next", endOfPage(page), "next", hasNext)
-    );
+    return React.createElement(Pager, {
+        label,
+        summary: scopeNote === undefined ? pageRangeLabel(page) : `${pageRangeLabel(page)} ${scopeNote}`,
+        previous: { label: previousLabel, href: hasPrevious ? hrefForOffset(previousTarget) : null },
+        next: { label: "Next", href: hasNext ? hrefForOffset(endOfPage(page)) : null },
+        pages: React.createElement("span", { className: "flex flex-wrap items-center gap-0.5" }, ...strip),
+        testId
+    });
 }

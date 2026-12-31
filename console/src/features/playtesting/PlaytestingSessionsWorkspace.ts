@@ -15,7 +15,7 @@ import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { EmptyState } from "../../components/status/EmptyState.ts";
 import { CHECKBOX_CONTROL_CLASS } from "../../components/ui/field-classes.ts";
-import { ACTION_LINK_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
+import { MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import {
     executionStatusBadge,
     gameOutcomeBadge,
@@ -30,11 +30,13 @@ import {
     playtestingEpisodeHref,
     type PlaytestingLayout,
     playtestingListHref,
-    playtestingPageHref,
     playtestingPreservedFields,
     type PlaytestingScope
 } from "./playtesting-url.ts";
+import { PlaytestingPager } from "./PlaytestingPager.ts";
 import { PlaytestingSelectionPanel } from "./PlaytestingSelectionPanel.ts";
+
+const SESSIONS_HEADING_ID = "playtesting-episodes-heading";
 
 function selectionFromLocation(): {
     readonly ids: readonly string[];
@@ -221,7 +223,8 @@ export function PlaytestingSessionsWorkspace({
         React.createElement(
             "h2",
             {
-                id: "playtesting-episodes-heading",
+                id: SESSIONS_HEADING_ID,
+                tabIndex: -1,
                 className: "text-sm font-semibold"
             },
             "Sessions"
@@ -432,23 +435,6 @@ export function PlaytestingSessionsWorkspace({
                       );
                   })
               );
-    const sessionCount = React.createElement(
-        "p",
-        { className: MUTED_META_CLASS, "aria-live": "polite" },
-        `${rows.length} shown · ${total} matching sessions`
-    );
-    const nextPageLink = nextCursor
-        ? React.createElement(
-              NavigationLink,
-              {
-                  href: playtestingPageHref(scope, nextCursor),
-                  className: `text-sm font-medium ${ACTION_LINK_CLASS}`,
-                  dataAttributes: { "data-playtesting-next-page": "true" }
-              },
-              "Next page"
-          )
-        : null;
-
     return React.createElement(
         React.Fragment,
         null,
@@ -457,12 +443,19 @@ export function PlaytestingSessionsWorkspace({
             "section",
             {
                 className: LIST_PANEL_CLASS,
-                "aria-labelledby": "playtesting-episodes-heading"
+                "aria-labelledby": SESSIONS_HEADING_ID
             },
             React.createElement("div", { className: "flex flex-wrap items-end justify-between gap-3" }, sectionHeader, selectionControls),
             analysisWindowNote,
             sessionList,
-            React.createElement("div", { className: "mt-4 flex flex-wrap items-center justify-between gap-3" }, sessionCount, nextPageLink)
+            React.createElement(PlaytestingPager, {
+                scope,
+                noun: "sessions",
+                visible: rows.length,
+                total,
+                nextCursor,
+                headingId: SESSIONS_HEADING_ID
+            })
         ),
         React.createElement(PlaytestingSelectionPanel, {
             scope,

@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
-import { statCard } from "./acceptance-helpers.ts";
+import { doesDocumentFitViewport, statCard, waitForPageContent } from "./acceptance-helpers.ts";
 
 /**
 The evaluation results the Control fixture holds.
@@ -54,7 +54,7 @@ server has the data. Reading the page before that swap reads the shell.
 async function openEvaluations(page: Page, query = ""): Promise<void> {
     await page.goto(`/evaluations${query}`);
     await expect(evaluationsBody(page)).toBeVisible();
-    await expect(page.locator('[data-feature="evaluations-pager"]')).toBeVisible();
+    await expect(page.locator('[data-pagination="evaluations"]')).toBeVisible();
 }
 
 test("the page tells the store's size from the size of the window it read", async ({ page }) => {
@@ -74,7 +74,7 @@ test("the page tells the store's size from the size of the window it read", asyn
 
     // The pager's range is the window's, not the store's, and it says which
     // population it is describing.
-    await expect(page.locator('[data-evaluations-page-range="true"]')).toHaveText(`Rows 1–${PAGE_ROWS} of ${READ_ROWS} in this view`);
+    await expect(page.locator('[data-pagination="evaluations"] [data-page-range]')).toHaveText(`1–${PAGE_ROWS} of ${READ_ROWS} in this view`);
 });
 
 test("the page keeps the three verdicts apart", async ({ page }) => {
@@ -116,7 +116,7 @@ test("a filter narrows the view and the filter bar's options follow it", async (
     // The view is now the narrowed rows, and every number on the page names
     // the same population: the rows in view, the window they came from and the
     // store behind it.
-    await expect(page.locator('[data-evaluations-page-range="true"]')).toHaveText("Rows 1–30 of 30 in this view");
+    await expect(page.locator('[data-pagination="evaluations"] [data-page-range]')).toHaveText("1–30 of 30 in this view");
     await expect(filterSummary(page)).toContainText(`30 of the most recent ${READ_ROWS} · ${STORE_ROWS} retained`);
     await expect(statCard(page, "Retained results")).toContainText(`30 of the most recent ${READ_ROWS} in this view`);
 });
@@ -140,4 +140,35 @@ test("a span the telemetry never retained is reported as not observed", async ({
     const panel = page.locator('[data-feature="evaluation-trace-detail"]');
     await expect(panel).toHaveAttribute("data-trace-state", "not-found");
     await expect(panel).toContainText("The referenced span was not observed in retained telemetry.");
+});
+
+for (const width of [390, 1280]) {
+    test(`the history pages by keyboard, keeps the filters and follows history at ${width}px`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 800 });
+        await openEvaluations(page, "?outcome=all&tab=results");
+        await waitForPageContent(page);
+        const pager = page.getByRole("navigation", { name: "Evaluation history pagination" });
+        const range = pager.locator("[data-page-range]");
+        await expect(range).toHaveText(`1–${PAGE_ROWS} of ${READ_ROWS} in this view`);
+        await expect(pager.getByRole("link", { name: "Previous" })).toHaveCount(0);
+
+        await pager.getByRole("link", { name: "Next" }).focus();
+        await page.keyboard.press("Enter");
+        await expect(range).toHaveText(`${PAGE_ROWS + 1}–${READ_ROWS} of ${READ_ROWS} in this view`);
+        await expect(pager.locator('[aria-current="page"]')).toHaveText("2");
+        await expect(pager.getByRole("link", { name: "Next" })).toHaveCount(0);
+        // The move lands on the list it moved, not at the top of the page.
+        await expect(page.locator("#evaluation-history")).toBeFocused();
+        expect(await doesDocumentFitViewport(page)).toBe(true);
+
+        await page.goBack();
+        await expect(pager.locator('[aria-current="page"]')).toHaveText("1");
+    });
+}
+
+test("a page past the end of the history shows the last page that exists", async ({ page }) => {
+    await openEvaluations(page, "?page=900");
+    const pager = page.getByRole("navigation", { name: "Evaluation history pagination" });
+    await expect(pager.locator('[aria-current="page"]')).toHaveText("2");
+    await expect(pager.getByRole("link", { name: "Previous" })).toBeVisible();
 });

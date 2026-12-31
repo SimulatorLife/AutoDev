@@ -2205,12 +2205,11 @@ test("Prompt version history pages as a window onto the committed history", () =
             }
         })
     );
-    assert.match(newestPage, /data-feature="prompt-history-pager"/);
-    assert.match(newestPage, /Showing the newest 1 committed versions\./);
-    assert.match(newestPage, /data-prompt-history-older="true"/);
-    assert.match(newestPage, /historyOffset=20/);
+    assert.match(newestPage, /data-pagination="prompt-history"/);
+    assert.match(newestPage, /Versions 1–1, newest first/);
+    assert.match(newestPage, /<a\b(?=[^>]*href="\/prompts\/dry\?historyOffset=20#prompt-history-heading")[^>]*>Older versions<\/a>/u);
     // The newest page has nothing before it.
-    assert.doesNotMatch(newestPage, /data-prompt-history-newer="true"/);
+    assert.match(newestPage, /<span aria-disabled="true"[^>]*>Newer versions<\/span>/u);
 
     const olderPage = renderToStaticMarkup(
         React.createElement(PromptDetailView, {
@@ -2225,10 +2224,10 @@ test("Prompt version history pages as a window onto the committed history", () =
             }
         })
     );
-    assert.match(olderPage, /Showing versions 21-21 of the committed history\./);
-    assert.match(olderPage, /data-prompt-history-newer="true"/);
+    assert.match(olderPage, /Versions 21–21, newest first/);
+    assert.match(olderPage, /<a\b(?=[^>]*href="\/prompts\/dry#prompt-history-heading")[^>]*>Newer versions<\/a>/u);
     // The last page has nothing after it.
-    assert.doesNotMatch(olderPage, /data-prompt-history-older="true"/);
+    assert.match(olderPage, /<span aria-disabled="true"[^>]*>Older versions<\/span>/u);
     // A revision is opened together with the page it was found on.
     assert.match(olderPage, /historyOffset=20/);
 
@@ -2263,7 +2262,7 @@ test("Prompt version history pages as a window onto the committed history", () =
         })
     );
     // One page of history needs no pager at all.
-    assert.doesNotMatch(onlyPage, /data-feature="prompt-history-pager"/);
+    assert.doesNotMatch(onlyPage, /data-pagination=/);
 });
 
 test("Prompt detail renders canonical text and reports an actually empty source", () => {
@@ -7748,36 +7747,36 @@ test("the history table pages instead of rendering a whole read window", () => {
     const rendered = Array.from(first.matchAll(/data-evaluation-result-id="([^"]+)"/gu), (match) => match[1]);
     assert.equal(rendered.length, 50, "one page of the window, not all of it");
     assert.equal(rendered[0], "run-0");
-    assert.match(first, /Rows 1–50 of 120 in this view/);
-    assert.match(first, /data-evaluations-page="1"/);
-    assert.match(first, /data-evaluations-page-count="3"/);
+    assert.match(first, />1–50 of 120 in this view</);
+    assert.match(first, /<span aria-current="page"[^>]*>1<\/span>/u);
+    assert.match(first, /aria-label="Page 3"/u);
     // The window itself is unchanged: paging is a view concern, so the honest
     // summary about the store is the same one an unpaged page gave.
     assert.match(first, /120 retained results/);
 
     const second = renderEvaluations({ evaluations: many, page: 2 });
     assert.match(second, /data-evaluation-result-id="run-50"/);
-    assert.match(second, /Rows 51–100 of 120 in this view/);
-    assert.match(second, /Page 2 of 3/);
+    assert.match(second, />51–100 of 120 in this view</);
+    assert.match(second, /<span aria-current="page"[^>]*>2<\/span>/u);
 
     // A bookmark to a page a narrower filter has emptied clamps to the page that
     // exists rather than rendering an empty table that reads as "no results".
     const clamped = renderEvaluations({ evaluations: many, page: 99 });
-    assert.match(clamped, /data-evaluations-page="3"/);
-    assert.match(clamped, /Rows 101–120 of 120 in this view/);
+    assert.match(clamped, /<span aria-current="page"[^>]*>3<\/span>/u);
+    assert.match(clamped, />101–120 of 120 in this view</);
 
     // The clamp is bounded by the page count, not by the requested number, so a
     // page far past the end lands where a page just past it does. This half was
     // never wrong; it is pinned because the pairing with the URL layer below is
     // what regressed, and this is the half that makes the other one observable.
     const farClamped = renderEvaluations({ evaluations: many, page: 100_000 });
-    assert.match(farClamped, /data-evaluations-page="3"/);
-    assert.match(farClamped, /Rows 101–120 of 120 in this view/);
+    assert.match(farClamped, /<span aria-current="page"[^>]*>3<\/span>/u);
+    assert.match(farClamped, />101–120 of 120 in this view</);
 
     // One page of rows needs no pager navigation, but the range is still stated.
     const short = renderEvaluations({ evaluations: many.slice(0, 3) });
-    assert.match(short, /Rows 1–3 of 3 in this view/);
-    assert.equal(short.includes("Page 1 of 1"), false);
+    assert.match(short, />1–3 of 3 in this view</);
+    assert.doesNotMatch(short, /aria-label="Evaluation history pagination"/u);
 
     // An empty view has no first row. The range arithmetic is right for a
     // non-empty window and produced "Rows 1-0 of 0" here, which reads as a broken
@@ -7793,8 +7792,8 @@ test("the history table pages instead of rendering a whole read window", () => {
             until: "2026-10-06"
         }
     });
-    assert.match(empty, /No results in this view/);
-    assert.equal(empty.includes("Rows 1–0"), false);
+    assert.match(empty, /No rows in this view/);
+    assert.equal(empty.includes("1–0"), false);
 });
 
 test("page links keep the filters and the section and drop the open run", () => {
@@ -7827,8 +7826,8 @@ test("page links keep the filters and the section and drop the open run", () => 
     // carries a `result=` link of its own, so a whole-page check would only prove
     // that the history table renders.
     const pager = onSecondPage.slice(
-        onSecondPage.indexOf('data-feature="evaluations-pager"'),
-        onSecondPage.indexOf("</nav>", onSecondPage.indexOf('data-feature="evaluations-pager"'))
+        onSecondPage.indexOf('data-pagination="evaluations"'),
+        onSecondPage.indexOf("</nav>", onSecondPage.indexOf('data-pagination="evaluations"'))
     );
     assert.match(pager, /href="\/evaluations\?outcome=passed&amp;role=implementer&amp;page=3#evaluation-history"/);
     // The first page is what a link without the parameter already means, so
@@ -7854,7 +7853,7 @@ test("page links keep the filters and the section and drop the open run", () => 
             until: ""
         }
     });
-    assert.equal(comparisons.includes('data-feature="evaluations-pager"'), false, "a tab that aggregates every row has nothing to page");
+    assert.equal(comparisons.includes('data-pagination="evaluations"'), false, "a tab that aggregates every row has nothing to page");
     // The group is named by the role it aggregated, and the role is a named
     // agent with its own page, so the name opens it.
     assert.match(comparisons, /<a\b[^>]*href="\/agents\/implementer"[^>]*>implementer<\/a>/);
@@ -8491,7 +8490,7 @@ test("every link whose destination is the history table names an element that is
         assert.ok(href.endsWith("#evaluation-detail-drawer"), `${href} opens a run, so it names the drawer rather than the history heading`);
     }
     // And the other way round: a step along the list is not the drawer.
-    const steps = hrefsOnLinks(/data-evaluations-page-step=/);
+    const steps = hrefsOnLinks(/rel="(?:prev|next)"/);
     assert.ok(steps.length > 0, "the pager's steps are on this page");
     for (const href of steps) {
         assert.ok(href.endsWith("#evaluation-history"), `${href} moves along the list, so it names the history heading`);
@@ -8631,14 +8630,14 @@ test("a page past the end clamps to the last page, however far past it is", asyn
         const render = async (query: Record<string, string>) => renderToStaticMarkup(await EvaluationsPage({ searchParams: Promise.resolve(query) }));
 
         const past = await render({ page: "100000" });
-        assert.match(past, /Rows 101–120 of 120 in this view/, "a page six digits out is the same mistake as one two digits out");
-        assert.match(past, /data-evaluations-page="3"/);
+        assert.match(past, />101–120 of 120 in this view</, "a page six digits out is the same mistake as one two digits out");
+        assert.match(past, /<span aria-current="page"[^>]*>3<\/span>/u);
 
         // The neighbouring shapes still resolve to themselves: this is a clamp, not
         // a rule that every page is the last one.
         const second = await render({ page: "2" });
-        assert.match(second, /Rows 51–100 of 120 in this view/);
-        assert.match(second, /data-evaluations-page="2"/);
+        assert.match(second, />51–100 of 120 in this view</);
+        assert.match(second, /<span aria-current="page"[^>]*>2<\/span>/u);
     } finally {
         setGlobalFetch(originalFetch);
     }

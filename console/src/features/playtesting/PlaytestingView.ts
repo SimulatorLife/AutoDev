@@ -49,7 +49,6 @@ import {
     playtestingFilterHref,
     type PlaytestingFilterKey,
     playtestingFindingHref,
-    playtestingPageHref,
     playtestingPreservedFields,
     playtestingReviewCloseHref,
     playtestingReviewHref,
@@ -59,6 +58,7 @@ import {
 } from "./playtesting-url.ts";
 import { PlaytestingCompare } from "./PlaytestingCompare.ts";
 import { PlaytestingFindingDetail, type PlaytestingIssueDraftState } from "./PlaytestingFindingDetail.ts";
+import { PlaytestingPager } from "./PlaytestingPager.ts";
 
 /**
 The stack a drawer's sections are laid out in.
@@ -312,41 +312,7 @@ function filterFields(scope: PlaytestingScope): {
 }
 
 function sectionHeading(id: string, title: string): React.JSX.Element {
-    return React.createElement("h2", { id, className: SECTION_HEADING_CLASS }, title);
-}
-
-function PageSummary({
-    total,
-    visible,
-    noun,
-    nextCursor,
-    scope
-}: {
-    readonly total: number;
-    readonly visible: number;
-    readonly noun: string;
-    readonly nextCursor: string | null;
-    readonly scope: PlaytestingScope;
-}): React.JSX.Element {
-    return React.createElement(
-        "div",
-        {
-            className: "mt-4 flex flex-wrap items-center justify-between gap-3",
-            "aria-live": "polite"
-        },
-        React.createElement("p", { className: MUTED_META_CLASS }, `${visible} shown · ${total} matching ${noun}`),
-        nextCursor
-            ? React.createElement(
-                  NavigationLink,
-                  {
-                      href: playtestingPageHref(scope, nextCursor),
-                      className: `text-sm font-medium ${ACTION_LINK_CLASS}`,
-                      dataAttributes: { "data-playtesting-next-page": "true" }
-                  },
-                  "Next page"
-              )
-            : null
-    );
+    return React.createElement("h2", { id, tabIndex: -1, className: SECTION_HEADING_CLASS }, title);
 }
 
 /**
@@ -1020,13 +986,7 @@ function analystHypotheses(reviews: readonly ControlApiPlaytestingReview[], revi
                     ? "No analysis has been recorded for this workspace yet. Run “Analyze this session” on a session and the analyst's conclusions will appear here."
                     : "No hypotheses appear on this page; check the active cursor and filters."
         }),
-        React.createElement(PageSummary, {
-            total: reviewTotal,
-            visible: reviews.length,
-            noun: "analyst reviews",
-            nextCursor: null,
-            scope
-        })
+        React.createElement("p", { className: `mt-4 ${MUTED_META_CLASS}` }, `${reviews.length} shown · ${reviewTotal} matching analyst reviews`)
     );
 }
 
@@ -1159,12 +1119,13 @@ function findingsTable(
                         ? "No finding has been recorded for this workspace. The analyst's hypotheses are listed above."
                         : "No findings appear on this page; check the active cursor and filters."
             }),
-            React.createElement(PageSummary, {
-                total,
-                visible: rows.length,
+            React.createElement(PlaytestingPager, {
+                scope,
                 noun: "findings",
+                visible: rows.length,
+                total,
                 nextCursor,
-                scope
+                headingId: "playtesting-findings-heading"
             })
         )
     );

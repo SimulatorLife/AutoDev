@@ -8,6 +8,7 @@ import { ENTITY_EYEBROW_CLASS, EntityTitle, SECTION_HEADING_CLASS } from "../../
 import { PageBody } from "../../components/layout/PageBody.ts";
 import { DETAIL_PANEL_CLASS, NESTED_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
+import { Pager } from "../../components/navigation/Pagination.ts";
 import { ReconciliationPanel } from "../../components/status/ConvergenceBadge.ts";
 import { CopyTextButton } from "../../components/ui/CopyTextButton.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
@@ -39,54 +40,21 @@ URL, so the walk is addressable and a reload keeps the operator where they
 were.
 */
 function renderPromptHistoryPages(promptUrl: string, history: Extract<PromptHistoryState, { readonly status: "available" }>): React.ReactNode {
-    const newerOffset = history.offset - history.limit;
-    return React.createElement(
-        "nav",
-        {
-            "aria-label": "Prompt version history pages",
-            className: "mb-4 flex flex-wrap items-center justify-between gap-3",
-            "data-feature": "prompt-history-pager",
-            "data-prompt-history-offset": String(history.offset),
-            "data-prompt-history-limit": String(history.limit)
-        },
-        React.createElement(
-            "p",
-            {
-                className: MUTED_META_CLASS,
-                "data-prompt-history-range": "true"
-            },
-            history.offset === 0
-                ? `Showing the newest ${history.versions.length} committed versions.`
-                : `Showing versions ${history.offset + 1}-${history.offset + history.versions.length} of the committed history.`
-        ),
-        React.createElement(
-            "div",
-            { className: "flex items-center gap-2" },
-            history.offset > 0
-                ? React.createElement(
-                      NavigationLink,
-                      {
-                          href: newerOffset > 0 ? `${promptUrl}?historyOffset=${newerOffset}` : promptUrl,
-                          className: "text-xs font-medium",
-                          dataAttributes: { "data-prompt-history-newer": "true" }
-                      },
-                      "Show newer versions"
-                  )
-                : null,
-            history.hasMore
-                ? React.createElement(
-                      NavigationLink,
-                      {
-                          href: `${promptUrl}?historyOffset=${history.offset + history.limit}`,
-                          className: "text-xs font-medium",
-                          dataAttributes: { "data-prompt-history-older": "true" }
-                      },
-                      "Show older versions"
-                  )
-                : null
-        )
-    );
+    // The newest page is what the address without an offset already means.
+    const hrefForOffset = (offset: number): string => `${promptUrl}${offset > 0 ? `?historyOffset=${offset}` : ""}#${PROMPT_HISTORY_HEADING_ID}`;
+    return React.createElement(Pager, {
+        label: "Prompt version history",
+        summary:
+            history.versions.length === 0
+                ? "No versions on this page"
+                : `Versions ${history.offset + 1}–${history.offset + history.versions.length}, newest first`,
+        previous: { label: "Newer versions", href: history.offset > 0 ? hrefForOffset(Math.max(0, history.offset - history.limit)) : null },
+        next: { label: "Older versions", href: history.hasMore ? hrefForOffset(history.offset + history.limit) : null },
+        testId: "prompt-history"
+    });
 }
+
+const PROMPT_HISTORY_HEADING_ID = "prompt-history-heading";
 
 type AvailablePromptHistory = Extract<PromptHistoryState, { readonly status: "available" }>;
 type PromptHistoryVersion = AvailablePromptHistory["versions"][number];
@@ -98,7 +66,7 @@ function promptHistoryHeading(promptUrl: string, selectedVersion: ControlApiProm
         React.createElement(
             "div",
             null,
-            React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Git Version History"),
+            React.createElement("h3", { id: PROMPT_HISTORY_HEADING_ID, tabIndex: -1, className: SECTION_HEADING_CLASS }, "Git Version History"),
             React.createElement(
                 "p",
                 { className: "mt-1 text-xs text-fg-secondary" },

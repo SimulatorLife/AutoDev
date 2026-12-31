@@ -17,6 +17,7 @@ import { PageBody } from "../../components/layout/PageBody.ts";
 import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { EntityLink } from "../../components/navigation/EntityLink.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
+import { Pagination } from "../../components/navigation/Pagination.ts";
 import { DetailDrawer } from "../../components/panels/DetailDrawer.ts";
 import { DetailGrid, DetailValue, StatGrid } from "../../components/panels/DetailGrid.ts";
 import {
@@ -57,7 +58,6 @@ import {
     type EvaluationsFilterOptions,
     type EvaluationsFilters,
     evaluationsListHref,
-    evaluationsPageCount,
     evaluationsPageHref,
     evaluationsPageRows,
     evaluationsTabHref,
@@ -1140,94 +1140,21 @@ function renderComparison(
 /**
 Which slice of the narrowed window the history table is showing.
 
-Rendered only under the history tab, and that is the contract rather than an
-omission: comparisons fold every row in the window into one line per group, so
-there are a handful of lines to show and none to page through. The `tab` still
-travels with every link here because the one bug this resource had twice --
-a link that preserved the narrowing and dropped the section, or vice versa --
-is exactly the one a pager that assumed its tab would invite.
-
-The page is a plain link, so paging needs no JavaScript and the current page
-is an address. Previous/next render as disabled-looking spans rather than
-disappearing so the row does not change width as the operator reaches either
-end of the window -- a control that appears and disappears is a control that
-moves the thing you are aiming at.
+Rendered only under the history tab: comparisons fold every row in the window
+into one line per group, so there is nothing there to page through. The `tab`
+still travels with every link, and the range names the rows the filters
+selected, which is neither the rows on screen nor the rows the store holds.
 */
-function renderPager(filters: EvaluationsFilters, tab: EvaluationsTabId, page: number, totalRows: number): React.JSX.Element | null {
-    const pageCount = evaluationsPageCount(totalRows);
-    const current = clampEvaluationsPage(page, totalRows);
-    const firstRow = (current - 1) * EVALUATIONS_PAGE_SIZE + 1;
-    const lastRow = Math.min(current * EVALUATIONS_PAGE_SIZE, totalRows);
-
-    const step = (target: number, label: string, isEnabled: boolean): React.JSX.Element => {
-        const sharedProperties = { "aria-label": label };
-        const stepAttributes = { "data-evaluations-page-step": String(target) };
-        return isEnabled
-            ? React.createElement(
-                  NavigationLink,
-                  {
-                      ...sharedProperties,
-                      href: evaluationsPageHref(filters, target, tab),
-                      className: `rounded border border-border px-3 py-1 text-xs ${ACTION_LINK_CLASS}`,
-                      dataAttributes: stepAttributes
-                  },
-                  label
-              )
-            : React.createElement(
-                  "span",
-                  {
-                      ...sharedProperties,
-                      ...stepAttributes,
-                      className: `rounded border border-border px-3 py-1 opacity-50 ${MUTED_META_CLASS}`,
-                      "aria-disabled": "true"
-                  },
-                  label
-              );
-    };
-
-    return React.createElement(
-        "nav",
-        {
-            "aria-label": "Evaluation history pages",
-            className: "flex flex-wrap items-center justify-between gap-3",
-            "data-feature": "evaluations-pager",
-            "data-evaluations-page": String(current),
-            "data-evaluations-page-count": String(pageCount)
-        },
-        React.createElement(
-            "p",
-            {
-                className: MUTED_META_CLASS,
-                "data-evaluations-page-range": "true"
-            },
-            // The range is over the rows the filters selected, which is not the rows
-            // on screen and not the rows the store holds. The filter bar's sentence
-            // above states how large that window is; this states which part of it the
-            // table is on, so neither number has to be inferred from the other.
-            //
-            // An empty view has no first row, and the arithmetic below is right for a
-            // non-empty window while producing "Rows 1-0 of 0" for an empty one --
-            // which reads as a broken range rather than as the absence it is. So the
-            // empty case is said rather than computed.
-            totalRows === 0 ? "No results in this view" : `Rows ${firstRow}–${lastRow} of ${totalRows} in this view`
-        ),
-        pageCount > 1
-            ? React.createElement(
-                  "div",
-                  { className: "flex items-center gap-2" },
-                  step(current - 1, "Previous", current > 1),
-                  React.createElement(
-                      "span",
-                      {
-                          className: MUTED_META_CLASS,
-                          "data-evaluations-page-label": "true"
-                      },
-                      `Page ${current} of ${pageCount}`
-                  ),
-                  step(current + 1, "Next", current < pageCount)
-              )
-            : null
-    );
+function renderPager(filters: EvaluationsFilters, tab: EvaluationsTabId, page: number, totalRows: number): React.JSX.Element {
+    return React.createElement(Pagination, {
+        label: "Evaluation history",
+        offset: (clampEvaluationsPage(page, totalRows) - 1) * EVALUATIONS_PAGE_SIZE,
+        limit: EVALUATIONS_PAGE_SIZE,
+        total: totalRows,
+        scopeNote: "in this view",
+        hrefForOffset: (offset) => evaluationsPageHref(filters, offset / EVALUATIONS_PAGE_SIZE + 1, tab),
+        testId: "evaluations"
+    });
 }
 
 /**
