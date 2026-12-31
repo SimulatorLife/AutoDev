@@ -258,9 +258,9 @@
             "complexity": 3
         },
         {
-            "name": "todo-implementation",
-            "path": ".rulesync/commands/todo-implementation.md",
-            "title": "Agent: Todo Implementation",
+            "name": "advance-project",
+            "path": ".rulesync/commands/advance-project.md",
+            "title": "Agent: Advance Project",
             "weight": 0.1,
             "category": "code",
             "complexity": 2
