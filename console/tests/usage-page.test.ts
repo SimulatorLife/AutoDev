@@ -178,7 +178,8 @@ test("UsagePage reads its historical snapshot through the canonical Runtime oper
         assert.match(markup, /data-usage-freshness="pending"/u);
         assert.match(markup, /data-usage-telemetry="pending"/u);
         assert.match(markup, /Selected: openai/u);
-        assert.doesNotMatch(markup, /Requests &amp; model usage|Recent provider attempts/u);
+        assert.doesNotMatch(markup, /Requests &amp; model usage|No attempts were observed/u);
+        assert.match(markup, /data-trace-list-state="pending"/u);
         const snapshotRequests = requests.filter((request) =>
             isControlOperationRequest(request.url, "get-usage", { scope: "snapshot", range: "7D" })
         );

@@ -652,7 +652,10 @@ test("UsageView shows the bounded recent-attempt table and preserves filters whe
     assert.doesNotMatch(markup, /Time \(UTC\)/);
     assert.match(markup, /gpt-6-luna/);
     assert.match(markup, /data-trace-status="ERROR"/);
-    assert.match(markup, /href="\/usage\?range=7D&amp;provider=openai&amp;skill=agent-skill&amp;spanId=0123456789abcdef"/);
+    assert.match(
+        markup,
+        /href="\/usage\?range=7D&amp;provider=openai&amp;skill=agent-skill&amp;spanId=0123456789abcdef&amp;attempt=0123456789abcdef"/
+    );
 });
 
 test("UsageView renders bounded trace detail with an explicit way back to recent attempts", () => {
@@ -697,8 +700,11 @@ test("UsageView renders bounded trace detail with an explicit way back to recent
     assert.match(markup, /Close trace detail/);
     const closesAt = (anchor: string): RegExp =>
         new RegExp(String.raw`href="/usage\?range=7D&amp;provider=openai&amp;skill=agent-skill#${anchor}"[^>]*>Close trace detail`, "u");
-    // The attempt is no longer among the recent ones, so the list's heading is the way back.
+    // The list was not read, so its heading is the way back. It has to be there, without calling the list empty.
     assert.match(markup, closesAt("usage-recent-attempts-heading"));
+    assert.match(markup, /<h2[^>]*id="usage-recent-attempts-heading"[^>]*tabindex="-1"/u);
+    assert.match(markup, /data-trace-list-state="pending"/u);
+    assert.doesNotMatch(markup, /No attempts were observed/u);
 
     const attempt = {
         spanId: "fedcba9876543210",
@@ -721,6 +727,22 @@ test("UsageView renders bounded trace detail with an explicit way back to recent
     assert.match(listed, closesAt("usage-attempt-fedcba9876543210"));
     assert.match(listed, /<a[^>]*id="usage-attempt-fedcba9876543210"/u);
     assert.match(listed, /<h2[^>]*id="usage-recent-attempts-heading"[^>]*tabindex="-1"/u);
+
+    // Both spans are listed attempts: the one the operator opened wins over the one now selected.
+    const openedFrom = (origin: string, attempts = [attempt, { ...attempt, spanId: detail.selectedSpanId }]): string =>
+        renderToStaticMarkup(
+            React.createElement(UsageView, {
+                metrics: observedMetrics,
+                selection,
+                traceLookup: { kind: "observed", detail },
+                traceOriginSpanId: origin,
+                traceList: { kind: "observed", partial: false, attempts }
+            })
+        );
+    assert.match(openedFrom(attempt.spanId), closesAt(`usage-attempt-${attempt.spanId}`));
+    assert.match(openedFrom(attempt.spanId), /spanId=0123456789abcdef&amp;attempt=fedcba9876543210/u);
+    assert.match(openedFrom("aaaaaaaaaaaaaaaa"), closesAt(`usage-attempt-${detail.selectedSpanId}`));
+    assert.match(openedFrom(attempt.spanId, []), closesAt("usage-recent-attempts-heading"));
 });
 
 test("UsageView distinguishes unavailable and inapplicable recent attempts from an empty list", () => {

@@ -76,6 +76,10 @@ export interface UsageViewProperties {
     readonly metrics?: UsageMetricsData | undefined;
     readonly filterOptions?: UsageFilterOptions | undefined;
     readonly traceList?: UsageTraceList | undefined;
+    /**
+  The recent attempt the shown trace was opened from.
+  */
+    readonly traceOriginSpanId?: string | undefined;
     readonly traceLookup?: UsageTraceLookup | undefined;
     readonly selection?: UsageFilterSelection | undefined;
     /**
@@ -520,7 +524,13 @@ function renderFilterControls(
     );
 }
 
-function usageHref(selection: UsageFilterSelection, spanId?: string): string {
+/**
+The recent attempt a trace was opened from, carried while its other spans are
+inspected.
+*/
+export const USAGE_TRACE_ORIGIN_PARAM = "attempt";
+
+function usageHref(selection: UsageFilterSelection, spanId?: string, originSpanId?: string): string {
     const parameters = new URLSearchParams({ range: selection.range });
     for (const id of USAGE_VARIABLE_IDS) {
         const selectedValues = selection.values[id] ?? [];
@@ -531,6 +541,7 @@ function usageHref(selection: UsageFilterSelection, spanId?: string): string {
         parameters.set("endDate", selection.customRange.endDate);
     }
     if (spanId) parameters.set("spanId", spanId);
+    if (originSpanId) parameters.set(USAGE_TRACE_ORIGIN_PARAM, originSpanId);
     return `/usage?${parameters.toString()}`;
 }
 
@@ -544,12 +555,19 @@ function attemptAnchorId(spanId: string): string {
 Where closing a trace returns to: the attempt it was opened from, or the list's
 heading when that attempt is no longer among the recent ones.
 
-The trace may be showing another of its spans by then, so the selected span is
-looked for first and then the rest of the trace.
+A trace can hold several listed attempts and may be showing another of its
+spans by then, so the attempt the link carried is looked for first, then the
+selected span, then the rest of the trace.
 */
-function traceReturnHref(selection: UsageFilterSelection, traceList: UsageTraceList | undefined, detail?: UsageTraceDetail): string {
+function traceReturnHref(
+    selection: UsageFilterSelection,
+    traceList: UsageTraceList | undefined,
+    originSpanId: string | undefined,
+    detail?: UsageTraceDetail
+): string {
     const listed = new Set(traceList?.kind === "observed" ? traceList.attempts.map((attempt) => attempt.spanId) : []);
-    const candidates = detail === undefined ? [] : [detail.selectedSpanId, ...detail.spans.map((span) => span.spanId)];
+    const inTrace = detail === undefined ? [] : [detail.selectedSpanId, ...detail.spans.map((span) => span.spanId)];
+    const candidates = originSpanId === undefined ? inTrace : [originSpanId, ...inTrace];
     const origin = candidates.find((spanId) => listed.has(spanId));
     return `${usageHref(selection)}#${origin === undefined ? RECENT_ATTEMPTS_HEADING_ID : attemptAnchorId(origin)}`;
 }
@@ -632,7 +650,7 @@ function traceAttemptColumns(selection: UsageFilterSelection): readonly ColumnDe
                 React.createElement(
                     NavigationLink,
                     {
-                        href: usageHref(selection, attempt.spanId),
+                        href: usageHref(selection, attempt.spanId, attempt.spanId),
                         id: attemptAnchorId(attempt.spanId),
                         className: `font-mono text-xs ${ACTION_LINK_CLASS}`,
                         "aria-label": `Inspect trace for span ${attempt.spanId}`,
@@ -648,7 +666,11 @@ function traceAttemptColumns(selection: UsageFilterSelection): readonly ColumnDe
     ];
 }
 
-function traceSpanColumns(selection: UsageFilterSelection, selectedSpanId: string): readonly ColumnDef<DataTableFeatures, UsageTraceSpan>[] {
+function traceSpanColumns(
+    selection: UsageFilterSelection,
+    selectedSpanId: string,
+    originSpanId: string | undefined
+): readonly ColumnDef<DataTableFeatures, UsageTraceSpan>[] {
     return [
         {
             id: "span",
@@ -657,7 +679,7 @@ function traceSpanColumns(selection: UsageFilterSelection, selectedSpanId: strin
                 React.createElement(
                     NavigationLink,
                     {
-                        href: usageHref(selection, span.spanId),
+                        href: usageHref(selection, span.spanId, originSpanId),
                         className: `font-mono text-xs ${ACTION_LINK_CLASS}`,
                         "aria-label": `Inspect span ${span.spanId}${span.spanId === selectedSpanId ? ", selected" : ""}`,
                         ...(span.spanId === selectedSpanId && {
@@ -680,7 +702,7 @@ function traceSpanColumns(selection: UsageFilterSelection, selectedSpanId: strin
                     ? React.createElement(
                           NavigationLink,
                           {
-                              href: usageHref(selection, span.parentSpanId),
+                              href: usageHref(selection, span.parentSpanId, originSpanId),
                               className: `font-mono text-xs ${ACTION_LINK_CLASS}`,
                               "aria-label": `Inspect parent span ${span.parentSpanId}`
                           },
@@ -742,10 +764,15 @@ function traceSpanColumns(selection: UsageFilterSelection, selectedSpanId: strin
     ];
 }
 
-function renderRecentAttempts(traceList: UsageTraceList | undefined, selection: UsageFilterSelection): React.JSX.Element | null {
-    if (traceList === undefined) return null;
+/**
+The recent attempts, or why there is no list. The heading is always there: it
+is where closing a trace returns to when no row can be.
+*/
+function renderRecentAttempts(traceList: UsageTraceList | undefined, selection: UsageFilterSelection): React.JSX.Element {
     let content: React.ReactNode;
-    if (traceList.kind === "unavailable") {
+    if (traceList === undefined) {
+        content = React.createElement("p", { className: MUTED_BODY_CLASS }, "This list appears once the Usage data for this range has been read.");
+    } else if (traceList.kind === "unavailable") {
         content = React.createElement(
             "p",
             { className: MUTED_BODY_CLASS, role: "status" },
@@ -785,7 +812,7 @@ function renderRecentAttempts(traceList: UsageTraceList | undefined, selection: 
             className: "flex flex-col gap-3",
             "aria-labelledby": RECENT_ATTEMPTS_HEADING_ID,
             "data-feature": "usage-recent-attempts",
-            "data-trace-list-state": traceList.kind
+            "data-trace-list-state": traceList?.kind ?? "pending"
         },
         React.createElement(
             "div",
@@ -799,7 +826,9 @@ function renderRecentAttempts(traceList: UsageTraceList | undefined, selection: 
                 },
                 RECENT_PROVIDER_ATTEMPTS_LABEL
             ),
-            React.createElement("p", { className: MUTED_META_CLASS }, "Newest 25 matching attempts. Select a span to inspect its trace.")
+            traceList?.kind === "observed"
+                ? React.createElement("p", { className: MUTED_META_CLASS }, "Newest 25 matching attempts. Select a span to inspect its trace.")
+                : null
         ),
         content
     );
@@ -848,7 +877,12 @@ function renderTraceDetailFacts(detail: UsageTraceDetail): React.JSX.Element {
     );
 }
 
-function renderTraceLookup(traceLookup: UsageTraceLookup, selection: UsageFilterSelection, traceList: UsageTraceList | undefined): React.JSX.Element {
+function renderTraceLookup(
+    traceLookup: UsageTraceLookup,
+    selection: UsageFilterSelection,
+    traceList: UsageTraceList | undefined,
+    originSpanId: string | undefined
+): React.JSX.Element {
     if (traceLookup.kind !== "observed") {
         const message: Record<Exclude<UsageTraceLookup["kind"], "observed" | "http-error">, string> = {
             "invalid-span-id": "The selected value is not a valid OpenTelemetry span id.",
@@ -872,7 +906,7 @@ function renderTraceLookup(traceLookup: UsageTraceLookup, selection: UsageFilter
             React.createElement(
                 NavigationLink,
                 {
-                    href: traceReturnHref(selection, traceList),
+                    href: traceReturnHref(selection, traceList, originSpanId),
                     className: `w-fit text-xs ${ACTION_LINK_CLASS}`
                 },
                 "Back to recent attempts"
@@ -890,11 +924,11 @@ function renderTraceLookup(traceLookup: UsageTraceLookup, selection: UsageFilter
             "data-trace-state": "observed",
             "data-trace-partial": detail.partial ? "true" : "false"
         },
-        renderTraceDetailHeader(traceReturnHref(selection, traceList, detail)),
+        renderTraceDetailHeader(traceReturnHref(selection, traceList, originSpanId, detail)),
         renderTraceDetailFacts(detail),
         React.createElement<DataTableProperties<UsageTraceSpan>>(DataTable, {
             data: detail.spans,
-            columns: traceSpanColumns(selection, detail.selectedSpanId),
+            columns: traceSpanColumns(selection, detail.selectedSpanId, originSpanId),
             keyExtractor: (span) => span.spanId,
             emptyMessage: "No trace spans were observed."
         })
@@ -2404,6 +2438,7 @@ type UsageBodyProperties = Omit<
         | "sessionView"
         | "traceList"
         | "traceLookup"
+        | "traceOriginSpanId"
     >,
     never
 > & {
@@ -2514,21 +2549,21 @@ function renderUsageBody({
     selection,
     sessionView,
     traceList,
-    traceLookup
+    traceLookup,
+    traceOriginSpanId
 }: UsageBodyProperties & { readonly changeAttribution?: UsageViewProperties["changeAttribution"] }): React.ReactNode {
     if (isDetailScoped) return executionScope ? executionView : sessionView;
 
-    const traceDetail = !isActiveSessions && traceLookup ? renderTraceLookup(traceLookup, selection, traceList) : null;
+    const traceDetail = !isActiveSessions && traceLookup ? renderTraceLookup(traceLookup, selection, traceList, traceOriginSpanId) : null;
     const activeSessionView = isActiveSessions ? renderActiveSessionsScope(activeSessions, activeMcpRuntime) : null;
-    const history =
-        isActiveSessions || metrics === undefined
-            ? null
-            : React.createElement(
-                  React.Fragment,
-                  null,
-                  renderHistoricalMetrics(metrics, mcpInventory, changeAttribution, selection),
-                  renderRecentAttempts(traceList, selection)
-              );
+    const history = isActiveSessions
+        ? null
+        : React.createElement(
+              React.Fragment,
+              null,
+              metrics === undefined ? null : renderHistoricalMetrics(metrics, mcpInventory, changeAttribution, selection),
+              renderRecentAttempts(traceList, selection)
+          );
 
     return React.createElement(React.Fragment, null, fleetView, traceDetail, activeSessionView, history);
 }
@@ -2538,6 +2573,7 @@ export function UsageView({
     filterOptions,
     traceList,
     traceLookup,
+    traceOriginSpanId,
     selection = DEFAULT_SELECTION,
     activeSessions,
     activeMcpRuntime = null,
@@ -2589,7 +2625,8 @@ export function UsageView({
         selection,
         sessionView,
         traceList,
-        traceLookup
+        traceLookup,
+        traceOriginSpanId
     });
 
     return React.createElement(

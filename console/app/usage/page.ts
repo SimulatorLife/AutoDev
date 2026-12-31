@@ -45,7 +45,13 @@ import {
 } from "../../src/features/usage/SessionDiagnosticsView.ts";
 import { windowedSpanEvidence } from "../../src/features/usage/task-window.ts";
 import { UsageFleetDiagnosticsView, type UsageFleetFailure } from "../../src/features/usage/UsageFleetDiagnosticsView.ts";
-import { type UsageMcpInventory, type UsageTraceLookup, UsageView, type UsageViewProperties } from "../../src/features/usage/UsageView.ts";
+import {
+    USAGE_TRACE_ORIGIN_PARAM,
+    type UsageMcpInventory,
+    type UsageTraceLookup,
+    UsageView,
+    type UsageViewProperties
+} from "../../src/features/usage/UsageView.ts";
 import type { CanonicalNavSection } from "../../src/lib/navigation.ts";
 import { type ObservedProjectCatalog, unavailableObservedProjectCatalog } from "../../src/lib/observed-project-context.ts";
 import { sessionDetailScope, taskDetailScope, usageScopeHref, usageSessionHref } from "../../src/lib/routes.ts";
@@ -394,8 +400,10 @@ function resolvedSessionState(state: ReturnType<typeof usageViewStateFromSearchP
     return { ...state, sessionId, rawSessionId: sessionId, chatgptReference: null };
 }
 
-function selectedUsageSpanId(parameters: UsageSearchParameters): string | undefined {
-    const raw = parameters.spanId;
+const SPAN_PARAM = "spanId";
+
+function usageSpanParameter(parameters: UsageSearchParameters, name: string): string | undefined {
+    const raw = parameters[name];
     return typeof raw === "string" ? raw : raw?.length === 1 ? raw[0] : undefined;
 }
 
@@ -745,7 +753,7 @@ async function renderSessionScopedUsagePage(
         "message" in scope
             ? (state.sessionId ?? (state.chatgptReference?.kind === "conversation" ? state.chatgptReference.uuid : null))
             : scope.sessionId;
-    const spanId = selectedUsageSpanId(parameters);
+    const spanId = usageSpanParameter(parameters, SPAN_PARAM);
     const breadcrumbs = usageDetailBreadcrumbs(sessionId, state, spanId);
     return React.createElement(
         ConsolePageShell,
@@ -856,7 +864,8 @@ async function renderHistoricalUsagePage(
     config: ControlApiConfig | null,
     observedProjectCatalogRead: Promise<ObservedProjectCatalog>
 ): Promise<React.JSX.Element> {
-    const selectedSpanId = selectedUsageSpanId(parameters);
+    const selectedSpanId = usageSpanParameter(parameters, SPAN_PARAM);
+    const originSpanId = usageSpanParameter(parameters, USAGE_TRACE_ORIGIN_PARAM);
     const breadcrumbs = usageDetailBreadcrumbs(null, state, selectedSpanId);
     const readSnapshot = async () => {
         const result =
@@ -906,7 +915,9 @@ async function renderHistoricalUsagePage(
                 initialLastSuccessAt: snapshot?.observedAt ?? null,
                 snapshot: snapshot === null ? "pending" : "observed"
             },
-            ...(traceLookup !== undefined && { traceLookup })
+            ...(traceLookup !== undefined && { traceLookup }),
+            // Only a well-formed span id is carried on into the page's links.
+            ...(originSpanId !== undefined && SPAN_ID_PATTERN.test(originSpanId) && { traceOriginSpanId: originSpanId })
         })
     );
 }
@@ -1522,7 +1533,7 @@ async function renderSessionScopedPage(
         childUsage,
         goalMcpUsage
     } = scope;
-    const selectedSpanId = selectedUsageSpanId(parameters);
+    const selectedSpanId = usageSpanParameter(parameters, SPAN_PARAM);
     const traceResult = selectedSpanId === undefined ? undefined : await fetchTraceDetailOperation(selectedSpanId, config);
     const sessionScope = { sessionId, invalid: false, rawSessionId: resolvedState.rawSessionId };
     const { hasUsage } = sessionUsageEvidence(scope);

@@ -251,7 +251,7 @@ for (const width of [390, 1280]) {
 
         // Another span of the same trace, so the selection is no longer the attempt.
         await detail.getByRole("link", { name: /^Inspect span b2b2b2b2/u }).click();
-        await expect(page).toHaveURL(/spanId=b2b2b2b2/u);
+        await expect(page).toHaveURL(new RegExp(`spanId=b2b2b2b2.*attempt=${LISTED_ATTEMPT_SPAN_ID}`, "u"));
 
         await page.getByRole("link", { name: "Close trace detail" }).focus();
         await page.keyboard.press("Enter");
@@ -262,6 +262,21 @@ for (const width of [390, 1280]) {
         expect(new URL(page.url()).searchParams.get("workspace")).toBe(LISTED_ATTEMPT_WORKSPACE);
     });
 }
+
+test("closing a trace has somewhere to return to when the metrics were not read", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.goto(`/usage?range=7D&spanId=${LISTED_ATTEMPT_SPAN_ID}`);
+    await waitForPageContent(page);
+    await page.reload();
+    await waitForPageContent(page);
+
+    await page.getByRole("link", { name: "Close trace detail" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.locator('[data-feature="usage-trace-detail"]')).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Recent provider attempts" })).toBeFocused();
+    await expect(page.locator(ATTEMPTS_PANEL)).toHaveAttribute("data-trace-list-state", "pending");
+    expect(new URL(page.url()).searchParams.get("range")).toBe("7D");
+});
 
 test("a response that does not validate leaves no metric cards behind", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
