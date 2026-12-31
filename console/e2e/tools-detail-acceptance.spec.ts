@@ -43,9 +43,9 @@ test("the tool detail reports the catalog's source authority for an MCP tool", a
     // The detail page is the one place the wire name is the whole subject, so
     // the page's identity and the URL address the same qualified name.
     await expect(page.locator("[data-tool-name]")).toHaveAttribute("data-tool-name", MCP_TOOL_ID);
-    // The shell owns the page's single `h1`; the entity's own title is the `h2`
-    // beneath it. A second `h1` for the tool would break the document outline.
-    await expect(page.locator("main").getByRole("heading", { level: 1 })).toHaveText("Tools");
+    // The shell owns the page's single `h1`, which names the tool rather than its
+    // section. A second `h1` in the body would break the document outline.
+    await expect(page.locator("main").getByRole("heading", { level: 1 })).toHaveText(MCP_TOOL_ID);
     await expect(page.locator("main").getByRole("heading", { level: 2 })).toHaveText(MCP_TOOL_ID);
     await expect(page.getByText("mcp · lsp · RuleSync MCP")).toBeVisible();
 

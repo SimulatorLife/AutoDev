@@ -1530,6 +1530,15 @@ test("Breadcrumbs renders a single ancestor link with current-page aria state wh
     );
     assert.match(anchorMarkupForHref(markup, "/prompts"), />Prompts<\/a>/);
     assert.match(markup, /<span[^>]*aria-current="page"[^>]*>dry<\/span>/);
+    // In the page header the current item, not its section, is the page's one heading.
+    const headed = renderToStaticMarkup(
+        React.createElement(Breadcrumbs, {
+            items: [{ label: "Prompts", href: "/prompts" }, { label: "dry" }],
+            pageHeading: true
+        })
+    );
+    assert.equal(headed.match(/<h1/gu)?.length, 1);
+    assert.match(headed, /<h1[^>]*tabindex="-1"[^>]*><span[^>]*aria-current="page"[^>]*>dry<\/span><\/h1>/u);
     // Only one separator between the two items.
     const separatorMatches = markup.match(/aria-hidden="true"/g) ?? [];
     assert.equal(separatorMatches.length, 1);

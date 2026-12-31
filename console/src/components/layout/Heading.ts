@@ -42,7 +42,8 @@ export const ENTITY_EYEBROW_CLASS = `mb-1 mt-3 ${SECTION_LABEL_CLASS}`;
 The name of the single resource a detail page is about.
 
 Callers must not pick the heading level: `AppShell` already renders the
-resource as the page `h1`, so the entity name is always the `h2` beneath it.
+page's `h1`, which on a detail page is this same entity, so the title that
+opens the body's content is always the `h2` beneath it.
 Views that invented their own level produced a second `h1` on `/tools/[name]`
 and skipped straight from `h1` to `h3` on `/memory`, both of which break the
 document outline the shell header establishes.

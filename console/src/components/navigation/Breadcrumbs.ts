@@ -35,7 +35,7 @@ export interface BreadcrumbsProperties {
   */
     readonly ariaLabel?: string | undefined;
     /**
-    Render the first item as the page heading in the shared header.
+    Render the current page item as the page heading in the shared header.
     */
     readonly pageHeading?: boolean | undefined;
 }
@@ -86,7 +86,7 @@ export function Breadcrumbs({ items, ariaLabel, pageHeading = false }: Breadcrum
                         key: `${item.label}-${index}`,
                         className: "flex min-w-0 max-w-full items-center"
                     },
-                    pageHeading && index === 0
+                    pageHeading && isCurrent
                         ? React.createElement(
                               "h1",
                               {

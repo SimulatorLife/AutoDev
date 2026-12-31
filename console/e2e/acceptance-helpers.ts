@@ -112,9 +112,8 @@ export const CANONICAL_ROUTES: readonly CanonicalRoute[] = [
 /**
 The detail surfaces of the resources that have one.
 
-A detail page carries the resource's own heading and names the item it is
-about underneath it, so the heading here is the resource's rather than the
-item's.
+A detail page is headed by the item it is about, and its breadcrumb links back
+to the resource.
 
 The workspace detail is not among them: its page reads the Playtesting
 grant panel, and that surface belongs to the session working on
@@ -122,21 +121,21 @@ Playtesting, so a sweep that judged it would be answering for work that is
 not this one's to judge.
 */
 export const DETAIL_ROUTES: readonly CanonicalRoute[] = [
-    { path: "/agents/default", section: "agents", heading: "Agents" },
-    { path: "/providers/claude", section: "providers", heading: "Providers" },
+    { path: "/agents/default", section: "agents", heading: "default" },
+    { path: "/providers/claude", section: "providers", heading: "claude" },
     {
         path: "/providers/claude/models/sonnet",
         section: "providers",
-        heading: "Providers"
+        heading: "sonnet"
     },
-    { path: "/mcps/lsp", section: "mcps", heading: "MCPs" },
-    { path: "/prompts/review", section: "prompts", heading: "Prompts" },
-    { path: "/skills/code-review", section: "skills", heading: "Skills" },
-    { path: "/hooks/preToolUse", section: "hooks", heading: "Hooks" },
+    { path: "/mcps/lsp", section: "mcps", heading: "lsp" },
+    { path: "/prompts/review", section: "prompts", heading: "review" },
+    { path: "/skills/code-review", section: "skills", heading: "code-review" },
+    { path: "/hooks/preToolUse", section: "hooks", heading: "preToolUse" },
     {
         path: "/tools/mcp__lsp__lsp_goto_definition",
         section: "tools",
-        heading: "Tools"
+        heading: "mcp__lsp__lsp_goto_definition"
     }
 ];
 
@@ -149,19 +148,19 @@ page's comparisons and the Usage dashboard's live scope each carry their own
 tables, and the canonical route never reaches them. A sweep that stops at
 the sections cannot report on any of them.
 
-Their heading is their section's heading, because a view is a view of that
-section and says so the same way its detail pages do.
+A view is headed by its section. A Playtesting session is an item of its own
+and is headed by its id.
 */
 const SUBSURFACE_ROUTES: readonly CanonicalRoute[] = [
     {
         path: "/playtesting/sessions/episode-17?workspaceId=fixture%2Fgame",
         section: "playtesting",
-        heading: "Playtesting"
+        heading: "episode-17"
     },
     {
         path: "/playtesting/sessions/episode-visual-debrief?workspaceId=fixture%2Fgame",
         section: "playtesting",
-        heading: "Playtesting"
+        heading: "episode-visual-debrief"
     },
     {
         path: "/playtesting?view=overview&workspaceId=fixture%2Fgame",
@@ -226,7 +225,7 @@ export const SWEEP_SURFACES: readonly CanonicalRoute[] = [
     {
         path: "/workspaces/fixture/game",
         section: "workspaces",
-        heading: "Workspaces"
+        heading: "fixture/game"
     }
 ];
 
@@ -385,7 +384,7 @@ export const SWEEP_ROUTES: readonly string[] = SWEEP_SURFACES.map((route) => rou
 The heading a route answers with.
 */
 export function routeHeading(page: Page, route: CanonicalRoute): Locator {
-    return page.getByRole("heading", { name: route.heading, level: 1 });
+    return page.getByRole("heading", { name: route.heading, level: 1, exact: true });
 }
 
 /**
