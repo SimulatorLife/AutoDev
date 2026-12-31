@@ -13,12 +13,12 @@ import { type ColumnDef } from "@tanstack/react-table";
 import React from "react";
 
 import { StatCard } from "../../components/cards/StatCard.ts";
+import { FacetLinks } from "../../components/filters/FacetLinks.ts";
 import { FILTER_SUMMARY_CLASS } from "../../components/filters/FilterBar.ts";
 import { CALLOUT_ACCENT_CLASS, CALLOUT_ERROR_CLASS, CALLOUT_WARNING_CLASS } from "../../components/layout/Callout.ts";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PageBody } from "../../components/layout/PageBody.ts";
 import { EntityLink } from "../../components/navigation/EntityLink.ts";
-import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { StatGrid } from "../../components/panels/DetailGrid.ts";
 import { NOT_OBSERVED_VALUE, StatusBadge } from "../../components/status/StatusBadge.ts";
 import { Tag } from "../../components/status/Tag.ts";
@@ -105,69 +105,6 @@ export interface GithubViewProperties {
 }
 
 /**
-One facet: a row of links that narrow a list to one of its values.
-
-The GitHub page is read-only and carries no form and no button at all -- a
-committed contract, and the target state's: dispatch, cancel, rerun and
-schedule controls are unimplemented and the Console must not expose them as
-browser-side affordances. A link narrows without being one, and a link that
-navigates to the narrowed address is the same narrowing a form would have
-done.
-
-The two facets are the same control over different axes, so they are the
-same code: the runs' outcomes and the definitions' states.
-*/
-function facetRow<Option extends string>({
-    label,
-    options,
-    selected,
-    href,
-    dataAttribute
-}: {
-    readonly label: string;
-    readonly options: readonly {
-        readonly value: Option;
-        readonly label: string;
-        readonly count?: number | undefined;
-    }[];
-    readonly selected: Option;
-    readonly href: (value: Option) => string;
-    readonly dataAttribute: string;
-}): React.JSX.Element {
-    return React.createElement(
-        "div",
-        { className: "flex flex-wrap items-center gap-3" },
-        React.createElement(
-            "div",
-            {
-                // The group wraps: the names are words rather than the tools
-                // catalogue's one-word roles, and a row that cannot wrap is a row that
-                // runs past the edge of a phone.
-                className: "flex flex-wrap items-center gap-1.5 bg-surface border border-border p-1 rounded-lg"
-            },
-            React.createElement("span", { className: `px-2 ${MUTED_META_CLASS}` }, label),
-            options.map((option) =>
-                React.createElement(
-                    NavigationLink,
-                    {
-                        key: option.value,
-                        href: href(option.value),
-                        dataAttributes: { [dataAttribute]: option.value },
-                        className: `px-3 py-1 rounded text-xs font-medium transition-colors ${
-                            option.value === selected ? "bg-surface-raised text-accent" : `${MUTED_TEXT_CLASS} hover:text-fg`
-                        }`,
-                        // The selected chip is otherwise distinguishable only by its
-                        // colour, which is no way to read a selection aloud.
-                        ...(option.value === selected && { "aria-current": "true" })
-                    },
-                    option.count === undefined ? option.label : `${option.label} ${option.count}`
-                )
-            )
-        )
-    );
-}
-
-/**
 The recent runs, with the facet that narrows them.
 
 The section is always there. A read that returned no runs shows its zero counts
@@ -218,8 +155,8 @@ function recentRunsSection({
         React.createElement(
             "div",
             { className: "flex flex-wrap items-center gap-3" },
-            facetRow({
-                label: "Outcome:",
+            React.createElement(FacetLinks<RunOutcomeFilter>, {
+                label: "Outcome",
                 options: outcomeOptions,
                 selected: listFilters.outcome,
                 href: (value) => githubListHref({ ...listFilters, outcome: value }),
@@ -670,8 +607,8 @@ function workflowDefinitionsSection({
         ? React.createElement(
               "div",
               { className: "flex flex-wrap items-center gap-3" },
-              facetRow({
-                  label: "State:",
+              React.createElement(FacetLinks<WorkflowStateFilter>, {
+                  label: "State",
                   options: WORKFLOW_STATE_FILTERS.map((value) => ({
                       value,
                       label: WORKFLOW_STATE_LABELS[value],

@@ -59,6 +59,7 @@ import React from "react";
 
 import { StatCard } from "../../components/cards/StatCard.ts";
 import { BarChart, type BarChartDatum, CHART_PALETTE } from "../../components/charts/BarChart.ts";
+import { FacetLinks } from "../../components/filters/FacetLinks.ts";
 import { CALLOUT_ERROR_CLASS, CALLOUT_WARNING_CLASS } from "../../components/layout/Callout.ts";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PAGE_SECTION_STACK_CLASS } from "../../components/layout/PageBody.ts";
@@ -87,11 +88,17 @@ import {
     modelPath,
     providerPath,
     skillDetailHref,
+    USAGE_SPAN_PAGE_SIZES,
     type UsageDetailScope,
     usageScopeHref
 } from "../../lib/routes.ts";
 import { ChangeAttributionPanel } from "./ChangeAttributionPanel.ts";
 import { spanTotals } from "./task-window.ts";
+
+/**
+The facet value that stands for no narrowing; it never reaches the address.
+*/
+const ALL_FACET = "all";
 
 /**
 The tabs the session-scoped page offers.
@@ -2956,30 +2963,6 @@ function renderNativeObservedTurnsPanel(
 function renderThreads(report: SessionDiagnosticsReport, state: SessionDiagnosticsViewState): React.JSX.Element {
     const selected = state.threadId ? report.threads.filter((thread) => thread.id === state.threadId) : report.threads;
     const thread = selected[0] ?? null;
-    const threadLinks = [
-        React.createElement(
-            NavigationLink,
-            {
-                key: "all",
-                href: sessionViewHref(state, { threadId: undefined, itemsOffset: 0 }),
-                className: ACTION_LINK_CLASS,
-                "aria-current": state.threadId === undefined ? "page" : undefined
-            },
-            "All threads"
-        ),
-        ...report.threads.map((entry) =>
-            React.createElement(
-                NavigationLink,
-                {
-                    key: entry.id,
-                    href: sessionViewHref(state, { threadId: entry.id, itemsOffset: 0 }),
-                    className: ACTION_LINK_CLASS,
-                    "aria-current": state.threadId === entry.id ? "page" : undefined
-                },
-                entry.nickname ?? entry.id
-            )
-        )
-    ];
     const threadContent =
         thread === null
             ? React.createElement(
@@ -2998,7 +2981,15 @@ function renderThreads(report: SessionDiagnosticsReport, state: SessionDiagnosti
             ? renderNativeObservedTurnsPanel(report.nativeSession.observedTurns, report.nativeSession.observedTurnsStatus)
             : null,
         report.threads.length > 0
-            ? React.createElement("nav", { "aria-label": "Thread filter", className: "flex flex-wrap gap-3" }, ...threadLinks)
+            ? React.createElement(FacetLinks, {
+                  label: "Thread",
+                  options: [
+                      { value: ALL_FACET, label: "All threads" },
+                      ...report.threads.map((entry) => ({ value: entry.id, label: entry.nickname ?? entry.id }))
+                  ],
+                  selected: state.threadId ?? ALL_FACET,
+                  href: (id) => sessionViewHref(state, { threadId: id === ALL_FACET ? undefined : id, itemsOffset: 0 })
+              })
             : null,
         threadContent
     );
@@ -3129,30 +3120,7 @@ function routerFailureColumns(): readonly ColumnDef<DataTableFeatures, RouterFai
 function renderFailures(report: SessionDiagnosticsReport, spans: UsageSessionEvidence | null, state: SessionDiagnosticsViewState): React.JSX.Element {
     const allRows = failureRows(report);
     const rows = state.failureCategory ? allRows.filter((row) => row.category === state.failureCategory) : allRows;
-    const categoryLinks = [
-        React.createElement(
-            NavigationLink,
-            {
-                key: "all",
-                href: sessionViewHref(state, { failureCategory: undefined }),
-                className: ACTION_LINK_CLASS,
-                "aria-current": state.failureCategory === undefined ? "page" : undefined
-            },
-            "All categories"
-        ),
-        ...TOOL_FAILURE_CATEGORIES.filter((category) => allRows.some((row) => row.category === category)).map((category) =>
-            React.createElement(
-                NavigationLink,
-                {
-                    key: category,
-                    href: sessionViewHref(state, { failureCategory: category }),
-                    className: ACTION_LINK_CLASS,
-                    "aria-current": state.failureCategory === category ? "page" : undefined
-                },
-                category
-            )
-        )
-    ];
+    const categories = TOOL_FAILURE_CATEGORIES.filter((category) => allRows.some((row) => row.category === category));
     const routerFailures = report.router.flatMap((summary) =>
         summary.failures.map((failure) => ({
             key: `${summary.thread}:${failure.requestId}:${failure.at}`,
@@ -3185,14 +3153,12 @@ function renderFailures(report: SessionDiagnosticsReport, spans: UsageSessionEvi
     return React.createElement(
         "div",
         { className: PAGE_SECTION_STACK_CLASS },
-        React.createElement(
-            "nav",
-            {
-                "aria-label": "Failure category filter",
-                className: "flex flex-wrap gap-3"
-            },
-            ...categoryLinks
-        ),
+        React.createElement(FacetLinks, {
+            label: "Failure category",
+            options: [{ value: ALL_FACET, label: "All categories" }, ...categories.map((category) => ({ value: category, label: category }))],
+            selected: state.failureCategory ?? ALL_FACET,
+            href: (category) => sessionViewHref(state, { failureCategory: category === ALL_FACET ? undefined : category })
+        }),
         mcpErrorSpans.length > 0
             ? panel(
                   "Direct MCP call failures",
@@ -3525,6 +3491,12 @@ function renderSpans(
         );
     }
     const total = spans.total ?? spans.spans.length;
+    const pageSizeFacet = React.createElement(FacetLinks, {
+        label: "Page size",
+        options: USAGE_SPAN_PAGE_SIZES.map((size) => ({ value: `${size}`, label: `${size}` })),
+        selected: String(state.spanLimit),
+        href: (size) => sessionViewHref(state, { spanLimit: Number(size), spanOffset: 0 })
+    });
     const columns = spanColumns();
     return React.createElement(
         "div",
@@ -3533,35 +3505,16 @@ function renderSpans(
         React.createElement(
             "div",
             { className: "flex flex-wrap items-center gap-3" },
-            React.createElement("span", { className: MUTED_META_CLASS }, `Page size: ${state.spanLimit}`),
-            ...[50, 100, 200].map((size) =>
-                React.createElement(
-                    NavigationLink,
-                    {
-                        key: String(size),
-                        href: sessionViewHref(state, {
-                            spanLimit: size,
-                            spanOffset: 0
-                        }),
-                        className: ACTION_LINK_CLASS,
-                        "aria-current": state.spanLimit === size ? "page" : undefined
-                    },
-                    String(size)
-                )
-            ),
-            React.createElement("span", { className: MUTED_META_CLASS }, "Sort:"),
-            ...(["desc", "asc"] as const).map((sort) =>
-                React.createElement(
-                    NavigationLink,
-                    {
-                        key: sort,
-                        href: sessionViewHref(state, { spanSort: sort, spanOffset: 0 }),
-                        className: ACTION_LINK_CLASS,
-                        "aria-current": state.spanSort === sort ? "page" : undefined
-                    },
-                    sort === "desc" ? "Newest first" : "Oldest first"
-                )
-            )
+            pageSizeFacet,
+            React.createElement(FacetLinks<"desc" | "asc">, {
+                label: "Sort",
+                options: [
+                    { value: "desc", label: "Newest first" },
+                    { value: "asc", label: "Oldest first" }
+                ],
+                selected: state.spanSort,
+                href: (sort) => sessionViewHref(state, { spanSort: sort, spanOffset: 0 })
+            })
         ),
         React.createElement(
             "div",

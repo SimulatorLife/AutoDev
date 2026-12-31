@@ -23,6 +23,7 @@ import React from "react";
 
 import { StatCard } from "../../components/cards/StatCard.ts";
 import { BarChart, type BarChartDatum, CHART_PALETTE } from "../../components/charts/BarChart.ts";
+import { FacetLinks } from "../../components/filters/FacetLinks.ts";
 import { CALLOUT_ERROR_CLASS } from "../../components/layout/Callout.ts";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
@@ -34,6 +35,7 @@ import { DataTable, type DataTableFeatures, type DataTableProperties } from "../
 import { TabNav } from "../../components/tabs/Tabs.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { ACTION_LINK_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
+import { USAGE_HOOK_WINDOW_DAYS } from "../../lib/routes.ts";
 
 /**
 A read that did not produce evidence, and why.
@@ -285,30 +287,17 @@ function renderHookDenials(
     range: string,
     sinceDays: 1 | 7 | 30
 ): React.JSX.Element {
-    const windowLinks = [1, 7, 30].map((days) =>
-        React.createElement(
-            NavigationLink,
-            {
-                key: String(days),
-                href: fleetHref(range, { view: "hooks", hooksSinceDays: days }),
-                className: ACTION_LINK_CLASS,
-                "aria-current": sinceDays === days ? "page" : undefined
-            },
-            `${days}d`
-        )
-    );
+    const windowFacet = React.createElement(FacetLinks, {
+        label: "Window",
+        options: USAGE_HOOK_WINDOW_DAYS.map((days) => ({ value: String(days), label: `${days}d` })),
+        selected: String(sinceDays),
+        href: (days) => fleetHref(range, { view: "hooks", hooksSinceDays: Number(days) })
+    });
     if (hooksFailure !== null) {
         return React.createElement(
             "div",
             { className: "flex flex-col gap-3" },
-            React.createElement(
-                "nav",
-                {
-                    "aria-label": "Hook denial window",
-                    className: "flex flex-wrap gap-3"
-                },
-                ...windowLinks
-            ),
+            windowFacet,
             React.createElement("p", { className: CALLOUT_ERROR_CLASS, role: "status" }, hooksFailure.message)
         );
     }
@@ -363,7 +352,7 @@ function renderHookDenials(
     return React.createElement(
         "div",
         { className: "flex flex-col gap-6" },
-        React.createElement("nav", { "aria-label": "Hook denial window", className: "flex flex-wrap gap-3" }, ...windowLinks),
+        windowFacet,
         partialCoverageBanner,
         panel("Hook denials", denialsGrid),
         panel(

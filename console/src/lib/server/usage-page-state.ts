@@ -17,7 +17,7 @@ import {
     type UsageVariableId
 } from "@simulatorlife/autodev-core";
 
-import { firstQueryValue, type RawQueryValue } from "../routes.ts";
+import { firstQueryValue, type RawQueryValue, USAGE_HOOK_WINDOW_DAYS, USAGE_SPAN_PAGE_SIZES } from "../routes.ts";
 
 const VALID_RANGES = new Set<UsageTimeRange>(["24H", "7D", "1M", "3M", "CUSTOM", "ACTIVE_SESSIONS"]);
 
@@ -167,9 +167,7 @@ export interface UsageViewState {
 
 const FLEET_VIEWS = new Set<UsageFleetView>(["overview", "sessions", "hooks"]);
 const SESSION_TABS = new Set<UsageSessionTab>(["overview", "changes", "threads", "failures", "requests", "spans"]);
-const SPAN_LIMITS = [50, 100, 200] as const;
 const SMALL_PAGE_LIMITS = [50, 100] as const;
-const HOOK_WINDOWS = [1, 7, 30] as const;
 const WHOLE_NUMBER_PATTERN = /^\d+$/u;
 
 function oneOf<T extends number>(value: string, allowed: readonly T[], fallback: T): T {
@@ -208,7 +206,7 @@ export function usageViewStateFromSearchParameters(searchParameters: UsageSearch
         view: FLEET_VIEWS.has(rawView as UsageFleetView) ? (rawView as UsageFleetView) : "overview",
         tab: SESSION_TABS.has(rawTab as UsageSessionTab) ? (rawTab as UsageSessionTab) : "overview",
         spanOffset: offsetValue(firstQueryValue(searchParameters.spanOffset) ?? ""),
-        spanLimit: oneOf(firstQueryValue(searchParameters.spanLimit) ?? "", SPAN_LIMITS, 50),
+        spanLimit: oneOf(firstQueryValue(searchParameters.spanLimit) ?? "", USAGE_SPAN_PAGE_SIZES, 50),
         spanSort: rawSpanSort === "asc" ? "asc" : "desc",
         eventsOffset: offsetValue(firstQueryValue(searchParameters.eventsOffset) ?? ""),
         eventsLimit: oneOf(firstQueryValue(searchParameters.eventsLimit) ?? "", SMALL_PAGE_LIMITS, 50),
@@ -217,6 +215,6 @@ export function usageViewStateFromSearchParameters(searchParameters: UsageSearch
         changesOffset: offsetValue(firstQueryValue(searchParameters.changesOffset) ?? ""),
         threadId,
         failureCategory: isToolFailureCategory(rawFailureCategory) ? rawFailureCategory : undefined,
-        hooksSinceDays: oneOf(firstQueryValue(searchParameters.hooksSinceDays) ?? "", HOOK_WINDOWS, 7)
+        hooksSinceDays: oneOf(firstQueryValue(searchParameters.hooksSinceDays) ?? "", USAGE_HOOK_WINDOW_DAYS, 7)
     };
 }

@@ -25,6 +25,13 @@ export function singleQueryValue(value: RawQueryValue): string | undefined {
     return value.length === 1 ? value[0] : undefined;
 }
 
+/**
+The span page sizes and hook windows a Usage address accepts. The page parses
+against them and the views offer exactly them.
+*/
+export const USAGE_SPAN_PAGE_SIZES = [50, 100, 200] as const;
+export const USAGE_HOOK_WINDOW_DAYS = [1, 7, 30] as const;
+
 const LEADING_SLASHES = /^\/+/u;
 const MCP_LIST_OFFSET_PATTERN = /^\d+$/u;
 const SECTION_BY_SLUG: ReadonlyMap<string, CanonicalNavSection> = new Map(CANONICAL_NAVIGATION.map((section) => [section.toLowerCase(), section]));
