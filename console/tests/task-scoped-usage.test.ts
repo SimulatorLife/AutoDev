@@ -348,6 +348,8 @@ test("the task page says how long the worker took to change its first file, and 
     assert.equal(shown(null, before), "None recorded");
     assert.equal(shown(null, after), "–Unknown");
     assert.equal(shown(null, null, "unavailable"), "–Unknown");
+    assert.equal(shown("2026-12-03T12:45:00.000Z", before), "None recorded", "the session changed a file after the task ended");
+    assert.equal(shown("2026-12-03T11:59:00.000Z", before), "–Unknown", "an earlier task's change hides this one's");
 });
 
 test("the task page says how long the worker took to run its first test, and leaves out another task's", () => {

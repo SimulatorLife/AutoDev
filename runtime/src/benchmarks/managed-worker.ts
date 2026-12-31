@@ -222,7 +222,8 @@ function firstEditMs(task: DelegatedTaskEvidence, changes: BenchmarkChanges | nu
     const since = changes?.coverage.retainedSince ?? null;
     if (firstAt === null || since === null || Date.parse(since) > Date.parse(task.createdAt)) return null;
     const elapsed = Date.parse(firstAt) - Date.parse(task.createdAt);
-    return elapsed < 0 ? null : elapsed;
+    // A change from outside the task belongs to other work in the session.
+    return elapsed < 0 || task.durationMs === null || elapsed > task.durationMs ? null : elapsed;
 }
 
 function only<T>(values: readonly T[]): T | null {

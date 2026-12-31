@@ -160,6 +160,7 @@ test("the first edit is timed only when the records cover the start of the task"
     assert.equal(timed("2026-12-30T00:00:00.000Z", "2026-12-31T10:00:15.000Z"), 15_000);
     assert.equal(timed("2026-12-31T10:00:05.000Z", "2026-12-31T10:00:15.000Z"), null, "an earlier change may be missing");
     assert.equal(timed("2026-12-30T00:00:00.000Z", "2026-12-31T09:59:00.000Z"), null, "a change from before the task");
+    assert.equal(timed("2026-12-30T00:00:00.000Z", "2026-12-31T10:01:01.000Z"), null, "a change from after the task");
     assert.equal(timed("2026-12-30T00:00:00.000Z", null), null);
 });
 

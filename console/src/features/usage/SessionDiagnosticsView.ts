@@ -698,28 +698,28 @@ const TASK_FAILURE_KIND_LABELS: Readonly<Record<TaskFailureKind, string>> = {
 How long the task ran before its worker first did something. Records that
 start after the task did may have lost an earlier occurrence, so the time is
 then an upper bound.
+
+The records are kept per worker session. An occurrence from before this task
+belongs to an earlier one and hides this task's own; one from after the task
+ended means this task had none.
 */
 function firstOccurrenceValue(task: DelegatedTaskEvidence, firstAt: string | null, recordedSince: string | null | undefined): string {
     const startedMs = Date.parse(task.createdAt);
     const isStartCovered = typeof recordedSince === "string" && Date.parse(recordedSince) <= startedMs;
-    if (firstAt === null) return isStartCovered ? "None recorded" : NOT_OBSERVED_LABEL;
-    const elapsed = formatDurationMs(Math.max(0, Date.parse(firstAt) - startedMs));
+    const firstMs = firstAt === null ? null : Date.parse(firstAt);
+    if (firstMs !== null && firstMs < startedMs) return NOT_OBSERVED_LABEL;
+    const isAfterTask = firstMs !== null && task.endedAt !== null && firstMs > Date.parse(task.endedAt);
+    if (firstMs === null || isAfterTask) return isStartCovered ? "None recorded" : NOT_OBSERVED_LABEL;
+    const elapsed = formatDurationMs(firstMs - startedMs);
     return isStartCovered ? `After ${elapsed}` : `Within ${elapsed}`;
 }
 
-/**
-The gateway times each tool's first call per worker session. A call from
-before this task belongs to an earlier one and hides this task's own.
-*/
 function firstTestRunValue(task: DelegatedTaskEvidence, spans: UsageSessionEvidence | null, since: string | undefined): string {
     if (spans?.toolCalls.status !== "observed") return NOT_OBSERVED_LABEL;
     const { rows, partial } = spans.toolCalls;
     const tests = rows.find((row) => row.server === "commands" && row.tool === "test");
     if (!tests) return partial ? NOT_OBSERVED_LABEL : firstOccurrenceValue(task, null, since);
-    const { firstCalledAt } = tests;
-    if (firstCalledAt === null || Date.parse(firstCalledAt) < Date.parse(task.createdAt)) return NOT_OBSERVED_LABEL;
-    const isAfterTask = task.endedAt !== null && Date.parse(firstCalledAt) > Date.parse(task.endedAt);
-    return firstOccurrenceValue(task, isAfterTask ? null : firstCalledAt, since);
+    return tests.firstCalledAt === null ? NOT_OBSERVED_LABEL : firstOccurrenceValue(task, tests.firstCalledAt, since);
 }
 
 function firstFileChangeValue(task: DelegatedTaskEvidence, changes: SessionDiagnosticsReport["changeAttribution"]): string {
