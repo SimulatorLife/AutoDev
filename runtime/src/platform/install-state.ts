@@ -38,20 +38,8 @@ The trailing newlines one rewritten environment file drops.
 const TRAILING_NEWLINE_PATTERN = /\n*$/u;
 export { ingressControlSocketPath, ingressSocketDirectory } from "../shared/router-ingress-client.ts";
 
-export function ingressControlTokenFile(codexHome: string): string {
-    return controlTokenFileForSocket(ingressControlSocketPath(codexHome));
-}
-
 export function ingressGenerationsStateFile(codexHome: string): string {
     return path.join(ingressSocketDirectory(codexHome), "generations-state.json");
-}
-
-export function readIngressControlSecret(codexHome: string): string | null {
-    try {
-        return readControlTokenFile(ingressControlTokenFile(codexHome));
-    } catch {
-        return null;
-    }
 }
 
 /**

@@ -1,11 +1,11 @@
+import type { HostObservation as Observation, HostPressureSnapshot } from "@simulatorlife/autodev-core";
+
 // Host observations are advisory and are not a measure of AutoDev's own workload.
 // Collection and publication belong to the ingress owner; this accumulator never
 // reads the OS, starts a timer, retains raw input, or changes scheduling.
 
 export const MAX_SOURCE_BYTES = 32 * 1024;
 const STALE_AFTER_MS = 30_000;
-
-type Observation = { readonly status: "observed"; readonly value: number } | { readonly status: "unknown" | "unsupported" | "stale" };
 
 interface CpuTimes {
     user: number;
@@ -29,21 +29,6 @@ export type HostCounters = {
       }
     | { platform: "unsupported" }
 );
-
-interface HostPressureSnapshot {
-    readonly platform: HostCounters["platform"];
-    readonly cpuBusyFraction: Observation;
-    readonly memoryAvailableBytes: Observation;
-    readonly memoryFreeBytes: Observation;
-    readonly memoryCompressedBytes: Observation;
-    readonly swapInPagesPerSecond: Observation;
-    readonly swapOutPagesPerSecond: Observation;
-    readonly swapInBytesPerSecond: Observation;
-    readonly swapOutBytesPerSecond: Observation;
-    readonly cpuStallFraction: Observation;
-    readonly memoryStallFraction: Observation;
-    readonly memoryFullStallFraction: Observation;
-}
 
 type ParsedCounters = {
     cpu: readonly CpuTimes[] | null;

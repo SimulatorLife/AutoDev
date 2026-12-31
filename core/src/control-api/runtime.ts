@@ -5,6 +5,7 @@ import { xacpxBlockingScopeSchema } from "../diagnostics/recovery.ts";
 import { ROUTER_ALLOCATION_VERDICT_STATUSES, type RoutingPolicyState } from "../routing/types.ts";
 import { observationSignalInventorySchema } from "../usage/observation-signals.ts";
 import { safeAutoDevelopmentSessionId as safeSessionId } from "../usage/session-id.ts";
+import { hostPressureReadingSchema } from "./host-pressure.ts";
 import { controlApiProviderAgentLimitsSchema, providerRoleAssignmentSchema } from "./providers.ts";
 import { reconciliationViewSchema } from "./shared.ts";
 
@@ -167,7 +168,12 @@ export const controlApiRuntimeResponseSchema = z
   Runtime declares nothing about its signals -- so a signal it does not
   declare is not counted.
   */
-        telemetry: observationSignalInventorySchema.optional()
+        telemetry: observationSignalInventorySchema.optional(),
+        /**
+  How busy the whole computer is; absent when the Router's ingress has no
+  reading to give.
+  */
+        hostPressure: hostPressureReadingSchema.optional()
     })
     .readonly();
 

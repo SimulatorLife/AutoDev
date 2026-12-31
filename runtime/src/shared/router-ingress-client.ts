@@ -2,11 +2,12 @@ import { createHash } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import path from "node:path";
 
+import type { HostPressureReading } from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
 import { errorMessage } from "./error-message.ts";
-import type { HostPressureReading } from "./host-pressure/host-pressure-monitor.ts";
 import { remainingMaintenanceLeaseMs } from "./maintenance-challenge.ts";
+import { controlTokenFileForSocket, readControlTokenFile } from "./private-service-files.ts";
 import type { XacpxOperatorRecoveryRequest } from "./xacpx-recovery-contract.ts";
 
 /** Default managed Router lifecycle budgets. The outer launchd job must
@@ -88,6 +89,21 @@ export function ingressSocketDirectory(codexHome: string): string {
 
 export function ingressControlSocketPath(codexHome: string): string {
     return path.join(ingressSocketDirectory(codexHome), "control.sock");
+}
+
+export function ingressControlTokenFile(codexHome: string): string {
+    return controlTokenFileForSocket(ingressControlSocketPath(codexHome));
+}
+
+/**
+The installed control secret, or null when there is no usable one.
+*/
+export function readIngressControlSecret(codexHome: string): string | null {
+    try {
+        return readControlTokenFile(ingressControlTokenFile(codexHome));
+    } catch {
+        return null;
+    }
 }
 
 export function routerSharedStateSocketPath(controlSocket: string): string {

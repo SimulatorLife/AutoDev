@@ -5,10 +5,11 @@ that serves it.
 These are the two facts every other area depends on. The source generation
 says which Runtime is installed; the ingress says which of them is serving.
 */
-import { currentRuntimeSourceGeneration, readIngressControlSecret } from "@simulatorlife/autodev-runtime/platform";
+import { currentRuntimeSourceGeneration } from "@simulatorlife/autodev-runtime/platform";
 import {
     ingressControlSocketPath,
     queryIngressStatus,
+    readIngressControlSecret,
     ROUTER_INGRESS_CONTRACT_VERSION,
     SHARED_ROUTER_STATE_CONTRACT_VERSION
 } from "@simulatorlife/autodev-runtime/shared/router-ingress-client";

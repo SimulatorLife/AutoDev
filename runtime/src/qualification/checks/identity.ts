@@ -5,11 +5,12 @@ asked to do anything, and the conversation identities it has proven.
 Identity here means "which secret, and whose". A secret that is present is
 not an identity, and neither is a lane name that nobody verified.
 */
-import { checkRequiredKeychainSecrets, readIngressControlSecret } from "@simulatorlife/autodev-runtime/platform";
+import { checkRequiredKeychainSecrets } from "@simulatorlife/autodev-runtime/platform";
 import { isKeychainAvailable } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 
 import { createChatgptConversationAliasStore } from "../../mcp/chatgpt-conversation-aliases.ts";
 import { mcpGatewayDirectory } from "../../shared/local-admission.ts";
+import { readIngressControlSecret } from "../../shared/router-ingress-client.ts";
 import { blocked, failed, passed, type QualificationCheck, unsupported, untested } from "../types.ts";
 
 export const identityChecks: readonly QualificationCheck[] = [

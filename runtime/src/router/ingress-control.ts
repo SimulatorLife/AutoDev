@@ -5,7 +5,7 @@ import { lstat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import path from "node:path";
 
-import { hasModeBits, isClientAddressPort, isRecord } from "@simulatorlife/autodev-core";
+import { hasModeBits, type HostPressureReading, isClientAddressPort, isRecord } from "@simulatorlife/autodev-core";
 import { atomicWriteSync, tryAcquireDirectoryLease } from "@simulatorlife/autodev-data/files";
 import { ConstantBackoff, ExponentialBackoff, handleAll, handleWhen, retry } from "cockatiel";
 import { z } from "zod";
@@ -13,7 +13,6 @@ import { z } from "zod";
 import { isExactBearerHeader, readExactAuthorizationHeader } from "../shared/bearer-credential.ts";
 import { didStopChild } from "../shared/bounded-wait.ts";
 import { errorMessage } from "../shared/error-message.ts";
-import type { HostPressureReading } from "../shared/host-pressure/host-pressure-monitor.ts";
 import { readHttpRequestBody } from "../shared/http-request-body.ts";
 import { writeErrorLine } from "../shared/output.ts";
 import { controlTokenFileForSocket, privateRead, readControlTokenFile, replaceControlTokenFile } from "../shared/private-service-files.ts";

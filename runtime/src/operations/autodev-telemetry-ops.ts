@@ -36,7 +36,7 @@ import { queryChangeAttribution } from "@simulatorlife/autodev-data/diagnostics"
 import { type Cli, z } from "incur";
 
 import { QualificationRunUnavailableError, qualificationView } from "../control-api/qualification.ts";
-import { readControlApiRuntimeStatus } from "../control-api/runtime-status.ts";
+import { readControlApiRuntimeStatus, readHostPressure } from "../control-api/runtime-status.ts";
 import { collectRecoveryDiagnostics } from "../router/recovery-diagnostics.ts";
 import { routerRuntimeStatusSchema } from "../router/status.ts";
 import { fetchRouterStatus } from "../router/status-client.ts";
@@ -244,7 +244,8 @@ export function registerTelemetryAndStatusOperations(operations: Cli.Cli, contex
                 })
         })
         .command("get-runtime-status", {
-            description: "Read the source-backed Runtime lifecycle, concurrency, live activity, and telemetry observation status.",
+            description:
+                "Read the source-backed Runtime lifecycle, concurrency, live activity, telemetry observation status, and how busy the whole computer is.",
             options: z.object({}).strict(),
             output: controlApiRuntimeResponseSchema,
             mcp: {
@@ -252,9 +253,10 @@ export function registerTelemetryAndStatusOperations(operations: Cli.Cli, contex
                 annotations: READ_ONLY_MCP_ANNOTATIONS
             },
             run: ({ error }) =>
-                execute({ error }, () => {
+                execute({ error }, async () => {
                     resolveAutoDevelopmentMcpScope(environment);
-                    return readControlApiRuntimeStatus(Date.now());
+                    const hostPressure = await readHostPressure(resolveAutoDevelopmentCodexHome(environment));
+                    return readControlApiRuntimeStatus(Date.now(), hostPressure);
                 })
         })
         .command("get-qualification-status", {

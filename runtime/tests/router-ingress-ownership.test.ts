@@ -8,14 +8,9 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-import {
-    ensureIngressControlSecret,
-    ingressControlSocketPath,
-    ingressSocketDirectory,
-    readIngressControlSecret
-} from "../src/platform/install-state.ts";
+import { ensureIngressControlSecret, ingressControlSocketPath, ingressSocketDirectory } from "../src/platform/install-state.ts";
 import { didWaitForProbe } from "../src/shared/bounded-wait.ts";
-import { queryIngressStatus } from "../src/shared/router-ingress-client.ts";
+import { queryIngressStatus, readIngressControlSecret } from "../src/shared/router-ingress-client.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 
 const ingressEntry = fileURLToPath(new URL("../src/router/ingress-main.ts", import.meta.url));

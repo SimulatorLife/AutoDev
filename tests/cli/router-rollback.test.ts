@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { ingressControlSocketPath, ingressControlTokenFile, ingressSocketDirectory } from "@simulatorlife/autodev-runtime/platform";
-import { generationIdForRelease, uniqueGenerationId } from "@simulatorlife/autodev-runtime/shared/router-ingress-client";
+import { ingressControlSocketPath, ingressSocketDirectory } from "@simulatorlife/autodev-runtime/platform";
+import { generationIdForRelease, ingressControlTokenFile, uniqueGenerationId } from "@simulatorlife/autodev-runtime/shared/router-ingress-client";
 
 import { createAutoDevelopmentRootCli } from "../../runtime/src/cli/root.ts";
 

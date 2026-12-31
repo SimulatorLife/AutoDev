@@ -21,6 +21,7 @@ import {
     type IngressStatusResponse,
     queryIngressMaintenance,
     queryIngressStatus,
+    readIngressControlSecret,
     requestIngressMaintenance,
     ROUTER_INGRESS_CONTRACT_VERSION,
     routerSharedStateSocketPath,
@@ -50,7 +51,7 @@ import { isIpcEndpointListening } from "../shared/unix-socket-ownership.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 import { buildConsole } from "./console-build.ts";
 import { LABEL_AUTODEV_CONSOLE as CONSOLE_SERVICE_LABEL } from "./console-ensure.ts";
-import { BRIDGE_ROUTER_AUTH_VARIABLES, ingressControlSocketPath, readIngressControlSecret } from "./install-state.ts";
+import { BRIDGE_ROUTER_AUTH_VARIABLES, ingressControlSocketPath } from "./install-state.ts";
 import { LaunchdClient } from "./macos/launchd.ts";
 import { drainOpencliProxy } from "./opencli-maintenance.ts";
 import { drainRouterIngress, type ServiceDrainLease, type ServiceDrainOutcome } from "./router-maintenance.ts";

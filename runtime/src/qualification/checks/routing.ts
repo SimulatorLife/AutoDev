@@ -6,10 +6,9 @@ The registry is read through the Router's own loader, so the qualification
 sees exactly the configuration the Router would allocate from rather than a
 second parse of the same file.
 */
-import { readIngressControlSecret } from "@simulatorlife/autodev-runtime/platform";
 import { loadRoutingConfig } from "@simulatorlife/autodev-runtime/router/routing";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
-import { ingressControlSocketPath, queryIngressStatus } from "@simulatorlife/autodev-runtime/shared/router-ingress-client";
+import { ingressControlSocketPath, queryIngressStatus, readIngressControlSecret } from "@simulatorlife/autodev-runtime/shared/router-ingress-client";
 
 import { blocked, failed, passed, type QualificationCheck } from "../types.ts";
 

@@ -13,7 +13,7 @@ out loud that it is stale.
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 
-import type { ControlApiRuntimeResponse, UsageActiveSessions } from "@simulatorlife/autodev-core";
+import type { ControlApiRuntimeResponse, HostPressureSnapshot, UsageActiveSessions } from "@simulatorlife/autodev-core";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -36,6 +36,7 @@ import {
     type RuntimeLiveProjectionResponse
 } from "../src/components/runtime-live/runtime-live-projection.ts";
 import { RuntimeLiveProjectionProvider } from "../src/components/runtime-live/RuntimeLiveProjectionProvider.ts";
+import { HostLoadSignals } from "../src/features/overview/HostLoadSignals.ts";
 import { LiveAgentCount } from "../src/features/runtime-live/LiveAgentCount.ts";
 import { LiveRuntimeHealthGrid } from "../src/features/runtime-live/LiveRuntimeValue.ts";
 
@@ -878,4 +879,68 @@ test("startLivePoll supports reading-dependent backoff and terminal stop while p
     assert.equal(reads, 4, "manual revalidation still triggers an immediate read after terminal stop");
 
     cleanup();
+});
+
+const UNKNOWN = { status: "unknown" } as const;
+const UNSUPPORTED = { status: "unsupported" } as const;
+const observed = (value: number) => ({ status: "observed", value }) as const;
+const GB = 1024 ** 3;
+
+const MAC_LOAD: HostPressureSnapshot = {
+    platform: "darwin",
+    cpuBusyFraction: observed(0.934),
+    memoryAvailableBytes: UNSUPPORTED,
+    memoryFreeBytes: observed(181 * 1024 ** 2),
+    memoryCompressedBytes: observed(4.5 * GB),
+    swapInPagesPerSecond: observed(5000),
+    swapOutPagesPerSecond: UNKNOWN,
+    swapInBytesPerSecond: observed(80 * 1024 ** 2),
+    swapOutBytesPerSecond: UNKNOWN,
+    cpuStallFraction: UNSUPPORTED,
+    memoryStallFraction: UNSUPPORTED,
+    memoryFullStallFraction: UNSUPPORTED
+};
+
+function hostLoadText(snapshot?: HostPressureSnapshot): string {
+    const runtime: ControlApiRuntimeResponse = snapshot
+        ? {
+              ...RUNTIME_STATUS,
+              hostPressure: {
+                  scope: "host",
+                  publisherInstanceId: "ingress",
+                  sequence: 2,
+                  observedAt: "2026-12-31T00:00:00.000Z",
+                  sampleDurationMs: 5,
+                  snapshot
+              }
+          }
+        : RUNTIME_STATUS;
+    const initial = { ...projectionFixture(), runtime };
+    return renderToStaticMarkup(React.createElement(RuntimeLiveProjectionProvider, { initial }, React.createElement(HostLoadSignals)))
+        .replaceAll(/<[^>]+>/gu, "|")
+        .replaceAll(/\|+/gu, "|");
+}
+
+test("the host panel shows what the platform measures, and never a zero for what it did not observe", () => {
+    const mac = hostLoadText(MAC_LOAD);
+    assert.match(mac, /CPU in use\|93%\|Free memory\|181 MB\|Compressed memory\|4\.5 GB\|Read from swap\|80 MB\/s\|Written to swap\|/u);
+    assert.doesNotMatch(mac, /Written to swap\|0|Available memory|Time waiting/u);
+    assert.match(mac, /every program on this computer/u);
+
+    const linux = hostLoadText({
+        ...MAC_LOAD,
+        platform: "linux",
+        memoryAvailableBytes: observed(2 * GB),
+        memoryFreeBytes: UNSUPPORTED,
+        memoryCompressedBytes: UNSUPPORTED,
+        swapInBytesPerSecond: UNKNOWN,
+        memoryStallFraction: observed(0.25)
+    });
+    assert.match(linux, /Available memory\|2\.0 GB\|Read from swap\|5,000 pages\/s\|/u);
+    assert.match(linux, /Time waiting for memory\|25%/u);
+    assert.doesNotMatch(linux, /Free memory|Compressed memory/u);
+
+    for (const text of [hostLoadText(), hostLoadText({ ...MAC_LOAD, platform: "unsupported" })]) {
+        assert.equal(text, "|This computer's load is not available.|".replace("'", "&#x27;"));
+    }
 });

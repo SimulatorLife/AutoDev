@@ -3,40 +3,15 @@
 import type { ControlApiLiveAgentCounts, UsageActiveSessions } from "@simulatorlife/autodev-core";
 import React from "react";
 
-import { NESTED_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { runtimeLiveActiveSessions, runtimeLiveCounts } from "../../components/runtime-live/runtime-live-projection.ts";
 import { useRuntimeLiveProjection } from "../../components/runtime-live/RuntimeLiveProjectionProvider.ts";
-import { NOT_OBSERVED_LABEL, presentValue } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
 import { DataTable } from "../../components/tables/DataTable.ts";
 import { liveSessionColumns, type UsageActiveSessionIdentity } from "../../components/tables/live-session-columns.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
+import { count, fact, facts, WARNING_CLASS } from "./overview-facts.ts";
 
 const h = React.createElement;
-
-const FACT_GRID_CLASS = "grid list-none grid-cols-1 gap-3 p-0 m-0 sm:grid-cols-3 xl:grid-cols-6";
-const WARNING_CLASS = "text-sm text-warning";
-
-/**
-An observed count, or the unobserved label: never a defaulted zero.
-*/
-function count(value: number | null | undefined): string {
-    return value === null || value === undefined ? NOT_OBSERVED_LABEL : value.toLocaleString("en-US");
-}
-
-function fact(label: string, value: string): React.JSX.Element {
-    return h(
-        "div",
-        { key: label, className: `${NESTED_PANEL_CLASS} min-w-0` },
-        h("dt", { className: MUTED_META_CLASS }, label),
-        // A fact grid is a value slot, so an unobserved fact is the shared
-        // placeholder rather than the word repeated across the grid.
-        h("dd", { className: "m-0 mt-1 text-lg font-semibold tabular-nums text-fg" }, presentValue(value))
-    );
-}
-
-function facts(items: readonly React.JSX.Element[]): React.JSX.Element {
-    return h("dl", { className: FACT_GRID_CLASS }, items);
-}
 
 export interface LiveActivitySignalsProperties {
     /**

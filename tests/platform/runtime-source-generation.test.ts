@@ -19,19 +19,19 @@ import test from "node:test";
 import { pathToFileURL } from "node:url";
 
 import { compareStrings } from "@simulatorlife/autodev-core";
-import { checkRuntimeSourceGeneration } from "@simulatorlife/autodev-runtime/platform/install-check";
 import {
     ensureIngressControlSecret,
     ingressGenerationsStateFile,
-    ingressSocketDirectory,
-    readIngressControlSecret
+    ingressSocketDirectory
 } from "@simulatorlife/autodev-runtime/platform/install-state";
 import {
+    checkRuntimeSourceGeneration,
     currentRuntimeSourceGeneration,
     GENERATION_RETENTION_MS,
     materializeRuntimeSourceGeneration,
     resolveProtectedRuntimeGenerations
 } from "@simulatorlife/autodev-runtime/platform/runtime-source-generation";
+import { readIngressControlSecret } from "@simulatorlife/autodev-runtime/shared/router-ingress-client";
 
 import {
     isRuntimeSourceGenerationName,

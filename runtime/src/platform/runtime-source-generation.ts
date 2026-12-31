@@ -30,6 +30,7 @@ import {
     chmodSync,
     closeSync,
     constants,
+    existsSync,
     fstatSync,
     lstatSync,
     mkdirSync,
@@ -58,6 +59,7 @@ import {
 } from "../shared/runtime-source-release.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import { ingressGenerationsStateFile } from "./install-state.ts";
+import { doesRuntimeLinkMatch } from "./runtime-files.ts";
 
 /**
 The `$CODEX_HOME` entry every launcher, hook and service imports through.
@@ -100,6 +102,37 @@ export function currentRuntimeSourceGeneration(codexHome: string): string | null
     } catch {
         return null;
     }
+}
+
+/**
+Verify that the installed Runtime source generation names the content
+tree this checkout expects, and that its package manifest and `node_modules`
+link inside the generation match.
+*/
+export function checkRuntimeSourceGeneration(
+    codexHome: string,
+    tree: RuntimeSourceTree
+): {
+    readonly generation: boolean;
+    readonly manifest: boolean;
+    readonly nodeModules: boolean;
+} {
+    const generation = currentRuntimeSourceGeneration(codexHome);
+    const isGeneration = generation !== null && isRuntimeSourceGenerationNameMatchingTree(generation, tree);
+    const manifestPath = path.join(codexHome, RUNTIME_SOURCE_LINK, "package.json");
+    const expectedManifest = tree.files.get("package.json");
+    let isManifest = false;
+    if (expectedManifest !== undefined) {
+        try {
+            const stat = lstatSync(manifestPath);
+            isManifest = stat.isFile() && !stat.isSymbolicLink() && readFileSync(manifestPath).equals(Buffer.from(expectedManifest));
+        } catch {
+            isManifest = false;
+        }
+    }
+    const nodeModules =
+        doesRuntimeLinkMatch(tree.nodeModules, path.join(codexHome, RUNTIME_SOURCE_LINK, "node_modules")) && existsSync(tree.nodeModules);
+    return { generation: isGeneration, manifest: isManifest, nodeModules };
 }
 
 /**

@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import { ConfigError } from "@simulatorlife/autodev-runtime/config";
-import { ingressControlSocketPath, readIngressControlSecret } from "@simulatorlife/autodev-runtime/platform";
+import { ingressControlSocketPath } from "@simulatorlife/autodev-runtime/platform";
 
 import {
     coordinatorJournalDirectory,
@@ -16,7 +16,7 @@ import {
     listCoordinatorJournalSummaries,
     reconcileCoordinatorJournal
 } from "../router/xacpx-journal.ts";
-import { requestLiveXacpxRecovery } from "../shared/router-ingress-client.ts";
+import { readIngressControlSecret, requestLiveXacpxRecovery } from "../shared/router-ingress-client.ts";
 import { operatorRecoveryRequestSchema, type XacpxOperatorRecoveryRequest } from "../shared/xacpx-recovery-contract.ts";
 
 type XacpxRecoveryTarget = {

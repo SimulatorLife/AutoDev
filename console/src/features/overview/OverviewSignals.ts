@@ -13,41 +13,17 @@ import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PAGE_SECTION_STACK_CLASS } from "../../components/layout/PageBody.ts";
 import { DETAIL_PANEL_CLASS, NESTED_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { SessionIdentityLink } from "../../components/navigation/EntityLink.ts";
-import { NOT_OBSERVED_LABEL, presentValue, StatusBadge, type StatusBadgeVariant } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_LABEL, StatusBadge, type StatusBadgeVariant } from "../../components/status/StatusBadge.ts";
 import { redactedSessionLabel } from "../../components/tables/live-session-columns.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { formatCostUsd, formatLatencyMs } from "../../components/ui/metrics.ts";
 import { MONO_META_CLASS, MUTED_META_CLASS, NUMERIC_VALUE_CLASS } from "../../components/ui/text-classes.ts";
+import { HostLoadSignals } from "./HostLoadSignals.ts";
 import { LiveActivitySignals } from "./LiveActivitySignals.ts";
+import { count, fact, FACT_GRID_CLASS, facts, WARNING_CLASS } from "./overview-facts.ts";
 import type { OverviewData, OverviewFailures, OverviewLiveActivity, OverviewProviderVerdicts, OverviewRead } from "./overview-types.ts";
 
 const h = React.createElement;
-
-const FACT_GRID_CLASS = "grid list-none grid-cols-1 gap-3 p-0 m-0 sm:grid-cols-3 xl:grid-cols-6";
-const WARNING_CLASS = "text-sm text-warning";
-
-/**
-An observed count, or the unobserved label: never a defaulted zero.
-*/
-function count(value: number | null | undefined): string {
-    return value === null || value === undefined ? NOT_OBSERVED_LABEL : value.toLocaleString("en-US");
-}
-
-function fact(label: string, value: string, note?: string): React.JSX.Element {
-    return h(
-        "div",
-        { key: label, className: `${NESTED_PANEL_CLASS} min-w-0` },
-        h("dt", { className: MUTED_META_CLASS }, label),
-        // A fact grid is a value slot, so an unobserved fact is the shared
-        // placeholder rather than the word repeated across the grid.
-        h("dd", { className: "m-0 mt-1 text-lg font-semibold tabular-nums text-fg" }, presentValue(value)),
-        note === undefined ? null : h("p", { className: `${MUTED_META_CLASS} mt-1 break-words` }, note)
-    );
-}
-
-function facts(items: readonly React.JSX.Element[]): React.JSX.Element {
-    return h("dl", { className: FACT_GRID_CLASS }, items);
-}
 
 /**
 Why a source has nothing to show; distinct from an observed zero.
@@ -317,6 +293,7 @@ export function OverviewSignals({ data }: { readonly data: OverviewData }): Reac
         "div",
         { className: PAGE_SECTION_STACK_CLASS, "data-overview-signals": "" },
         section("live", "Active sessions", sourceBody(data.liveActivity, liveActivityBody)),
+        section("host", "This computer", h(HostLoadSignals)),
         section("providers", "Providers", sourceBody(data.providers, providersBody)),
         section("failures", "Recent failures", sourceBody(data.failures, failuresBody)),
         section("telemetry", "Telemetry, last 24 hours", sourceBody(data.telemetry, telemetryBody)),

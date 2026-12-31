@@ -392,7 +392,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-        Read the source-backed Runtime lifecycle, concurrency, live activity, and telemetry observation status.
+        Read the source-backed Runtime lifecycle, concurrency, live activity, telemetry observation status, and how busy the whole computer is.
         */
         get: operations["getGetRuntimeStatus"];
         put?: never;
@@ -7199,6 +7199,179 @@ export interface operations {
                                     availability: "published" | "not-published";
                                     reason: string | null;
                                 }[];
+                            };
+                            readonly hostPressure?: {
+                                /**
+                                @constant
+                                */
+                                scope: "host";
+                                publisherInstanceId: string;
+                                sequence: number;
+                                /**
+                                Format: date-time
+                                */
+                                observedAt: string;
+                                sampleDurationMs: number;
+                                readonly snapshot: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    platform: "darwin" | "linux" | "unsupported";
+                                    readonly cpuBusyFraction:
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              status: "observed";
+                                              value: number;
+                                          }
+                                        | {
+                                              /**
+                                        @enum {string}
+                                        */
+                                              status: "unknown" | "unsupported" | "stale";
+                                          };
+                                    readonly memoryAvailableBytes:
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              status: "observed";
+                                              value: number;
+                                          }
+                                        | {
+                                              /**
+                                        @enum {string}
+                                        */
+                                              status: "unknown" | "unsupported" | "stale";
+                                          };
+                                    readonly memoryFreeBytes:
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              status: "observed";
+                                              value: number;
+                                          }
+                                        | {
+                                              /**
+                                        @enum {string}
+                                        */
+                                              status: "unknown" | "unsupported" | "stale";
+                                          };
+                                    readonly memoryCompressedBytes:
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              status: "observed";
+                                              value: number;
+                                          }
+                                        | {
+                                              /**
+                                        @enum {string}
+                                        */
+                                              status: "unknown" | "unsupported" | "stale";
+                                          };
+                                    readonly swapInPagesPerSecond:
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              status: "observed";
+                                              value: number;
+                                          }
+                                        | {
+                                              /**
+                                        @enum {string}
+                                        */
+                                              status: "unknown" | "unsupported" | "stale";
+                                          };
+                                    readonly swapOutPagesPerSecond:
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              status: "observed";
+                                              value: number;
+                                          }
+                                        | {
+                                              /**
+                                        @enum {string}
+                                        */
+                                              status: "unknown" | "unsupported" | "stale";
+                                          };
+                                    readonly swapInBytesPerSecond:
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              status: "observed";
+                                              value: number;
+                                          }
+                                        | {
+                                              /**
+                                        @enum {string}
+                                        */
+                                              status: "unknown" | "unsupported" | "stale";
+                                          };
+                                    readonly swapOutBytesPerSecond:
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              status: "observed";
+                                              value: number;
+                                          }
+                                        | {
+                                              /**
+                                        @enum {string}
+                                        */
+                                              status: "unknown" | "unsupported" | "stale";
+                                          };
+                                    readonly cpuStallFraction:
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              status: "observed";
+                                              value: number;
+                                          }
+                                        | {
+                                              /**
+                                        @enum {string}
+                                        */
+                                              status: "unknown" | "unsupported" | "stale";
+                                          };
+                                    readonly memoryStallFraction:
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              status: "observed";
+                                              value: number;
+                                          }
+                                        | {
+                                              /**
+                                        @enum {string}
+                                        */
+                                              status: "unknown" | "unsupported" | "stale";
+                                          };
+                                    readonly memoryFullStallFraction:
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              status: "observed";
+                                              value: number;
+                                          }
+                                        | {
+                                              /**
+                                        @enum {string}
+                                        */
+                                              status: "unknown" | "unsupported" | "stale";
+                                          };
+                                };
                             };
                         };
                         meta: {

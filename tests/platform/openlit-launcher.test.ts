@@ -4,7 +4,8 @@ import { chmodSync, mkdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } 
 import { join } from "node:path";
 import test from "node:test";
 
-import { ensureIngressControlSecret, ingressControlTokenFile, ingressSocketDirectory } from "@simulatorlife/autodev-runtime/platform/install-state";
+import { ensureIngressControlSecret, ingressSocketDirectory } from "@simulatorlife/autodev-runtime/platform/install-state";
+import { ingressControlTokenFile } from "@simulatorlife/autodev-runtime/shared/router-ingress-client";
 import { writeKeychainSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 
 import { createRouterIngressTemporaryDirectory } from "../support/test-helpers.ts";

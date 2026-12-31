@@ -12,7 +12,7 @@ import test, { type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
-import { compareStrings } from "@simulatorlife/autodev-core";
+import { compareStrings, type HostPressureReading } from "@simulatorlife/autodev-core";
 
 import { runtimeSourceTree } from "../src/platform/install-materializer.ts";
 import { ingressControlSocketPath } from "../src/platform/install-state.ts";
@@ -29,7 +29,6 @@ import { startRouterIngressProcess } from "../src/router/ingress-process.ts";
 import { SharedRouterStateClient } from "../src/router/shared-state-ipc.ts";
 import { getFinishedSpans, resetTelemetryExporter, setTelemetryExporter } from "../src/router/telemetry.ts";
 import { didStopChild, didWaitForProbe } from "../src/shared/bounded-wait.ts";
-import type { HostPressureReading } from "../src/shared/host-pressure/host-pressure-monitor.ts";
 import { authorizeManagedTurnReceipt, openManagedTurnReceipt, settleManagedTurnReceipt } from "../src/shared/managed-turn-receipt.ts";
 import {
     queryIngressStatus,

@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 
+import type { HostPressureReading } from "@simulatorlife/autodev-core";
+
 import { type HostCounters, HostPressureSampler } from "./host-pressure.ts";
 import { collectHostPressureCounters } from "./host-pressure-collector.ts";
 
@@ -7,15 +9,6 @@ const SAMPLE_INTERVAL_MS = 10_000;
 // A stalled reader cannot turn an arbitrarily old acquisition into a fresh
 // one. The collector owns its shorter deadline and physical resource cleanup.
 const MAX_FRAME_DURATION_MS = 2000;
-
-export interface HostPressureReading {
-    readonly scope: "host";
-    readonly publisherInstanceId: string;
-    readonly sequence: number;
-    readonly observedAt: string;
-    readonly sampleDurationMs: number;
-    readonly snapshot: NonNullable<ReturnType<HostPressureSampler["read"]>>;
-}
 
 interface MonitorOptions {
     readonly collect?: (signal: AbortSignal) => Promise<HostCounters | null>;
