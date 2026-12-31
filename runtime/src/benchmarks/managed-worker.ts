@@ -16,8 +16,10 @@ import {
     type DelegatedTaskEvidence,
     delegatedTaskLookupSchema,
     isRecord,
+    isSessionDiagnosticsReport,
     type ProviderRoutingIntent,
     providerRoutingIntentSchema,
+    type SessionChangeAttributionReport,
     usageOperationResponseSchema,
     type UsageSessionEvidence,
     type UsageSessionSpanSummary
@@ -176,6 +178,10 @@ export interface WorkerBenchmarkSample {
     readonly fault: string | null;
     readonly durationMs: number | null;
     /**
+    From the start of the task to its first recorded file change.
+    */
+    readonly firstEditMs: number | null;
+    /**
     Time in tools, waiting for the model, and neither. Null when not observed.
     */
     readonly toolMs: number | null;
@@ -203,6 +209,22 @@ function total(values: readonly (number | null)[]): number | null {
     return sum;
 }
 
+interface BenchmarkChanges {
+    readonly coverage: Pick<SessionChangeAttributionReport["coverage"], "retainedSince">;
+    readonly direct: Pick<SessionChangeAttributionReport["direct"], "firstMutationAt">;
+}
+
+/**
+Known only when the change records reach back to the start of the task.
+*/
+function firstEditMs(task: DelegatedTaskEvidence, changes: BenchmarkChanges | null): number | null {
+    const firstAt = changes?.direct.firstMutationAt ?? null;
+    const since = changes?.coverage.retainedSince ?? null;
+    if (firstAt === null || since === null || Date.parse(since) > Date.parse(task.createdAt)) return null;
+    const elapsed = Date.parse(firstAt) - Date.parse(task.createdAt);
+    return elapsed < 0 ? null : elapsed;
+}
+
 function only<T>(values: readonly T[]): T | null {
     return new Set(values).size === 1 ? values[0]! : null;
 }
@@ -214,6 +236,7 @@ export function workerBenchmarkSample(
     variant: WorkerBenchmarkVariant,
     task: DelegatedTaskEvidence,
     usage: BenchmarkUsage,
+    changes: BenchmarkChanges | null,
     fault: string | null
 ): WorkerBenchmarkSample {
     if (task.endedAt === null) throw new Error("The delegated task has not finished.");
@@ -229,6 +252,7 @@ export function workerBenchmarkSample(
         model: only(attempts.map((span) => span.requestedModel)),
         fault: task.status === "completed" ? fault : `The task ${task.status}.`,
         durationMs: task.durationMs,
+        firstEditMs: firstEditMs(task, changes),
         toolMs: activity?.runningMs ?? null,
         waitingMs: activity?.waitingMs ?? null,
         toolCalls: activity === null || activity.partial ? null : activity.observedCalls,
@@ -239,7 +263,17 @@ export function workerBenchmarkSample(
     };
 }
 
-const MEASURES = ["durationMs", "toolMs", "waitingMs", "toolCalls", "inputTokens", "outputTokens", "cacheReadInputTokens", "costUsd"] as const;
+const MEASURES = [
+    "durationMs",
+    "firstEditMs",
+    "toolMs",
+    "waitingMs",
+    "toolCalls",
+    "inputTokens",
+    "outputTokens",
+    "cacheReadInputTokens",
+    "costUsd"
+] as const;
 
 function percentile(sorted: readonly number[], quantile: number): number {
     return sorted[Math.min(sorted.length - 1, Math.ceil(quantile * sorted.length) - 1)]!;
@@ -303,6 +337,11 @@ function readUsage(session: string): BenchmarkUsage {
     return answer.result.data;
 }
 
+function readChanges(session: string): BenchmarkChanges | null {
+    const report = readOperation("get-session-diagnostics", "--session-id", session);
+    return isSessionDiagnosticsReport(report) ? (report.changeAttribution ?? null) : null;
+}
+
 const USAGE = `Usage: pnpm run bench:managed-worker -- <step> [options]
   prepare --variant=<edit|read|tools> --directory=<new folder> --provider=<id> [--model=<id>]
   record  --variant=<edit|read|tools> --directory=<folder> --task-id=<id> --results=<file> [--answer=<text>]
@@ -342,7 +381,8 @@ function runCli(arguments_: readonly string[]): unknown {
             const fault = workerBenchmarkFault(variant(), path.resolve(required("directory")), values.answer ?? null);
             const lookup = delegatedTaskLookupSchema.parse(readOperation("get-delegated-task-lookup", "--task-id", required("task-id")));
             if (lookup.status !== "resolved") throw new Error(`The delegated task is ${lookup.status}.`);
-            const sample = workerBenchmarkSample(variant(), lookup.task, readUsage(lookup.task.workerSession), fault);
+            const session = lookup.task.workerSession;
+            const sample = workerBenchmarkSample(variant(), lookup.task, readUsage(session), readChanges(session), fault);
             appendFileSync(results, `${JSON.stringify(sample)}\n`);
             return sample;
         }

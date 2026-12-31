@@ -125,7 +125,7 @@ const ATTEMPT = {
 const USAGE = { hasMore: false, partial: false, spans: [ATTEMPT], providerToolActivity: { status: "not-reported" } } as const;
 
 test("a sample keeps unreported figures unknown and refuses another task's usage", () => {
-    const sample = workerBenchmarkSample("edit", TASK, USAGE, null);
+    const sample = workerBenchmarkSample("edit", TASK, USAGE, null, null);
     assert.deepEqual(sample, {
         variant: "edit",
         taskId: "task-1",
@@ -133,6 +133,7 @@ test("a sample keeps unreported figures unknown and refuses another task's usage
         model: "gemma-4-12b",
         fault: null,
         durationMs: 60_000,
+        firstEditMs: null,
         toolMs: null,
         waitingMs: null,
         toolCalls: null,
@@ -141,14 +142,29 @@ test("a sample keeps unreported figures unknown and refuses another task's usage
         cacheReadInputTokens: null,
         costUsd: 0.02
     });
-    assert.equal(workerBenchmarkSample("edit", TASK, { ...USAGE, hasMore: true }, null).inputTokens, null, "part of a session is not its total");
-    assert.equal(workerBenchmarkSample("edit", { ...TASK, status: "failed" }, USAGE, null).fault, "The task failed.");
-    assert.throws(() => workerBenchmarkSample("edit", { ...TASK, sharedWorker: true }, USAGE, null), /another task/u);
-    assert.throws(() => workerBenchmarkSample("edit", { ...TASK, endedAt: null }, USAGE, null), /not finished/u);
+    assert.equal(
+        workerBenchmarkSample("edit", TASK, { ...USAGE, hasMore: true }, null, null).inputTokens,
+        null,
+        "part of a session is not its total"
+    );
+    assert.equal(workerBenchmarkSample("edit", { ...TASK, status: "failed" }, USAGE, null, null).fault, "The task failed.");
+    assert.throws(() => workerBenchmarkSample("edit", { ...TASK, sharedWorker: true }, USAGE, null, null), /another task/u);
+    assert.throws(() => workerBenchmarkSample("edit", { ...TASK, endedAt: null }, USAGE, null, null), /not finished/u);
+});
+
+test("the first edit is timed only when the records cover the start of the task", () => {
+    const timed = (retainedSince: string | null, firstMutationAt: string | null) => {
+        const changes = { coverage: { retainedSince }, direct: { firstMutationAt } };
+        return workerBenchmarkSample("edit", TASK, USAGE, changes, null).firstEditMs;
+    };
+    assert.equal(timed("2026-12-30T00:00:00.000Z", "2026-12-31T10:00:15.000Z"), 15_000);
+    assert.equal(timed("2026-12-31T10:00:05.000Z", "2026-12-31T10:00:15.000Z"), null, "an earlier change may be missing");
+    assert.equal(timed("2026-12-30T00:00:00.000Z", "2026-12-31T09:59:00.000Z"), null, "a change from before the task");
+    assert.equal(timed("2026-12-30T00:00:00.000Z", null), null);
 });
 
 test("the comparison counts failed runs without letting them look fast", () => {
-    const base = workerBenchmarkSample("edit", TASK, USAGE, null);
+    const base = workerBenchmarkSample("edit", TASK, USAGE, null, null);
     const [group, ...others] = summarizeWorkerBenchmark([
         base,
         { ...base, durationMs: 90_000, inputTokens: null },
