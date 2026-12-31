@@ -68,8 +68,8 @@ available, this view renders authoritative read-only workflow runtime state
 When credentials or repository context are absent, runtime facts remain
 explicitly "Unavailable" without synthesizing zero or healthy values.
 
-Dispatch, cancel, rerun, and schedule mutation controls remain explicitly
-unimplemented; this view never renders mutation affordances.
+Dispatch, cancel, rerun and schedule edits are not offered, so the page carries
+no control for them.
 */
 
 export interface GithubViewProperties {
@@ -85,9 +85,7 @@ export interface GithubViewProperties {
   The runs the Actions API returned.
   
   Null when the Actions read did not happen, and an empty list when it
-  happened and the workflows had never run. The page renders the run table
-  on the strength of `runtimeFactsAvailable`, which says the same thing, so
-  neither shape reaches the table.
+  happened and returned none. The runs section says which one it is.
   */
     readonly recentRuns?: readonly GithubWorkflowRun[] | null;
     /**
@@ -171,20 +169,36 @@ function facetRow<Option extends string>({
 
 /**
 The recent runs, with the facet that narrows them.
+
+The section is always there. A read that returned no runs shows its zero counts
+and an empty table; a read that did not happen shows its reason and no counts.
 */
 function recentRunsSection({
     listFilters,
     runs,
     narrowed,
     columns,
-    emptyMessage
+    emptyMessage,
+    repository,
+    unavailableReason
 }: {
     readonly listFilters: GithubListFilters;
-    readonly runs: readonly GithubWorkflowRun[];
+    readonly runs: readonly GithubWorkflowRun[] | null;
     readonly narrowed: readonly GithubWorkflowRun[];
     readonly columns: ColumnDef<DataTableFeatures, GithubWorkflowRun>[];
     readonly emptyMessage: string;
+    readonly repository: string | null | undefined;
+    readonly unavailableReason: string | null | undefined;
 }): React.JSX.Element {
+    const heading = React.createElement("h2", { className: SECTION_HEADING_CLASS }, "Recent Workflow Runs");
+    if (runs === null) {
+        return React.createElement(
+            "div",
+            { className: SECTION_STACK_CLASS, "data-recent-runs": "unavailable" },
+            heading,
+            React.createElement("p", { className: MUTED_TEXT_CLASS }, `Runs were not read. ${unavailableReason ?? "GitHub Actions gave no reason."}`)
+        );
+    }
     const isNarrowed = listFilters.outcome !== "all";
     const outcomeCounts = countRunOutcomes(runs);
     const outcomeOptions = RUN_OUTCOME_FILTERS.map((value) => ({
@@ -194,13 +208,12 @@ function recentRunsSection({
     }));
     return React.createElement(
         "div",
-        { className: SECTION_STACK_CLASS },
+        { className: SECTION_STACK_CLASS, "data-recent-runs": "observed" },
+        heading,
         React.createElement(
-            "h2",
-            {
-                className: SECTION_HEADING_CLASS
-            },
-            "Recent Workflow Runs"
+            "p",
+            { className: MUTED_META_CLASS },
+            `${runs.length} most recent run${runs.length === 1 ? "" : "s"} returned by GitHub Actions for ${repository ?? "the configured workspace"}; older runs are not counted.`
         ),
         React.createElement(
             "div",
@@ -268,23 +281,15 @@ function runtimeFactsNotice(repository: string | null | undefined, scheduling: C
             "div",
             {
                 // The badge and the message stack on a narrow window rather than
-                // sharing a line: side by side, the message had 120px to say
-                // that the Actions API was connected and that no mutation
-                // controls exist, and the repository name was cut off the edge
-                // of the callout with nothing to show that it was there.
+                // sharing a line: side by side, the repository name was cut off
+                // the edge of the callout with nothing to show it was there.
                 className: "flex min-w-0 flex-col items-start gap-2 sm:flex-row sm:items-center"
             },
             React.createElement(StatusBadge, {
                 status: "ready",
                 label: "Actions API Connected"
             }),
-            React.createElement(
-                "span",
-                { className: "min-w-0 break-words" },
-                "Authoritative runtime state observed for ",
-                repositoryLabel,
-                ". Disabling future execution does not cancel in-progress runs. Dispatch, cancel, rerun, and schedule mutation controls remain unimplemented."
-            )
+            React.createElement("span", { className: "min-w-0 break-words" }, "Authoritative runtime state observed for ", repositoryLabel, ".")
         )
     );
 }
@@ -715,11 +720,7 @@ export function GithubView({
     recentRuns,
     mutationNotice
 }: GithubViewProperties): React.JSX.Element {
-    // The runs are null when the Actions read did not happen. The page renders
-    // the run table only when the facts are available, so a null list and an
-    // empty one are the same page -- and neither is a claim that the workflows
-    // never ran.
-    const runs = recentRuns ?? [];
+    const runs = runtimeFactsAvailable ? (recentRuns ?? null) : null;
     const scheduledCount = workflows.filter((w) => w.schedules.length > 0).length;
     const statsSampleSize = stats?.totalRuns ?? 0;
     const statsSampleDescription = `most recent ${statsSampleSize} returned run${statsSampleSize === 1 ? "" : "s"}`;
@@ -735,7 +736,7 @@ export function GithubView({
     // table to the failures.
     const listFilters: GithubListFilters = { outcome, state };
     const returnTo = githubListHref(listFilters);
-    const narrowedRuns = filterRuns(runs, listFilters);
+    const narrowedRuns = filterRuns(runs ?? [], listFilters);
     const isNarrowed = listFilters.outcome !== "all";
     // The workflow definitions are narrowed by state, on the vocabulary the
     // "GitHub Actions State" column renders, so the filter's buckets and the
@@ -1025,12 +1026,7 @@ export function GithubView({
                   role: "note",
                   "data-status": runtimeStatus ?? "unavailable"
               },
-              "Workflow enabled/disabled state, run history, run status, and run counts " +
-                  "require the GitHub Actions API and are not available without it. " +
-                  "Dispatch, cancel, rerun, and schedule mutation controls remain " +
-                  "unimplemented regardless. Only the workflow definitions and trigger " +
-                  "configuration observed in YAML are shown below." +
-                  (runtimeMessage ? ` (${runtimeMessage})` : "")
+              `GitHub Actions could not be read, so workflow state and runs are not shown.${runtimeMessage ? ` ${runtimeMessage}` : ""}`
           );
 
     return React.createElement(
@@ -1072,14 +1068,14 @@ export function GithubView({
             returnTo
         }),
         perRepositorySchedulingSection(scheduling),
-        runtimeFactsAvailable && runs.length > 0
-            ? recentRunsSection({
-                  listFilters,
-                  runs,
-                  narrowed: narrowedRuns,
-                  columns: runColumns,
-                  emptyMessage: runEmptyMessage
-              })
-            : null
+        recentRunsSection({
+            listFilters,
+            runs,
+            narrowed: narrowedRuns,
+            columns: runColumns,
+            emptyMessage: runEmptyMessage,
+            repository,
+            unavailableReason: runtimeMessage
+        })
     );
 }

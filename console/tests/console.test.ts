@@ -6024,7 +6024,7 @@ test("GithubView renders parsed workflow triggers and keeps Actions API facts ex
     assert.equal(markup.includes("Active"), false);
     assert.match(markup, /data-github-actions-facts-observed="false"/);
     assert.ok(markup.includes("Unavailable"));
-    assert.ok(markup.includes("GitHub Actions API") || markup.includes("Actions API"));
+    assert.match(markup, /GitHub Actions could not be read, so workflow state and runs are not shown\./u);
 
     // No dispatch/cancel/rerun/schedule controls ship in this slice.
     assert.equal(markup.includes("<button"), false);

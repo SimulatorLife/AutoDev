@@ -369,6 +369,11 @@ test("the workflow definitions carry a state facet, and the page stays read-only
     // Two ways a workflow can be disabled, and one question to an operator.
     assert.match(markup, /Disabled 2/u);
     assert.match(markup, /Deleted 1/u);
+    // The read succeeded and returned no runs, which is a zero and not a gap.
+    assert.match(markup, /data-recent-runs="observed"/u);
+    assert.match(markup, /0 most recent runs returned by GitHub Actions for SimulatorLife\/AutoDev/u);
+    assert.match(markup, /All outcomes 0/u);
+    assert.match(markup, /No recent workflow runs observed\./u);
     // A state no workflow holds still says so, rather than being left out and
     // leaving the operator to wonder whether it exists.
     assert.match(markup, /Unavailable 0/u);
@@ -384,9 +389,13 @@ test("the state facet is not offered when the runtime facts were never read", ()
             stats: null,
             // The Actions read did not happen, so the runs are not observed. An
             // empty list here would say the workflows had never run.
-            recentRuns: null
+            recentRuns: null,
+            runtimeMessage: "The token was refused."
         })
     );
+    assert.match(markup, /data-recent-runs="unavailable"/u);
+    assert.match(markup, /Runs were not read\. The token was refused\./u);
+    assert.doesNotMatch(markup, /data-run-outcome|No recent workflow runs/u);
 
     // Every workflow reads "Unavailable" when the facts were never read, so
     // there is no state to narrow by, and naming the states the page has not

@@ -24,15 +24,11 @@ const MUTATION_CONTROL = /\b(dispatch|cancel|rerun|schedule)\b/iu;
 /**
 The page's sentence about the runtime state it could not read.
 */
-const ACTIONS_API_REQUIRED_MESSAGE = /require the GitHub Actions API/iu;
+const ACTIONS_API_REQUIRED_MESSAGE = /GitHub Actions could not be read/u;
 /**
 The runtime message the fixture reports when it cannot reach the API.
 */
 const RUNTIME_UNREACHABLE = /could not be reached for the configured repository\./u;
-/**
-The page's sentence about the controls it does not offer.
-*/
-const NO_MUTATION_CONTROLS = /mutation controls remain unimplemented/iu;
 
 /**
 The page's own body, which owns the state marker.
@@ -187,10 +183,6 @@ test("the page offers no GitHub mutation control", async ({ page }) => {
     // named after a mutation is a control the operator can reach for.
     await expect(page.getByRole("button", { name: MUTATION_CONTROL })).toHaveCount(0);
     await expect(page.getByRole("link", { name: MUTATION_CONTROL })).toHaveCount(0);
-
-    // The page says why the controls are absent rather than leaving the
-    // operator to work out that a missing button was deliberate.
-    await expect(page.getByText(NO_MUTATION_CONTROLS)).toBeVisible();
 });
 
 test("the page refuses to invent runtime facts it could not read", async ({ page, request }) => {
@@ -209,7 +201,8 @@ test("the page refuses to invent runtime facts it could not read", async ({ page
         // The definitions are still there -- they come from the repository, not
         // from the API -- and the page says why the runtime facts are missing.
         await expect(page.getByText(ACTIONS_API_REQUIRED_MESSAGE)).toBeVisible();
-        await expect(page.getByText(RUNTIME_UNREACHABLE)).toBeVisible();
+        await expect(page.getByRole("note").getByText(RUNTIME_UNREACHABLE)).toBeVisible();
+        await expect(page.locator('[data-recent-runs="unavailable"]').getByText(RUNTIME_UNREACHABLE)).toBeVisible();
 
         // Every workflow's own state says the same thing, because none of them
         // was read.
