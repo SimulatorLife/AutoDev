@@ -17,7 +17,7 @@ import path from "node:path";
 
 const WORKSPACE_KEY_PATTERN = /^[A-Za-z0-9._-]{1,128}$/u;
 
-export interface HeldWorkspaceLease {
+interface HeldWorkspaceLease {
     /**
     Release the lease. A release whose cleanup could not be verified keeps
     the record, so the Runtime reports the workspace's state as

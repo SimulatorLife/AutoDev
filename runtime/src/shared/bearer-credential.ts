@@ -18,7 +18,7 @@ How an HTTP server boundary reads the single `Authorization` header:
   `rawHeaders` is present (all real HTTP requests), and otherwise accept a single
   non-array `headers.authorization` string for in-process synthetic requests.
 */
-export type BearerHeaderPolicy = "raw-headers-only" | "raw-headers-or-parsed";
+type BearerHeaderPolicy = "raw-headers-only" | "raw-headers-or-parsed";
 
 export interface ExactBearerRequestOptions {
     readonly headerPolicy: BearerHeaderPolicy;

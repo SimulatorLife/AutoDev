@@ -80,7 +80,7 @@ export interface PaginationProperties extends PagePosition {
 /**
 One direction of a pager. A null `href` means there is nothing that way.
 */
-export interface PagerStep {
+interface PagerStep {
     readonly label: string;
     readonly href: string | null;
 }

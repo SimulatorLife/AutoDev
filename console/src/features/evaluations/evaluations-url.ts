@@ -315,7 +315,7 @@ export function resolveEvaluationsPage(value: RawQueryValue): number {
 /**
 How many pages a set of rows occupies, always at least one.
 */
-export function evaluationsPageCount(rows: number, pageSize: number = EVALUATIONS_PAGE_SIZE): number {
+function evaluationsPageCount(rows: number, pageSize: number = EVALUATIONS_PAGE_SIZE): number {
     return Math.max(1, Math.ceil(rows / Math.max(1, pageSize)));
 }
 

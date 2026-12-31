@@ -3,7 +3,7 @@ import React from "react";
 import { NavigationLink } from "../navigation/NavigationLink.ts";
 import { MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../ui/text-classes.ts";
 
-export interface FacetOption<Value extends string> {
+interface FacetOption<Value extends string> {
     readonly value: Value;
     readonly label: string;
     readonly count?: number | undefined;

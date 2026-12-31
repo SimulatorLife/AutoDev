@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-export const DEFAULT_HTTP_REQUEST_BODY_TIMEOUT_MS = 30_000;
+const DEFAULT_HTTP_REQUEST_BODY_TIMEOUT_MS = 30_000;
 
 export type HttpRequestBodyFailureReason = "too_large" | "deadline_exceeded" | "client_disconnected" | "stream_failed";
 

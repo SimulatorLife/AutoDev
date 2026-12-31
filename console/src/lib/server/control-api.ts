@@ -423,7 +423,7 @@ Default JSON response cap for Control API operations. 4 MiB comfortably covers
 large paginated usage, session, tool-catalog, and playtesting list responses
 while preventing runaway allocations.
 */
-export const CONTROL_API_JSON_MAX_BYTES = 4 * 1024 * 1024;
+const CONTROL_API_JSON_MAX_BYTES = 4 * 1024 * 1024;
 const CONTROL_API_ERROR_MAX_BYTES = 64 * 1024;
 const CONTROL_API_ERROR_BODY_TIMEOUT_MS = 2000;
 const CONTENT_LENGTH_PATTERN = /^\d+$/u;

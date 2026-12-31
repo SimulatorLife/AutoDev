@@ -17,7 +17,7 @@ export interface BoundedResponseReadOptions {
     readonly label?: string | undefined;
 }
 
-export type BoundedResponseBytesResult =
+type BoundedResponseBytesResult =
     | { readonly kind: "ok"; readonly bytes: Uint8Array }
     | { readonly kind: "oversized"; readonly maxBytes: number; readonly declaredBytes: number | null; readonly message: string }
     | { readonly kind: "timed-out"; readonly timeoutMs: number; readonly message: string }
@@ -134,7 +134,7 @@ async function drainReaderChunks(state: StreamDrainState): Promise<BoundedRespon
     return { kind: "ok", bytes: concatChunks(chunks, totalBytes) };
 }
 
-export async function readBoundedResponseBytes(response: Response, options: BoundedResponseReadOptions): Promise<BoundedResponseBytesResult> {
+async function readBoundedResponseBytes(response: Response, options: BoundedResponseReadOptions): Promise<BoundedResponseBytesResult> {
     const label = options.label ?? "HTTP response";
     const maxBytes = options.maxBytes;
     const declaredBytes = parseDeclaredContentLength(response);

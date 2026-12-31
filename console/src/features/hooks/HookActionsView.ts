@@ -9,7 +9,7 @@ What several handlers of one event do. Codex starts every matching handler
 together, so the order they are listed in is where they were written, not a
 sequence they run in.
 */
-export const CONCURRENT_HANDLERS_NOTE = "Every handler that matches starts at the same time; the order below is the order they are declared in.";
+const CONCURRENT_HANDLERS_NOTE = "Every handler that matches starts at the same time; the order below is the order they are declared in.";
 
 function handler(action: HookAction, index: number, commandLabel: string): React.JSX.Element {
     const matcher =

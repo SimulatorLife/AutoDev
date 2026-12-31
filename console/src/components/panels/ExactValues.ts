@@ -3,7 +3,7 @@ import React from "react";
 import { CopyTextButton } from "../ui/CopyTextButton.ts";
 import { MONO_META_CLASS, MUTED_META_CLASS } from "../ui/text-classes.ts";
 
-export interface ExactValue {
+interface ExactValue {
     readonly term: string;
     readonly value: string;
     /**

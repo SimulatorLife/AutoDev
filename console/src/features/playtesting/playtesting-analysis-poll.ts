@@ -16,15 +16,15 @@ import type { VisibilitySource } from "../../components/navigation/visibility.ts
 import { readBoundedJsonResponse } from "../../lib/bounded-response.ts";
 import { responseMessage } from "./playtesting-run-messages.ts";
 
-export const ANALYSIS_STATUS_POLL_MS = 1500;
-export const ANALYSIS_STATUS_MAX_POLL_MS = 8000;
+const ANALYSIS_STATUS_POLL_MS = 1500;
+const ANALYSIS_STATUS_MAX_POLL_MS = 8000;
 const ANALYST_STATUS_MAX_BYTES = 4 * 1024 * 1024;
 const ANALYST_STATUS_READ_TIMEOUT_MS = 10_000;
 const ANALYSIS_RUN_COLLATOR = new Intl.Collator(undefined, { numeric: true });
 
 export type AnalystRuns = ControlApiPlaytestingAnalysesResponse["runs"];
 
-export type AnalystStatusAnswer =
+type AnalystStatusAnswer =
     | {
           readonly ok: true;
           readonly runs: AnalystRuns;
@@ -57,10 +57,7 @@ async function readJsonOrNull(response: Response, signal: AbortSignal): Promise<
 Merge previously known running runs that were omitted from a successful reply
 so an in-flight analyst process never vanishes silently from the operator view.
 */
-export function mergeAnalystRuns(
-    incomingRuns: AnalystRuns,
-    previousRuns: AnalystRuns
-): { readonly runs: AnalystRuns; readonly missingActiveCount: number } {
+function mergeAnalystRuns(incomingRuns: AnalystRuns, previousRuns: AnalystRuns): { readonly runs: AnalystRuns; readonly missingActiveCount: number } {
     const incomingIds = new Set(incomingRuns.map((run) => run.analysisId));
     const missingActiveRuns = previousRuns.filter((run) => run.status === "running" && !incomingIds.has(run.analysisId));
     const runs = [...incomingRuns, ...missingActiveRuns].sort((left, right) => ANALYSIS_RUN_COLLATOR.compare(right.createdAt, left.createdAt));
@@ -70,11 +67,7 @@ export function mergeAnalystRuns(
 /**
 Read the workspace's analyst run status with Core schema and workspace correlation checks.
 */
-export async function readAnalystStatus(
-    workspaceId: string,
-    signal: AbortSignal,
-    fetchImplementation: typeof fetch = fetch
-): Promise<AnalystStatusAnswer> {
+async function readAnalystStatus(workspaceId: string, signal: AbortSignal, fetchImplementation: typeof fetch = fetch): Promise<AnalystStatusAnswer> {
     const response = await fetchImplementation(`/api/playtesting/analyses?workspaceId=${encodeURIComponent(workspaceId)}`, {
         headers: { accept: "application/json" },
         signal
@@ -88,7 +81,7 @@ export async function readAnalystStatus(
     return { ok: true, runs: data.runs };
 }
 
-export function nextAnalystStatusDelayMs(reading: AnalystStatusReading, previousDelayMs: number | null): number | null {
+function nextAnalystStatusDelayMs(reading: AnalystStatusReading, previousDelayMs: number | null): number | null {
     if (!reading.keepPolling) return null;
     if (previousDelayMs === null) return ANALYSIS_STATUS_POLL_MS;
     return Math.min(ANALYSIS_STATUS_MAX_POLL_MS, previousDelayMs * 2);

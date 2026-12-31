@@ -49,7 +49,7 @@ function actionKey(action: HookAction): string {
 Whether two lists hold the same handlers. The projection groups handlers by
 matcher, so a different order is not a difference.
 */
-export function hasSameActions(left: readonly HookAction[], right: readonly HookAction[]): boolean {
+function hasSameActions(left: readonly HookAction[], right: readonly HookAction[]): boolean {
     const keys = (actions: readonly HookAction[]): string => JSON.stringify(actions.map((action) => actionKey(action)).toSorted(compareStrings));
     return keys(left) === keys(right);
 }

@@ -58,7 +58,6 @@
                 // Started from child processes or by path-based service declarations.
                 "src/mcp/autodev-main.ts!",
                 "src/platform/install-activation.ts!",
-                "src/platform/verify-deployed-usage.ts!",
                 // Spawned by path: MCP launcher, gateway service, Claude Code telemetry.
                 "src/playtesting/mcp-main.ts!",
                 "src/mcp/code-graph-main.ts!",
@@ -93,8 +92,6 @@
                 "@modelcontextprotocol/server-filesystem",
                 "@openai/codex",
                 "@playwright/mcp",
-                "lsp-mcp-server",
-                "quota-axi",
                 "acpx",
                 "pyright",
                 "supergateway",
