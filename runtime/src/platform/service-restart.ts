@@ -1196,7 +1196,12 @@ async function prepareRouterReload(dependencies: ServiceRestartDependencies, opt
         // to stop it: delegated work can outlast every observed HTTP request.
         if (activationOutcome !== RESTART_REQUIRED) return ACTIVATION_FAILED;
         const drain = await dependencies.drainRouterIngress(options);
-        if (!(await didRetireDrainedJob(dependencies, LABEL_MODEL_ROUTER, drain))) return ACTIVATION_FAILED;
+        if (!(await didRetireDrainedJob(dependencies, LABEL_MODEL_ROUTER, drain))) {
+            writeErrorLine(
+                `The installed release needs a new Router ingress, so every install stops here until the running one is replaced. Once its sessions are finished, stop it with "launchctl bootout gui/$(id -u)/${LABEL_MODEL_ROUTER}" and run the install again.`
+            );
+            return ACTIVATION_FAILED;
+        }
     }
     // A cold bootstrap needs no bootout or reclaim. Even an owned listener
     // outside launchd may be a live ingress with active child executions.
