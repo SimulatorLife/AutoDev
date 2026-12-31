@@ -13456,6 +13456,7 @@ export interface operations {
                                 | "role_policy_denied"
                                 | "gateway_not_installed"
                                 | "surface_unavailable"
+                                | "gateway_refused"
                                 | "workspace_not_admitted"
                                 | "gateway_unreachable"
                                 | "invalid_status";

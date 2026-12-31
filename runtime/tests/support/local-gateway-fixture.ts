@@ -37,12 +37,14 @@ export interface GatewayFixtureCall {
 
 /**
 Install the admission files, listen, and answer each surface's one tool.
+A server in `refuses` turns the caller's credentials away.
 A surface absent from `tools` answers 404, as an unpublished one does.
 */
 export async function startLocalGatewayFixture(
     codexHome: string,
     tools: Readonly<Record<string, string>>,
-    answer: (call: GatewayFixtureCall) => CallToolResult
+    answer: (call: GatewayFixtureCall) => CallToolResult,
+    { refuses = [] }: { readonly refuses?: readonly string[] } = {}
 ): Promise<{ readonly calls: readonly GatewayFixtureCall[]; close(): Promise<void> }> {
     ensureLocalAdmission(codexHome);
     const admission = readLocalAdmission(codexHome);
@@ -51,7 +53,7 @@ export async function startLocalGatewayFixture(
     const listener = createServer(async (request, response) => {
         const [, role = "", server = ""] = /^\/local\/([^/]+)\/([^/]+)\/mcp$/u.exec(request.url ?? "") ?? [];
         const tool = tools[server];
-        if (!tool || request.headers.authorization !== `Bearer ${admission.key}`) {
+        if (!tool || refuses.includes(server) || request.headers.authorization !== `Bearer ${admission.key}`) {
             response.writeHead(tool ? 401 : 404).end();
             return;
         }

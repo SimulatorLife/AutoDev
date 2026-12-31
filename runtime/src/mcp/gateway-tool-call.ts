@@ -40,11 +40,12 @@ export interface GatewayToolCallOptions {
     readonly signal?: AbortSignal | undefined;
 }
 
-export type GatewayToolCallRefusal = "gateway_not_installed" | "workspace_not_admitted" | "surface_unavailable" | "gateway_unreachable";
+export type GatewayToolCallRefusal =
+    "gateway_not_installed" | "workspace_not_admitted" | "surface_unavailable" | "gateway_refused" | "gateway_unreachable";
 
 export type GatewayToolCallOutcome =
-    | { readonly status: "answered"; readonly result: CallToolResult; readonly workspace: string; readonly durationMs: number }
-    | { readonly status: GatewayToolCallRefusal };
+    | { readonly [Refusal in GatewayToolCallRefusal]: { readonly status: Refusal } }[GatewayToolCallRefusal]
+    | { readonly status: "answered"; readonly result: CallToolResult; readonly workspace: string; readonly durationMs: number };
 
 /**
 The delegated roles whose contract grants one tool, in the order a Runtime
@@ -59,6 +60,12 @@ export function rolesGrantedTool(server: string, tool: string, workspaceRoles: r
         })
         .map(([name, contract]) => ({ name, isReadOnly: contract.readOnly === true }))
         .sort((left, right) => Number(right.isReadOnly) - Number(left.isReadOnly) || compareStrings(left.name, right.name));
+}
+
+function refusalOf(error: unknown): GatewayToolCallRefusal {
+    if (!(error instanceof StreamableHTTPError)) return "gateway_unreachable";
+    if (error.code === 404) return "surface_unavailable";
+    return error.code === 401 || error.code === 403 ? "gateway_refused" : "gateway_unreachable";
 }
 
 export async function callGatewayTool(options: GatewayToolCallOptions): Promise<GatewayToolCallOutcome> {
@@ -97,7 +104,7 @@ export async function callGatewayTool(options: GatewayToolCallOptions): Promise<
             durationMs: Math.round(performance.now() - startedAt)
         };
     } catch (error) {
-        return { status: error instanceof StreamableHTTPError && error.code === 404 ? "surface_unavailable" : "gateway_unreachable" };
+        return { status: refusalOf(error) };
     } finally {
         await closeToolDiscoverySession(client, transport);
     }

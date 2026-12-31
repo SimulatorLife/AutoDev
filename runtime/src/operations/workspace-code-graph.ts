@@ -21,6 +21,7 @@ const REFUSAL_MESSAGES: Readonly<Record<GatewayToolCallRefusal, string>> = {
     gateway_not_installed: "The AutoDev MCP gateway is not installed.",
     workspace_not_admitted: "This workspace checkout could not be admitted by the MCP gateway.",
     surface_unavailable: "The MCP gateway does not publish the code-graph surface for this read-only role.",
+    gateway_refused: "The MCP gateway refused the Runtime's own credentials.",
     gateway_unreachable: "The MCP gateway could not be reached for code-graph status."
 };
 

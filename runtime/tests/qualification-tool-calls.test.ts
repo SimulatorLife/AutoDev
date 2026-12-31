@@ -19,26 +19,43 @@ const PROBED_TOOLS = {
     "cocoindex-code": "search"
 };
 
-const HEALTHY_ANSWERS: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
-    filesystem: { content: "/fixture/private" },
-    commands: { status: "succeeded", stdout: "fixture-private" },
-    lsp: { servers: [] },
-    "code-graph": { state: "indexing" },
-    "cocoindex-code": { success: true, results: [] }
-};
+type Answer = Readonly<Record<string, unknown>>;
 
-function json(answer: Readonly<Record<string, unknown>>): CallToolResult {
+const COMMIT = "c0ffee".padEnd(40, "0");
+
+function healthyAnswer({ server, workspace }: GatewayFixtureCall): Answer {
+    const answers: Readonly<Record<string, Answer>> = {
+        filesystem: { content: `Allowed directories:\n${workspace ?? ""}\n/fixture/private` },
+        commands: { status: "succeeded", stdout: `${COMMIT}\n` },
+        lsp: { servers: [{ id: "typescript", status: "available", command: "fixture-private" }] },
+        "code-graph": { state: "ready", files: 1996, root: "/fixture/private" },
+        "cocoindex-code": { success: true, results: [{ path: "fixture-private" }] }
+    };
+    return answers[server]!;
+}
+
+function json(answer: Answer): CallToolResult {
     return { content: [{ type: "text", text: JSON.stringify(answer) }] };
+}
+
+interface ToolFixtureOptions {
+    readonly platform?: NodeJS.Platform;
+    readonly hasCheckout?: boolean;
+    /**
+    Enabled catalogue entries listed before the one that works.
+    */
+    readonly earlier?: readonly Answer[];
 }
 
 /**
 A catalogue with one checkout, and the verdict of every tool check by server.
 */
-function toolFixture(directory: string, { platform = "darwin", hasCheckout = true }: { platform?: NodeJS.Platform; hasCheckout?: boolean } = {}) {
+function toolFixture(directory: string, { platform = "darwin", hasCheckout = true, earlier = [] }: ToolFixtureOptions = {}) {
     const checkout = path.join(realpathSync(directory), "project");
     mkdirSync(path.join(checkout, ".git"), { recursive: true });
     const fixture = createWorkspaceCatalogFixture(directory, [
         { id: "owner/disabled", baseBranch: "main", enabled: false, agentRoles: null, localPath: checkout },
+        ...earlier.map((entry) => ({ baseBranch: "main", enabled: true, agentRoles: null, localPath: checkout, ...entry })),
         { id: "owner/project", baseBranch: "main", enabled: true, agentRoles: null, ...(hasCheckout && { localPath: checkout }) }
     ]);
     const qualify = async () => {
@@ -60,16 +77,18 @@ function toolFixture(directory: string, { platform = "darwin", hasCheckout = tru
 test("each local tool is qualified by a real granted call, and the report keeps the answer out", async (t) => {
     using directory = mkdtempDisposableSync(path.join(tmpdir(), "autodev-tool-calls-"));
     const fixture = toolFixture(directory.path);
-    const gateway = await startLocalGatewayFixture(fixture.codexHome, PROBED_TOOLS, ({ server }) => json(HEALTHY_ANSWERS[server]!));
+    const gateway = await startLocalGatewayFixture(fixture.codexHome, PROBED_TOOLS, (call) => json(healthyAnswer(call)));
     t.after(() => gateway.close());
 
     const verdicts = await fixture.qualify();
     assert.deepEqual(verdicts.keys().toArray(), Object.keys(PROBED_TOOLS));
     for (const [server, check] of verdicts) {
         assert.equal(check.status, "passed", `${server}: ${check.detail ?? ""}`);
-        assert.match(check.detail ?? "", /in owner\/project answered after [\d,]+ ms\.$/u);
+        assert.match(check.detail ?? "", /in owner\/project answered after [\d,]+ ms: [^.]+\.$/u);
     }
     const report = JSON.stringify(verdicts.values().toArray());
+    assert.match(verdicts.get("code-graph")?.detail ?? "", /holds 1,996 files/u);
+    assert.ok(!report.includes(COMMIT));
     assert.ok(!report.includes("private") && !report.includes(fixture.root), "no answer or path reaches the report");
     assert.deepEqual(
         gateway.calls.map(({ server, workspace }) => ({ server, workspace })),
@@ -87,7 +106,7 @@ test("a tool that answers with a failure is failed, whether MCP or the tool itse
     const answers: Readonly<Record<string, (call: GatewayFixtureCall) => CallToolResult>> = {
         filesystem: () => ({ ...json({ secret: "fixture-private" }), isError: true }),
         commands: () => json({ status: "failed" }),
-        lsp: () => json({ servers: [] }),
+        lsp: () => json({ servers: "unknown" }),
         "code-graph": () => json({ state: "failed" }),
         "cocoindex-code": () => ({ content: [{ type: "text", text: "not JSON" }] })
     };
@@ -100,12 +119,72 @@ test("a tool that answers with a failure is failed, whether MCP or the tool itse
         [
             ["filesystem", "failed"],
             ["commands", "failed"],
-            ["lsp", "passed"],
+            ["lsp", "failed"],
             ["code-graph", "failed"],
             ["cocoindex-code", "failed"]
         ]
     );
     assert.ok(!JSON.stringify(verdicts.values().toArray()).includes("private"));
+});
+
+test("an answer that shows the tool cannot do its work yet is neither working nor broken", async (t) => {
+    using directory = mkdtempDisposableSync(path.join(tmpdir(), "autodev-tool-not-ready-"));
+    const fixture = toolFixture(directory.path);
+    const answers: Readonly<Record<string, Answer>> = {
+        // Another directory is not evidence for this workspace.
+        filesystem: { content: `Allowed directories:\n${fixture.checkout}-other` },
+        commands: { status: "running", idempotencyKey: "fixture" },
+        lsp: { servers: [], unavailable_servers: [{ id: "typescript" }] },
+        "code-graph": { state: "indexing" },
+        "cocoindex-code": { success: true, results: [] }
+    };
+    const gateway = await startLocalGatewayFixture(fixture.codexHome, PROBED_TOOLS, ({ server }) => json(answers[server]!));
+    t.after(() => gateway.close());
+    const verdicts = await fixture.qualify();
+    assert.deepEqual(
+        Array.from(verdicts, ([server, { status }]) => [server, status]),
+        [
+            ["filesystem", "failed"],
+            ["commands", "blocked"],
+            ["lsp", "blocked"],
+            ["code-graph", "blocked"],
+            ["cocoindex-code", "blocked"]
+        ]
+    );
+    assert.match(verdicts.get("code-graph")?.detail ?? "", /answered after [\d,]+ ms, but the graph is not built yet\./u);
+});
+
+test("a workspace that cannot be used does not stop a later one from being tested, and the verdict names it", async (t) => {
+    using directory = mkdtempDisposableSync(path.join(tmpdir(), "autodev-tool-scopes-"));
+    const fixture = toolFixture(directory.path, {
+        earlier: [
+            { id: "owner/no-roles", agentRoles: [] },
+            { id: "owner/stale", localPath: path.join(directory.path, "removed") }
+        ]
+    });
+    const gateway = await startLocalGatewayFixture(fixture.codexHome, PROBED_TOOLS, (call) => json(healthyAnswer(call)));
+    t.after(() => gateway.close());
+    const verdicts = await fixture.qualify();
+    for (const [server, { status, detail = "" }] of verdicts) {
+        assert.equal(status, "passed", `${server}: ${detail}`);
+        assert.match(detail, /in owner\/project answered/u);
+        assert.match(
+            detail,
+            /Not covered: owner\/no-roles grants no delegated role the tool; the gateway did not admit the checkout of owner\/stale\.$/u
+        );
+    }
+    assert.ok(gateway.calls.every(({ workspace }) => workspace === fixture.checkout));
+});
+
+test("a gateway that turns the Runtime's credentials away is broken, not unreachable", async (t) => {
+    using directory = mkdtempDisposableSync(path.join(tmpdir(), "autodev-tool-credentials-"));
+    const fixture = toolFixture(directory.path);
+    const gateway = await startLocalGatewayFixture(fixture.codexHome, PROBED_TOOLS, (call) => json(healthyAnswer(call)), { refuses: ["lsp"] });
+    t.after(() => gateway.close());
+    const verdicts = await fixture.qualify();
+    assert.equal(verdicts.get("lsp")?.status, "failed");
+    assert.match(verdicts.get("lsp")?.detail ?? "", /refused the Runtime's own credentials/u);
+    assert.equal(verdicts.get("commands")?.status, "passed");
 });
 
 test("a call that never reached its tool is not reported as a working or broken one", async (t) => {
@@ -119,7 +198,7 @@ test("a call that never reached its tool is not reported as a working or broken 
 
     const { lsp: _unpublished, ...published } = PROBED_TOOLS;
     const installed = toolFixture(directory.path);
-    const gateway = await startLocalGatewayFixture(installed.codexHome, published, ({ server }) => json(HEALTHY_ANSWERS[server]!));
+    const gateway = await startLocalGatewayFixture(installed.codexHome, published, (call) => json(healthyAnswer(call)));
     t.after(() => gateway.close());
     const verdicts = await installed.qualify();
     assert.equal(verdicts.get("lsp")?.status, "failed", "an installed gateway must publish the surface");
