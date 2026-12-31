@@ -1,10 +1,10 @@
 "use client";
 
-import { useSearchParams } from "next/navigation.js";
 import React from "react";
 
 import { TabNav } from "../../components/tabs/Tabs.ts";
 import { parsePlaytestingScope, type PlaytestingScope, type PlaytestingView, playtestingViewHref } from "./playtesting-url.ts";
+import { useChosenAddress } from "./use-chosen-address.ts";
 
 /**
 The Playtesting views, as links that keep the sessions chosen for review.
@@ -20,7 +20,7 @@ export function PlaytestingViewTabs({
     readonly scope: PlaytestingScope;
     readonly tabs: readonly { readonly id: PlaytestingView; readonly label: string }[];
 }): React.JSX.Element {
-    const address = useSearchParams();
+    const address = useChosenAddress();
     const chosen = address === null ? scope : parsePlaytestingScope({ layout: address.getAll("layout"), sessions: address.getAll("sessions") });
     const current = { ...scope, layout: chosen.layout, selectedEpisodeIds: chosen.selectedEpisodeIds };
     return React.createElement(TabNav, {

@@ -924,6 +924,26 @@ test("a selection survives filters, names every session, and is removed by keybo
     await expect.poll(() => new URL(page.url()).searchParams.has("sessions")).toBe(false);
 });
 
+test("a search or a view opened in the same moment as a choice keeps that choice", async ({ page }) => {
+    await page.goto("/playtesting?view=sessions&workspaceId=fixture%2Fgame");
+    await waitForPageContent(page);
+    const checkbox = page.getByRole("checkbox", { name: "Include session episode-17 in analyst review" });
+    // One task: the router has had no chance to publish the new address.
+    const findingsAddress = await checkbox.evaluate(async (element: HTMLInputElement) => {
+        element.click();
+        await Promise.resolve();
+        const links = [...document.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Playtesting views"] a')];
+        const address = links.find((link) => link.textContent?.includes("Findings"))?.href ?? "";
+        const query = document.querySelector<HTMLInputElement>('[data-session-search] input[name="q"], input[name="q"]');
+        if (query) query.value = "episode";
+        query?.form?.requestSubmit();
+        return address;
+    });
+    expect(new URL(findingsAddress).searchParams.get("sessions")).toBe("episode-17");
+    await expect(page).toHaveURL(/q=episode/u);
+    expect(new URL(page.url()).searchParams.get("sessions")).toBe("episode-17");
+});
+
 test("pressing the review button twice starts one review", async ({ page }) => {
     await page.goto("/playtesting?view=sessions&workspaceId=fixture%2Fgame&sessions=episode-17");
     await waitForPageContent(page);

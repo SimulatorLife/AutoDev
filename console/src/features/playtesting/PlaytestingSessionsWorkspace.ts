@@ -36,6 +36,7 @@ import {
 import { PlaytestingPager } from "./PlaytestingPager.ts";
 import { PlaytestingSelectionField } from "./PlaytestingSelectionField.ts";
 import { PLAYTESTING_SELECTION_PANEL_ID, PlaytestingSelectionPanel } from "./PlaytestingSelectionPanel.ts";
+import { chooseAddress } from "./use-chosen-address.ts";
 
 const SESSIONS_HEADING_ID = "playtesting-episodes-heading";
 
@@ -190,7 +191,7 @@ export function PlaytestingSessionsWorkspace({
         const url = new URL(globalThis.location.href);
         if (nextIds.length === 0) url.searchParams.delete("sessions");
         else url.searchParams.set("sessions", nextIds.join(","));
-        globalThis.history.pushState(null, "", url);
+        chooseAddress(url);
     }, []);
 
     useEffect(() => {
@@ -207,7 +208,7 @@ export function PlaytestingSessionsWorkspace({
     const changeLayout = useCallback(
         (next: PlaytestingLayout) => {
             setLayout(next);
-            globalThis.history.pushState(null, "", playtestingListHref({ ...scope, layout: next }));
+            chooseAddress(playtestingListHref({ ...scope, layout: next }));
         },
         [scope]
     );

@@ -1,7 +1,8 @@
 "use client";
 
-import { useSearchParams } from "next/navigation.js";
 import React from "react";
+
+import { useChosenAddress } from "./use-chosen-address.ts";
 
 /**
 The sessions chosen for analyst review, as a field a filter form submits.
@@ -11,6 +12,6 @@ scope a form was rendered with can be older than the selection. The address is
 read here instead.
 */
 export function PlaytestingSelectionField(): React.JSX.Element | null {
-    const sessions = useSearchParams()?.get("sessions");
+    const sessions = useChosenAddress()?.get("sessions");
     return sessions ? React.createElement("input", { type: "hidden", name: "sessions", value: sessions }) : null;
 }

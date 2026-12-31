@@ -16568,6 +16568,10 @@ test("client behavior stays in explicitly approved interaction islands", () => {
             "Submits the sessions named in the address with a filter form, because choosing one changes the address without a server render."
         ],
         [
+            join("src", "features", "playtesting", "use-chosen-address.ts"),
+            "Reads the live address for the filter forms and view links, because the router publishes a choice made on the page only later."
+        ],
+        [
             join("src", "features", "playtesting", "PlaytestingViewTabs.ts"),
             "Builds the view links from the sessions and layout named in the address, because choosing one changes the address without a server render."
         ],
