@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { MAX_NATIVE_TRANSCRIPT_ROWS, MAX_NATIVE_TRANSCRIPT_TURNS, nativeTranscriptEvidenceSchema } from "@simulatorlife/autodev-core";
+import {
+    MAX_NATIVE_TRANSCRIPT_ROWS,
+    MAX_NATIVE_TRANSCRIPT_TURNS,
+    nativeTranscriptEvidenceSchema,
+    standaloneNativeTranscriptTurnsEvidenceSchema
+} from "@simulatorlife/autodev-core";
 
 import { ClaudeNativeTranscriptAccumulator, summarizeClaudeNativeTranscript } from "../../src/diagnostics/claude-native-transcript.ts";
 
@@ -371,6 +376,28 @@ test("public evidence schema rejects impossible observed, token and event totals
         }
     ]) {
         assert.equal(nativeTranscriptEvidenceSchema.safeParse(invalid).success, false);
+    }
+});
+
+test("transcript and standalone turn schemas enforce the same segment invariants", () => {
+    const evidence = summarizeClaudeNativeTranscript([user("human", "human"), assistant("request", "message")], SESSION);
+    assert.ok(evidence.turns);
+    const turns = evidence.turns;
+    const segment = turns.segments[0];
+    assert.ok(segment);
+    assert.equal(nativeTranscriptEvidenceSchema.safeParse(evidence).success, true);
+    assert.equal(standaloneNativeTranscriptTurnsEvidenceSchema.safeParse(turns).success, true);
+
+    for (const invalidSegment of [
+        { ...segment, index: 1 },
+        { ...segment, boundary: "ended_by_next_start" },
+        { ...segment, firstRequestAt: LATER, lastRequestAt: AT },
+        { ...segment, models: ["duplicate", "duplicate"] },
+        { ...segment, successfulRequests: segment.successfulRequests + 1 }
+    ]) {
+        const invalidTurns = { ...turns, segments: [invalidSegment] };
+        assert.equal(nativeTranscriptEvidenceSchema.safeParse({ ...evidence, turns: invalidTurns }).success, false);
+        assert.equal(standaloneNativeTranscriptTurnsEvidenceSchema.safeParse(invalidTurns).success, false);
     }
 });
 

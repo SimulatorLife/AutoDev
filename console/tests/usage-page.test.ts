@@ -83,6 +83,76 @@ async function renderUsagePage(parameters: UsagePageParameters): Promise<string>
     return renderToStaticMarkup(await UsagePage({ searchParams: Promise.resolve(parameters) }));
 }
 
+test("historical Usage starts the workspace catalog and snapshot reads concurrently", async (t) => {
+    const restoreControl = withControlApiConfig();
+    try {
+        const events: string[] = [];
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+            const url = requestUrl(input);
+            if (isControlOperationRequest(url, "list-workspace-catalog")) {
+                events.push("catalog:start");
+                await new Promise<void>((resolve) => setTimeout(resolve, 150));
+                events.push("catalog:end");
+                return new Response("unavailable", { status: 404 });
+            }
+            if (isControlOperationRequest(url, "get-usage", { scope: "snapshot", range: "7D" })) {
+                events.push("snapshot:start");
+                await new Promise<void>((resolve) => setTimeout(resolve, 150));
+                events.push("snapshot:end");
+                return incurSuccessResponse({
+                    schema: USAGE_API_SCHEMA,
+                    scope: "snapshot",
+                    status: "pending",
+                    observedAt: "2026-12-14T12:00:00.000Z"
+                });
+            }
+            throw new Error(`Unexpected Control API request: ${url}`);
+        });
+
+        const startedAt = performance.now();
+        const markup = await renderUsagePage({ range: "7D" });
+        t.diagnostic(`controlled 150ms reads: ${Math.round(performance.now() - startedAt)}ms; ${events.join(", ")}`);
+        assert.match(markup, /data-usage-telemetry="pending"/u);
+        assert.ok(events.includes("catalog:end") && events.includes("snapshot:start"), events.join(", "));
+        assert.ok(events.indexOf("snapshot:start") < events.indexOf("catalog:end"), "independent reads should overlap");
+    } finally {
+        restoreControl();
+    }
+});
+
+test("historical Usage starts the fleet read before the snapshot settles", async (t) => {
+    const restoreControl = withControlApiConfig();
+    try {
+        const events: string[] = [];
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+            const url = requestUrl(input);
+            if (isControlOperationRequest(url, "list-workspace-catalog")) return new Response("unavailable", { status: 404 });
+            if (isControlOperationRequest(url, "get-recent-session-scan")) {
+                events.push("fleet:start");
+                return new Response("unavailable", { status: 404 });
+            }
+            if (isControlOperationRequest(url, "get-usage", { scope: "snapshot", range: "7D" })) {
+                events.push("snapshot:start");
+                await new Promise<void>((resolve) => setTimeout(resolve, 50));
+                events.push("snapshot:end");
+                return incurSuccessResponse({
+                    schema: USAGE_API_SCHEMA,
+                    scope: "snapshot",
+                    status: "pending",
+                    observedAt: "2026-12-14T12:00:00.000Z"
+                });
+            }
+            throw new Error(`Unexpected Control API request: ${url}`);
+        });
+
+        await renderUsagePage({ range: "7D", view: "sessions" });
+        assert.ok(events.includes("fleet:start") && events.includes("snapshot:end"), events.join(", "));
+        assert.ok(events.indexOf("fleet:start") < events.indexOf("snapshot:end"), "the fleet read should not wait for the snapshot");
+    } finally {
+        restoreControl();
+    }
+});
+
 test("UsagePage reads its historical snapshot through the canonical Runtime operation", async (t) => {
     const restoreControl = withControlApiConfig();
     try {

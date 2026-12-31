@@ -519,6 +519,37 @@ export const scopedCodexTurnDiagnosticsSchema = z
 
 export type ScopedCodexTurnDiagnostics = z.infer<typeof scopedCodexTurnDiagnosticsSchema>;
 
+/**
+Authoritative shared invariants for one native turn segment: its index, its boundary
+shape, its ordered request window, its unique model list, and its request-outcome
+accounting. Coverage-aware usage/operations laws stay with the entry point that owns them.
+*/
+function hasConsistentSegmentInvariants(
+    segment: NativeTurnSegment,
+    index: number,
+    {
+        isLastSegment,
+        isTruncated,
+        turnsCoverage
+    }: {
+        readonly isLastSegment: boolean;
+        readonly isTruncated: boolean;
+        readonly turnsCoverage: NativeTranscriptTurnsEvidence["coverage"];
+    }
+): boolean {
+    const isEndedBoundary = !isLastSegment || isTruncated;
+    const hasExpectedBoundary = isEndedBoundary
+        ? segment.boundary === "ended_by_next_start"
+        : segment.boundary !== "ended_by_next_start" && (turnsCoverage !== "observed" || segment.boundary === "open");
+    return (
+        segment.index === index &&
+        hasExpectedBoundary &&
+        hasOrderedWindow(segment.firstRequestAt, segment.lastRequestAt) &&
+        new Set(segment.models).size === segment.models.length &&
+        segment.requests === segment.successfulRequests + segment.apiErrorRequests + segment.unknownOutcomeRequests
+    );
+}
+
 function hasConsistentTurnSegment(
     segment: NativeTurnSegment,
     index: number,
@@ -534,15 +565,7 @@ function hasConsistentTurnSegment(
         readonly turnsCoverage: NativeTranscriptTurnsEvidence["coverage"];
     }
 ): boolean {
-    const isEndedBoundary = !isLastSegment || isTruncated;
-    if (
-        segment.index !== index ||
-        (isEndedBoundary && segment.boundary !== "ended_by_next_start") ||
-        (!isEndedBoundary && (segment.boundary === "ended_by_next_start" || (turnsCoverage === "observed" && segment.boundary !== "open"))) ||
-        !hasOrderedWindow(segment.firstRequestAt, segment.lastRequestAt) ||
-        new Set(segment.models).size !== segment.models.length ||
-        segment.requests !== segment.successfulRequests + segment.apiErrorRequests + segment.unknownOutcomeRequests
-    ) {
+    if (!hasConsistentSegmentInvariants(segment, index, { isLastSegment, isTruncated, turnsCoverage })) {
         return false;
     }
     if (
@@ -642,16 +665,10 @@ function hasConsistentStandaloneTurnSegment(
         readonly turnsCoverage: NativeTranscriptTurnsEvidence["coverage"];
     }
 ): boolean {
-    const isEndedBoundary = !isLastSegment || isTruncated;
-    if (
-        segment.index !== index ||
-        (isEndedBoundary && segment.boundary !== "ended_by_next_start") ||
-        (!isEndedBoundary && (segment.boundary === "ended_by_next_start" || (turnsCoverage === "observed" && segment.boundary !== "open"))) ||
-        !hasOrderedWindow(segment.firstRequestAt, segment.lastRequestAt) ||
-        new Set(segment.models).size !== segment.models.length ||
-        segment.requests !== segment.successfulRequests + segment.apiErrorRequests + segment.unknownOutcomeRequests ||
-        (segment.requests === 0 && (segment.firstRequestAt !== null || segment.lastRequestAt !== null))
-    ) {
+    if (!hasConsistentSegmentInvariants(segment, index, { isLastSegment, isTruncated, turnsCoverage })) {
+        return false;
+    }
+    if (segment.requests === 0 && (segment.firstRequestAt !== null || segment.lastRequestAt !== null)) {
         return false;
     }
     const isUsageValid =

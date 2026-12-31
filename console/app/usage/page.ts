@@ -854,25 +854,32 @@ async function renderHistoricalUsagePage(
     query: UsageRefreshQuery,
     parameters: UsageSearchParameters,
     config: ControlApiConfig | null,
-    observedProjectCatalog: ObservedProjectCatalog
+    observedProjectCatalogRead: Promise<ObservedProjectCatalog>
 ): Promise<React.JSX.Element> {
     const selectedSpanId = selectedUsageSpanId(parameters);
     const breadcrumbs = usageDetailBreadcrumbs(null, state, selectedSpanId);
-    const snapshotResult =
-        config === null
-            ? null
-            : await fetchUsageOperation({ ...usageOperationQueryForSelection(selection, "snapshot"), waitForResult: false }, config);
-    const snapshot =
-        snapshotResult?.kind === "ok" && snapshotResult.data.scope === "snapshot" && snapshotResult.data.status === "ok"
-            ? { data: snapshotResult.data.data, observedAt: snapshotResult.data.observedAt }
+    const readSnapshot = async () => {
+        const result =
+            config === null
+                ? null
+                : await fetchUsageOperation({ ...usageOperationQueryForSelection(selection, "snapshot"), waitForResult: false }, config);
+        return result?.kind === "ok" && result.data.scope === "snapshot" && result.data.status === "ok"
+            ? { data: result.data.data, observedAt: result.data.observedAt }
             : null;
-    const [traceResult, fleetView, mcpInventory, changeAttribution] = await Promise.all([
+    };
+    const snapshotRead = readSnapshot();
+    const readMetricsContext = async () => {
+        // These panels render inside historical metrics and are only read when
+        // the snapshot is available. They need not wait for the other sources.
+        if ((await snapshotRead) === null) return [undefined, undefined] as const;
+        return Promise.all([loadUsageMcpInventory(config), loadFleetChangeAttribution(state, config)]);
+    };
+    const [observedProjectCatalog, snapshot, traceResult, fleetView, [mcpInventory, changeAttribution]] = await Promise.all([
+        observedProjectCatalogRead,
+        snapshotRead,
         selectedSpanId === undefined ? Promise.resolve(undefined) : fetchTraceDetailOperation(selectedSpanId, config),
-        renderFleetView(state, config ?? null),
-        // The MCP inventory renders inside the historical metrics, so a pending
-        // page has nowhere to show it.
-        snapshot === null ? Promise.resolve(undefined) : loadUsageMcpInventory(config ?? null),
-        snapshot === null ? Promise.resolve(undefined) : loadFleetChangeAttribution(state, config ?? null)
+        renderFleetView(state, config),
+        readMetricsContext()
     ]);
     const traceLookup = traceResult === undefined ? undefined : usageTraceLookup(traceResult);
 
@@ -945,13 +952,13 @@ export default async function UsagePage({ searchParams }: UsagePageProperties): 
     if (state.rawSessionId.length > 0) {
         return renderSessionScopedUsagePage(section, state, parameters, goalLookup, config);
     }
-    const observedProjectCatalog = await readObservedProjectCatalog(config);
+    const observedProjectCatalogRead = readObservedProjectCatalog(config);
     const selection: UsageFilterSelection = state.selection;
     if (!isHistoricalUsageSelection(selection)) {
-        return renderLiveUsagePage(section, selection, { scope: "active-sessions-refresh" }, config, observedProjectCatalog);
+        return renderLiveUsagePage(section, selection, { scope: "active-sessions-refresh" }, config, await observedProjectCatalogRead);
     }
     const query = usageOperationQueryForSelection(selection, "dashboard-refresh");
-    return renderHistoricalUsagePage(section, state, selection, query, parameters, config, observedProjectCatalog);
+    return renderHistoricalUsagePage(section, state, selection, query, parameters, config, observedProjectCatalogRead);
 }
 /**
 MCP server inventory and Runtime usage observations for the Usage page.
