@@ -84,7 +84,7 @@ test("concurrent async writers leave one complete value and no temporary files",
 test("concurrent writer processes never corrupt the file", async (t) => {
     const directory = temporaryDirectory(t, "autodev-atomic-write-");
     const file = path.join(directory, "state.json");
-    const helper = path.resolve("src/files/atomic-write.ts");
+    const helper = new URL("../../src/files/atomic-write.ts", import.meta.url).href;
     const script = path.join(directory, "writer.ts");
     writeFileSync(
         script,

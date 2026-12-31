@@ -567,6 +567,8 @@ test(
             "await running.close();"
         ].join("\n");
         const broker = spawn(NODE, ["--input-type=module", "--eval", brokerScript], {
+            // An evaluated module resolves its packages from where it starts.
+            cwd: import.meta.dirname,
             stdio: "ignore"
         });
         const exited = once(broker, "exit");
