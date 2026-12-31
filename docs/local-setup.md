@@ -170,6 +170,13 @@ files. The report names the role, workspace, time taken, what was shown and the
 workspaces left out, never the answer. It calls no outside documentation server
 and starts no provider turn.
 
+One call per tool says nothing about the other roles and workspaces. Add
+`--workspace <owner/repo>`, `--role <name>` or both to call each tool as every
+role that has it in the scopes you name, or `--every-scope` for all of them.
+Each scope is its own check, with the time of a first and a second call. The
+gateway starts a server process for each, so expect a full run to be slow and
+use memory. Control-C stops a run; the next one carries on from there.
+
 | Verdict       | Meaning                                                 |
 | ------------- | ------------------------------------------------------- |
 | `passed`      | It was seen working.                                    |

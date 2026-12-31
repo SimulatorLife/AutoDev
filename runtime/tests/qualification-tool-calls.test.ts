@@ -6,7 +6,7 @@ import test from "node:test";
 
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 
-import { gatewayToolChecks } from "../src/qualification/checks/gateway-tools.ts";
+import { gatewayScopeChecks, gatewayToolChecks, type ToolScopeSelection } from "../src/qualification/checks/gateway-tools.ts";
 import { runQualification } from "../src/qualification/runner.ts";
 import { mcpGatewayDirectory } from "../src/shared/local-admission.ts";
 import { createWorkspaceCatalogFixture, type GatewayFixtureCall, startLocalGatewayFixture } from "./support/local-gateway-fixture.ts";
@@ -58,18 +58,17 @@ function toolFixture(directory: string, { platform = "darwin", hasCheckout = tru
         ...earlier.map((entry) => ({ baseBranch: "main", enabled: true, agentRoles: null, localPath: checkout, ...entry })),
         { id: "owner/project", baseBranch: "main", enabled: true, agentRoles: null, ...(hasCheckout && { localPath: checkout }) }
     ]);
-    const qualify = async () => {
+    const qualify = async (selection?: ToolScopeSelection) => {
+        const source = { repositoryRoot: fixture.repository, environment: {}, home: fixture.home };
         const run = await runQualification({
             codexHome: fixture.codexHome,
-            home: fixture.home,
+            ...source,
             stateHome: path.join(fixture.root, "state"),
-            repositoryRoot: fixture.repository,
-            environment: {},
             platform,
-            checks: gatewayToolChecks,
+            checks: selection ? gatewayScopeChecks(selection, source) : gatewayToolChecks,
             resume: false
         });
-        return new Map(run.checks.map((check) => [check.id.replace("gateway.tool-call.", ""), check]));
+        return new Map(run.checks.map((check) => [selection ? check.title : check.id.replace("gateway.tool-call.", ""), check]));
     };
     return { ...fixture, checkout, qualify };
 }
@@ -207,4 +206,55 @@ test("a call that never reached its tool is not reported as a working or broken 
     await gateway.close();
     writeFileSync(path.join(mcpGatewayDirectory(installed.codexHome), "gateway.json"), JSON.stringify({ mcpPort: 1 }), { mode: 0o600 });
     assert.deepEqual(await statuses(installed), new Set(["blocked"]), "a gateway that does not answer proves nothing about its tools");
+});
+
+test("an operator can have every tool called as each role that has it, in each workspace", async (t) => {
+    using directory = mkdtempDisposableSync(path.join(tmpdir(), "autodev-tool-matrix-"));
+    const fixture = toolFixture(directory.path, {
+        earlier: [
+            { id: "owner/one-role", agentRoles: ["explorer"] },
+            { id: "owner/remote", localPath: undefined },
+            { id: "owner/stale", agentRoles: ["explorer"], localPath: path.join(directory.path, "removed") }
+        ]
+    });
+    const gateway = await startLocalGatewayFixture(fixture.codexHome, PROBED_TOOLS, (call) =>
+        json(call.role === "worker" && call.server === "code-graph" ? { state: "indexing" } : healthyAnswer(call))
+    );
+    t.after(() => gateway.close());
+
+    const verdicts = await fixture.qualify({});
+    // The explorer has no Commands tool, so its absence is not a verdict.
+    assert.equal(verdicts.get("filesystem for explorer in owner/one-role")?.status, "passed");
+    assert.ok(!verdicts.has("commands for explorer in owner/one-role") && !verdicts.has("filesystem for worker in owner/one-role"));
+    assert.equal(verdicts.get("The local code tools in owner/remote")?.status, "untested");
+    assert.equal(verdicts.get("filesystem for explorer in owner/stale")?.status, "blocked");
+    // One role's tool can be unready while another's works in the same workspace.
+    assert.equal(verdicts.get("code-graph for worker in owner/project")?.status, "blocked");
+    assert.equal(verdicts.get("code-graph for explorer in owner/project")?.status, "passed");
+    assert.match(verdicts.get("commands for worker in owner/project")?.detail ?? "", /commit\. Asked again, it took [\d,]+ ms\.$/u);
+    const ids = Array.from(verdicts.values(), ({ id }) => id);
+    assert.equal(new Set(ids).size, verdicts.size);
+    assert.ok(gateway.calls.every(({ role }) => role !== "orchestrator"));
+
+    const narrowed = await fixture.qualify({ workspaces: ["owner/project"], roles: ["worker"] });
+    assert.deepEqual(
+        narrowed.keys().toArray(),
+        ["filesystem", "commands", "code-graph", "cocoindex-code"].map((server) => `${server} for worker in owner/project`)
+    );
+    await assert.rejects(fixture.qualify({ workspaces: ["owner/disabled"] }), /No such enabled workspace: owner\/disabled\./u);
+    await assert.rejects(fixture.qualify({ roles: ["orchestrator"] }), /No such role with a local code tool: orchestrator\./u);
+});
+
+test("a tool that stops working after its first answer has not passed", async (t) => {
+    using directory = mkdtempDisposableSync(path.join(tmpdir(), "autodev-tool-repeat-"));
+    const fixture = toolFixture(directory.path);
+    let calls = 0;
+    const gateway = await startLocalGatewayFixture(fixture.codexHome, PROBED_TOOLS, (call) => {
+        calls += call.server === "commands" ? 1 : 0;
+        return json(calls === 2 && call.server === "commands" ? { status: "failed" } : healthyAnswer(call));
+    });
+    t.after(() => gateway.close());
+    const verdict = (await fixture.qualify({ roles: ["worker"] })).get("commands for worker in owner/project");
+    assert.equal(verdict?.status, "failed");
+    assert.match(verdict?.detail ?? "", /^Asked a second time: /u);
 });

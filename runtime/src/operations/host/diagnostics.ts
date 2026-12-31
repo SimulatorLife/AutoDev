@@ -154,6 +154,8 @@ export function createGatewayCli(backend: GatewayCommandBackend = defaultGateway
 }
 
 const qualificationAreaSchema = z.enum(QUALIFICATION_AREAS);
+const toolScopeNamesSchema = z.array(z.string()).optional();
+const EVERY_SCOPE_HELP = "Also call each local code tool as every role that has it, in every enabled workspace. Starts many server processes.";
 
 export function createQualifyCli(backend: QualifyCommandBackend = defaultQualifyBackend, isMcpVisible = false) {
     return Cli.create("qualify", {
@@ -161,16 +163,26 @@ export function createQualifyCli(backend: QualifyCommandBackend = defaultQualify
         options: z
             .object({
                 area: z.array(qualificationAreaSchema).optional().describe("Limit the run to one area; repeat to cover several."),
-                resume: z.boolean().default(true).describe("Resume an interrupted run; use --no-resume to re-run every check.")
+                resume: z.boolean().default(true).describe("Resume an interrupted run; use --no-resume to re-run every check."),
+                everyScope: z.boolean().default(false).describe(EVERY_SCOPE_HELP),
+                workspace: toolScopeNamesSchema.describe("Call each local code tool in this workspace; repeat for several."),
+                role: toolScopeNamesSchema.describe("Call each local code tool as this role; repeat for several.")
             })
-            .strict(),
+            .strict()
+            .refine(
+                ({ area, everyScope, workspace, role }) => (!everyScope && !workspace && !role) || !area || area.includes("gateway"),
+                "Tool scopes belong to the gateway area; add --area gateway."
+            ),
         output: qualificationRunSchema,
         ...(!isMcpVisible && { mcp: false }),
         render: (run) => formatQualificationRun(run).join("\n"),
         run: async ({ options }) => {
             const qualifyOptions: QualifyCommandOptions = {
                 ...(options.area && { areas: options.area }),
-                resume: options.resume
+                resume: options.resume,
+                ...((options.everyScope || options.workspace || options.role) && {
+                    toolScopes: { workspaces: options.workspace, roles: options.role }
+                })
             };
             const run = await backend.qualify(qualifyOptions);
             if (run.status !== "passed" && run.status !== "unsupported") process.exitCode = 1;

@@ -8,6 +8,8 @@ an outside vendor, starts a provider turn, writes a file or refreshes an index.
 The vendor documentation servers are left out for that reason, and XACPX and
 goals have checks of their own.
 */
+import { createHash } from "node:crypto";
+
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { isRecord } from "@simulatorlife/autodev-core";
 import { readWorkspaceCatalogFile, resolveWorkspaceCatalogFilePath, type WorkspaceCatalogEntry } from "@simulatorlife/autodev-data";
@@ -126,6 +128,19 @@ function answerObject(result: CallToolResult): Readonly<Record<string, unknown>>
     }
 }
 
+/**
+Where the workspace catalogue is found.
+*/
+type ToolScopeSource = Pick<QualificationContext, "repositoryRoot" | "environment" | "home">;
+
+/**
+The workspaces and roles to call each tool in; every one when not named.
+*/
+export interface ToolScopeSelection {
+    readonly workspaces?: readonly string[] | undefined;
+    readonly roles?: readonly string[] | undefined;
+}
+
 interface ProbeScope {
     readonly workspace: string;
     readonly checkout: string;
@@ -165,7 +180,12 @@ interface ProbeAttempt {
     readonly outcome: GatewayToolCallOutcome;
 }
 
-async function callInScope(probe: ToolProbe, scope: ProbeScope, context: QualificationContext): Promise<ProbeAttempt> {
+async function callInScope(
+    probe: ToolProbe,
+    scope: ProbeScope,
+    context: QualificationContext,
+    timeoutMs = TOOL_CALL_TIMEOUT_MS
+): Promise<ProbeAttempt> {
     const outcome = await callGatewayTool({
         clientName: "autodev-qualification",
         codexHome: context.codexHome,
@@ -175,7 +195,7 @@ async function callInScope(probe: ToolProbe, scope: ProbeScope, context: Qualifi
         tool: probe.tool,
         ...(probe.arguments && { arguments: probe.arguments }),
         checkout: scope.checkout,
-        timeoutMs: TOOL_CALL_TIMEOUT_MS
+        timeoutMs
     });
     return { scope, outcome };
 }
@@ -201,15 +221,19 @@ function judgeOutcome(
     return failed(`${answered} with a failure or without the expected evidence.`, "Call the tool from an agent session to read its answer.");
 }
 
+const UNSUPPORTED_HOST = "The AutoDev MCP gateway service is a macOS LaunchAgent; this host has no supported equivalent.";
+
+function readCatalog({ repositoryRoot, environment, home }: ToolScopeSource) {
+    return readWorkspaceCatalogFile(resolveWorkspaceCatalogFilePath(repositoryRoot, environment, home));
+}
+
 /**
 Call the tool in the first workspace the gateway admits. A refused checkout is
 refused before any call, so the next one is tried after it.
 */
 async function observeToolCall(probe: ToolProbe, context: QualificationContext): Promise<QualificationOutcome> {
-    if (context.platform !== "darwin") {
-        return unsupported("The AutoDev MCP gateway service is a macOS LaunchAgent; this host has no supported equivalent.");
-    }
-    const catalog = readWorkspaceCatalogFile(resolveWorkspaceCatalogFilePath(context.repositoryRoot, context.environment, context.home));
+    if (context.platform !== "darwin") return unsupported(UNSUPPORTED_HOST);
+    const catalog = readCatalog(context);
     if (catalog.status !== "valid") return blocked(`The workspace catalogue is ${catalog.status}.`, "Repair the workspace catalogue first.");
     const name = `${probe.server} ${probe.tool}`;
     const { scopes, skipped } = probeScopes(probe, catalog.workspaces);
@@ -234,3 +258,74 @@ export const gatewayToolChecks: readonly QualificationCheck[] = TOOL_PROBES.map(
     title: probe.title,
     run: (context) => observeToolCall(probe, context)
 }));
+
+/**
+Call the tool twice in one scope: the first call may have to start its server,
+and the second shows what the tool costs once it runs.
+*/
+async function observeScope(probe: ToolProbe, scope: ProbeScope, context: QualificationContext): Promise<QualificationOutcome> {
+    if (context.platform !== "darwin") return unsupported(UNSUPPORTED_HOST);
+    const call = `${probe.server} ${probe.tool} as ${scope.role} in ${scope.workspace}`;
+    const refused = blocked(`The gateway did not admit the checkout of ${scope.workspace}.`, "Check the checkout path of the workspace.");
+    const first = await callInScope(probe, scope, context);
+    if (first.outcome.status === "workspace_not_admitted") return refused;
+    const verdict = judgeOutcome(probe, call, first.outcome);
+    if (verdict.status !== "passed" || first.outcome.status !== "answered") return verdict;
+    const again = await callInScope(probe, scope, context, TOOL_CALL_TIMEOUT_MS - first.outcome.durationMs);
+    if (again.outcome.status === "workspace_not_admitted") return refused;
+    const repeated = judgeOutcome(probe, call, again.outcome);
+    if (repeated.status !== "passed" || again.outcome.status !== "answered") {
+        return { ...repeated, detail: `Asked a second time: ${repeated.detail ?? ""}` };
+    }
+    return passed(`${verdict.detail ?? ""} Asked again, it took ${again.outcome.durationMs.toLocaleString("en-US")} ms.`);
+}
+
+/**
+A check's identity in the journal is bounded, and a workspace's name is not.
+*/
+function scopeCheck(workspace: string, scope: string, title: string, run: QualificationCheck["run"]): QualificationCheck {
+    const key = createHash("sha256").update(workspace).digest("hex").slice(0, 12);
+    return { id: `gateway.tool-scope.${key}.${scope}`, area: "gateway", title: `${title} in ${workspace}`.slice(0, 200), run };
+}
+
+function workspaceScopeChecks(workspace: WorkspaceCatalogEntry, roles: readonly string[] | undefined): QualificationCheck[] {
+    const checks = TOOL_PROBES.flatMap((probe) =>
+        rolesGrantedTool(probe.server, probe.tool, workspace.agentRoles)
+            .filter(({ name }) => roles?.includes(name) ?? true)
+            .flatMap(({ name }) => {
+                const checkout = workspace.localPath?.trim();
+                if (!checkout) return [];
+                const scope = { workspace: workspace.id, checkout, role: name };
+                return scopeCheck(workspace.id, `${name}.${probe.server}`, `${probe.server} for ${name}`, (context) =>
+                    observeScope(probe, scope, context)
+                );
+            })
+    );
+    if (checks.length > 0) return checks;
+    const reason = workspace.localPath?.trim() ? "no selected role may use a local code tool there" : "it has no local checkout";
+    return [scopeCheck(workspace.id, "none", "The local code tools", () => untested(`Nothing was called: ${reason}.`))];
+}
+
+function assertKnown(kind: string, named: readonly string[] | undefined, known: ReadonlySet<string>): void {
+    const unknown = named?.filter((name) => !known.has(name)) ?? [];
+    if (unknown.length > 0) throw new Error(`No such ${kind}: ${unknown.join(", ")}. Choose from: ${[...known].join(", ")}.`);
+}
+
+/**
+One check for each local code tool, role and enabled workspace selected.
+
+The gateway starts a server process for each of these, so they are run only
+when an operator asks for them. A workspace where nothing can be called has a
+check that says so.
+*/
+export function gatewayScopeChecks(selection: ToolScopeSelection, source: ToolScopeSource): readonly QualificationCheck[] {
+    const catalog = readCatalog(source);
+    if (catalog.status !== "valid") throw new Error(`The workspace catalogue is ${catalog.status}.`);
+    const enabled = catalog.workspaces.filter((workspace) => workspace.enabled);
+    const roles = TOOL_PROBES.flatMap(({ server, tool }) => rolesGrantedTool(server, tool, null).map(({ name }) => name));
+    assertKnown("enabled workspace", selection.workspaces, new Set(enabled.map(({ id }) => id)));
+    assertKnown("role with a local code tool", selection.roles, new Set(roles));
+    return enabled
+        .filter(({ id }) => selection.workspaces?.includes(id) ?? true)
+        .flatMap((workspace) => workspaceScopeChecks(workspace, selection.roles));
+}

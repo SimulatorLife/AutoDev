@@ -220,4 +220,14 @@ test("qualify repeatable areas and resume defaults are parsed by the canonical C
 
     await invoke(cli, ["--json"]);
     assert.deepEqual(received[1], { resume: true });
+
+    await invoke(cli, ["--workspace", "owner/project", "--role", "worker", "--json"]);
+    assert.deepEqual(received[2], { resume: true, toolScopes: { workspaces: ["owner/project"], roles: ["worker"] } });
+    await invoke(cli, ["--every-scope", "--json"]);
+    assert.deepEqual(received[3], { resume: true, toolScopes: { workspaces: undefined, roles: undefined } });
+
+    // A run limited to another area would leave the asked-for calls out.
+    const contradictory = await invoke(cli, ["--area", "runtime", "--every-scope", "--json"]);
+    assert.equal(contradictory.exitCode, 1);
+    assert.equal(received.length, 4);
 });

@@ -30526,6 +30526,19 @@ export interface operations {
                     @default true
                     */
                     resume?: boolean;
+                    /**
+                    @description Also call each local code tool as every role that has it, in every enabled workspace. Starts many server processes.
+                    @default false
+                    */
+                    everyScope?: boolean;
+                    /**
+                    @description Call each local code tool in this workspace; repeat for several.
+                    */
+                    workspace?: string[];
+                    /**
+                    @description Call each local code tool as this role; repeat for several.
+                    */
+                    role?: string[];
                 };
             };
         };

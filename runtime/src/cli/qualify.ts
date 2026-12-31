@@ -12,11 +12,17 @@ import { type QualificationArea, type QualificationRun } from "@simulatorlife/au
 import { autodevStateHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
+import { gatewayScopeChecks, type ToolScopeSelection } from "../qualification/checks/gateway-tools.ts";
+import { defaultQualificationChecks } from "../qualification/checks/index.ts";
 import { runQualification } from "../qualification/runner.ts";
 
 export interface QualifyCommandOptions {
     readonly areas?: readonly QualificationArea[];
     readonly resume?: boolean;
+    /**
+    Also call each local code tool as these roles in these workspaces.
+    */
+    readonly toolScopes?: ToolScopeSelection;
 }
 
 export interface QualifyCommandBackend {
@@ -34,12 +40,12 @@ export const defaultQualifyBackend: QualifyCommandBackend = {
     qualify: (options) => {
         const environment = process.env;
         const home = environment.HOME?.trim() || homedir();
+        const source = { home, repositoryRoot: resolveRuntimeSourceRoot(import.meta.dirname), environment };
         return runQualification({
+            ...source,
             codexHome: runtimeHome(environment),
-            home,
             stateHome: autodevStateHome(environment, home),
-            repositoryRoot: resolveRuntimeSourceRoot(import.meta.dirname),
-            environment,
+            ...(options.toolScopes && { checks: [...defaultQualificationChecks(), ...gatewayScopeChecks(options.toolScopes, source)] }),
             ...(options.areas && { areas: options.areas }),
             ...(options.resume !== undefined && { resume: options.resume })
         });
