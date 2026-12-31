@@ -41,6 +41,10 @@ class FixtureGithub {
     branch = "autodev/fix-login";
     checks = "SUCCESS";
     isOpened = false;
+    /**
+    The kind of GraphQL document GitHub fails to answer.
+    */
+    failure: "query" | "mutation" | null = null;
 
     readonly fetch: typeof fetch = async (input, init) => {
         const url = new URL(String(input));
@@ -87,6 +91,7 @@ class FixtureGithub {
     }
 
     private graphql(body: { readonly query: string; readonly variables: Record<string, string> }): Response {
+        if (this.failure && body.query.trimStart().startsWith(this.failure)) return new Response("bad gateway", { status: 502 });
         if (!body.query.includes("mutation")) return Response.json({ data: { repository: { pullRequest: this.pullRequest() } } });
         const reply = { body: body.variables.body ?? "", viewerDidAuthor: true };
         this.threads.find((thread) => thread.id === body.variables.thread)?.replies.push(reply);
@@ -254,6 +259,18 @@ test("a change GitHub refuses reports GitHub's own reason, and a lost answer is 
         reason: "unavailable",
         message: "GitHub could not be reached. The change may have been made; read the pull request before trying again."
     });
+});
+
+test("only a lost answer to a change says that the change may have been made", async (t) => {
+    const { call, github } = await connect(t);
+    github.threads.push({ id: "thread-1", replies: [] });
+    const reply = { number: 7, thread: "thread-1", body: "Handled." };
+    github.failure = "mutation";
+    const lost = await call("answer_review_thread", reply);
+    assert.equal(lost.isError, true);
+    assert.equal(lost.text, "GitHub answered HTTP 502. The change may have been made; read the pull request before trying again.");
+    github.failure = "query";
+    assert.equal((await call("get_pull_request", { number: 7 })).text, "GitHub answered HTTP 502.");
 });
 
 test("the launcher starts the server for the workspace it runs in", async (t) => {
