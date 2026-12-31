@@ -1,7 +1,21 @@
 import { randomUUID } from "node:crypto";
 import { connect as connectUnixSocket, createServer, type Socket } from "node:net";
 
-import { isRecord, type ManagedTurnReservation, ManagedTurnReservations, ObservedTurns, observedTurnsSchema } from "@simulatorlife/autodev-core";
+import {
+    isCodexNativeThreadId,
+    isRecord,
+    type ManagedTurnReservation,
+    ManagedTurnReservations,
+    ObservedTurns,
+    observedTurnsSchema
+} from "@simulatorlife/autodev-core";
+import {
+    AGENT_ACTIVITY_TTL_MS,
+    createAgentActivityTracker,
+    createNativeTurnHeartbeat,
+    type NativeCodexActivityProjection,
+    nativeCodexActivityProjectionSchema
+} from "@simulatorlife/autodev-runtime/agents";
 import { isOpencliProvider, queryOpencliRoleTurn } from "@simulatorlife/autodev-runtime/providers/opencli-role";
 import { type ConcurrencyDenialRecord, SUBAGENT_SLOT_KIND } from "@simulatorlife/autodev-runtime/router/concurrency";
 import {
@@ -13,6 +27,8 @@ import {
 import { effectiveStateFile, RouterPersistence } from "@simulatorlife/autodev-runtime/router/persistence";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
+import { operatorCodexHome } from "../shared/codex-login.ts";
+import { nativeCodexHookObservationSchema } from "../shared/native-session-observation.ts";
 import {
     SHARED_ROUTER_STATE_CONTRACT_VERSION,
     SHARED_ROUTER_STATE_RPC_ACTIONS,
@@ -28,6 +44,7 @@ import {
 } from "./cooldown/shared-delta.ts";
 import type { IngressAdmission } from "./ingress-maintenance.ts";
 import type { ManagedTransportReadiness } from "./managed-transport-readiness.ts";
+import { observeNativeCodexRoot } from "./native-codex-observation.ts";
 import { mergeQuotaPollPersistence, QuotaPoll } from "./quota-poll.ts";
 import { type DiscoveredProviderModel, loadRoutingConfig, NO_EXCLUDED_CANDIDATES, type RoutingConfig, RoutingPolicy } from "./routing.ts";
 import { SpecializedTurnRecovery, specializedTurnRecoveryDirectory } from "./specialized-turn-recovery.ts";
@@ -134,6 +151,7 @@ export interface SharedRouterStateSnapshot {
     cooldownObservation: CooldownRevisionObservation;
     subagentSlotsByGeneration: Record<string, Record<string, number>>;
     activeProviderRequestsByGeneration: Record<string, Record<string, number>>;
+    nativeCodexActivity: NativeCodexActivityProjection[];
 }
 
 interface RpcRequestMessage {
@@ -250,6 +268,7 @@ export class SharedRouterStateServer {
         apply_cooldown_delta: (socket, payload, client) => this.handleApplyCooldownDelta(socket, payload, client),
         update_active_provider_requests: (socket, payload) => this.handleUpdateActiveProviderRequests(socket, payload),
         report_observed_turns: (_socket, payload, client) => this.handleReportObservedTurns(payload, client),
+        report_native_codex_event: (_socket, payload, client) => this.handleReportNativeCodexEvent(payload, client),
         report_persisted_sections: (_socket, payload) => this.handleReportPersistedSections(payload)
     };
     private readonly persistence: RouterPersistence;
@@ -272,7 +291,13 @@ export class SharedRouterStateServer {
     private readonly activeProviderRequestsByGeneration = new Map<string, Map<string, number>>();
     private subagentSlotSeq = 0;
     private readonly observedTurns = new ObservedTurns();
-    private readonly managedTurns = new ManagedTurnReservations(() => this.observedTurns.active(Date.now()));
+    // Native Codex turn boundaries and rollout heartbeats belong to the stable
+    // ingress, not a serving worker. A successor mirrors their activity.
+    private readonly nativeCodexActivity = createAgentActivityTracker();
+    private readonly nativeCodexHeartbeat = createNativeTurnHeartbeat(this.nativeCodexActivity, {
+        intervalMs: Math.max(1, Math.floor(AGENT_ACTIVITY_TTL_MS / 3))
+    });
+    private readonly managedTurns = new ManagedTurnReservations(() => this.activeObservedTurns());
     private readonly closedGenerationAdmissions = new Set<string>();
     private admission: IngressAdmission = "open";
     private readonly recoveryDirectory: string;
@@ -300,6 +325,10 @@ export class SharedRouterStateServer {
             debounceMs: 500,
             getSnapshot: () => this.buildDiskSnapshot(),
             restoreSection: (section, value) => this.restoreDiskSection(section, value)
+        });
+        this.nativeCodexActivity.setObservedTurnsListener(() => {
+            this.version += 1;
+            this.broadcast();
         });
         this.cooldowns.setMutationListener(() => {
             this.version += 1;
@@ -464,9 +493,10 @@ export class SharedRouterStateServer {
             snapshot: this.snapshot()
         };
         const wire = `${JSON.stringify(message)}\n`;
-        for (const socket of this.clients.keys()) {
-            if (socket === excludingSocket || socket.destroyed) continue;
-            socket.write(wire);
+        const allocationWire = `${JSON.stringify({ ...message, snapshot: { ...message.snapshot, nativeCodexActivity: [] } })}\n`;
+        for (const [socket, client] of this.clients) {
+            if (socket === excludingSocket || socket.destroyed || !client.generationId) continue;
+            socket.write(client.isStandalone ? allocationWire : wire);
         }
     }
 
@@ -504,9 +534,12 @@ export class SharedRouterStateServer {
     }
 
     private handleHello(socket: Socket, payload: Record<string, unknown>, client: ClientRegistration | undefined): unknown {
-        this.clients.set(socket, resolveHelloIdentity(payload, client));
+        const registration = resolveHelloIdentity(payload, client);
+        this.clients.set(socket, registration);
+        const snapshot = this.snapshot();
         return {
-            ...this.snapshot(),
+            ...snapshot,
+            ...(registration.isStandalone && { nativeCodexActivity: [] }),
             sharedStateContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION,
             sharedStateCapabilities: [...SHARED_ROUTER_STATE_RPC_ACTIONS]
         };
@@ -860,8 +893,30 @@ export class SharedRouterStateServer {
     */
     private handleReportObservedTurns(payload: Record<string, unknown>, client: ClientRegistration | undefined): unknown {
         if (!client?.generationId || client.isStandalone) throw new Error("Invalid observed turn report.");
-        this.observedTurns.report(observedTurnsSchema.parse(payload.turns));
+        const turns = observedTurnsSchema.parse(payload.turns);
+        // Exact native Codex activity has no worker-snapshot mutation path.
+        if (turns.some((turn) => turn.provider === "codex" && isCodexNativeThreadId(turn.subject))) {
+            throw new Error("Exact native Codex observations require a lifecycle receipt.");
+        }
+        this.observedTurns.report(turns);
         return { ok: true };
+    }
+
+    private handleReportNativeCodexEvent(payload: Record<string, unknown>, client: ClientRegistration | undefined): unknown {
+        if (!this.closeSocket || !client?.generationId || client.isStandalone || this.isGenerationRetired(client.generationId)) {
+            throw new Error("Invalid native Codex lifecycle receipt.");
+        }
+        return observeNativeCodexRoot(nativeCodexHookObservationSchema.parse(payload.receipt), operatorCodexHome(), {
+            tracker: this.nativeCodexActivity,
+            heartbeat: this.nativeCodexHeartbeat
+        });
+    }
+
+    private activeObservedTurns() {
+        const at = Date.now();
+        const exact = this.nativeCodexActivity.listObservedTurns(at).filter((turn) => turn.isActive);
+        const covered = new Set(exact.map(({ subject }) => subject));
+        return [...exact, ...this.observedTurns.active(at).filter(({ subject }) => !covered.has(subject))];
     }
 
     private async handleReportPersistedSections(payload: Record<string, unknown>): Promise<unknown> {
@@ -919,7 +974,8 @@ export class SharedRouterStateServer {
             cooldowns: this.cooldowns.snapshotSyncState(),
             cooldownObservation: this.cooldownObservation(),
             subagentSlotsByGeneration,
-            activeProviderRequestsByGeneration
+            activeProviderRequestsByGeneration,
+            nativeCodexActivity: this.nativeCodexActivity.nativeCodexActivityProjection()
         };
     }
 
@@ -1113,6 +1169,8 @@ export class SharedRouterStateServer {
             await closeSocket();
         } finally {
             this.clients.clear();
+            this.nativeCodexHeartbeat.close();
+            this.nativeCodexActivity.reset();
             this.specializedRecovery?.close();
             this.specializedRecovery = null;
         }
@@ -1246,6 +1304,7 @@ export class SharedRouterStateClient {
             if (isNegotiated) {
                 if (
                     !isCooldownRevisionObservation(snapshot.cooldownObservation) ||
+                    !nativeCodexActivityProjectionSchema.safeParse(snapshot.nativeCodexActivity).success ||
                     snapshot.cooldownObservation.epoch !== this.latestSnapshot?.cooldownObservation.epoch
                 ) {
                     this.close("epoch_mismatch");
@@ -1359,6 +1418,8 @@ export class SharedRouterStateClient {
         if (
             !isCooldownRevisionObservation(initial.cooldownObservation) ||
             !isCooldownRevisionObservation(snapshot.cooldownObservation) ||
+            !nativeCodexActivityProjectionSchema.safeParse(initial.nativeCodexActivity).success ||
+            !nativeCodexActivityProjectionSchema.safeParse(snapshot.nativeCodexActivity).success ||
             initial.cooldownObservation.epoch !== snapshot.cooldownObservation.epoch
         ) {
             throw new Error("Router shared-state handshake lacks a consistent cooldown authority observation.");

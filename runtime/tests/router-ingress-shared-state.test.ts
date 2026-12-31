@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { closeSync, existsSync } from "node:fs";
-import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { connect as connectUnixSocket, createServer as createUnixServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -21,6 +21,8 @@ import {
     roleEligibilitySnapshotSchema
 } from "@simulatorlife/autodev-core";
 
+import { AGENT_ACTIVITY_TTL_MS, createAgentActivityTracker } from "../src/agents/agent-activity.ts";
+import type { NativeTurnHeartbeat } from "../src/agents/native-turn-heartbeat.ts";
 import { COOLDOWN_CONFIG, type CooldownConfig, type CooldownSyncDelta, ProviderCooldowns } from "../src/router/cooldown/index.ts";
 import { createCooldownDeltaRequest } from "../src/router/cooldown/shared-delta.ts";
 import { startRouterIngressProcess } from "../src/router/ingress-process.ts";
@@ -938,6 +940,7 @@ test("a worker without its assigned listening XACPX endpoint cannot replace a he
         assert.equal(initialStatus.body.xacpxSocketPath, xacpxSocket);
         assert.equal(initialStatus.body.sharedStateSocketPath, path.join(path.dirname(controlSocket), "shared-state.sock"));
         assert.equal(initialStatus.body.sharedStateContractVersion, SHARED_ROUTER_STATE_CONTRACT_VERSION);
+        assert.deepEqual(initialStatus.body.sharedStateCapabilities, SHARED_ROUTER_STATE_RPC_ACTIONS);
 
         for (const mode of ["missing", "wrong", "unbound"] as const) {
             const candidate = publishRouterWorker(releases, workerHarnessSource({ xacpxAnnouncement: mode }));
@@ -1215,7 +1218,7 @@ test("workers reject unversioned shared state before applying a snapshot or admi
     }
 });
 
-test("v13 workers refuse the previous v12 shared-state contract before publishing state", async () => {
+test("workers refuse the immediately preceding shared-state contract before publishing state", async () => {
     const directory = await mkdtemp(path.join(tmpdir(), "ad-v12-effort-"));
     const socketPath = path.join(directory, "state.sock");
     const owner = new SharedRouterStateServer({
@@ -1493,7 +1496,7 @@ test("workers reject shared-state ingress missing any required RPC capability ev
                     result: {
                         ...snapshot,
                         sharedStateContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION,
-                        sharedStateCapabilities: ["hello"]
+                        sharedStateCapabilities: SHARED_ROUTER_STATE_RPC_ACTIONS.filter((action) => action !== "report_native_codex_event")
                     }
                 }) + "\n"
             );
@@ -1510,7 +1513,7 @@ test("workers reject shared-state ingress missing any required RPC capability ev
             server.once("error", reject);
             server.listen(socketPath, resolve);
         });
-        await assert.rejects(client.connectAndSync(), /Incompatible Router shared-state capabilities.*reserve_managed_turn/u);
+        await assert.rejects(client.connectAndSync(), /Incompatible Router shared-state capabilities.*report_native_codex_event/u);
     } finally {
         client.close();
         await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -1663,6 +1666,122 @@ test("sessions users start themselves occupy provider capacity for new managed t
         a.close();
         b.close();
         await server.close();
+        await rm(directory, { recursive: true, force: true });
+    }
+});
+
+test("native Codex lifecycle and occupancy survive worker replacement without old-heartbeat replay", async (t) => {
+    const directory = await mkdtemp(path.join(tmpdir(), "ad-native-codex-owner-"));
+    const root = await realpath(directory);
+    const turns = managedTurnFixture();
+    const socketPath = path.join(root, "state.sock");
+    const previousHome = process.env.CODEX_HOME;
+    const previousAuth = process.env.CODEX_ROUTER_AUTH_FILE;
+    const authFile = path.join(root, "auth.json");
+    process.env.CODEX_HOME = root;
+    process.env.CODEX_ROUTER_AUTH_FILE = authFile;
+    const sessionId = "01924ba1-0123-7000-8000-000000000001";
+    const sessions = path.join(root, "sessions");
+    const rolloutPath = path.join(sessions, `rollout-fixture-${sessionId}.jsonl`);
+    await mkdir(sessions, { mode: 0o700 });
+    await writeFile(authFile, JSON.stringify({ tokens: { access_token: "fixture-only", account_id: "fixture-account" } }), { mode: 0o600 });
+    const header = (account: string) =>
+        JSON.stringify({
+            type: "session_meta",
+            timestamp: new Date().toISOString(),
+            payload: { id: sessionId, originator: "Codex Desktop", model_provider: "openai", account_scoped: true, creator_account_id: account }
+        }) + "\n";
+    await writeFile(rolloutPath, header("fixture-account"), { mode: 0o600 });
+    const at = Date.now();
+    t.mock.timers.enable({ apis: ["Date"], now: at });
+    const retired = new Set<string>();
+    const server = new SharedRouterStateServer({
+        socketPath,
+        stateFile: () => path.join(root, "state.json"),
+        isGenerationRetired: (id) => retired.has(id)
+    });
+    const mirror = createAgentActivityTracker();
+    const a = new SharedRouterStateClient({ socketPath, generationId: "a", onSync: () => {} });
+    const b = new SharedRouterStateClient({
+        socketPath,
+        generationId: "b",
+        onSync: (state) => mirror.replaceNativeCodexActivity(state.nativeCodexActivity)
+    });
+    const c = new SharedRouterStateClient({ socketPath, generationId: "c", onSync: () => {} });
+    const lifecycle = (client: SharedRouterStateClient, event: "prompt" | "stop", turnId: string, observedAt = Date.now()) =>
+        client.call("report_native_codex_event", {
+            receipt: { kind: "codex_root_hook", sessionId, event, turnId, transcriptPath: rolloutPath, observedAt, workspace: null }
+        });
+    const reserve = (id: string, client = b, subject = id) => turns.reserve(client, id, subject, "independent-parent", "codex", "gpt-6-luna");
+    const staleWorkerReport = () =>
+        a.call("report_observed_turns", {
+            turns: [{ subject: sessionId, provider: "codex", isActive: true, observedAt: at, expiresAt: Date.now() + AGENT_ACTIVITY_TTL_MS }]
+        });
+    try {
+        await server.listen();
+        await Promise.all([a.connectAndSync(), b.connectAndSync()]);
+        await a.call("patch_routing_policy", {
+            routingPolicy: {
+                providerLimits: { codex: { perSession: null, acrossSessions: 1 } }
+            }
+        });
+        await a.call("report_persisted_sections", {
+            sections: { providerModelDiscovery: { providers: [{ provider: "codex", models: [{ id: "gpt-6-luna" }] }] } }
+        });
+        assert.equal(((await lifecycle(a, "prompt", "one")) as { outcome: string }).outcome, "accepted");
+        assert.deepEqual(await reserve("blocked"), { reason: "agent_limit_across_sessions" });
+        // The next worker can read and stop the same authority-owned turn,
+        // even if quota-account attribution is no longer established.
+        assert.equal(mirror.getState(sessionId), "active");
+        assert.deepEqual(await reserve("same-subject", b, sessionId), { reason: null }, "one physical subject counts once");
+        assert.deepEqual(await turns.release(b, "same-subject"), { ok: true });
+        await writeFile(rolloutPath, header("other-account"), { mode: 0o600 });
+        const stopped = (await lifecycle(b, "stop", "one")) as { outcome: string; observed: { provider: unknown } };
+        assert.equal(stopped.outcome, "accepted");
+        assert.equal(stopped.observed.provider, null);
+        assert.equal(mirror.getState(sessionId), "user_wait");
+        assert.deepEqual(await reserve("after-stop"), { reason: null });
+        assert.deepEqual(await turns.release(b, "after-stop"), { ok: true });
+        // Distinct exact IDs can start on the same host millisecond, but the
+        // rejected old ID and worker snapshot cannot clear or revive them.
+        await writeFile(rolloutPath, header("fixture-account"), { mode: 0o600 });
+        assert.equal(((await lifecycle(b, "prompt", "two", at)) as { outcome: string }).outcome, "accepted");
+        assert.deepEqual(await lifecycle(a, "stop", "one", at), { outcome: "rejected" });
+        await assert.rejects(staleWorkerReport(), /require a lifecycle receipt/u);
+        assert.deepEqual(await reserve("new-turn"), { reason: "agent_limit_across_sessions" });
+        retired.add("b");
+        server.purgeGeneration("b");
+        b.close();
+        await c.connectAndSync();
+        assert.equal(c.currentSnapshot?.nativeCodexActivity[0]?.state, "active");
+        // Execute the actual ingress-owned heartbeat body deterministically,
+        // rather than sleeping for its production interval. Neither old
+        // worker can prolong this turn, but the private file still can.
+        const ownerHeartbeat = Reflect.get(server, "nativeCodexHeartbeat") as NativeTurnHeartbeat;
+        for (let index = 0; index < 3; index++) {
+            t.mock.timers.tick(Math.floor(AGENT_ACTIVITY_TTL_MS / 2));
+            await utimes(rolloutPath, Date.now() / 1000, Date.now() / 1000);
+            ownerHeartbeat.beat();
+            assert.deepEqual(await reserve(`still-active-${index}`, c), { reason: "agent_limit_across_sessions" });
+        }
+        assert.equal(((await lifecycle(c, "stop", "two")) as { outcome: string }).outcome, "accepted");
+        // Once terminal evidence expires, no worker heartbeat/snapshot is
+        // capable of creating a Codex turn, and old original hook times fail.
+        t.mock.timers.tick(AGENT_ACTIVITY_TTL_MS + 1);
+        assert.deepEqual(await lifecycle(c, "prompt", "one", at), { outcome: "rejected" });
+        await assert.rejects(staleWorkerReport(), /require a lifecycle receipt/u);
+        assert.deepEqual(await reserve("after-ttl", c), { reason: null });
+        assert.deepEqual(await turns.release(c, "after-ttl"), { ok: true });
+    } finally {
+        turns.close();
+        a.close();
+        b.close();
+        c.close();
+        await server.close();
+        if (previousHome === undefined) delete process.env.CODEX_HOME;
+        else process.env.CODEX_HOME = previousHome;
+        if (previousAuth === undefined) delete process.env.CODEX_ROUTER_AUTH_FILE;
+        else process.env.CODEX_ROUTER_AUTH_FILE = previousAuth;
         await rm(directory, { recursive: true, force: true });
     }
 });

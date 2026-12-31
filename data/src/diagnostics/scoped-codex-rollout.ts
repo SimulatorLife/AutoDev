@@ -196,7 +196,7 @@ interface NativeCodexRootSource {
     readonly expectedAccountId: string | null;
 }
 
-export interface NativeCodexRootEvidence {
+interface NativeCodexRootHeader {
     readonly clientSurface: "codex_desktop" | "codex_cli" | "codex_exec" | "codex_vscode";
     /**
     A known managed provider lane only when account and provider both match.
@@ -204,7 +204,11 @@ export interface NativeCodexRootEvidence {
     readonly provider: "codex" | null;
 }
 
-function projectNativeCodexRootHeader(raw: unknown, source: NativeCodexRootSource): NativeCodexRootEvidence | null {
+export interface NativeCodexRootEvidence extends NativeCodexRootHeader {
+    readonly fileIdentity: { readonly dev: string; readonly ino: string };
+}
+
+function projectNativeCodexRootHeader(raw: unknown, source: NativeCodexRootSource): NativeCodexRootHeader | null {
     if (!isRecord(raw) || raw.type !== "session_meta" || !isRecord(raw.payload)) return null;
     const meta = raw.payload;
     if (
@@ -261,7 +265,7 @@ export function readNativeCodexRootEvidence(source: NativeCodexRootSource): Nati
             return null;
         const before = lstatSync(file, { bigint: true });
         if (!before.isFile()) return null;
-        let evidence: NativeCodexRootEvidence | null = null;
+        const projection: { evidence: NativeCodexRootHeader | null } = { evidence: null };
         const read = readPrivateFirstLine(file, {
             maxBytes: MAX_SCOPED_HEADER_BYTES,
             directoryPolicy: "private-ancestor",
@@ -270,15 +274,22 @@ export function readNativeCodexRootEvidence(source: NativeCodexRootSource): Nati
             firstLineAdmission: {
                 maxBytes: MAX_SCOPED_HEADER_BYTES,
                 accept: (line) => {
-                    evidence = projectNativeCodexRootHeader(JSON.parse(line) as unknown, source);
-                    return evidence !== null;
+                    projection.evidence = projectNativeCodexRootHeader(JSON.parse(line) as unknown, source);
+                    return projection.evidence !== null;
                 }
             }
         });
         if (!read.ok || realpathSync(file) !== file) return null;
         const after = lstatSync(file, { bigint: true });
-        if (!after.isFile() || after.dev !== before.dev || after.ino !== before.ino || !isPrivateOwnedDirectory(source.nativeRoot)) return null;
-        return evidence;
+        if (
+            !after.isFile() ||
+            after.dev !== before.dev ||
+            after.ino !== before.ino ||
+            !isPrivateOwnedDirectory(source.nativeRoot) ||
+            projection.evidence === null
+        )
+            return null;
+        return { ...projection.evidence, fileIdentity: { dev: String(after.dev), ino: String(after.ino) } };
     } catch {
         return null;
     }

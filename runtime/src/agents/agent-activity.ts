@@ -1,15 +1,18 @@
 import {
     CHATGPT_OBSERVED_PROVIDER,
     type ClientSurface,
+    CODEX_NATIVE_SESSION_CLIENTS,
     CONTROL_API_LIVE_SESSION_IDENTITY_LIMIT,
     isCodexNativeSessionClient,
+    isCodexNativeThreadId,
     mergeNativeWorkspaceObservation,
     type ObservedTurn,
     resolveDurationMs,
     safeAutoDevelopmentSessionId
 } from "@simulatorlife/autodev-core";
+import { z } from "zod";
 
-import { nativeSessionIdentity, type NativeSessionObservation } from "../shared/native-session-observation.ts";
+import { nativeSessionIdentity, type NativeSessionObservation, OBSERVED_WORKSPACE } from "../shared/native-session-observation.ts";
 import { compareStrings } from "../shared/sorting.ts";
 
 /**
@@ -92,6 +95,15 @@ const LIFECYCLE_EVENT_STATES = new Set(["user_wait", "subagent_wait", "tool_wait
 Bound on retained per-record idempotency markers, so a long-lived subject cannot grow without bound.
 */
 const MAX_TRACKED_EVENT_IDS = 64;
+// Exact native turn receipts are retained through their admissible delivery
+// horizon. Never evict one early just to admit another native observation.
+const MAX_NATIVE_TURN_RECEIPTS = 1024;
+const MAX_NATIVE_SESSION_RECORDS = 1024;
+
+interface NativeTurnReceipt {
+    readonly event: "prompt" | "stop";
+    readonly retainUntil: number;
+}
 type NullableText = string | null | undefined;
 
 /**
@@ -117,6 +129,7 @@ interface ActivityRecord {
     */
     managedSubject?: string;
     nativeTurnId?: string;
+    nativeTurnReceipts?: Map<string, NativeTurnReceipt>;
     requestId: string | null;
     startedAt: number;
     updatedAt: number;
@@ -147,6 +160,24 @@ interface AgentActivitySnapshot {
     startedAt: number;
     updatedAt: number;
 }
+
+/**
+Content-free projection of canonical ingress-owned native Codex activity.
+No rollout path, turn ID, account identity or mutable receipt history crosses to
+the worker. The worker mirrors only this projection, never owns its heartbeat.
+*/
+const nativeCodexActivitySchema = z.strictObject({
+    subject: z.string().refine(isCodexNativeThreadId),
+    clientSurface: z.enum(CODEX_NATIVE_SESSION_CLIENTS),
+    provider: z.literal("codex").nullable(),
+    workspace: z.string().regex(OBSERVED_WORKSPACE).nullable(),
+    state: z.enum(["active", "user_wait", "finished"]),
+    startedAt: z.number().nonnegative(),
+    updatedAt: z.number().nonnegative(),
+    ttlMs: z.number().int().positive()
+});
+export const nativeCodexActivityProjectionSchema = z.array(nativeCodexActivitySchema).max(MAX_NATIVE_SESSION_RECORDS);
+export type NativeCodexActivityProjection = z.infer<typeof nativeCodexActivitySchema>;
 
 export interface AgentActivityLiveSessionIdentity {
     readonly sessionId: string;
@@ -346,6 +377,11 @@ export function createAgentActivityTracker({
     });
     const subjects = new Map<string, ActivityRecord>();
     let observedTurnsListener: ((turns: readonly ObservedTurn[]) => void) | null = null;
+    let shouldReportCodexTurns = true;
+
+    function notifyObservedTurns(at: number): void {
+        observedTurnsListener?.(listObservedTurns(at, shouldReportCodexTurns));
+    }
 
     /**
   Session IDs are attribution metadata, never activity filters or metric dimensions.
@@ -583,8 +619,8 @@ export function createAgentActivityTracker({
             rec.state = "stale";
             return snapshotRecord(rec, at);
         }
-        rec.updatedAt = isFiniteInstant(timestamp) ? timestamp : at;
-        if (rec.origin === "native_session") observedTurnsListener?.(listObservedTurns(at));
+        rec.updatedAt = Math.max(rec.updatedAt, isFiniteInstant(timestamp) ? timestamp : at);
+        if (rec.origin === "native_session") notifyObservedTurns(at);
         return snapshotRecord(rec, at);
     }
 
@@ -690,16 +726,65 @@ export function createAgentActivityTracker({
   Keep them TTL-bound (never fabricate an open request) and independent of
   managed execution subjects, even if native IDs happen to match.
   */
+    function pruneCodexReceipts(rec: ActivityRecord, at: number): void {
+        const receipts = rec.nativeTurnReceipts;
+        if (!receipts) return;
+        for (const [id, receipt] of receipts) {
+            if (receipt.retainUntil < at && (id !== rec.nativeTurnId || rec.state !== "active" || isStale(rec, at))) receipts.delete(id);
+        }
+    }
+
+    function hasCodexReceiptCapacity(rec: ActivityRecord, turnId: string, at: number): boolean {
+        pruneCodexReceipts(rec, at);
+        const receipts = rec.nativeTurnReceipts;
+        return !receipts || receipts.has(turnId) || receipts.size < MAX_NATIVE_TURN_RECEIPTS;
+    }
+
+    function rememberCodexTurn(rec: ActivityRecord, turnId: string, event: "prompt" | "stop", observedAt: number): void {
+        rec.nativeTurnReceipts ??= new Map();
+        const known = rec.nativeTurnReceipts.get(turnId);
+        rec.nativeTurnReceipts.set(turnId, { event, retainUntil: Math.max(known?.retainUntil ?? 0, observedAt + effectiveTtlMs) });
+    }
+
+    function acceptCodexTurnReceipt(
+        rec: ActivityRecord,
+        event: NativeSessionObservation["event"],
+        turnId: string,
+        observedAt: number,
+        at: number
+    ): "continue" | "refused" | "current_stop" {
+        if (!hasCodexReceiptCapacity(rec, turnId, at)) return "refused";
+        const receipt = rec.nativeTurnReceipts?.get(turnId);
+        // A stop can arrive before its prompt, even across a worker handoff.
+        // Record it without clearing a different currently active turn.
+        if (receipt?.event === "stop" || (event === "prompt" && receipt !== undefined)) return "refused";
+        if (event !== "stop") return "continue";
+        rememberCodexTurn(rec, turnId, event, observedAt);
+        if (rec.nativeTurnId !== undefined && turnId !== rec.nativeTurnId) return "refused";
+        // The exact current turn's terminal receipt is stronger than hook
+        // delivery/capture order. A different ID never ends it.
+        return turnId === rec.nativeTurnId && rec.state === "active" ? "current_stop" : "continue";
+    }
+
     function isCodexObservationAccepted(rec: ActivityRecord | undefined, observation: NativeSessionObservation, at: number): boolean {
         const observedAt = observation.observedAt;
         if (observedAt === undefined || observedAt > at || at - observedAt > effectiveTtlMs) return false;
         if (!rec) return true;
-        if (rec.nativeObservedAt !== undefined && observedAt < rec.nativeObservedAt) return false;
         const { event, turnId } = observation;
+        if (turnId !== undefined) {
+            const decision = acceptCodexTurnReceipt(rec, event, turnId, observedAt, at);
+            if (decision !== "continue") return decision === "current_stop";
+        }
+        if (rec.nativeObservedAt !== undefined && observedAt < rec.nativeObservedAt) return false;
         if (event === "start" && rec.state === "active") return false;
-        if (event === "stop" && rec.nativeTurnId !== undefined && turnId !== rec.nativeTurnId) return false;
-        if (turnId !== undefined && rec.lifecycleEventIds.has(`native:${event}:${turnId}`)) return false;
         return !TERMINAL_STATES.has(rec.state) || event === "start" || event === "prompt";
+    }
+
+    function isReclaimableNativeRecord(rec: ActivityRecord, at: number): boolean {
+        if (!TERMINAL_STATES.has(rec.state) && !isStale(rec, at)) return false;
+        if (!isCodexNativeSessionClient(rec.clientSurface)) return true;
+        pruneCodexReceipts(rec, at);
+        return (rec.nativeTurnReceipts?.size ?? 0) === 0 && (rec.nativeObservedAt ?? 0) + effectiveTtlMs < at;
     }
 
     function applyNativeObservationMetadata(rec: ActivityRecord, observation: NativeSessionObservation, observedAt: number): void {
@@ -713,7 +798,9 @@ export function createAgentActivityTracker({
                 delete rec.nativeTurnId;
             } else {
                 rec.nativeTurnId = observation.turnId;
-                hasTrackedEventId(rec.lifecycleEventIds, `native:${observation.event}:${observation.turnId}`);
+                if (observation.event === "prompt" || observation.event === "stop") {
+                    rememberCodexTurn(rec, observation.turnId, observation.event, observedAt);
+                }
             }
         } else {
             if (observation.client === "chatgpt") rec.provider = CHATGPT_OBSERVED_PROVIDER;
@@ -743,10 +830,8 @@ export function createAgentActivityTracker({
                 .toArray();
             // Bound this independently supplied activity source; do not evict a
             // known-live session or any managed agent activity to admit one.
-            if (native.length >= 1024) {
-                const reclaimable = native
-                    .filter((record) => TERMINAL_STATES.has(record.state) || isStale(record, at))
-                    .sort((a, b) => a.updatedAt - b.updatedAt)[0];
+            if (native.length >= MAX_NATIVE_SESSION_RECORDS) {
+                const reclaimable = native.filter((record) => isReclaimableNativeRecord(record, at)).sort((a, b) => a.updatedAt - b.updatedAt)[0];
                 if (!reclaimable) return null;
                 subjects.delete(reclaimable.subject);
             }
@@ -759,10 +844,11 @@ export function createAgentActivityTracker({
             rec.startedAt = at;
         }
         const observedAt = isCodex ? observation.observedAt! : at;
-        applyNativeObservationMetadata(rec, observation, observedAt);
+        const orderedAt = Math.max(isCodex ? (rec.nativeObservedAt ?? 0) : 0, observedAt);
+        applyNativeObservationMetadata(rec, observation, orderedAt);
         if (managedSubject !== null) rec.managedSubject = managedSubject;
-        transition(rec, nativeActivityState(observation), observedAt);
-        observedTurnsListener?.(listObservedTurns(at));
+        transition(rec, nativeActivityState(observation), orderedAt);
+        notifyObservedTurns(at);
         return snapshotRecord(rec, at);
     }
 
@@ -771,10 +857,15 @@ export function createAgentActivityTracker({
     of the work they carry out: a conversation a managed session opened is that
     session's turn, not a second one.
     */
-    function listObservedTurns(at = now()): ObservedTurn[] {
+    function listObservedTurns(at = now(), shouldIncludeCodex = true): ObservedTurn[] {
         return subjects
             .values()
-            .filter((rec) => rec.origin === "native_session" && at - rec.updatedAt < effectiveTtlMs)
+            .filter(
+                (rec) =>
+                    rec.origin === "native_session" &&
+                    (shouldIncludeCodex || !isCodexNativeSessionClient(rec.clientSurface)) &&
+                    at - rec.updatedAt < rec.ttlMs
+            )
             .flatMap((rec) =>
                 rec.provider === null || rec.nativeObservedAt === undefined
                     ? []
@@ -784,15 +875,69 @@ export function createAgentActivityTracker({
                               provider: rec.provider,
                               isActive: rec.state === "active",
                               observedAt: rec.nativeObservedAt,
-                              expiresAt: rec.updatedAt + effectiveTtlMs
+                              expiresAt: rec.updatedAt + rec.ttlMs
                           }
                       ]
             )
             .toArray();
     }
 
-    function setObservedTurnsListener(listener: ((turns: readonly ObservedTurn[]) => void) | null): void {
+    function setObservedTurnsListener(listener: ((turns: readonly ObservedTurn[]) => void) | null, shouldIncludeCodex = true): void {
         observedTurnsListener = listener;
+        shouldReportCodexTurns = shouldIncludeCodex;
+    }
+
+    function nativeCodexActivityProjection(at = now()): NativeCodexActivityProjection[] {
+        return subjects
+            .values()
+            .flatMap((rec): NativeCodexActivityProjection[] => {
+                const state = nativeCodexActivitySchema.shape.state.safeParse(rec.state);
+                if (
+                    rec.origin !== "native_session" ||
+                    !isCodexNativeSessionClient(rec.clientSurface) ||
+                    (rec.provider !== "codex" && rec.provider !== null) ||
+                    !state.success ||
+                    at - rec.updatedAt >= rec.ttlMs
+                )
+                    return [];
+                return [
+                    {
+                        subject: rec.subject,
+                        clientSurface: rec.clientSurface,
+                        provider: rec.provider,
+                        workspace: rec.workspace,
+                        state: state.data,
+                        startedAt: rec.startedAt,
+                        updatedAt: rec.updatedAt,
+                        ttlMs: rec.ttlMs
+                    }
+                ];
+            })
+            .toArray();
+    }
+
+    /**
+    A managed worker's native Codex records are a projection, not an event or
+    ownership source. Replace them atomically, leaving managed and other host
+    activity untouched. Applying a shared snapshot never re-publishes it.
+    */
+    function replaceNativeCodexActivity(projection: readonly NativeCodexActivityProjection[]): void {
+        for (const [subject, rec] of subjects) {
+            if (rec.origin === "native_session" && isCodexNativeSessionClient(rec.clientSurface)) subjects.delete(subject);
+        }
+        for (const activity of projection) {
+            if (subjects.has(activity.subject)) continue;
+            const rec = ensure(activity.subject, { sessionId: activity.subject });
+            rec.origin = "native_session";
+            rec.role = "orchestrator";
+            rec.clientSurface = activity.clientSurface;
+            rec.provider = activity.provider;
+            rec.workspace = activity.workspace;
+            rec.state = activity.state;
+            rec.startedAt = activity.startedAt;
+            rec.updatedAt = activity.updatedAt;
+            rec.ttlMs = activity.ttlMs;
+        }
     }
 
     function getState(subject: string, at = now()): string | null {
@@ -1035,6 +1180,8 @@ export function createAgentActivityTracker({
         applyLifecycleEvent,
         observeNativeSession,
         listObservedTurns,
+        nativeCodexActivityProjection,
+        replaceNativeCodexActivity,
         setObservedTurnsListener,
         getState,
         getRecord,

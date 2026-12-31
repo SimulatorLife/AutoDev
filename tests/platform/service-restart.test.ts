@@ -1433,6 +1433,15 @@ test("ingress contract checks distinguish stale ingress, either socket failure a
     assert.equal(await assess(status), "compatible");
     assert.equal(await assess({ ...status, activeReleaseName: ".src-new-worker" }), "compatible");
     assert.equal(await assess({ ...status, ingressContractVersion: 0 }), "older-contract");
+    assert.equal(await assess({ ...status, ingressContractVersion: ROUTER_INGRESS_CONTRACT_VERSION - 1 }), "older-contract");
+    assert.equal(await assess({ ...status, sharedStateContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION - 1 }), "older-contract");
+    assert.equal(
+        await assess({
+            ...status,
+            sharedStateCapabilities: SHARED_ROUTER_STATE_RPC_ACTIONS.filter((action) => action !== "report_native_codex_event")
+        }),
+        "older-contract"
+    );
     const { ingressContractVersion: _version, ...oldStatus } = status;
     assert.equal(await assess(oldStatus), "older-contract");
     const { sharedStateContractVersion: _sharedVersion, ...unversionedState } = status;

@@ -25,13 +25,13 @@ export const ROUTER_LAUNCHD_EXIT_TIMEOUT_SECONDS = Math.ceil((ROUTER_WORKER_STAR
 // Increment when the stable ingress must be replaced to support a new
 // required ownership, listener, shared-state RPC or lifecycle contract.
 // Worker-only changes do not change this version.
-export const ROUTER_INGRESS_CONTRACT_VERSION = 21;
+export const ROUTER_INGRESS_CONTRACT_VERSION = 22;
 
 // Shared-state wire version is independent of the ingress lifecycle version.
 // Both the worker handshake and installer consume this single declaration.
-// Version 14 requires reports of the turns users started themselves, which
-// occupy provider capacity at managed-turn admission.
-export const SHARED_ROUTER_STATE_CONTRACT_VERSION = 14;
+// Version 15 moves exact native Codex lifecycle and heartbeat ownership to
+// ingress, while other host observations retain the timestamp-based report.
+export const SHARED_ROUTER_STATE_CONTRACT_VERSION = 15;
 
 /**
 Single authoritative catalogue of shared-state RPC actions supported by the
@@ -58,6 +58,7 @@ export const SHARED_ROUTER_STATE_RPC_ACTIONS = [
     "apply_cooldown_delta",
     "update_active_provider_requests",
     "report_observed_turns",
+    "report_native_codex_event",
     "report_persisted_sections"
 ] as const;
 

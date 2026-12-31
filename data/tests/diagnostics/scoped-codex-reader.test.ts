@@ -275,16 +275,24 @@ test(
             truncateSync(file, 16 * 1024 * 1024);
         };
         write();
+        const fileIdentity = () => {
+            const stat = lstatSync(file, { bigint: true });
+            return { dev: String(stat.dev), ino: String(stat.ino) };
+        };
         const positive = readNativeCodexRootEvidence(source);
-        assert.deepEqual(positive, { clientSurface: "codex_desktop", provider: "codex" });
+        assert.deepEqual(positive, { clientSurface: "codex_desktop", provider: "codex", fileIdentity: fileIdentity() });
         assert.doesNotMatch(JSON.stringify(positive), /PRIVATE|rollout/u);
-        assert.deepEqual(readNativeCodexRootEvidence({ ...source, expectedAccountId: "OTHER" }), { clientSurface: "codex_desktop", provider: null });
+        assert.deepEqual(readNativeCodexRootEvidence({ ...source, expectedAccountId: "OTHER" }), {
+            clientSurface: "codex_desktop",
+            provider: null,
+            fileIdentity: fileIdentity()
+        });
         for (const fields of [{ model_provider: "custom" }, { account_scoped: false }, { creator_account_id: undefined }]) {
             write(fields);
-            assert.deepEqual(readNativeCodexRootEvidence(source), { clientSurface: "codex_desktop", provider: null });
+            assert.deepEqual(readNativeCodexRootEvidence(source), { clientSurface: "codex_desktop", provider: null, fileIdentity: fileIdentity() });
         }
         write({ originator: "codex_cli_rs" });
-        assert.deepEqual(readNativeCodexRootEvidence(source), { clientSurface: "codex_cli", provider: "codex" });
+        assert.deepEqual(readNativeCodexRootEvidence(source), { clientSurface: "codex_cli", provider: "codex", fileIdentity: fileIdentity() });
         for (const fields of [
             { id: OTHER },
             { session_id: OTHER },

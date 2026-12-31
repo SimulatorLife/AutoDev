@@ -8,32 +8,33 @@ is still running. A turn that dies without a stop event stops writing and
 expires on the ordinary TTL. Only the file's identity and modification time are
 read, never its contents.
 */
-import { lstatSync, type Stats } from "node:fs";
+import { type BigIntStats, lstatSync } from "node:fs";
 
 import { AGENT_ACTIVITY_TTL_MS, agentActivity, type AgentActivityTracker } from "./agent-activity.ts";
 
 interface FollowedTurn {
     readonly file: string;
-    readonly dev: number;
-    readonly ino: number;
-    modifiedAt: number;
+    readonly dev: string;
+    readonly ino: string;
+    modifiedAtNs: bigint;
 }
 
 export interface NativeTurnHeartbeat {
     /**
     Follow the file of a turn that just started, replacing the session's previous turn.
     */
-    follow(subject: string, file: string): void;
+    follow(subject: string, file: string, identity: { readonly dev: string; readonly ino: string }): void;
     release(subject: string): void;
+    close(): void;
     /**
     Renew every followed turn whose file grew since the last beat.
     */
     beat(): void;
 }
 
-function observedFile(file: string): Stats | null {
+function observedFile(file: string): BigIntStats | null {
     try {
-        const stat = lstatSync(file);
+        const stat = lstatSync(file, { bigint: true });
         return stat.isFile() ? stat : null;
     } catch {
         // An unreadable file is missing evidence; the turn keeps its ordinary TTL.
@@ -58,27 +59,33 @@ export function createNativeTurnHeartbeat(
     function beat(): void {
         for (const [subject, turn] of turns) {
             const stat = observedFile(turn.file);
-            if (stat === null || stat.dev !== turn.dev || stat.ino !== turn.ino || tracker.getState(subject) !== "active") {
+            if (stat === null || String(stat.dev) !== turn.dev || String(stat.ino) !== turn.ino || tracker.getState(subject) !== "active") {
                 release(subject);
                 continue;
             }
-            if (stat.mtimeMs <= turn.modifiedAt) continue;
-            turn.modifiedAt = stat.mtimeMs;
-            tracker.touch(subject, { timestamp: Math.min(stat.mtimeMs, now()) });
+            if (stat.mtimeNs <= turn.modifiedAtNs) continue;
+            turn.modifiedAtNs = stat.mtimeNs;
+            tracker.touch(subject, { timestamp: Math.min(Number(stat.mtimeMs), now()) });
         }
     }
 
-    function follow(subject: string, file: string): void {
+    function follow(subject: string, file: string, identity: { readonly dev: string; readonly ino: string }): void {
         const stat = observedFile(file);
-        if (stat === null) {
+        if (stat === null || String(stat.dev) !== identity.dev || String(stat.ino) !== identity.ino) {
             release(subject);
             return;
         }
-        turns.set(subject, { file, dev: stat.dev, ino: stat.ino, modifiedAt: stat.mtimeMs });
+        turns.set(subject, { file, dev: String(stat.dev), ino: String(stat.ino), modifiedAtNs: stat.mtimeNs });
         timer ??= setInterval(beat, intervalMs).unref();
     }
 
-    return { follow, release, beat };
+    function close(): void {
+        turns.clear();
+        if (timer !== null) clearInterval(timer);
+        timer = null;
+    }
+
+    return { follow, release, beat, close };
 }
 
 /**

@@ -69,8 +69,10 @@ import { didRestoreProviderModelDiscoveryPersistence, providerModelDiscoveryPers
 import { providerCapabilities } from "../shared/execution-contract.ts";
 import { readHttpRequestBody } from "../shared/http-request-body.ts";
 import { authorizeManagedTurnReceipt, openManagedTurnReceipt, settleManagedTurnReceipt } from "../shared/managed-turn-receipt.ts";
+import type { NativeCodexHookObservation } from "../shared/native-session-observation.ts";
 import { didHandleAcpRoute } from "../xacpx/http.ts";
 import { requestClientSurface } from "./client-surface.ts";
+import { type NativeCodexObservationResult, nativeCodexObservationResultSchema } from "./native-codex-observation.ts";
 import { didHandleObservationRoute } from "./observation-routes.ts";
 import {
     CHAIN_SELECTION_DEADLINE_MS,
@@ -1165,14 +1167,24 @@ export function addWorkspaceIdToTurnMetadata(payload: Record<string, unknown> | 
     return JSON.stringify({ ...parsed, workspace_id: context.workspace_id });
 }
 
+const nativeCodexObserver: { report?: (receipt: NativeCodexHookObservation) => Promise<NativeCodexObservationResult> } = {};
+
 export async function handleRequest(request: IncomingMessage, response: ServerResponse, isAuthorityReady = true): Promise<void> {
     const pathname = new URL(request.url ?? "/", serviceEndpointUrl(HOST, PORT, "/")).pathname;
+    // A managed worker listening before its shared-state handshake must never
+    // create a competing local native Codex owner, even for a direct local post.
+    const observeCodexRoot =
+        nativeCodexObserver.report ??
+        (process.env.AUTODEV_ROUTER_WORKER_GENERATION?.trim()
+            ? (): Promise<NativeCodexObservationResult> => Promise.resolve({ outcome: "rejected" })
+            : undefined);
     if (
         (await didHandlePreflightRoutes(pathname, request, response, isAuthorityReady)) ||
         (await didHandleObservationRoute(pathname, request, response, {
             codexHome: CODEX_HOME,
             readRequestBody: readRouterRequestBody,
-            recordLiveFeedEvent: (event) => liveFeedEvents.record(event)
+            recordLiveFeedEvent: (event) => liveFeedEvents.record(event),
+            ...(observeCodexRoot && { observeCodexRoot })
         })) ||
         (await didHandleAcpRoute(request, response, pathname))
     )
@@ -1290,6 +1302,7 @@ function applySharedStateSnapshot(snapshot: SharedRouterStateSnapshot, generatio
         externalSlotCounts: sumCountsExcludingGeneration(snapshot.subagentSlotsByGeneration, generationId)
     });
     setExternalProviderRequests(sumCountsExcludingGeneration(snapshot.activeProviderRequestsByGeneration, generationId));
+    agentActivity.replaceNativeCodexActivity(snapshot.nativeCodexActivity);
     if (options.isInitial) {
         for (const [section, value] of Object.entries(snapshot.persistedSections)) {
             if (section === "quotaPoll" || ROUTING_POLICY_PERSISTENCE_SECTIONS.has(section)) continue;
@@ -1406,9 +1419,11 @@ export async function initializeWorkerSharedState(): Promise<SharedRouterStateCl
             );
         });
     });
+    nativeCodexObserver.report = async (receipt) =>
+        nativeCodexObservationResultSchema.parse(await client.call("report_native_codex_event", { receipt }));
     agentActivity.setObservedTurnsListener((turns) => {
         client.notify("report_observed_turns", { turns });
-    });
+    }, false);
     setLocalProviderRequestsListener((counts) => {
         client.notify("update_active_provider_requests", {
             generationId,

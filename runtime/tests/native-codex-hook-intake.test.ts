@@ -1,5 +1,15 @@
 import assert from "node:assert/strict";
-import { appendFileSync, mkdirSync, mkdtempDisposableSync, readFileSync, realpathSync, renameSync, utimesSync, writeFileSync } from "node:fs";
+import {
+    appendFileSync,
+    lstatSync,
+    mkdirSync,
+    mkdtempDisposableSync,
+    readFileSync,
+    realpathSync,
+    renameSync,
+    utimesSync,
+    writeFileSync
+} from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -125,6 +135,85 @@ test("verified Codex lifecycle is ordered by capture time and exact turn, with o
     assert.deepEqual(managed.getRecord(sessionId), before);
 });
 
+test("exact terminal receipts dominate reordered prompts and allow another turn at the same timestamp", () => {
+    let now = 1000;
+    const tracker = createAgentActivityTracker({ now: () => now, ttlMs: 300 });
+    const receipt = (event: "prompt" | "stop", id: string, at = now) =>
+        tracker.observeNativeSession(
+            nativeSessionObservationSchema.parse({
+                client: "codex_desktop",
+                sessionId,
+                event,
+                turnId: id,
+                observedAt: at,
+                provider: event === "stop" ? null : "codex",
+                model: null,
+                workspace: null
+            })
+        );
+    assert.ok(receipt("stop", "one"));
+    assert.equal(receipt("prompt", "one"), null);
+    assert.ok(receipt("prompt", "two"));
+    assert.equal(receipt("stop", "three"), null, "terminal evidence for a different exact turn cannot stop the current one");
+    assert.equal(receipt("prompt", "three"), null, "the delayed start of that stopped ID cannot replace the active turn");
+    assert.equal(tracker.getState(sessionId), "active");
+    assert.ok(receipt("stop", "two"));
+    assert.equal(
+        tracker.listObservedTurns().some((turn) => turn.isActive),
+        false
+    );
+    assert.ok(receipt("prompt", "four"));
+    assert.equal(receipt("stop", "two"), null);
+    assert.equal(tracker.getState(sessionId), "active");
+    now += 301;
+    assert.equal(receipt("prompt", "four", 1000), null);
+});
+
+test("a mirrored canonical activity snapshot cannot republish exact native capacity", () => {
+    const tracker = createAgentActivityTracker({ now: () => 1000, ttlMs: 300 });
+    const projection = [
+        {
+            subject: sessionId,
+            clientSurface: "codex_desktop" as const,
+            provider: "codex" as const,
+            workspace: null,
+            state: "active" as const,
+            startedAt: 900,
+            updatedAt: 990,
+            ttlMs: 300
+        }
+    ];
+    const published: unknown[] = [];
+    tracker.setObservedTurnsListener((turns) => {
+        published.push(turns);
+    }, false);
+    tracker.replaceNativeCodexActivity(projection);
+    assert.equal(tracker.getState(sessionId), "active");
+    assert.deepEqual(published, []);
+    tracker.observeNativeSession(
+        nativeSessionObservationSchema.parse({
+            client: "chatgpt",
+            sessionId: "a".repeat(24),
+            event: "tool_start",
+            provider: null,
+            model: null,
+            workspace: null
+        })
+    );
+    assert.deepEqual(published.at(-1), [
+        {
+            subject: `native:chatgpt:${"a".repeat(24)}`,
+            provider: "opencli-chatgpt",
+            isActive: true,
+            observedAt: 1000,
+            expiresAt: 1300
+        }
+    ]);
+    tracker.replaceNativeCodexActivity([]);
+    assert.equal(tracker.getState(sessionId), null);
+    assert.equal(tracker.getState(`native:chatgpt:${"a".repeat(24)}`), "active");
+});
+
 test("observed turns are published on every change, under the managed session a conversation belongs to", () => {
     let now = 1000;
     const tracker = createAgentActivityTracker({ now: () => now, ttlMs: 300 });
@@ -176,7 +265,8 @@ test("a turn longer than the activity TTL stays live only while its own rollout 
                 workspace: null
             })
         );
-        heartbeat.follow(sessionId, file);
+        const stat = lstatSync(file, { bigint: true });
+        heartbeat.follow(sessionId, file, { dev: String(stat.dev), ino: String(stat.ino) });
     };
     const usage = new UsageTracker({ activityTracker: tracker });
     try {
