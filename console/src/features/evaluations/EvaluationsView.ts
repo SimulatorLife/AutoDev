@@ -1414,7 +1414,7 @@ export function EvaluationsView({
                         NavigationLink,
                         {
                             href: evaluationResultHref(filters, evaluation.id, tab, page),
-                            className: `font-mono text-xs font-semibold ${ACTION_LINK_CLASS}`,
+                            className: `min-h-6 w-fit font-mono text-xs font-semibold ${ACTION_LINK_CLASS}`,
                             // The visible text is the role, and roles repeat: a fifty-row page
                             // over six roles announced six words fifty times, with nothing to
                             // tell a non-sighted operator which run they were on. The trace

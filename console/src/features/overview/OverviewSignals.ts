@@ -254,7 +254,7 @@ function qualificationRunRecord(
     return h(
         "details",
         { className: "rounded border border-border px-3 py-2", "data-qualification-details": "true" },
-        h("summary", { className: "min-h-6 cursor-pointer text-sm font-medium" }, `Run record and passed checks (${count(passed.length)})`),
+        h("summary", { className: "cursor-pointer text-sm font-medium" }, `Run record and passed checks (${count(passed.length)})`),
         h(
             "div",
             { className: "mt-3 flex flex-col gap-3" },

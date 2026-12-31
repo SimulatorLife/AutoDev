@@ -170,9 +170,28 @@ body {
  * chrome asks for, and a busy one -- which is working, not unavailable --
  * keeps the "not allowed" the vocabulary gives it.
  */
+/*
+ * Nothing moves for an operator who asked for reduced motion. The rule is the
+ * whole policy: a glyph that turns or a bar that slides needs no opt-out of its
+ * own, and what each one says stays on the page, standing still.
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
 @layer base {
   button:not(:disabled):not([aria-disabled="true"]) {
     cursor: pointer;
+  }
+
+  /* Every disclosure is opened by its summary, so each is a 24px target. */
+  summary {
+    min-height: 24px;
   }
 }
 

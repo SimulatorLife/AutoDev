@@ -16,7 +16,7 @@ test("the spinner is a visual glyph with an announced name and no visible prose"
     // element's own name: a reader who finds the pending state by name hears
     // the same words the live region announces.
     assert.match(markup, /aria-label="Loading things"/u);
-    assert.match(markup, /<svg\b(?=[^>]*class="[^"]*animate-spin motion-reduce:animate-none)(?=[^>]*aria-hidden="true")/u);
+    assert.match(markup, /<svg\b(?=[^>]*class="[^"]*animate-spin)(?=[^>]*aria-hidden="true")/u);
     assert.match(markup, /<span class="sr-only">Loading things<\/span>/u);
 });
 

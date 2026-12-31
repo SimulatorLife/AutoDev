@@ -12,8 +12,8 @@ so a screen reader still hears what is loading while a sighted reader sees
 only motion. Explanatory prose belongs to the states that have something to
 explain -- empty, unavailable, failed -- never to this one.
 
-`motion-reduce:animate-none` keeps the glyph still for readers who ask for
-reduced motion; the circle stays visible, so the state is not lost.
+The glyph stands still for readers who ask for reduced motion; the circle
+stays visible, so the state is not lost.
 */
 export interface LoadingSpinnerProperties {
     /**
@@ -46,7 +46,7 @@ export function LoadingSpinner({ label, size = 20, className, dataAttributes }: 
             className: `inline-flex items-center justify-center text-fg-secondary${className === undefined ? "" : ` ${className}`}`,
             ...dataAttributes
         },
-        React.createElement(Icon, { name: "spinner", size, className: "animate-spin motion-reduce:animate-none" }),
+        React.createElement(Icon, { name: "spinner", size, className: "animate-spin" }),
         React.createElement("span", { className: "sr-only" }, label)
     );
 }

@@ -68,7 +68,7 @@ export function PlaytestingSessionLiveWatch({
             // The dot says the session is live. It does not need to pulse to say
             // so, and a pulse that never stops is motion an operator may have asked
             // the system not to show them.
-            className: "h-2 w-2 rounded-full bg-accent animate-pulse motion-reduce:animate-none"
+            className: "h-2 w-2 rounded-full bg-accent animate-pulse"
         }),
         "Live · Watching session"
     );

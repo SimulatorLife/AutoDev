@@ -385,6 +385,44 @@ test("registerFormNavigation intercepts submit events fired through EventTarget 
     assert.equal(unhandledEvent.defaultPrevented, false);
 });
 
+test("a second press while a write is pending does not silence the first one's result", async () => {
+    const target = new EventTarget();
+    const { router } = createMockRouter();
+    const answer = Promise.withResolvers<Response>();
+    const settled = Promise.withResolvers<undefined>();
+    const statuses: FormNavigationStatus[] = [];
+    let writes = 0;
+    const cleanup = registerFormNavigation({
+        router,
+        target,
+        currentUrl: "http://console.test/agents",
+        fetch: () => {
+            writes += 1;
+            return answer.promise;
+        },
+        onStatusChange: (status) => {
+            statuses.push(status);
+            if (status !== "submitting") settled.resolve(undefined);
+        }
+    });
+    const form: MockDomForm = { action: "/api/agents/default", method: "POST", elements: [] };
+    const press = (): void => {
+        const event = new Event("submit", { cancelable: true });
+        Object.defineProperty(event, "target", { value: form });
+        target.dispatchEvent(event);
+        assert.equal(event.defaultPrevented, true);
+    };
+
+    press();
+    press();
+    answer.reject(new TypeError("fetch failed"));
+    await settled.promise;
+
+    assert.equal(writes, 1);
+    assert.deepEqual(statuses, ["submitting", "error"]);
+    cleanup();
+});
+
 test("registerFormNavigation tracks submitter click and includes memory stepper value", async () => {
     const target = new EventTarget();
     const { router, pushes } = createMockRouter();

@@ -39,10 +39,12 @@ export interface InlineDisplayToggleProperties {
 /**
 The inline toggle's look: dotted underline and a pointer, which together say
 "this value changes when clicked" without adding a box around it. A native
-button supplies Enter/Space activation and the focus order for free.
+button supplies Enter/Space activation and the focus order for free. The
+padding makes the target 24px tall and the margin takes the height back, so
+the value still sits on its line like the text around it.
 */
 const INLINE_DISPLAY_TOGGLE_CLASS =
-    "cursor-pointer bg-transparent p-0 text-left font-[inherit] text-inherit underline decoration-dotted underline-offset-4 hover:decoration-solid focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
+    "-my-1 cursor-pointer bg-transparent px-0 py-1 text-left font-[inherit] text-inherit underline decoration-dotted underline-offset-4 hover:decoration-solid focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 
 /**
 The index the toggle moves to when activated: representations cycle in order.

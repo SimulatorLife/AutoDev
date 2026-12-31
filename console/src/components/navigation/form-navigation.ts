@@ -872,7 +872,10 @@ export function registerFormNavigation(options: FormNavigationListenerOptions): 
     };
 
     const handleSubmit = (event: Event): void => {
-        const generation = ++statusGeneration;
+        // The newest submission owns the feedback, from the moment it says it has
+        // started. One that is ignored, such as a second press while the first is
+        // pending, never starts and must not silence the first one's result.
+        let generation: number | null = null;
         const submitEvent = event as SubmitEvent;
         const targetElement = event.target as HTMLElement | null;
         let submitter: HTMLElement | FormElementLike | null = null;
@@ -901,6 +904,7 @@ export function registerFormNavigation(options: FormNavigationListenerOptions): 
                 fetch: options.fetch,
                 currentUrl: options.currentUrl,
                 onStatusChange: (status, message) => {
+                    if (status === "submitting") generation = ++statusGeneration;
                     if (generation === statusGeneration) {
                         options.onStatusChange?.(status, message);
                     }

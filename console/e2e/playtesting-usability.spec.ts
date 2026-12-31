@@ -1,6 +1,6 @@
 import { type APIRequestContext, expect, type Locator, type Page, test } from "@playwright/test";
 
-import { doesDocumentFitViewport, waitForPageContent } from "./acceptance-helpers.ts";
+import { doesDocumentFitViewport, movingElements, waitForPageContent } from "./acceptance-helpers.ts";
 
 const SESSION_17_URL_PATTERN = /\/playtesting\/sessions\/episode-17\?/u;
 const VISUAL_DEBRIEF_EPISODE_ID = "episode-visual-debrief";
@@ -331,6 +331,18 @@ test("mobile visual player debrief keeps all provenance facts within the viewpor
     expect(box!.x).toBeGreaterThanOrEqual(0);
     expect(box!.x + box!.width).toBeLessThanOrEqual(390);
     expect(await debrief.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(false);
+});
+
+test("the step scrubber reports a move without sliding under reduced motion", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto(`/playtesting/sessions/episode-17?workspaceId=${encodeURIComponent(FIXTURE_WORKSPACE_ID)}&step=0`);
+    await waitForPageContent(page);
+    const scrubber = page.getByTestId("spectator-step-scrubber");
+    await expect(scrubber).toContainText("Step 0 of");
+    expect((await movingElements(page)).moving).toEqual([]);
+    await scrubber.getByRole("link", { name: /next/iu }).first().click();
+    await expect(scrubber).toContainText("Step 1 of");
+    expect((await movingElements(page)).moving).toEqual([]);
 });
 
 test("visual session Analyze dispatch sends the selected session and shows its discovery packet receipt", async ({ page }) => {

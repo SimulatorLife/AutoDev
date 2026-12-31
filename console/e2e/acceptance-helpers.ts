@@ -581,3 +581,31 @@ export async function expectNotObserved(slot: Locator): Promise<void> {
     await expect(placeholder).toHaveAttribute("title", "Not observed");
     await expect(placeholder.locator('[aria-hidden="true"]')).toHaveText(NOT_OBSERVED_DASH);
 }
+
+/**
+The elements on the page that move, or that would move when they change.
+
+An animation still running and a transition waiting for a change are both
+motion. Asking the computed style covers both without having to catch a
+150ms slide while it happens.
+*/
+export function movingElements(page: Page): Promise<{ readonly moving: readonly string[]; readonly counted: number }> {
+    return page.evaluate(() => {
+        const moving: string[] = [];
+        let counted = 0;
+        for (const element of document.querySelectorAll("body *")) {
+            if (!element.checkVisibility({ visibilityProperty: true })) continue;
+            counted += 1;
+            const style = getComputedStyle(element);
+            const isAnimating = style.animationName !== "none" && style.animationPlayState !== "paused";
+            const isTransitioning =
+                style.transitionProperty !== "none" && style.transitionDuration.split(",").some((part) => !/^0m?s$/u.test(part.trim()));
+            if (!isAnimating && !isTransitioning) continue;
+            const text = (element.textContent ?? "").trim().slice(0, 24);
+            moving.push(
+                `<${element.tagName.toLowerCase()}> ${isAnimating ? style.animationName : `transition ${style.transitionProperty}`} "${text}"`
+            );
+        }
+        return { moving, counted };
+    });
+}
