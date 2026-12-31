@@ -446,7 +446,7 @@ test("a hook reads the host's own transcript for the served model and provider",
     );
     assert.deepEqual(transcriptServing(transcript), {
         model: "claude-opus-5-5",
-        provider: "anthropic"
+        provider: "claude"
     });
     // The prompt payload names no model, so the transcript supplies it.
     const observation = nativeHookObservation(
@@ -460,13 +460,30 @@ test("a hook reads the host's own transcript for the served model and provider",
         []
     );
     assert.equal(observation?.model, "claude-opus-5-5");
-    assert.equal(observation?.provider, "anthropic");
+    assert.equal(observation?.provider, "claude");
     // A relative path or a missing file is not read and reports nothing.
     assert.deepEqual(transcriptServing("session.jsonl"), {
         model: null,
         provider: null
     });
     assert.deepEqual(transcriptServing(path.join(directory.path, "missing.jsonl")), { model: null, provider: null });
+});
+
+test("only a request under the user's own Claude login occupies the claude provider", () => {
+    using directory = mkdtempDisposableSync(path.join(tmpdir(), "autodev-native-route-"));
+    const transcript = path.join(directory.path, "session.jsonl");
+    const providerOf = (...routes: readonly object[]): string | null => {
+        writeFileSync(transcript, routes.map((route) => JSON.stringify({ type: "api-request-route", ...route })).join("\n"));
+        return transcriptServing(transcript).provider;
+    };
+    const login = { provider: "anthropic", credential: "login" };
+    assert.equal(providerOf(login), "claude");
+    assert.equal(providerOf({ provider: "anthropic", credential: "api-key" }), "anthropic");
+    assert.equal(providerOf({ provider: "anthropic" }), "anthropic");
+    assert.equal(providerOf({ provider: "bedrock", credential: "login" }), "bedrock");
+    // A route the host did not record says nothing, so the last known one stands.
+    assert.equal(providerOf({ provider: "unrecorded", credential: "unrecorded" }), null);
+    assert.equal(providerOf(login, { provider: "unrecorded", credential: "unrecorded" }), "claude");
 });
 
 test("native transcript observation refuses redirected file leaves and nonregular files", { skip: process.platform === "win32" }, () => {

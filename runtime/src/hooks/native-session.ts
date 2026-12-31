@@ -56,9 +56,22 @@ function transcriptTail(transcriptPath: unknown): string | null {
 }
 
 /**
+The provider one `api-request-route` entry names. Claude Code records where a
+request went and how it signed in. A request to Anthropic under the user's
+own login runs on the subscription the `claude` provider also runs on, so it
+occupies that provider. An API key or another cloud is billed elsewhere and
+keeps the name the host gave it. The entry does not say which login it was.
+*/
+function routeProvider(route: Readonly<Record<string, unknown>>): string | null {
+    if (typeof route.provider !== "string" || route.provider === "unrecorded") return null;
+    if (route.provider === "anthropic" && route.credential === "login") return "claude";
+    return observedLabel(route.provider);
+}
+
+/**
 The model and provider the host's own transcript last recorded for the
 session: Claude Code writes the served model on each assistant entry and the
-provider on each `api-request-route` entry. Only the hook payload's
+route on each `api-request-route` entry. Only the hook payload's
 `transcript_path` is read; nothing is inferred from the client.
 */
 export function transcriptServing(transcriptPath: unknown): { readonly model: string | null; readonly provider: string | null } {
@@ -80,9 +93,7 @@ export function transcriptServing(transcriptPath: unknown): { readonly model: st
             const served = (record.message as Record<string, unknown>).model;
             model = typeof served === "string" ? observedLabel(served) : null;
         }
-        if (provider === null && record.type === "api-request-route" && typeof record.provider === "string") {
-            provider = observedLabel(record.provider);
-        }
+        if (provider === null && record.type === "api-request-route") provider = routeProvider(record);
     }
     return { model, provider };
 }
