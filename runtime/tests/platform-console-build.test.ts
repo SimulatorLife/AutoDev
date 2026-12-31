@@ -376,6 +376,11 @@ test("Console build skips Next compilation when tracked inputs and stamp are unc
         assert.equal(buildCount, 2, "modifying a Console source file must invalidate the build stamp");
         assert.notEqual(readFileSync(stampPath, "utf8"), firstStamp);
 
+        const localEnvironment = path.join(consoleRoot, ".env.local");
+        writeFileSync(localEnvironment, "AUTODEV_CONTROL_API_TOKEN=fixture\n", { mode: 0o000 });
+        buildConsole({ repositoryRoot }, dependencies_);
+        assert.equal(buildCount, 2, "a server-only secret the build may not read is not a build input");
+
         writeFileSync(path.join(repositoryRoot, "tsconfig.json"), "{}\n");
         buildConsole({ repositoryRoot }, dependencies_);
         assert.equal(buildCount, 3, "an inherited TypeScript config change must invalidate the build stamp");

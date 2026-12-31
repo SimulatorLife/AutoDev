@@ -200,6 +200,11 @@ function recordConsoleFailure(repositoryRoot: string, inputFingerprint: string, 
 const PRODUCTION_DIST_DIR = ".next";
 const PREVIOUS_DIST_DIR = ".next-previous";
 const CONSOLE_BUILD_STAMP_FILE = ".autodev-build-stamp";
+/**
+Everything the built artifact is made from. `console/.env.local` is not part
+of it: its server-only values are read when the Console serves a request and
+never reach the output, and a sandboxed build may not read it.
+*/
 const CONSOLE_BUILD_FINGERPRINT_PATHS = [
     "package.json",
     "pnpm-lock.yaml",
@@ -207,7 +212,6 @@ const CONSOLE_BUILD_FINGERPRINT_PATHS = [
     "console/package.json",
     "console/next.config.ts",
     "console/tsconfig.json",
-    "console/.env.local",
     "console/app",
     "console/src",
     "console/public",
