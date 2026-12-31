@@ -30,7 +30,7 @@ async function captureCli(
 ): Promise<{ readonly output: string; readonly status: number }> {
     const chunks: string[] = [];
     let status = 0;
-    await createAutoDevelopmentCli({ environment, operatorActor }).serve(argv, {
+    await createAutoDevelopmentCli({ environment, operatorActor, fullDiagnosticsAccess: operatorActor !== null }).serve(argv, {
         exit: (code) => {
             status = code;
         },
@@ -471,7 +471,7 @@ test("global ChatGPT goal status returns the same read through CLI, MCP, and HTT
         AUTODEV_INTERNAL_REPO_ROOT: REPO_ROOT,
         AUTODEV_XACPX_COORDINATOR_SESSION: "goal-status-parity"
     };
-    const cli = createAutoDevelopmentCli({ environment });
+    const cli = createAutoDevelopmentCli({ environment, fullDiagnosticsAccess: true });
 
     const httpResponse = await cli.fetch(new Request("http://autodev.test/get-chatgpt-goal-status"));
     assert.equal(httpResponse.status, 200);
@@ -505,7 +505,7 @@ test("global ChatGPT goal status returns the same read through CLI, MCP, and HTT
         };
     };
 
-    const cliResult = await captureCli(["get-chatgpt-goal-status", "--json"], environment);
+    const cliResult = await captureCli(["get-chatgpt-goal-status", "--json"], environment, "cli");
     assert.equal(cliResult.status, 0);
     const cliEnvelope = JSON.parse(cliResult.output) as { readonly ok?: boolean; readonly data?: unknown };
     const cliData = cliEnvelope.ok === true ? cliEnvelope.data : cliEnvelope;

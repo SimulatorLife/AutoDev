@@ -34,7 +34,13 @@ import { errorMessage } from "../shared/error-message.ts";
 import { mcpGatewayDirectory } from "../shared/local-admission.ts";
 import { nativeSessionIdentity } from "../shared/native-session-observation.ts";
 import { AutoDevelopmentDiagnosticsError, resolveAutoDevelopmentCodexHome } from "./autodev-diagnostics.ts";
-import { execute, OPERATOR_MUTATION_MCP_ANNOTATIONS, READ_ONLY_MCP_ANNOTATIONS, resolveAutoDevelopmentMcpScope } from "./autodev-helpers.ts";
+import {
+    execute,
+    OPERATOR_MUTATION_MCP_ANNOTATIONS,
+    READ_ONLY_MCP_ANNOTATIONS,
+    requireHostRecordAccess,
+    resolveAutoDevelopmentMcpScope
+} from "./autodev-helpers.ts";
 import { registerAutoDevelopmentOperationPolicy } from "./policy-metadata.ts";
 
 const CHATGPT_GOAL_RECORD_KEY_PATTERN = /^[0-9a-f]{64}$/u;
@@ -256,12 +262,13 @@ function requireChatgptConversationOperator(operatorActor: string | null | undef
 export interface ChatgptAndAdmissionOperationsContext {
     readonly environment: NodeJS.ProcessEnv;
     readonly operatorActor: string | null;
+    readonly fullDiagnosticsAccess: boolean;
     readonly chatgptBrowserTabDriver?: () => ChatgptBrowserTabDriver;
     readonly readSessionDiagnostics: (sessionId: string) => Promise<unknown>;
 }
 
 export function registerChatgptAndAdmissionOperations(operations: Cli.Cli, context: ChatgptAndAdmissionOperationsContext): void {
-    const { environment, operatorActor, chatgptBrowserTabDriver, readSessionDiagnostics } = context;
+    const { environment, operatorActor, fullDiagnosticsAccess, chatgptBrowserTabDriver, readSessionDiagnostics } = context;
 
     operations
         .command("list-chatgpt-conversation-aliases", {
@@ -359,6 +366,7 @@ export function registerChatgptAndAdmissionOperations(operations: Cli.Cli, conte
             run: ({ options, error }) =>
                 execute({ error }, () => {
                     resolveAutoDevelopmentMcpScope(environment);
+                    requireHostRecordAccess(fullDiagnosticsAccess);
                     let result: ChatgptConversationLookup;
                     try {
                         result = resolveChatgptConversationAlias(resolveAutoDevelopmentCodexHome(environment), options.conversationId);
@@ -409,7 +417,11 @@ export function registerChatgptAndAdmissionOperations(operations: Cli.Cli, conte
                 title: "Get global ChatGPT goal status",
                 annotations: READ_ONLY_MCP_ANNOTATIONS
             },
-            run: ({ error }) => execute({ error }, () => readChatgptGoalStatus(environment))
+            run: ({ error }) =>
+                execute({ error }, () => {
+                    requireHostRecordAccess(fullDiagnosticsAccess);
+                    return readChatgptGoalStatus(environment);
+                })
         })
         .command(CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.probes, {
             description: "Read recent ChatGPT goal diagnostic probe evidence.",
@@ -420,11 +432,12 @@ export function registerChatgptAndAdmissionOperations(operations: Cli.Cli, conte
                 annotations: READ_ONLY_MCP_ANNOTATIONS
             },
             run: ({ error }) =>
-                execute({ error }, () =>
-                    chatgptGoalProbeListOutputSchema.parse({
+                execute({ error }, () => {
+                    requireHostRecordAccess(fullDiagnosticsAccess);
+                    return chatgptGoalProbeListOutputSchema.parse({
                         probes: readChatgptGoalStatus(environment).diagnosticProbes
-                    })
-                )
+                    });
+                })
         })
         .command(CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.lastClear, {
             description: "Read the last operator clear receipt for one ChatGPT goal record.",
@@ -438,6 +451,7 @@ export function registerChatgptAndAdmissionOperations(operations: Cli.Cli, conte
             },
             run: ({ options, error }) =>
                 execute({ error }, () => {
+                    requireHostRecordAccess(fullDiagnosticsAccess);
                     try {
                         return chatgptGoalLastClearOutputSchema.parse({
                             receipt: getGatewayOperatorGoalLastClear(resolveAutoDevelopmentCodexHome(environment), options.recordKey)

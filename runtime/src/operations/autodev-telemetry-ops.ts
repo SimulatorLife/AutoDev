@@ -55,7 +55,7 @@ import {
     lookupAutoDevelopmentTaskEvidence,
     resolveAutoDevelopmentCodexHome
 } from "./autodev-diagnostics.ts";
-import { execute, READ_ONLY_MCP_ANNOTATIONS, resolveAutoDevelopmentMcpScope } from "./autodev-helpers.ts";
+import { execute, READ_ONLY_MCP_ANNOTATIONS, requireHostRecordAccess, resolveAutoDevelopmentMcpScope } from "./autodev-helpers.ts";
 import { registerAutoDevelopmentOperationPolicy } from "./policy-metadata.ts";
 import { executeAutoDevelopmentSearch, renderAutoDevelopmentSearch } from "./search.ts";
 
@@ -227,12 +227,7 @@ export function createSessionDiagnosticsReader({ environment, diagnostics, fullD
         { includeNativeTranscript = false }: Pick<AutoDevelopmentDiagnosticsOptions, "includeNativeTranscript"> = {}
     ): Promise<z.output<T>> => {
         resolveAutoDevelopmentMcpScope(environment);
-        if (!fullDiagnosticsAccess) {
-            throw new AutoDevelopmentDiagnosticsError(
-                "autodev_control_api_forbidden",
-                "Unrestricted session diagnostics require explicitly authorized local CLI or authenticated Control API access. Scoped gateway diagnostics are not yet available."
-            );
-        }
+        requireHostRecordAccess(fullDiagnosticsAccess);
         return outputSchema.parse(await diagnostics(query, { environment, includeNativeTranscript }));
     };
 }
@@ -399,6 +394,7 @@ export function registerTelemetryAndStatusOperations(operations: Cli.Cli, contex
             run: ({ options, error }) =>
                 execute({ error }, () => {
                     resolveAutoDevelopmentMcpScope(environment);
+                    requireHostRecordAccess(context.fullDiagnosticsAccess);
                     return recoveryDiagnosticsReportSchema.parse(
                         collectRecoveryDiagnostics(resolveAutoDevelopmentCodexHome(environment), { dirtyOnly: options.dirtyOnly, environment })
                     );
@@ -465,6 +461,7 @@ export function registerTelemetryAndStatusOperations(operations: Cli.Cli, contex
             run: ({ options, error }) =>
                 execute({ error }, () => {
                     resolveAutoDevelopmentMcpScope(environment);
+                    requireHostRecordAccess(context.fullDiagnosticsAccess);
                     const root = resolveAutoDevelopmentCodexHome(environment);
                     let taskWindow:
                         | {
@@ -542,6 +539,7 @@ export function registerTelemetryAndStatusOperations(operations: Cli.Cli, contex
             run: ({ options, error }) =>
                 execute({ error }, () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
+                    requireHostRecordAccess(context.fullDiagnosticsAccess);
                     return executeAutoDevelopmentSearch({
                         query: options.query,
                         limit: options.limit,

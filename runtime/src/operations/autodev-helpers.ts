@@ -75,6 +75,22 @@ export function requireOperatorActor(operatorActor: string | null | undefined, m
     return actor;
 }
 
+/**
+Records of every session, task and goal on this host belong to the operator.
+A gateway scope admits a coordinator to its own work, so being the AutoDev
+orchestrator is never enough to read them.
+*/
+export function requireHostRecordAccess(hasFullAccess: boolean): void {
+    if (!hasFullAccess) refuseHostRecordAccess();
+}
+
+export function refuseHostRecordAccess(): never {
+    throw new AutoDevelopmentDiagnosticsError(
+        "autodev_control_api_forbidden",
+        "Host-wide session diagnostics and records require explicitly authorized local CLI or authenticated Control API access."
+    );
+}
+
 export function operationInputString(input: unknown, key: string): string | undefined {
     const value = asRecord(input)?.[key];
     return typeof value === "string" ? value : undefined;

@@ -88,6 +88,7 @@ import {
     operationInputString,
     OPERATOR_MUTATION_MCP_ANNOTATIONS,
     READ_ONLY_MCP_ANNOTATIONS,
+    refuseHostRecordAccess,
     requireOperatorActor,
     resolveAutoDevelopmentMcpScope,
     ROUTING_UPDATE_MCP_ANNOTATIONS
@@ -868,6 +869,7 @@ export function createAutoDevelopmentCli({
     registerChatgptAndAdmissionOperations(operations, {
         environment,
         operatorActor,
+        fullDiagnosticsAccess,
         ...(chatgptBrowserTabDriver !== undefined && { chatgptBrowserTabDriver }),
         readSessionDiagnostics: (sessionId) => {
             const parsed = sessionDiagnosticsOptionsSchema.parse({ sessionId, includeEfficiency: true });
@@ -875,7 +877,11 @@ export function createAutoDevelopmentCli({
         }
     });
 
-    const operationsWithUsage = operations.command("get-usage", createUsageOperationDefinition({ environment }));
+    const usage = createUsageOperationDefinition({ environment });
+    const operationsWithUsage = operations.command("get-usage", {
+        ...usage,
+        run: fullDiagnosticsAccess ? usage.run : ({ error }) => execute({ error }, refuseHostRecordAccess)
+    });
     if (!workspaceGoalOperations) return operationsWithUsage.command(playtestingOperations);
     return operationsWithUsage.command(workspaceGoalOperations).command(playtestingOperations);
 }

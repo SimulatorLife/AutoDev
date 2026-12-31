@@ -1267,7 +1267,15 @@ test("repository-scoped but non-operator MCP cannot read unrestricted session di
         ["list-recent-sessions", { limit: 3 }],
         ["get-recent-session-scan", { limit: 3 }],
         ["list-hook-denials", { sinceDays: 7 }],
-        ["get-session-investigation-comparison", { beforeSessionId: "unrelated-before", afterSessionId: "unrelated-after" }]
+        ["get-session-investigation-comparison", { beforeSessionId: "unrelated-before", afterSessionId: "unrelated-after" }],
+        ["get-recovery-diagnostics", {}],
+        ["get-change-attribution", { limit: 1 }],
+        ["search", { query: "unrelated" }],
+        ["get-usage", { scope: "active-sessions-refresh" }],
+        ["get-chatgpt-goal-status", {}],
+        ["list-chatgpt-goal-probes", {}],
+        ["get-chatgpt-goal-receipt", { recordKey: "a".repeat(64) }],
+        ["get-chatgpt-conversation-lookup", { conversationId: "6a3f0b1c-1111-4222-8333-444455556666" }]
     ];
     for (const [name, options] of operations) {
         const result = await mcpToolCall(client, name, options);
@@ -2187,6 +2195,7 @@ test("get-usage executes and validates through CLI, MCP, and the authenticated g
         rmSync(codexHome, { recursive: true, force: true });
     });
     const cli = createAutoDevelopmentCli({
+        fullDiagnosticsAccess: true,
         environment: {
             CODEX_HOME: codexHome,
             AUTODEV_OPENLIT_USAGE_TOKEN: "",
@@ -2289,6 +2298,7 @@ test("get-usage detail scopes have CLI, MCP, and authenticated HTTP parity", asy
         rmSync(codexHome, { recursive: true, force: true });
     });
     const cli = createAutoDevelopmentCli({
+        fullDiagnosticsAccess: true,
         environment: {
             CODEX_HOME: codexHome,
             AUTODEV_OPENLIT_USAGE_TOKEN: "",

@@ -317,11 +317,13 @@ test("global ChatGPT goal operations execute the same fixture-backed CLI, MCP, a
     });
     const cli = createAutoDevelopmentCli({
         environment: environmentFor(cliFixture.codexHome),
-        operatorActor: LOCAL_CONTROL_API_ACTOR
+        operatorActor: LOCAL_CONTROL_API_ACTOR,
+        fullDiagnosticsAccess: true
     });
     const mcpCli = createAutoDevelopmentCli({
         environment: environmentFor(mcpFixture.codexHome),
-        operatorActor: LOCAL_CONTROL_API_ACTOR
+        operatorActor: LOCAL_CONTROL_API_ACTOR,
+        fullDiagnosticsAccess: true
     });
 
     type SurfaceResult = {
