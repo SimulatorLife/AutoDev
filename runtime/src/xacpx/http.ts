@@ -37,7 +37,7 @@ import {
     startAttemptSpan,
     startLogicalRequestSpan
 } from "../router/telemetry.ts";
-import { ACP_CREATE_NOT_ADMITTED, ACP_CREATE_OUTCOME_HEADER, ACP_SESSION_ID_HEADER } from "../shared/acp-http-affinity.ts";
+import { ACP_CREATE_NOT_ADMITTED, ACP_CREATE_OUTCOME_HEADER, ACP_SESSION_ID_HEADER, ACP_SETTLEMENT_HEADER } from "../shared/acp-http-affinity.ts";
 import { authorizeControlApiRequest } from "../shared/control-api-authorization.ts";
 import { readHttpRequestBody } from "../shared/http-request-body.ts";
 import { workspaceTelemetryKey } from "../telemetry/otel-resource-context.ts";
@@ -120,6 +120,16 @@ function optionalTrimmedField(body: Record<string, unknown>, key: string): strin
     return typeof raw === "string" && raw.trim() ? raw.trim() : undefined;
 }
 
+const settlements = { latest: 0 };
+
+/**
+Number an answer about a session, once what it reports has settled.
+*/
+function numberSettlement(response: ServerResponse): void {
+    settlements.latest++;
+    response.setHeader(ACP_SETTLEMENT_HEADER, String(settlements.latest));
+}
+
 async function handleSessionsCollection(request: IncomingMessage, response: ServerResponse, manager: XacpxSessionManager): Promise<void> {
     if (request.method === "GET") {
         writeJson(response, 200, { sessions: manager.listPinnedSessions() });
@@ -129,16 +139,16 @@ async function handleSessionsCollection(request: IncomingMessage, response: Serv
         writeJson(response, 405, { error: METHOD_NOT_ALLOWED_ERROR });
         return;
     }
+    const rawSessionId = request.headers[ACP_SESSION_ID_HEADER];
+    const sessionId = (Array.isArray(rawSessionId) ? rawSessionId[0] : rawSessionId)?.trim();
+    // The receipt says this request created nothing. It is withdrawn once an
+    // attempt holds or may hold capacity, before a provider is reached. It says
+    // nothing about a session that another request made.
+    if (sessionId) {
+        response.setHeader(ACP_SESSION_ID_HEADER, sessionId);
+        response.setHeader(ACP_CREATE_OUTCOME_HEADER, ACP_CREATE_NOT_ADMITTED);
+    }
     try {
-        const rawSessionId = request.headers[ACP_SESSION_ID_HEADER];
-        const sessionId = (Array.isArray(rawSessionId) ? rawSessionId[0] : rawSessionId)?.trim();
-        // The receipt says this request created nothing. It is withdrawn once
-        // an attempt holds or may hold capacity, before a provider is reached,
-        // and never offered for a session this worker already owns.
-        if (sessionId && !manager.getPinnedSession(sessionId)) {
-            response.setHeader(ACP_SESSION_ID_HEADER, sessionId);
-            response.setHeader(ACP_CREATE_OUTCOME_HEADER, ACP_CREATE_NOT_ADMITTED);
-        }
         const body = await readJsonObject(request, response);
         if (Object.hasOwn(body, "sessionId")) {
             writeJson(response, 400, {
@@ -183,10 +193,12 @@ async function handleSessionsCollection(request: IncomingMessage, response: Serv
             response.removeHeader(ACP_CREATE_OUTCOME_HEADER);
             response.removeHeader(ACP_SESSION_ID_HEADER);
         });
+        numberSettlement(response);
         writeJson(response, 200, result, {
             [ACP_SESSION_ID_HEADER]: result.session.sessionId
         });
     } catch (error) {
+        numberSettlement(response);
         writeJson(response, 400, { error: errorMessage(error) });
     }
 }
@@ -459,6 +471,7 @@ export async function didHandleAcpRoute(
     }
     if (request.method === "DELETE") {
         const closed = await manager.closeSession(sessionId);
+        numberSettlement(response);
         writeJson(
             response,
             closed ? 200 : 404,

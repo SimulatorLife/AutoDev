@@ -906,7 +906,8 @@ test("ACP and MCP session affinity survives cutover and refuses lost owners", as
             const sessionId = request.headers["x-autodev-session-id"] as string;
             response.writeHead(200, {
                 "content-type": "application/json",
-                "x-autodev-session-id": sessionId
+                "x-autodev-session-id": sessionId,
+                "x-autodev-acp-settlement": "1"
             });
             response.end(JSON.stringify({ worker: "first", sessionId }));
             return;
@@ -927,7 +928,8 @@ test("ACP and MCP session affinity survives cutover and refuses lost owners", as
             response.writeHead(200, {
                 "content-type": "application/json",
                 "x-autodev-session-id": "sess-alpha",
-                "x-autodev-session-ended": "1"
+                "x-autodev-session-ended": "1",
+                "x-autodev-acp-settlement": "2"
             });
             response.end(JSON.stringify({ worker: "first", closed: true }));
             return;

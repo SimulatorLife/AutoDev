@@ -3,8 +3,9 @@ import { realpathSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type IncomingMessage, request as httpRequest, type Server, type ServerResponse } from "node:http";
 import path from "node:path";
 
-import { ACP_CREATE_NOT_ADMITTED, ACP_CREATE_OUTCOME_HEADER, ACP_SESSION_ID_HEADER } from "../shared/acp-http-affinity.ts";
+import { ACP_CREATE_NOT_ADMITTED, ACP_CREATE_OUTCOME_HEADER, ACP_SESSION_ID_HEADER, ACP_SETTLEMENT_HEADER } from "../shared/acp-http-affinity.ts";
 import { createSerialQueue } from "../shared/serial-queue.ts";
+import { AcpSessionCreates } from "./acp-session-creates.ts";
 import { isControlApiPath } from "./control-plane-config.ts";
 import type { IngressAdmission } from "./ingress-maintenance.ts";
 import { SessionAffinityHistory } from "./session-affinity-history.ts";
@@ -157,11 +158,8 @@ const ACP_SESSION_PATH_PATTERN = /^\/v1\/acp\/sessions\/([^/]+)(?:\/(?:prompt|ca
 
 interface SessionClaim {
     readonly generationId: string;
-    revision: number;
-    // Creates that may still prove they made nothing. The claim is forgotten
-    // when the last of them does; one create without that proof ends the count,
-    // and the claim then stays until the session closes.
-    unprovenCreates?: number;
+    // An ACP session's creates; the claim is forgotten when none left a session.
+    readonly creates: AcpSessionCreates;
 }
 
 interface SessionAffinity {
@@ -170,7 +168,15 @@ interface SessionAffinity {
     isMcp?: boolean;
     isAcpCreation?: boolean;
     claim?: SessionClaim;
-    claimRevision?: number;
+    // What a close can account for, read when it is sent.
+    unansweredCreates?: number;
+}
+
+const ACP_SETTLEMENT_PATTERN = /^[1-9]\d{0,14}$/u;
+
+function acpSettlement(headers: IncomingHttpHeaders): number | null {
+    const value = headerValue(headers, ACP_SETTLEMENT_HEADER);
+    return value !== null && ACP_SETTLEMENT_PATTERN.test(value) ? Number(value) : null;
 }
 
 function writeAffinityFailure(response: ServerResponse, failure: SessionAffinityFailure, isMcp: boolean): void {
@@ -541,7 +547,7 @@ export class RouterIngress {
         if (this.sessionHistory && !key.startsWith(MCP_SESSION_KEY_PREFIX) && !this.sessionHistory.claim(key)) {
             return false;
         }
-        this.sessionGenerations.set(key, { generationId: generation.endpoint.id, revision: 0 });
+        this.sessionGenerations.set(key, { generationId: generation.endpoint.id, creates: new AcpSessionCreates() });
         generation.sessions.add(key);
         return true;
     }
@@ -558,14 +564,7 @@ export class RouterIngress {
             // flight. Refuse before forwarding, retaining its exact affinity
             // and making a busy probe retryable rather than losing the owner.
             if (pinned.isRetirementProbePending || pinned.retirementProof === "worker_fenced") return SESSION_RETIREMENT_PENDING;
-            // Only a create can give the claim a session, so only a create
-            // disturbs it.
-            if (affinity.isAcpCreation) {
-                if (claim.unprovenCreates) claim.unprovenCreates++;
-                claim.revision++;
-            }
-            affinity.claim = claim;
-            affinity.claimRevision = claim.revision;
+            this.useClaim(affinity, claim);
             return pinned;
         }
         // MCP IDs are assigned by the worker and captured on its response.
@@ -577,10 +576,7 @@ export class RouterIngress {
             const mayCreate = !affinity.key.startsWith("acp:") || affinity.isAcpCreation;
             if (mayCreate && target && !affinity.endsSession) {
                 if (!this.pinSession(target, affinity.key)) return SESSION_GENERATION_LOST;
-                const created = this.sessionGenerations.get(affinity.key)!;
-                affinity.claim = created;
-                affinity.claimRevision = created.revision;
-                if (affinity.isAcpCreation) created.unprovenCreates = 1;
+                this.useClaim(affinity, this.sessionGenerations.get(affinity.key)!);
                 return target;
             }
             return this.sessionHistory?.has(affinity.key) ? SESSION_GENERATION_LOST : target;
@@ -589,12 +585,14 @@ export class RouterIngress {
         }
     }
 
-    private hasExactClaim(affinity: SessionAffinity): boolean {
-        return (
-            affinity.claim !== undefined &&
-            this.sessionGenerations.get(affinity.key) === affinity.claim &&
-            affinity.claimRevision === affinity.claim.revision
-        );
+    private useClaim(affinity: SessionAffinity, claim: SessionClaim): void {
+        affinity.claim = claim;
+        if (affinity.isAcpCreation) claim.creates.begin();
+        else if (affinity.endsSession) affinity.unansweredCreates = claim.creates.beginClose();
+    }
+
+    private hasCurrentClaim(affinity: SessionAffinity): affinity is SessionAffinity & { claim: SessionClaim } {
+        return affinity.claim !== undefined && this.sessionGenerations.get(affinity.key) === affinity.claim;
     }
 
     private settleAcpCreation(
@@ -608,22 +606,37 @@ export class RouterIngress {
         const isPreAdmissionRejection =
             isExactId && statusCode >= 400 && statusCode < 500 && headerValue(upstreamHeaders, ACP_CREATE_OUTCOME_HEADER) === ACP_CREATE_NOT_ADMITTED;
         // Never import a different response ID or treat an ordinary 400,
-        // disconnect, legacy worker or uncertain execution as non-admission.
-        this.settleAcpCreationClaim(generation, affinity, isPreAdmissionRejection);
-        return responseId === null || isExactId ? null : SESSION_AFFINITY_UNAVAILABLE;
+        // disconnect or uncertain execution as non-admission.
+        const isForAnotherId = responseId !== null && !isExactId;
+        this.settleAcpCreate(
+            generation,
+            affinity,
+            isPreAdmissionRejection
+                ? { hasMadeNothing: true }
+                : { hasMadeNothing: false, settlement: isForAnotherId ? null : acpSettlement(upstreamHeaders) }
+        );
+        return isForAnotherId ? SESSION_AFFINITY_UNAVAILABLE : null;
     }
 
     /**
   Count one create's outcome against the claim it used, once: a create that
   ends without an answer settles as one that may have made the session.
   */
-    private settleAcpCreationClaim(generation: Generation, affinity: SessionAffinity, hasMadeNothing: boolean): void {
-        const { claim } = affinity;
+    private settleAcpCreate(generation: Generation, affinity: SessionAffinity, outcome: Parameters<AcpSessionCreates["settle"]>[0]): void {
+        if (!affinity.claim) return;
+        affinity.claim.creates.settle(outcome);
+        this.forgetClosedAcpSession(generation, affinity);
         delete affinity.claim;
-        if (!claim?.unprovenCreates || this.sessionGenerations.get(affinity.key) !== claim) return;
-        if (!hasMadeNothing) delete claim.unprovenCreates;
-        else if (claim.unprovenCreates > 1) claim.unprovenCreates--;
-        else this.unpinSession(generation, affinity.key);
+    }
+
+    private settleAcpClose(generation: Generation, affinity: SessionAffinity, settlement: number | null): void {
+        if (settlement === null) return;
+        affinity.claim?.creates.settleClose(settlement, affinity.unansweredCreates ?? 0);
+        this.forgetClosedAcpSession(generation, affinity);
+    }
+
+    private forgetClosedAcpSession(generation: Generation, affinity: SessionAffinity): void {
+        if (this.hasCurrentClaim(affinity) && affinity.claim.creates.hasNoSession) this.unpinSession(generation, affinity.key);
     }
 
     private captureResponseSessionAffinity(
@@ -636,18 +649,18 @@ export class RouterIngress {
             if (requestAffinity?.isAcpCreation) {
                 return this.settleAcpCreation(generation, requestAffinity, upstreamHeaders, statusCode);
             }
-            const ended =
-                (requestAffinity?.endsSession && statusCode >= 200 && statusCode < 300) ||
-                (requestAffinity?.key.startsWith("acp:") &&
-                    requestAffinity.endsSession &&
-                    headerValue(upstreamHeaders, ACP_SESSION_ID_HEADER) === requestAffinity.key.slice(4) &&
-                    headerValue(upstreamHeaders, "x-autodev-session-ended") === "1");
-            if (ended) {
-                // A DELETE cannot forget an owner acquired after it was sent,
-                // nor, having found no session, one a create may still need.
-                const hasPendingCreate = statusCode === 404 && requestAffinity?.claim?.unprovenCreates !== undefined;
-                if (requestAffinity && !hasPendingCreate && this.hasExactClaim(requestAffinity)) this.unpinSession(generation, requestAffinity.key);
-                return null;
+            if (requestAffinity?.endsSession) {
+                const isOk = statusCode >= 200 && statusCode < 300;
+                if (requestAffinity.key.startsWith("acp:")) {
+                    const isEnded =
+                        headerValue(upstreamHeaders, ACP_SESSION_ID_HEADER) === requestAffinity.key.slice(4) &&
+                        headerValue(upstreamHeaders, "x-autodev-session-ended") === "1";
+                    if (isEnded) this.settleAcpClose(generation, requestAffinity, acpSettlement(upstreamHeaders));
+                    if (isOk || isEnded) return null;
+                } else if (isOk) {
+                    if (this.hasCurrentClaim(requestAffinity)) this.unpinSession(generation, requestAffinity.key);
+                    return null;
+                }
             }
             const mcpId = headerValue(upstreamHeaders, "mcp-session-id");
             if (mcpId && !this.pinSession(generation, MCP_SESSION_KEY_PREFIX + mcpId)) return SESSION_GENERATION_LOST;
@@ -694,7 +707,7 @@ export class RouterIngress {
         if (!hasEvidence) return input.generation;
         const active = this.active;
         if (!active || active.state !== "active") return input.generation;
-        this.sessionGenerations.set(input.key, { generationId: active.endpoint.id, revision: 0 });
+        this.sessionGenerations.set(input.key, { generationId: active.endpoint.id, creates: new AcpSessionCreates() });
         active.sessions.add(input.key);
         return active;
     }
@@ -796,6 +809,7 @@ export class RouterIngress {
                 }
                 const responseHeaders = endToEndHeaders(upstream.headers);
                 delete responseHeaders[ACP_CREATE_OUTCOME_HEADER];
+                delete responseHeaders[ACP_SETTLEMENT_HEADER];
                 response.writeHead(statusCode, responseHeaders);
                 upstream.pipe(response);
                 upstream.once("end", () => {
@@ -824,7 +838,7 @@ export class RouterIngress {
                     requestId
                 });
             backend.destroy();
-            if (requestAffinity?.isAcpCreation) this.settleAcpCreationClaim(generation, requestAffinity, false);
+            if (requestAffinity?.isAcpCreation) this.settleAcpCreate(generation, requestAffinity, { hasMadeNothing: false, settlement: null });
             finish();
         });
         backend.once("error", () => {
