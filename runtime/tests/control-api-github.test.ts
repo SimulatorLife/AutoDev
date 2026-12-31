@@ -46,7 +46,7 @@ async function invokeControlApi(
         "x-autodev-actor-role": options.role ?? "operator"
     });
     const response = responseRecorder();
-    const handled = await didHandleControlApiRequest(request, response, pathname, {
+    const handled = await didHandleControlApiRequest(request, response, new URL(pathname, "http://autodev.test").pathname, {
         repositoryRoot: options.repositoryRoot
     });
     assert.equal(handled, true);
@@ -965,6 +965,85 @@ test("Workflow enablement rejects basename-only matches, rejects ambiguous paths
             if (value === undefined) delete process.env[key];
             else process.env[key] = value;
         }
+        restoreCredential();
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("the pull request gate has the same CLI, MCP, and HTTP result, and reads only enabled GitHub workspaces", async (t) => {
+    const head = "a".repeat(40);
+    const root = createFixtureRepository();
+    const savedToken = process.env.AUTODEV_GITHUB_TOKEN;
+    const restoreCredential = installControlApiCredential({ token: SERVICE_TOKEN, operators: "operator-a", viewers: "viewer-a" });
+    const requests: string[] = [];
+    t.mock.method(globalThis, "fetch", async (input: Request | URL | string, init?: RequestInit) => {
+        requests.push(input instanceof Request ? input.url : String(input));
+        assert.equal(new Headers(init?.headers).get("authorization"), "Bearer github-read-token");
+        const commit = {
+            oid: head,
+            committedDate: "2026-12-31T00:00:00Z",
+            statusCheckRollup: {
+                state: "FAILURE",
+                contexts: {
+                    pageInfo: { hasNextPage: false },
+                    nodes: [{ __typename: "CheckRun", name: "gates", conclusion: "FAILURE", detailsUrl: null }]
+                }
+            }
+        };
+        const pullRequest = {
+            number: 7,
+            url: "https://github.com/SimulatorLife/RacingGame/pull/7",
+            state: "OPEN",
+            isDraft: false,
+            isCrossRepository: false,
+            mergeable: "MERGEABLE",
+            reviewDecision: null,
+            baseRefName: "main",
+            headRefName: "autodev/fix-login",
+            headRefOid: head,
+            reviews: { pageInfo: { hasPreviousPage: false }, nodes: [] },
+            reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [] },
+            commits: { nodes: [{ commit }] }
+        };
+        return Response.json({ data: { repository: { pullRequest } } });
+    });
+    try {
+        process.env.AUTODEV_GITHUB_TOKEN = "github-read-token";
+        const operation = EXECUTION_PARITY_FIXTURE_GROUPS["pull request gate parity"]![0]!;
+        const workspaceId = "SimulatorLife/RacingGame";
+        const cli = () => createAutoDevelopmentCli({ environment: operationEnvironment(root, "pull-request-gate"), operatorActor: null });
+
+        const cliResult = await cliOperationData(cli(), operation, ["--workspace-id", workspaceId, "--number", "7", "--json"]);
+        const mcpResult = await mcpOperationData(cli(), operation, { workspaceId, number: 7 });
+        const query = new URLSearchParams({ workspaceId, number: "7" });
+        const httpResponse = await invokeControlApi("GET", `/control/operations/${operation}?${query}`, { role: "viewer", repositoryRoot: root });
+        assert.equal(httpResponse.statusCode, 200, JSON.stringify(httpResponse.body));
+
+        assert.deepEqual(cliResult, {
+            schema: "autodev-pull-request-gate-v1",
+            workspaceId,
+            number: 7,
+            url: "https://github.com/SimulatorLife/RacingGame/pull/7",
+            baseBranch: "main",
+            headBranch: "autodev/fix-login",
+            decision: "blocked",
+            reasons: ["this head has no review verdict", "failing checks: gates"],
+            expectedHeadSha: head,
+            checks: "failure",
+            failingChecks: [{ name: "gates", conclusion: "FAILURE", url: null }],
+            didTimeOut: false
+        });
+        assert.deepEqual(mcpResult, cliResult);
+        assert.deepEqual(operationData(httpResponse.body), cliResult);
+        assert.deepEqual(new Set(requests), new Set(["https://api.github.com/graphql"]));
+
+        const unknown = new URLSearchParams({ workspaceId: "SimulatorLife/Unlisted", number: "7" });
+        const refused = await invokeControlApi("GET", `/control/operations/${operation}?${unknown}`, { role: "viewer", repositoryRoot: root });
+        assert.equal(refused.statusCode, 404);
+        assert.equal(requests.length, 3, "an unlisted repository is never read");
+    } finally {
+        if (savedToken === undefined) delete process.env.AUTODEV_GITHUB_TOKEN;
+        else process.env.AUTODEV_GITHUB_TOKEN = savedToken;
         restoreCredential();
         rmSync(root, { recursive: true, force: true });
     }

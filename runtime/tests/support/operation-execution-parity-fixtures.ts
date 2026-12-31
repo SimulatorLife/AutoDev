@@ -140,6 +140,7 @@ export const EXECUTION_PARITY_FIXTURE_GROUPS: Readonly<Record<string, readonly s
     ],
     "GitHub and qualification": ["get-github-workflows", "update-github-managed-job-enablement", "get-qualification-status"],
     "GitHub workflow enablement parity": ["update-github-workflow-enablement"],
+    "pull request gate parity": ["get-pull-request-gate"],
     "ChatGPT tunnel": ["get-chatgpt-tunnel-status", "update-chatgpt-tunnel"],
     "session operations": ["list-recent-sessions", "get-session-investigation-comparison"],
     "session diagnostics parity": ["get-session-diagnostics"],

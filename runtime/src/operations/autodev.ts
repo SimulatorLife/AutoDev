@@ -101,6 +101,7 @@ import {
 import { registerWorkspaceAndGithubOperations } from "./autodev-workspaces.ts";
 import { type CommandExecutionTaskSessionResolver, createCommandExecutionTaskOperations } from "./command-execution-tasks.ts";
 import { registerAutoDevelopmentOperationPolicy } from "./policy-metadata.ts";
+import { registerPullRequestOperations } from "./pull-requests.ts";
 import { createUsageOperationDefinition } from "./usage.ts";
 import { createWorkspaceGoalOperations, type WorkspaceGoalOperationsContext } from "./workspace-goals.ts";
 
@@ -863,6 +864,7 @@ export function createAutoDevelopmentCli({
         })
     });
     registerWorkspaceAndGithubOperations(operations, { environment, operatorActor });
+    registerPullRequestOperations(operations, { environment });
     registerChatgptAndAdmissionOperations(operations, {
         environment,
         operatorActor,

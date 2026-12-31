@@ -1163,6 +1163,25 @@ export interface paths {
         patch: operations["patchUpdateGithubManagedJobEnablement"];
         trace?: never;
     };
+    "/get-pull-request-gate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Decide whether an AutoDev pull request may be merged: its branches, AutoDev's review verdict for the current head, its review threads and its checks. waitSeconds waits for the checks in this one call instead of polling.
+        */
+        get: operations["getGetPullRequestGate"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/list-chatgpt-conversation-aliases": {
         parameters: {
             query?: never;
@@ -14316,6 +14335,120 @@ export interface operations {
                             */
                             remoteApplied: false;
                             actor: string;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getGetPullRequestGate: {
+        parameters: {
+            query: {
+                workspaceId: string;
+                number: number;
+                waitSeconds?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-pull-request-gate-v1";
+                            workspaceId: string;
+                            number: number;
+                            url: string;
+                            baseBranch: string;
+                            headBranch: string;
+                            /**
+                            @enum {string}
+                            */
+                            decision: "merge" | "wait" | "blocked";
+                            readonly reasons: string[];
+                            expectedHeadSha: string;
+                            /**
+                            @enum {string}
+                            */
+                            checks: "success" | "pending" | "failure" | "none";
+                            readonly failingChecks: {
+                                name: string;
+                                conclusion: string;
+                                url: string | null;
+                            }[];
+                            didTimeOut: boolean;
                         };
                         meta: {
                             command: string;
