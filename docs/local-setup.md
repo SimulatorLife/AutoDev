@@ -1680,6 +1680,30 @@ produces is reproduced or verified on its own, so the Findings view says so,
 and a verified finding needs an independent reproduction, which no path
 produces yet.
 
+### Pull request delivery
+
+By default, agents commit finished work to a workspace's base branch. To have
+them open a reviewed GitHub pull request instead:
+
+1. Register the checkout as a workspace whose id is its GitHub `owner/repository`
+   and whose `localPath` is the checkout itself.
+2. On the Console's Workspaces page, set the workspace's **Finished work** field
+   to "Open a pull request" (`"delivery": "github-pr"` in the catalogue).
+3. Give `AUTODEV_GITHUB_TOKEN` read and write access to the repository's contents
+   and pull requests, and read access to its checks and commit statuses.
+4. Make sure the repository runs checks on pull requests. Without any, nothing is
+   ever merged.
+
+The root then works on an `autodev/<name>` branch, a validator reviews the pull
+request, and the root merges it once the review approves the exact commit, every
+review comment is answered and the checks pass. Anyone who requests changes on
+GitHub stops the merge. A pull request from a fork is never merged.
+
+One GitHub account does all of this, and GitHub does not let an account approve
+its own pull request. A repository that requires an approving review therefore
+needs a person to approve or merge. The workflow the agents follow is
+`.rulesync/skills/orchestration/references/pull-request-delivery.md`.
+
 ### GitHub Actions runtime facts
 
 The Console GitHub page always shows the workflow definitions parsed from

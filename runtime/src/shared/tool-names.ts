@@ -254,6 +254,11 @@ export const MCP_SERVER_EXA = "exa" as const;
 export const MCP_SERVER_PLAYTEST = "playtest" as const;
 export const MCP_SERVER_GITHUB = "github" as const;
 export const MCP_SERVER_XACPX = "xacpx" as const;
+/**
+How a workspace that delivers through pull requests opens, reviews and merges
+them.
+*/
+export const MCP_SERVER_DELIVERY = "delivery" as const;
 export const MCP_SERVER_AUTODEV = "autodev" as const;
 /**
 AutoDev's declarative command surface: operator-approved, fixed executable and

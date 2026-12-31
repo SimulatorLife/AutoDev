@@ -19,6 +19,11 @@ defined in the parent skill.
 Establish acceptance criteria, constraints, non-goals, behavior that must remain
 unchanged, affected surfaces, and evidence required for completion.
 
+Ask the `delivery` server's `get_delivery` how this workspace delivers. When it
+says `github-pr`, read `references/pull-request-delivery.md` before changing
+anything, because that work starts on its own branch. When it says `local`, or
+there is no such tool, step 8 applies as written.
+
 **Gate:** the target outcome and boundaries are clear enough to investigate and
 implement without guessing
 
@@ -87,7 +92,8 @@ Report completed validation, unavailable evidence, and remaining known risk.
 
 ## 8. Commit
 
-Commit the completed change to `main` with a concise message, staging only the
-paths this task changed (see the runtime contract's Commits section).
+Commit the completed change to the base branch with a concise message, staging
+only the paths this task changed (see the runtime contract's Commits section).
+In a `github-pr` workspace, follow `references/pull-request-delivery.md` instead.
 
 **Gate:** the completed repository state is committed

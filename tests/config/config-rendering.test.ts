@@ -564,7 +564,7 @@ test("orchestrator MCP contract is provider-agnostic and omits Codex-only plugin
     assert.ok(orchestrator, "orchestrator role must be declared");
     assert.deepEqual(
         orchestrator.mcp,
-        ["filesystem", "lsp", "cocoindex-code", "code-graph", "xacpx", "autodev", "commands"],
+        ["filesystem", "lsp", "cocoindex-code", "code-graph", "xacpx", "autodev", "commands", "delivery"],
         "orchestrator MCPs must be provider-agnostic and include xacpx in deterministic order"
     );
     assert.equal("allowProviderHop" in orchestrator, false);
@@ -573,7 +573,8 @@ test("orchestrator MCP contract is provider-agnostic and omits Codex-only plugin
         autodev: ["list-model-providers", "update-provider-routing"],
         // The Commands grant is the role source's own list, in its order; the
         // contract must carry it unchanged rather than a copy maintained here.
-        commands: orchestratorRoleCommands()
+        commands: orchestratorRoleCommands(),
+        delivery: ["get_delivery", "get_pull_request", "open_pull_request", "answer_review_thread", "merge_pull_request"]
     });
 
     for (const [roleName, roleConfig] of Object.entries(contract.roles)) {

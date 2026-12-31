@@ -73,7 +73,14 @@ export interface PullRequestReview extends PullRequestComment {
 }
 
 export interface PullRequestThread {
+    readonly id: string;
+    readonly path: string;
+    /**
+    Null when the commented line is no longer in the diff.
+    */
+    readonly line: number | null;
     readonly isResolved: boolean;
+    readonly firstComment: PullRequestComment | null;
     readonly lastComment: PullRequestComment | null;
 }
 
@@ -155,7 +162,7 @@ function identityFindings(state: PullRequestState, baseBranch: string): GateFind
 The latest verdict on the current head. A verdict names the commit it is
 about, and must have been submitted against that same commit.
 */
-function currentVerdict(state: PullRequestState): ReviewVerdict | null {
+export function currentVerdict(state: PullRequestState): ReviewVerdict | null {
     const verdicts = state.reviews
         .filter((review) => review.isOwn && review.commit === state.headSha)
         .map((review) => parseReviewVerdict(review.body))
@@ -163,8 +170,23 @@ function currentVerdict(state: PullRequestState): ReviewVerdict | null {
     return verdicts.at(-1)?.verdict ?? null;
 }
 
-function isThreadSettled({ isResolved, lastComment }: PullRequestThread): boolean {
+/**
+Whether nobody still has to answer a review thread.
+*/
+export function isThreadSettled({ isResolved, lastComment }: PullRequestThread): boolean {
     return isResolved || (lastComment?.isOwn === true && parseAddressedReply(lastComment.body) !== null);
+}
+
+/**
+The number the next verdict carries. A round is one reviewed head, so a second
+verdict on the same head stays in its round.
+*/
+export function nextReviewRound(state: PullRequestState): number {
+    const reviewed = state.reviews
+        .filter((review) => review.isOwn)
+        .map((review) => parseReviewVerdict(review.body)?.head)
+        .filter((head) => head !== undefined && head !== state.headSha);
+    return new Set(reviewed).size + 1;
 }
 
 function reviewFindings(state: PullRequestState): GateFinding[] {

@@ -40,7 +40,7 @@ import {
     type WorkspaceDelivery,
     workspaceDelivery
 } from "@simulatorlife/autodev-core";
-import { ConfigRepository, loadEffectiveConsumerConfig, readWorkspaceCatalogFile } from "@simulatorlife/autodev-data";
+import { ConfigRepository, loadEffectiveConsumerConfig } from "@simulatorlife/autodev-data";
 import { arePathsOverlapping, isPathWithin, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
 import { autodevRunDirectory } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
@@ -49,6 +49,7 @@ import { gitCommitIdentityEnvironment } from "@simulatorlife/autodev-runtime/sha
 import { readRuntimeSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
+import { findHostWorkspace, resolveHostConfigPath } from "../shared/host-workspace.ts";
 import { resolveObservedProjectId } from "../shared/observed-project-identity.ts";
 import { writeAndSyncPrivateRecord } from "../shared/private-record.ts";
 import type { ChatgptGoalStore } from "./chatgpt-goals.ts";
@@ -1369,23 +1370,6 @@ export function detectWorkspaceCommandProfile(workspace: string, catalogue: Comm
     return available.has("none") ? "none" : null;
 }
 
-/**
-The host configuration may grant an execution profile; repository metadata
-and observed workspace identity never do. The editable checkout is not
-allowed to supply its own catalog or consumer authority, through either a
-lexical or physical path.
-*/
-function resolveHostConfigPath(file: string, workspace: string): string | null {
-    try {
-        const physical = resolvePathWithExistingAncestor(file);
-        if (isPathWithin(workspace, path.resolve(file)) || isPathWithin(workspace, physical)) return null;
-        const info = lstatSync(file, { throwIfNoEntry: false });
-        return !info || (info.isFile() && info.nlink === 1) ? physical : null;
-    } catch {
-        return null;
-    }
-}
-
 function resolveCommandEntitlement(
     workspace: string,
     environment: NodeJS.ProcessEnv,
@@ -1393,21 +1377,7 @@ function resolveCommandEntitlement(
     moduleDirectory: string
 ): { workspaceId: string | null; configuredProfile: string | null; isGithubWorkspace: boolean; delivery: WorkspaceDelivery } {
     const configRepository = new ConfigRepository(resolveRuntimeSourceRoot(moduleDirectory), { environment, home });
-    const catalogPath = resolveHostConfigPath(configRepository.workspaceCatalogPath(), workspace);
-    const catalog = catalogPath ? readWorkspaceCatalogFile(catalogPath) : null;
-    const matches =
-        catalog?.status === "valid"
-            ? catalog.workspaces.filter((entry) => {
-                  if (!entry.localPath) return false;
-                  try {
-                      return realpathSync(entry.localPath) === workspace;
-                  } catch {
-                      return false;
-                  }
-              })
-            : [];
-    if (matches.length > 1) throw new CommandsAdmissionError("The checkout matches more than one host workspace entitlement.");
-    const match = matches[0];
+    const match = findHostWorkspace(workspace, configRepository);
     const consumerPath = resolveHostConfigPath(configRepository.consumerConfigPath(), workspace);
     const consumer = consumerPath && !match?.commandProfile ? loadEffectiveConsumerConfig({ configPath: consumerPath }) : null;
     return {

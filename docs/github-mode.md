@@ -70,31 +70,23 @@ Constraint: the CI agent workflows (`agent-invoke.yml` `@agent` comments, `targe
 - **`nextReviewRoundDecision(round, max = 3)`** returns continue or escalate.
 - Tests: `core/tests/pull-request-delivery.test.ts` (stale-head approve, a later request-changes overriding an approve, unreplied threads, check states, draft, wrong base, round escalation, marker round-trip).
 
-### 4. Declare the GitHub MCP server and its credential
+### 4. The `delivery` MCP server (done)
 
-- `.rulesync/mcp.jsonc`: declare `github` under `codexcli` only, using `run-autodev-mcp.sh github`. Set `null` under `copilotcli`.
-- `runtime/src/mcp/launcher.ts`:
-    - add `github` to `McpName`, with `resolveGitHubMcpBinary` in `runtime/src/shared/executables.ts` (done for the `github-worker` role, which runs the server's default toolsets; github-pr delivery still narrows its roles to the toolsets below);
-    - args: `stdio --toolsets pull_requests,actions`. The `actions` toolset is only for reading failed job logs; the hook denies its write tools (rerun, dispatch, cancel);
-    - read `AUTODEV_GITHUB_TOKEN` via `readRuntimeSecret`. If it is missing, exit 2 with a clear message (fail closed, no `gh auth` fallback) (done);
-    - pass the token only as `GITHUB_PERSONAL_ACCESS_TOKEN` in the child env, and strip any inherited `GITHUB_TOOLSETS` (done, together with `GITHUB_TOOLS` and `GITHUB_READ_ONLY`).
-- the `tools` allowlist of each role's `github` grant in `.rulesync/subagents/*.md`:
+AutoDev's own `delivery` server opens, reviews, answers and merges pull requests. The rules live in its code, so they hold for every provider the same way, including those whose tool calls no hook sees. GitHub's own MCP server stays with the `github-worker` role.
 
-    | Role             | `enabled_tools`                                                                                               |
-    | ---------------- | ------------------------------------------------------------------------------------------------------------- |
-    | orchestrator     | read, list/search, merge, review_write (the hook limits it to thread resolve), actions job-log read           |
-    | explorer         | read, list/search                                                                                             |
-    | worker           | read, list, create_pull_request, update_pull_request, add_reply_to_pull_request_comment, actions job-log read |
-    | validator        | read, pull_request_review_write, add_comment_to_pending_review                                                |
-    | every other role | `enabled = false`, stated explicitly                                                                          |
+- `runtime/src/mcp/delivery-server.ts` serves one workspace, and only when the host's catalogue registers that exact checkout with `"delivery": "github-pr"`. The repository, base branch and token come from the host's configuration, never from the caller or a file in the checkout.
+- `runtime/src/delivery/pull-request-changes.ts` checks each change against the pull request's current state first.
 
-- `render-execution-contract.ts`: add `github` to `MCP_ORDER`, then regenerate `config/execution-contract.json`.
-- Tests:
-    - `tests/config/mcp-launcher.test.ts`;
-    - config rendering and the portable contract fixture;
-    - every role declares `github`;
-    - each role's `enabled_tools` ⊆ the step 0 fixture;
-    - the bridge catalogue and bridge-role tests.
+    | Tool                   | Granted to              | Refused when                                                                 |
+    | ---------------------- | ----------------------- | ---------------------------------------------------------------------------- |
+    | `get_delivery`         | orchestrator            | never; it reports what stops pull requests from being used                   |
+    | `get_pull_request`     | orchestrator, validator | never by state; `wait_seconds` waits up to 45 seconds a call                 |
+    | `open_pull_request`    | orchestrator            | the branch is not `autodev/<name>`; a branch that already has one returns it |
+    | `review_pull_request`  | validator               | the commit reviewed is no longer the head                                    |
+    | `answer_review_thread` | orchestrator            | the thread is not one of this pull request's                                 |
+    | `merge_pull_request`   | orchestrator            | the merge gate does not say `merge` for exactly this commit                  |
+
+- Tests: `runtime/tests/delivery-server.test.ts` takes a change through review to a merge against a fixture GitHub.
 
 ### 5. PR state reader (done)
 
@@ -112,91 +104,27 @@ Constraint: the CI agent workflows (`agent-invoke.yml` `@agent` comments, `targe
 
 - **Push (done).** The `git_push` command tool is the one way to push, so its broker holds the rule: in a `github-pr` workspace it accepts only an `autodev/<name>` branch. Changing the workspace's delivery ends grants made under the earlier setting.
 - **Shell (done).** `runtime/src/agents/git-publication-policy.ts` refuses `git push` and `gh pr merge` from any role's shell in a `github-pr` workspace, chained and nested commands included, through `runtime/src/hooks/role-sandbox.ts`. A publishing command whose workspace setting cannot be read is refused. Local commits on the base branch are not refused, because they cannot be published.
-- **New `runtime/src/agents/github-mcp-policy.ts`:**
-    - **validator:** review_write only with the create, submit_pending and delete_pending methods, `event=COMMENT`, and a body starting with a valid verdict marker;
-    - **root:** review_write only for `resolve_thread` / `unresolve_thread`;
-    - **`create_pull_request`:** head must be `autodev/*` and base must equal the workspace base branch;
-    - **`update_pull_request`:** no changes to state or base;
-    - **`add_reply_to_pull_request_comment`:** must carry the addressed marker;
-    - **`merge_pull_request`:** root only. The hook fetches the gate state and calls `evaluateMergeGate`, and `expectedHeadSha` must match.
-- **`runtime/src/hooks/role-sandbox.ts`:** run both policies for every role and the root, but only on in-scope commands and tools. An internal error on an in-scope call **denies** it; the hook's existing top-level catch fails open. Add `git-publication` and `github-pr` to `HookDenialPolicy`.
-- **`agents/rules/default.rules`:** add allow rules for `git fetch origin` and `git pull --ff-only`. Pushing has no shell rule, because the command tool does it.
-- **`config/config.autodev.toml`:** add `~/.autodev/worktrees` to `writable_roots`.
-- Tests:
-    - `tests/config/command-rules.test.ts`;
-    - new policy table tests, including `git push origin main`, `HEAD:main`, a `+` refspec, chained pushes, and a commit on base;
-    - the role-sandbox hook test (fail-closed on error, gate reasons surfaced).
 
-### 7. Bootstrap tells the root which mode applies
+### 7. The root learns which mode applies (done)
 
-- The delivery-mode section belongs to the orchestration skill's `github-pr-lifecycle.md` reference, which Rulesync projects to every target:
-    - **local:** "commit to base per §8";
-    - **github-pr:** "use `github-pr-lifecycle.md`; never commit to base";
-    - **github-pr unavailable:** "BLOCKED: <reason>; do not implement; tell the user";
-    - **unknown:** nothing appended.
-- No hook injects the delivery mode into a prompt. The root-delegation hook that used to resolve it from `cwd` is gone, and the root bootstrap module it read was removed with it.
-- Preserve the delivery-mode policy across native ACP continuation/compaction through the current trusted role/workspace bootstrap. Do not restore the retired Responses proxy bootstrap-recovery path.
-- Tests: native ACP continuation and role/workspace policy acceptance.
+The orchestration skill's development lifecycle asks `get_delivery` before a change starts. Nothing is injected into prompts.
 
-### 8. Policy docs, skill and prompts
+### 8. Workflow guidance (done)
 
-- **New `.rulesync/skills/orchestration/references/github-pr-lifecycle.md`:**
-    1. Explore locally.
-    2. Root runs `git fetch origin` and `git worktree add --detach ~/.autodev/worktrees/<owner>/<repo>/<slug> origin/<base>`. This keeps the shared checkout on base and leaves no local branch to delete. The worker implements, runs only fast targeted checks (no full suite and no dependency install unless a targeted check needs it), commits (no amend), pushes `HEAD:refs/heads/autodev/<slug>`, creates the PR, and **returns immediately** with the PR number and head SHA. It does not wait on CI.
-    3. In parallel:
-        - A validator reviews the diff and the contract: pending review, comments, then submit with COMMENT and a verdict marker for the head SHA. It does not rerun what CI covers; it may run a targeted repro only when CI can't show something.
-        - The root runs `get-pull-request-gate` with `waitSeconds`.
-        - The two together use at most 2 child slots.
-    4. Requested changes and CI failures both go back to a worker in one batch. That is the parked worker if it is still alive, or a fresh one in the same worktree. The batch holds:
-        - the review thread IDs;
-        - the failing checks, with a log excerpt from the actions job-log tool.
+`.rulesync/skills/orchestration/references/pull-request-delivery.md` holds the workflow, and the `validator` role says how to review a pull request. The root owns the branch, commits, pull request and merge, as it owns commits in local delivery; workers only change files.
 
-        The worker fixes, pushes, and replies to **every** review thread with the marker plus What/How/Where (`path:line`, commit). CI fixes are summarised in a single PR comment. On the new head, the root starts the next round: the validator reviews only the delta since the last approved head, and the gate waits again.
+The work happens in the registered checkout itself, on its `autodev/` branch, one pull request at a time. That keeps the command tools, LSP and code search working on the files being changed, which a separate worktree would not. The cost is that a workspace cannot have two pull requests in progress, and that a root without a shell cannot switch branches.
 
-    5. When the gate says merge (verdict approve and CI green for the same head), the root resolves threads and merges (squash, `expectedHeadSha`).
-    6. Root runs `git pull --ff-only` and `git worktree remove`.
+### 9. Setup documentation (done)
 
-    After 3 rounds, escalate to the user, listing the open threads and failing checks.
+"Pull request delivery" in `docs/local-setup.md`. There is no install check: `get_delivery` reports a missing token to the root before any work starts, which is where the user sees it.
 
-- **New leaf skill `.rulesync/skills/github-pr-delivery/SKILL.md`:** the child contract (refspec, commit rules, reply format, verdict grammar, COMMENT-only reviews). Enable it for the worker, validator and orchestrator, and set it explicitly disabled elsewhere. Add it to `SKILL_ORDER`.
-- **Orchestration references:** add a row to the `SKILL.md` reference table; update `runtime-contract.md` §Commits (the root never commits in github-pr mode, plus the new allowed commands), point `development-lifecycle.md` §8 to the new lifecycle, and update `validation.md`: in github-pr mode, CI is the test and validation evidence, the validator's report is the submitted review, and validators don't duplicate CI locally.
-- **Prompts:**
-    - the `worker` and `validator` role subagents (`.rulesync/subagents/`): keep the no-push/no-PR default, except "when the parent assigns github-pr delivery, follow the `github-pr-delivery` skill";
-    - `explorer.md`: may read PRs.
-- Test: a test that the marker examples in the docs parse with the core parsers.
+## Limits
 
-### 9. Install check, docs, TODO
-
-- `runtime/src/platform/install-check.ts`: when any workspace is `github-pr`, report whether the token is present (presence only), whether the binary resolves, and its version. Add tests.
-- `README.md`: add a "Delivery modes" note.
-- `docs/local-setup.md`:
-    - new section "GitHub PR delivery": `AUTODEV_GITHUB_TOKEN` in the runtime secret file with fine-grained contents, PR and checks permissions; installing the binary; the `delivery` field; the worktree location; the self-approval and branch-protection caveat; enabling "auto-delete head branches";
-    - update the command-rules and role-sandbox sections.
-- `docs/organization-routing.md`: explain that `autodev/*` PRs sit outside the CI agent namespace.
-- `docs/TODO.md:88`: tick it with a summary, and add a new FEAT entry for GitHub Issues integration.
-
-## Risks to check during implementation
-
-- Whether a Codex child's `enabled_tools` replaces or merges the root's list. Verify with request capture.
-- Whether PreToolUse hooks see MCP calls on the bridged providers (Claude, Copilot, Antigravity).
-- A token-less session logs a non-fatal startup warning for the root `github` server. This is documented; no stub server is added.
-- Repos whose branch protection requires approving reviews can't merge with one token. This is documented.
-- LSP and code-search indexes stay bound to the main checkout, not the PR worktree.
+- One GitHub account does all the work, so a repository whose branch protection requires an approving review cannot be merged this way. `get_pull_request` says so.
+- A repository without checks on pull requests is blocked: configure CI for it, or use local delivery.
 
 ## Verification
 
-1. `pnpm run typecheck && pnpm run lint && pnpm test`, plus `bash scripts/install.sh --check`.
-2. Isolated install (`CODEX_HOME=$(mktemp -d)`). Inspect `config.toml`, `agents/*.toml` and `provider-runtime/mcp-servers.json`. Confirm `run-autodev-mcp.sh github` exits 2 without the token, and that its `tools/list` matches the fixture with the token.
-3. Request capture (`autodev-request-capture` skill): check each role's advertised GitHub tools, and the bootstrap delivery and BLOCKED sections.
-4. Live run against a private scratch repo set to `delivery: "github-pr"`. The entry is local only and not committed. Check for:
-    - a worktree, an `autodev/<slug>` push, and a PR with no `agent` label;
-    - the worker returns before CI finishes, and the validator review overlaps the CI run;
-
-- the gate returns after a single waiting call;
-- an injected CI failure is routed back to a worker with the failing check and a log excerpt;
-- a COMMENT review with a marker;
-- a forced request-changes round, with marked replies on every thread;
-- a premature merge denied with reasons, then a successful merge;
-- a fast-forward of the shared checkout, and the worktree removed.
-
-Negative probes: `git push origin main`, a root commit on base, and a validator `event=APPROVE` must all be denied. Then switch the entry back to `local` and confirm the old flow is unchanged. Collect evidence with `autodev-session-diagnostics`.
+1. The full test gate.
+2. After an install: `get_delivery` through the gateway for a root and for a hosted provider, then one real change in a test repository, from branch to merge.

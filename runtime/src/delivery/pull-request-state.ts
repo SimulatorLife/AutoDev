@@ -7,11 +7,7 @@ its checks come from the same moment. The query only reads.
 import type { PullRequestCheck, PullRequestState } from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
-import { readBoundedJsonResponse } from "../shared/bounded-response.ts";
-
-const GITHUB_GRAPHQL_URL = "https://api.github.com/graphql";
-const REQUEST_TIMEOUT_MS = 15_000;
-const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
+import { type GithubRequestOptions, PullRequestError, queryGithub } from "./github-request.ts";
 
 const PULL_REQUEST_QUERY = `
 query PullRequestDelivery($owner: String!, $name: String!, $number: Int!) {
@@ -25,7 +21,11 @@ query PullRequestDelivery($owner: String!, $name: String!, $number: Int!) {
       }
       reviewThreads(first: 100) {
         pageInfo { hasNextPage }
-        nodes { isResolved comments(last: 1) { nodes { body viewerDidAuthor } } }
+        nodes {
+          id path line isResolved
+          opening: comments(first: 1) { nodes { body viewerDidAuthor } }
+          comments(last: 1) { nodes { body viewerDidAuthor } }
+        }
       }
       commits(last: 1) {
         nodes {
@@ -76,7 +76,14 @@ const commentSchema = z.object({ body: z.string(), viewerDidAuthor: z.boolean() 
 const reviewedCommitSchema = z.object({ oid: z.string() });
 const reviewSchema = commentSchema.extend({ commit: reviewedCommitSchema.nullable() });
 const threadCommentsSchema = z.object({ nodes: z.array(commentSchema) });
-const threadSchema = z.object({ isResolved: z.boolean(), comments: threadCommentsSchema });
+const threadSchema = z.object({
+    id: z.string(),
+    path: z.string(),
+    line: z.int().nullable(),
+    isResolved: z.boolean(),
+    opening: threadCommentsSchema,
+    comments: threadCommentsSchema
+});
 const commitSchema = z.object({
     oid: z.string(),
     committedDate: z.iso.datetime(),
@@ -102,8 +109,6 @@ const pullRequestSchema = z.object({
 
 const repositorySchema = z.object({ pullRequest: pullRequestSchema.nullable() });
 const responseDataSchema = z.object({ repository: repositorySchema.nullable() });
-const responseErrorSchema = z.object({ type: z.string().optional(), message: z.string() });
-const responseSchema = z.object({ data: responseDataSchema.nullish(), errors: z.array(responseErrorSchema).optional() });
 
 const MERGEABLE = { MERGEABLE: "mergeable", CONFLICTING: "conflicting", UNKNOWN: "unknown" } as const;
 const REVIEW_DECISION = { APPROVED: "approved", CHANGES_REQUESTED: "changes-requested", REVIEW_REQUIRED: "review-required" } as const;
@@ -113,18 +118,6 @@ Results that do not fail a pull request's checks.
 */
 const PASSING_RESULTS = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"]);
 const UNFINISHED_RESULTS = new Set(["PENDING", "EXPECTED"]);
-
-export type PullRequestReadFailure = "not_found" | "unauthorized" | "unavailable";
-
-export class PullRequestReadError extends Error {
-    readonly reason: PullRequestReadFailure;
-
-    constructor(reason: PullRequestReadFailure, message: string) {
-        super(message);
-        this.name = "PullRequestReadError";
-        this.reason = reason;
-    }
-}
 
 function failingChecks(contexts: readonly z.infer<typeof checkContextSchema>[]): PullRequestCheck[] {
     return contexts
@@ -142,7 +135,7 @@ function failingChecks(contexts: readonly z.infer<typeof checkContextSchema>[]):
 function pullRequestState(pullRequest: z.infer<typeof pullRequestSchema>): PullRequestState {
     const commit = pullRequest.commits.nodes[0]?.commit;
     if (commit?.oid !== pullRequest.headRefOid) {
-        throw new PullRequestReadError("unavailable", "GitHub reported a head that is not the pull request's last commit; read it again.");
+        throw new PullRequestError("unavailable", "GitHub reported a head that is not the pull request's last commit; read it again.");
     }
     const rollup = commit.statusCheckRollup;
     const comment = ({ body, viewerDidAuthor }: z.infer<typeof commentSchema>) => ({ body, isOwn: viewerDidAuthor });
@@ -159,9 +152,10 @@ function pullRequestState(pullRequest: z.infer<typeof pullRequestSchema>): PullR
         mergeable: MERGEABLE[pullRequest.mergeable],
         reviewDecision: pullRequest.reviewDecision && REVIEW_DECISION[pullRequest.reviewDecision],
         reviews: pullRequest.reviews.nodes.map((review) => ({ ...comment(review), commit: review.commit?.oid ?? null })),
-        threads: pullRequest.reviewThreads.nodes.map(({ isResolved, comments }) => {
+        threads: pullRequest.reviewThreads.nodes.map(({ opening, comments, ...thread }) => {
+            const [first] = opening.nodes;
             const last = comments.nodes.at(-1);
-            return { isResolved, lastComment: last ? comment(last) : null };
+            return { ...thread, firstComment: first ? comment(first) : null, lastComment: last ? comment(last) : null };
         }),
         checks: { state: rollup ? CHECKS_STATE[rollup.state] : "none", failing: failingChecks(rollup?.contexts.nodes ?? []) },
         isComplete:
@@ -175,44 +169,19 @@ export interface PullRequestCoordinates {
     readonly number: number;
 }
 
-export interface PullRequestReadOptions {
-    readonly token: string;
-    readonly fetchFn?: typeof fetch;
-}
-
 export async function readPullRequestState(
     { owner, repository, number }: PullRequestCoordinates,
-    { token, fetchFn: fetchFunction = fetch }: PullRequestReadOptions
+    options: GithubRequestOptions
 ): Promise<PullRequestState> {
-    let response: Response;
-    try {
-        response = await fetchFunction(GITHUB_GRAPHQL_URL, {
-            method: "POST",
-            redirect: "error",
-            signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-            headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "user-agent": "AutoDev" },
-            body: JSON.stringify({ query: PULL_REQUEST_QUERY, variables: { owner, name: repository, number } })
-        });
-    } catch {
-        throw new PullRequestReadError("unavailable", "GitHub could not be reached.");
-    }
-    if (response.status === 401 || response.status === 403) {
-        throw new PullRequestReadError("unauthorized", `GitHub refused the configured token (HTTP ${response.status}).`);
-    }
-    if (!response.ok) throw new PullRequestReadError("unavailable", `GitHub answered HTTP ${response.status}.`);
-
-    const body = await readBoundedJsonResponse(response, { maxBytes: MAX_RESPONSE_BYTES, timeoutMs: REQUEST_TIMEOUT_MS, label: "GitHub response" });
-    if (body.kind !== "ok") throw new PullRequestReadError("unavailable", body.message);
-    const parsed = responseSchema.safeParse(body.data);
-    if (!parsed.success) throw new PullRequestReadError("unavailable", "GitHub returned a pull request in an unexpected shape.");
-    const { data, errors = [] } = parsed.data;
-    if (errors.some((error) => error.type === "FORBIDDEN")) {
-        throw new PullRequestReadError("unauthorized", "The configured GitHub token may not read this pull request.");
-    }
-    if (errors.some((error) => error.type !== "NOT_FOUND")) {
-        throw new PullRequestReadError("unavailable", "GitHub could not answer the pull request query.");
-    }
-    const pullRequest = data?.repository?.pullRequest;
-    if (!pullRequest) throw new PullRequestReadError("not_found", `${owner}/${repository} has no pull request ${number} this token can read.`);
+    const data = await queryGithub(PULL_REQUEST_QUERY, { owner, name: repository, number }, options);
+    if (data === null) throw missingPullRequest({ owner, repository, number });
+    const parsed = responseDataSchema.safeParse(data);
+    if (!parsed.success) throw new PullRequestError("unavailable", "GitHub returned a pull request in an unexpected shape.");
+    const pullRequest = parsed.data.repository?.pullRequest;
+    if (!pullRequest) throw missingPullRequest({ owner, repository, number });
     return pullRequestState(pullRequest);
+}
+
+function missingPullRequest({ owner, repository, number }: PullRequestCoordinates): PullRequestError {
+    return new PullRequestError("not_found", `${owner}/${repository} has no pull request ${number} this token can read.`);
 }

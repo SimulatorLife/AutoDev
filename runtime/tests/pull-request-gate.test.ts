@@ -3,8 +3,9 @@ import test from "node:test";
 
 import { formatReviewVerdict, PULL_REQUEST_CHECK_GRACE_MS } from "@simulatorlife/autodev-core";
 
+import type { PullRequestError } from "../src/delivery/github-request.ts";
 import { readPullRequestGate } from "../src/delivery/pull-request-gate.ts";
-import { type PullRequestReadError, readPullRequestState } from "../src/delivery/pull-request-state.ts";
+import { readPullRequestState } from "../src/delivery/pull-request-state.ts";
 
 const HEAD = "a".repeat(40);
 const COORDINATES = { owner: "owner", repository: "repo", number: 7 } as const;
@@ -105,7 +106,7 @@ test("a read that did not reach the end of a list says so", async () => {
 
 test("a failed read is typed and never repeats the token", async () => {
     const otherHead = { commits: { nodes: [{ commit: { oid: "b".repeat(40), committedDate: "2026-12-31T00:00:00Z", statusCheckRollup: null } }] } };
-    const cases: readonly (readonly [typeof fetch, PullRequestReadError["reason"]])[] = [
+    const cases: readonly (readonly [typeof fetch, PullRequestError["reason"]])[] = [
         [respond({ message: TOKEN }, 401), "unauthorized"],
         [respond({}, 502), "unavailable"],
         [respond({ data: { repository: null }, errors: [{ type: "NOT_FOUND", message: TOKEN }] }), "not_found"],
@@ -117,7 +118,7 @@ test("a failed read is typed and never repeats the token", async () => {
         [() => Promise.reject(new Error(TOKEN)), "unavailable"]
     ];
     for (const [fetchFunction, reason] of cases) {
-        await assert.rejects(read(fetchFunction), (error: PullRequestReadError) => {
+        await assert.rejects(read(fetchFunction), (error: PullRequestError) => {
             assert.equal(error.reason, reason);
             assert.equal(error.message.includes(TOKEN), false);
             return true;

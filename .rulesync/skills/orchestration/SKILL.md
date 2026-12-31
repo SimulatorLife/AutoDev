@@ -24,6 +24,7 @@ Each reference is a self-contained procedure. Read one when its trigger applies 
 | `references/recovery.md` | A spawn fails for capacity or admission, or a delegation is interrupted |
 | `references/validation.md` | You plan or run a validation gate, including browser verification |
 | `references/development-lifecycle.md` | You are making a repository change past trivial |
+| `references/pull-request-delivery.md` | `get_delivery` says `github-pr`, or the task is about an AutoDev pull request |
 | `references/playtesting.md` | The task runs, reviews, or verifies a game playtest |
 | `references/tool-names.md` | You add, rename, or validate an AutoDev tool name |
 

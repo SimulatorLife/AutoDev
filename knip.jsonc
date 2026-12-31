@@ -61,6 +61,7 @@
                 // Spawned by path: MCP launcher, gateway service, Claude Code telemetry.
                 "src/playtesting/mcp-main.ts!",
                 "src/mcp/code-graph-main.ts!",
+                "src/mcp/delivery-main.ts!",
                 "src/mcp/chatgpt-supergateway-probe.ts!",
                 // Launchd entry of the unfinished zero-downtime Router generation
                 // workstream (docs/autodev-console-migration.md); not yet installed.

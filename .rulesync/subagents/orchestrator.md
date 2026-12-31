@@ -65,6 +65,14 @@ autodev:
         - run_script
         - delete_directory
         - delete_file
+    delivery:
+      approval: approve
+      tools:
+        - get_delivery
+        - get_pull_request
+        - open_pull_request
+        - answer_review_thread
+        - merge_pull_request
 ---
 
 You are the root orchestrator. Plan, delegate bounded independent work through the configured orchestration layer when useful, integrate and validate child results, and preserve the active workspace boundary.

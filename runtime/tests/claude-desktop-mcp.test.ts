@@ -45,6 +45,7 @@ test("the desktop app's registrations are rendered from the canonical declaratio
         "cocoindex-code",
         "code-graph",
         "commands",
+        "delivery",
         "filesystem",
         "lsp",
         "xacpx"

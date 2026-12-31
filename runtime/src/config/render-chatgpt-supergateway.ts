@@ -21,6 +21,7 @@ import {
     MCP_SERVER_COCOINDEX,
     MCP_SERVER_CODE_GRAPH,
     MCP_SERVER_COMMANDS,
+    MCP_SERVER_DELIVERY,
     MCP_SERVER_FILESYSTEM,
     MCP_SERVER_LSP,
     MCP_SERVER_XACPX,
@@ -193,6 +194,7 @@ export function qualifiedToolNames(config: ChatgptSupergatewayConfig): string[] 
 const WORKSPACE_DEPENDENT_SERVERS: ReadonlySet<string> = new Set([
     MCP_SERVER_FILESYSTEM,
     MCP_SERVER_COMMANDS,
+    MCP_SERVER_DELIVERY,
     MCP_SERVER_LSP,
     MCP_SERVER_COCOINDEX,
     MCP_SERVER_CODE_GRAPH,

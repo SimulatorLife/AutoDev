@@ -27,6 +27,7 @@ import {
     MCP_SERVER_CODE_GRAPH,
     MCP_SERVER_COMMANDS,
     MCP_SERVER_CONTEXT7,
+    MCP_SERVER_DELIVERY,
     MCP_SERVER_EXA,
     MCP_SERVER_FILESYSTEM,
     MCP_SERVER_GITHUB,
@@ -132,6 +133,7 @@ type SafeToolInventoryNamespace =
     | "cocoindex-code"
     | "commands"
     | "context7"
+    | "delivery"
     | "exa"
     | "filesystem"
     | "github"
@@ -151,6 +153,7 @@ const SAFE_TOOL_INVENTORY_NAMESPACE_LABELS: Record<string, SafeToolInventoryName
     [MCP_SERVER_COCOINDEX.replaceAll("-", "_")]: "cocoindex-code",
     [MCP_SERVER_COMMANDS.replaceAll("-", "_")]: "commands",
     [MCP_SERVER_CONTEXT7.replaceAll("-", "_")]: "context7",
+    [MCP_SERVER_DELIVERY.replaceAll("-", "_")]: "delivery",
     [MCP_SERVER_EXA.replaceAll("-", "_")]: "exa",
     [MCP_SERVER_FILESYSTEM.replaceAll("-", "_")]: "filesystem",
     [MCP_SERVER_GITHUB.replaceAll("-", "_")]: "github",

@@ -37,6 +37,11 @@ autodev:
         - format_check
         - knip
         - duplicates
+    delivery:
+      approval: approve
+      tools:
+        - get_pull_request
+        - review_pull_request
     cocoindex-code:
       approval: approve
       envVars:
@@ -58,6 +63,7 @@ Validate only the bounded change or claim assigned by the parent agent; do not i
 You have write access only for normal caches and test artifacts.
 Do not edit source, tests, configuration, documentation, fixtures, or dependencies.
 Do not stage, commit, push, or open pull requests.
+When the task is to review a pull request, read `get_pull_request`, review exactly the head commit the task names, and record the result with `review_pull_request`: `approve` only if you would merge it, otherwise `request-changes` with a comment on each line that must change. Its checks run in CI, so do not repeat them.
 Inspect the relevant diff, source, tests, configuration, and documentation.
 Run the checks the task names. Otherwise run focused checks on the change first, and widen to a subsystem or full suite only as far as its blast radius, a failure, or the repository's instructions for that kind of change require. Name every tier you did not run.
 Report exact commands, outcomes, introduced versus pre-existing failures, precise paths, and remaining risks.

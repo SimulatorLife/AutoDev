@@ -32,6 +32,7 @@ import {
     MCP_SERVER_AUTODEV,
     MCP_SERVER_CODE_GRAPH,
     MCP_SERVER_COMMANDS,
+    MCP_SERVER_DELIVERY,
     MCP_SERVER_FILESYSTEM,
     MCP_SERVER_GITHUB,
     MCP_SERVER_PLAYTEST,
@@ -54,6 +55,7 @@ export type McpName =
     | typeof MCP_SERVER_AUTODEV
     | typeof MCP_SERVER_CODE_GRAPH
     | typeof MCP_SERVER_COMMANDS
+    | typeof MCP_SERVER_DELIVERY
     | typeof MCP_SERVER_FILESYSTEM
     | typeof MCP_SERVER_GITHUB
     | typeof MCP_SERVER_PLAYTEST
@@ -288,6 +290,13 @@ export function resolveMcpCommand(name: string, environment: NodeJS.ProcessEnv =
         return {
             binary: node,
             args: [path.join(RUNTIME_SOURCE_DIRECTORY, "mcp/code-graph-main.ts")],
+            pathPrepend: [nodeBin]
+        };
+    }
+    if (tool === MCP_SERVER_DELIVERY) {
+        return {
+            binary: node,
+            args: [path.join(RUNTIME_SOURCE_DIRECTORY, "mcp/delivery-main.ts")],
             pathPrepend: [nodeBin]
         };
     }

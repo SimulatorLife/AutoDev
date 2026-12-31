@@ -25,7 +25,7 @@ const REFUSALS: Readonly<Record<Publication, string>> = {
         "The root pushes an `autodev/<name>` branch with the `git_push` command tool; other roles report their finished commit.",
     merge:
         "This workspace delivers through pull requests, so a shell may not merge one. " +
-        "A pull request is merged only after its merge gate says it may be."
+        "The root merges it with the `merge_pull_request` delivery tool, which checks its review and checks first."
 };
 
 function publicationOf(program: string, arguments_: readonly string[]): Publication | null {

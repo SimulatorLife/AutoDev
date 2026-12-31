@@ -6,10 +6,12 @@ import {
     formatAddressedReply,
     formatReviewVerdict,
     isDeliveryBranch,
+    nextReviewRound,
     parseAddressedReply,
     parseReviewVerdict,
     PULL_REQUEST_CHECK_GRACE_MS,
-    type PullRequestState
+    type PullRequestState,
+    type PullRequestThread
 } from "../src/github/pull-request-delivery.ts";
 
 const HEAD = "a".repeat(40);
@@ -22,6 +24,10 @@ function verdict(
     { head = HEAD, isOwn = true, round = 1, ...review }: { head?: string; isOwn?: boolean; round?: number; commit?: string } = {}
 ) {
     return { body: `${formatReviewVerdict({ verdict: kind, head, round })}\nDetails.`, isOwn, commit: review.commit ?? head };
+}
+
+function thread(lastComment: PullRequestThread["lastComment"], isResolved = false): PullRequestThread {
+    return { id: "thread", path: "src/login.ts", line: 3, firstComment: null, lastComment, isResolved };
 }
 
 function pullRequest(overrides: Partial<PullRequestState> = {}): PullRequestState {
@@ -48,8 +54,8 @@ function pullRequest(overrides: Partial<PullRequestState> = {}): PullRequestStat
 const gate = (overrides: Partial<PullRequestState> = {}, now = LATER) => evaluateMergeGate(pullRequest(overrides), { baseBranch: "main", now });
 
 test("an approved head with passing checks and settled threads may be merged, and only that head", () => {
-    const answered = { isResolved: false, lastComment: { body: `${formatAddressedReply(HEAD)}\nFixed.`, isOwn: true } };
-    const resolved = { isResolved: true, lastComment: null };
+    const answered = thread({ body: `${formatAddressedReply(HEAD)}\nFixed.`, isOwn: true });
+    const resolved = thread(null, true);
     assert.deepEqual(gate({ threads: [answered, resolved] }), { decision: "merge", reasons: [], expectedHeadSha: HEAD });
 });
 
@@ -89,11 +95,22 @@ test("the latest verdict on a head replaces the earlier one", () => {
     assert.equal(gate({ reviews: [refuse, approve, verdict("request-changes", { isOwn: false })] }).decision, "merge");
 });
 
+test("a review round is one reviewed head", () => {
+    const earlier = verdict("request-changes", { head: OLD_HEAD });
+    const current = verdict("approve");
+    const foreign = verdict("approve", { head: OLD_HEAD, isOwn: false });
+    const roundAfter = (...reviews: PullRequestState["reviews"]) => nextReviewRound(pullRequest({ reviews }));
+    assert.equal(roundAfter(), 1);
+    assert.equal(roundAfter(current), 1, "a second verdict on this head stays in its round");
+    assert.equal(roundAfter(earlier, earlier, current), 2);
+    assert.equal(roundAfter(foreign), 1);
+});
+
 test("a thread is settled by resolving it or by AutoDev's marked reply being its last word", () => {
     const reply = { body: formatAddressedReply(HEAD), isOwn: true };
-    assert.equal(gate({ threads: [{ isResolved: false, lastComment: reply }] }).decision, "merge");
+    assert.equal(gate({ threads: [thread(reply)] }).decision, "merge");
     for (const lastComment of [null, { ...reply, isOwn: false }, { body: "Done.", isOwn: true }]) {
-        const result = gate({ threads: [{ isResolved: false, lastComment }] });
+        const result = gate({ threads: [thread(lastComment)] });
         assert.equal(result.decision, "blocked");
         assert.deepEqual(result.reasons, ["1 review thread is neither resolved nor addressed"]);
     }

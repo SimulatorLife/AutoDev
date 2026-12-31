@@ -6,8 +6,9 @@ import { ConfigRepository } from "@simulatorlife/autodev-data";
 import type { Cli } from "incur";
 import { z } from "zod";
 
+import { PullRequestError } from "../delivery/github-request.ts";
 import { readPullRequestGate } from "../delivery/pull-request-gate.ts";
-import { type PullRequestCoordinates, PullRequestReadError, readPullRequestState } from "../delivery/pull-request-state.ts";
+import { type PullRequestCoordinates, readPullRequestState } from "../delivery/pull-request-state.ts";
 import { readGithubToken } from "../shared/github-token.ts";
 import { AutoDevelopmentDiagnosticsError } from "./autodev-diagnostics.ts";
 import { execute, READ_ONLY_MCP_ANNOTATIONS, resolveAutoDevelopmentMcpScope } from "./autodev-helpers.ts";
@@ -20,6 +21,7 @@ const PULL_REQUEST_ERROR_STATUSES = {
     autodev_workspace_not_found: 404,
     autodev_pull_request_not_found: 404,
     autodev_pull_request_unauthorized: 403,
+    autodev_pull_request_refused: 409,
     autodev_pull_request_unavailable: 503
 } as const;
 
@@ -79,7 +81,7 @@ async function readState(coordinates: PullRequestCoordinates, token: string) {
     try {
         return await readPullRequestState(coordinates, { token });
     } catch (error) {
-        if (error instanceof PullRequestReadError) {
+        if (error instanceof PullRequestError) {
             throw new AutoDevelopmentDiagnosticsError(`autodev_pull_request_${error.reason}`, error.message);
         }
         throw error;

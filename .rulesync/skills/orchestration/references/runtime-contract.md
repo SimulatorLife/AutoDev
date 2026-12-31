@@ -27,4 +27,4 @@ Keep delegated work in the parent-selected repository or worktree. Do not allow 
 
 ## Commits
 
-The root owns commits; delegated roles never stage or commit. Respect the active permission policy and repository rules. Stage only paths changed for this task, never indiscriminately stage the checkout. Avoid destructive Git operations and amending unrelated history; do not discard concurrent edits. Keep commands scoped to the selected working directory. If a permission or execution environment blocks a required operation, report the blocker rather than bypassing it.
+The root owns commits, pushes, pull requests and merges; delegated roles never stage or commit. Respect the active permission policy and repository rules. Stage only paths changed for this task, never indiscriminately stage the checkout. Avoid destructive Git operations and amending unrelated history; do not discard concurrent edits. Keep commands scoped to the selected working directory. If a permission or execution environment blocks a required operation, report the blocker rather than bypassing it.

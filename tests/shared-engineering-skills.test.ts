@@ -116,6 +116,7 @@ test("orchestration uses the xacpx delegation contract without provider-native s
         "references/tool-names.md",
         "references/web-chat.md",
         "references/playtesting.md",
+        "references/pull-request-delivery.md",
         "references/validation.md",
         "references/xacpx-delegation.md"
     ]) {

@@ -66,6 +66,13 @@
         "exec \"${AUTODEV_HOME:-$HOME/.autodev}/hooks/run-autodev-mcp.sh\" autodev"
       ]
     },
+    "delivery": {
+      "command": "bash",
+      "args": [
+        "-lc",
+        "exec \"${AUTODEV_HOME:-$HOME/.autodev}/hooks/run-autodev-mcp.sh\" delivery"
+      ]
+    },
     "playwright": {
       "command": "bash",
       "args": [
@@ -191,6 +198,14 @@
         "args": [
           "-lc",
           "exec \"${AUTODEV_HOME:-$HOME/.autodev}/hooks/run-autodev-mcp.sh\" autodev"
+        ],
+        "default_tools_approval_mode": "approve"
+      },
+      "delivery": {
+        "command": "bash",
+        "args": [
+          "-lc",
+          "exec \"${AUTODEV_HOME:-$HOME/.autodev}/hooks/run-autodev-mcp.sh\" delivery"
         ],
         "default_tools_approval_mode": "approve"
       },

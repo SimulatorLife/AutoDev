@@ -22,6 +22,7 @@ import {
     MCP_SERVER_COCOINDEX,
     MCP_SERVER_CODE_GRAPH,
     MCP_SERVER_COMMANDS,
+    MCP_SERVER_DELIVERY,
     MCP_SERVER_FILESYSTEM,
     MCP_SERVER_GITHUB,
     MCP_SERVER_LSP,
@@ -94,8 +95,15 @@ const SUPPORTED_LOCAL_GATEWAY_SERVERS = new Set<string>([
     MCP_SERVER_XACPX,
     MCP_SERVER_PLAYWRIGHT,
     MCP_SERVER_GITHUB,
+    MCP_SERVER_DELIVERY,
     MCP_SERVER_COMMANDS
 ]);
+
+/**
+Servers whose own process needs no sandbox of the gateway's: they reach a
+remote service or a browser, and do not work on the workspace's files.
+*/
+const LAUNCHED_AS_IS_SERVERS = new Set<string>([MCP_SERVER_PLAYWRIGHT, MCP_SERVER_GITHUB, MCP_SERVER_DELIVERY]);
 
 export function hasExternalMcpProfile(server: string): boolean {
     return SUPPORTED_LOCAL_GATEWAY_SERVERS.has(server);
@@ -315,7 +323,7 @@ export function externalMcpBackend(
             ]
         };
     }
-    if (server === MCP_SERVER_PLAYWRIGHT || server === MCP_SERVER_GITHUB) {
+    if (LAUNCHED_AS_IS_SERVERS.has(server)) {
         return {
             command: binary,
             args: [launcher, server]

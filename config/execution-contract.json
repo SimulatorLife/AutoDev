@@ -154,7 +154,7 @@
             "readOnly": false,
             "shell": true,
             "hooks": true,
-            "mcp": ["filesystem", "lsp", "cocoindex-code", "code-graph", "xacpx", "autodev", "commands"],
+            "mcp": ["filesystem", "lsp", "cocoindex-code", "code-graph", "xacpx", "autodev", "commands", "delivery"],
             "skills": ["orchestration", "ccc", "lsp-mcp-server", "autodev-router-mcp"],
             "mcpTools": {
                 "code-graph": ["graph_status", "find_symbols", "find_callers", "find_callees", "file_dependencies"],
@@ -186,14 +186,16 @@
                     "run_script",
                     "delete_directory",
                     "delete_file"
-                ]
+                ],
+                "delivery": ["get_delivery", "get_pull_request", "open_pull_request", "answer_review_thread", "merge_pull_request"]
             },
             "mcpApprovalMode": {
                 "filesystem": "approve",
                 "code-graph": "approve",
                 "xacpx": "approve",
                 "autodev": "approve",
-                "commands": "approve"
+                "commands": "approve",
+                "delivery": "approve"
             },
             "mcpEnvVars": {
                 "cocoindex-code": ["HOME"],
@@ -385,7 +387,7 @@
             "readOnly": false,
             "shell": true,
             "hooks": true,
-            "mcp": ["filesystem", "lsp", "cocoindex-code", "code-graph", "commands"],
+            "mcp": ["filesystem", "lsp", "cocoindex-code", "code-graph", "commands", "delivery"],
             "skills": ["ccc", "lsp-mcp-server", "diagnosing-bugs", "doubt-driven-development", "impeccable"],
             "mcpTools": {
                 "commands": [
@@ -405,11 +407,13 @@
                     "knip",
                     "duplicates"
                 ],
+                "delivery": ["get_pull_request", "review_pull_request"],
                 "code-graph": ["graph_status", "find_symbols", "find_callers", "find_callees", "file_dependencies"]
             },
             "mcpApprovalMode": {
                 "filesystem": "approve",
                 "commands": "approve",
+                "delivery": "approve",
                 "cocoindex-code": "approve",
                 "code-graph": "approve"
             },

@@ -517,7 +517,7 @@ test("a pull-request workspace refuses a shell push or merge for every role, lin
             assert.match(push.reason ?? "", /git_push/u);
         }
     }
-    assert.match(run(checkout, "gh pr merge 7 --squash").reason ?? "", /merge gate/u);
+    assert.match(run(checkout, "gh pr merge 7 --squash").reason ?? "", /merge_pull_request/u);
     for (const allowed of ["git status", "git commit -m 'push later'", "gh pr view 7", "echo git push"]) {
         assert.equal(run(checkout, allowed).denied, false, allowed);
     }
