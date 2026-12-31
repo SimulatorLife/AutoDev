@@ -6,12 +6,61 @@ Each of these is a canonical source with its own reader. The checks read them
 through those readers rather than parsing the files themselves, so a change to
 a source's shape is a change to one reader and not to every consumer.
 */
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
-import { readConsumerConfig, readWorkspaceCatalogFile, resolveWorkspaceCatalogFilePath } from "@simulatorlife/autodev-data";
+import { isRecord } from "@simulatorlife/autodev-core";
+import { readConsumerConfig, readWorkspaceCatalogFile, resolveRoleSkills, resolveWorkspaceCatalogFilePath } from "@simulatorlife/autodev-data";
+import { parseRuleSyncFrontmatter } from "@simulatorlife/autodev-data/rulesync-parser";
 
-import { blocked, failed, passed, type QualificationCheck, untested } from "../types.ts";
+import { blocked, failed, passed, type QualificationCheck, type QualificationContext, type QualificationOutcome, untested } from "../types.ts";
+
+function installedContractFile({ codexHome }: Pick<QualificationContext, "codexHome">): string {
+    return path.join(codexHome, "config", "execution-contract.json");
+}
+
+/**
+Whether the skill's instructions are there and are that skill's own.
+*/
+function isSkillReadable(directory: string, name: string): boolean {
+    try {
+        const document = parseRuleSyncFrontmatter(readFileSync(path.join(directory, "SKILL.md"), "utf8"));
+        return document.kind === "valid" && document.metadata.name === name;
+    } catch {
+        return false;
+    }
+}
+
+/**
+Follow each skill the installed contract gives a role to the file the role is
+told to read, by the rule every managed agent's skills resolve by.
+*/
+function observeRoleSkills(context: QualificationContext): QualificationOutcome {
+    let contract: unknown;
+    try {
+        contract = JSON.parse(readFileSync(installedContractFile(context), "utf8"));
+    } catch {
+        return blocked("The installed execution contract could not be read.", "Install the Runtime, then qualify again.");
+    }
+    if (!isRecord(contract) || !isRecord(contract.roles)) return blocked("The installed execution contract declares no roles.");
+    const roots = { home: context.home, codexHome: context.codexHome, repositoryRoot: null };
+    const rolesBySkill = new Map<string, string[]>();
+    const unreadable = new Set<string>();
+    for (const role of Object.keys(contract.roles)) {
+        const skills = resolveRoleSkills({ contract, role, roots });
+        for (const { name, assignment, installed } of skills) {
+            if (assignment !== "explicit") continue;
+            rolesBySkill.set(name, [...(rolesBySkill.get(name) ?? []), role]);
+            if (!installed || !isSkillReadable(installed.location, name)) unreadable.add(name);
+        }
+    }
+    if (rolesBySkill.size === 0) return untested("The installed execution contract gives no role a skill.");
+    if (unreadable.size > 0) {
+        const named = Array.from(unreadable, (name) => `${name} (${rolesBySkill.get(name)?.join(", ") ?? ""})`);
+        return failed(`Roles are given skills with no readable instructions: ${named.join("; ")}.`, "Reinstall AutoDev, then qualify again.");
+    }
+    return passed(`The instructions of all ${String(rolesBySkill.size)} skills given to roles can be read. No agent was asked to use one.`);
+}
 
 export const configChecks: readonly QualificationCheck[] = [
     {
@@ -54,7 +103,7 @@ export const configChecks: readonly QualificationCheck[] = [
         area: "config",
         title: "The installed execution contract is present",
         run: (context) => {
-            const contract = path.join(context.codexHome, "config", "execution-contract.json");
+            const contract = installedContractFile(context);
             if (!existsSync(contract)) {
                 return failed(
                     `The installed execution contract is missing: ${contract}`,
@@ -63,6 +112,12 @@ export const configChecks: readonly QualificationCheck[] = [
             }
             return passed(`The installed execution contract is at ${contract}.`);
         }
+    },
+    {
+        id: "config.role-skills",
+        area: "config",
+        title: "Every skill a role is given is installed",
+        run: observeRoleSkills
     },
     {
         id: "config.goal-store",

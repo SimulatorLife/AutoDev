@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempDisposableSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempDisposableSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -9,6 +9,7 @@ import { TaskCancelledError } from "cockatiel";
 
 import { chatgptGoalSetInputSchema, createChatgptGoalStore } from "../src/mcp/chatgpt-goals.ts";
 import { browserChecks } from "../src/qualification/checks/browser.ts";
+import { configChecks } from "../src/qualification/checks/config.ts";
 import { goalChecks } from "../src/qualification/checks/goals.ts";
 import { runQualification } from "../src/qualification/runner.ts";
 import { readQualificationRun } from "../src/qualification/store.ts";
@@ -52,6 +53,48 @@ test("a configured ChatGPT web provider is not proof of live MCP reachability", 
     assert.equal(outcome.status, "untested");
     assert.match(outcome.detail ?? "", /opencli-chatgpt.*registered with gateway ingress/u);
     assert.match(outcome.detail ?? "", /Live MCP reachability, host acknowledgment and ordinary browser continuation are not observed/u);
+});
+
+test("a role's skill qualifies only when its own instructions can be read where the role is sent", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-role-skills-"));
+    const home = root.path;
+    const codexHome = path.join(home, ".codex");
+    const check = configChecks.find(({ id }) => id === "config.role-skills")!;
+    const observe = async () =>
+        check.run({
+            codexHome,
+            home,
+            stateHome: home,
+            repositoryRoot: home,
+            environment: {},
+            platform: process.platform,
+            generation: "test",
+            now: () => new Date()
+        });
+    const absent = await observe();
+    assert.equal(absent.status, "blocked");
+
+    mkdirSync(path.join(codexHome, "config"), { recursive: true });
+    const roles = { worker: { mcp: [], skills: ["lint", "review"] }, validator: { mcp: [], skills: ["review"] } };
+    writeFileSync(path.join(codexHome, "config", "execution-contract.json"), JSON.stringify({ roles }));
+    const install = (directory: string, name: string) => {
+        const skill = path.join(home, ".agents", "skills", directory);
+        mkdirSync(skill, { recursive: true });
+        writeFileSync(path.join(skill, "SKILL.md"), `---\nname: ${name}\ndescription: A skill.\n---\n\nSteps.\n`);
+    };
+    install("lint", "lint");
+    const missing = await observe();
+    assert.equal(missing.status, "failed");
+    assert.match(missing.detail ?? "", /: review \(worker, validator\)\.$/u);
+
+    install("review", "another-skill");
+    const mistaken = await observe();
+    assert.equal(mistaken.status, "failed", "another skill's file is not this skill's instructions");
+
+    install("review", "review");
+    const installed = await observe();
+    assert.equal(installed.status, "passed");
+    assert.match(installed.detail ?? "", /all 2 skills given to roles can be read\. No agent was asked to use one/u);
 });
 
 test("a check that answers synchronously is recorded as the verdict it reached", async () => {

@@ -8,6 +8,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 
 import { isEntryPoint } from "../shared/entry-point.ts";
 import { errorMessage } from "../shared/error-message.ts";
+import { onStopSignal } from "../shared/stop-signal.ts";
 import { startCodeGraphServer } from "./code-graph-server.ts";
 import { CodeGraphService } from "./code-graph-service.ts";
 
@@ -24,15 +25,12 @@ async function runCodeGraphMain(): Promise<void> {
             if (isShuttingDown) return;
             isShuttingDown = true;
             process.stdin.off("end", shutdown);
-            process.off("SIGINT", shutdown);
-            process.off("SIGTERM", shutdown);
             void Promise.allSettled([server.close(), service.close()]);
         };
         // eslint-disable-next-line unicorn/prefer-add-event-listener -- MCP SDK Server exposes an onclose callback property, not EventTarget.
         server.server.onclose = shutdown;
         process.stdin.once("end", shutdown);
-        process.once("SIGINT", shutdown);
-        process.once("SIGTERM", shutdown);
+        onStopSignal(shutdown);
         if (process.stdin.readableEnded) shutdown();
     } catch (error) {
         process.stderr.write(`code-graph mcp: ${errorMessage(error)}\n`);

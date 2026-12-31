@@ -44,6 +44,7 @@ import { isEntryPoint } from "../shared/entry-point.ts";
 import { errorMessage } from "../shared/error-message.ts";
 import { readLocalAdmission } from "../shared/local-admission.ts";
 import { writeErrorLine } from "../shared/output.ts";
+import { onStopSignal } from "../shared/stop-signal.ts";
 import { issueLaunchGrant, localSurfaceUrl } from "./gateway-admission.ts";
 import { remoteTransportErrorMessage } from "./remote-transport.ts";
 import {
@@ -958,8 +959,7 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
     process.stdin.once("end", stop);
     process.stdin.once("close", stop);
     process.stdout.once("error", stop);
-    process.once("SIGINT", stop);
-    process.once("SIGTERM", stop);
+    const stopListening = onStopSignal(stop);
     try {
         await upstream.start();
         await local.start();
@@ -970,8 +970,6 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
         cancelPendingObservation();
         process.stdin.off("end", stop);
         process.stdin.off("close", stop);
-        process.off("SIGINT", stop);
-        process.off("SIGTERM", stop);
         try {
             await local.close();
         } catch {
@@ -995,6 +993,7 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
                 // Best effort: shutdown has already been reported to the operator.
             }
             process.stdout.off("error", stop);
+            stopListening();
         }
     }
 }

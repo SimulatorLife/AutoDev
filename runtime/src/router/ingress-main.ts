@@ -9,15 +9,14 @@ import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point"
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 import { enableRuntimeCompileCache } from "../shared/compile-cache.ts";
+import { onStopSignal } from "../shared/stop-signal.ts";
 
 if (isEntryPoint(import.meta.url)) {
     void (async () => {
         // The ingress owns sockets and a worker before its startup is over, so
         // a stop is handled from here on, not only once it is serving.
         const stop = new AbortController();
-        const requestStop = () => stop.abort();
-        process.once("SIGINT", requestStop);
-        process.once("SIGTERM", requestStop);
+        onStopSignal(() => stop.abort());
         try {
             enableRuntimeCompileCache();
             const [{ startRouterIngressProcess }, { ManagedTransportReadiness }, { HostPressureMonitor }] = await Promise.all([
@@ -28,7 +27,15 @@ if (isEntryPoint(import.meta.url)) {
             if (stop.signal.aborted) process.exit(0);
             const handle = await startRouterIngressProcess(process.env, new ManagedTransportReadiness(), new HostPressureMonitor(), stop.signal);
             const exitWhenClosed = () => {
-                void handle.close().finally(() => process.exit(0));
+                void (async () => {
+                    try {
+                        await handle.close();
+                    } catch (error) {
+                        process.stderr.write("Ingress shutdown failed: " + errorMessage(error) + "\n");
+                        process.exit(1);
+                    }
+                    process.exit(0);
+                })();
             };
             if (stop.signal.aborted) exitWhenClosed();
             else stop.signal.addEventListener("abort", exitWhenClosed, { once: true });

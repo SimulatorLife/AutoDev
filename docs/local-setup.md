@@ -170,6 +170,10 @@ files. The report names the role, workspace, time taken, what was shown and the
 workspaces left out, never the answer. It calls no outside documentation server
 and starts no provider turn.
 
+The `config` area follows every skill a role is given to the file that role is
+told to read. It fails when the file is missing or belongs to another skill, and
+says nothing about whether an agent used it.
+
 One call per tool says nothing about the other roles and workspaces. Add
 `--workspace <owner/repo>`, `--role <name>` or both to call each tool as every
 role that has it in the scopes you name, or `--every-scope` for all of them.

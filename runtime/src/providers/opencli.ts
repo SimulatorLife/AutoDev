@@ -1233,7 +1233,8 @@ if (IS_MAIN) {
     });
     let isShuttingDown = false;
     for (const signal of ["SIGTERM", "SIGINT"] as const) {
-        process.once(signal, () => {
+        // Kept until the process ends, for the reason `shared/stop-signal.ts` gives.
+        process.on(signal, () => {
             if (isShuttingDown) return;
             isShuttingDown = true;
             if (server.listening) server.close();

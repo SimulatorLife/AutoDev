@@ -32,6 +32,7 @@ import { z } from "zod";
 import { resolveCommandsScope } from "../mcp/commands-main.ts";
 import { type RuntimeCommandsService, type RuntimeCommandsServiceOptions, startRuntimeCommandsService } from "../mcp/commands-service.ts";
 import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
+import { onStopSignal } from "../shared/stop-signal.ts";
 import { doesLaunchAgentMatch, type LaunchAgentValues, renderLaunchAgent, resolveLaunchAgentValues } from "./macos/launchagent.ts";
 import { LaunchdClient, launchdJobPid } from "./macos/launchd.ts";
 import { failureDetail, installedServiceRunner, serviceSearchPath } from "./mcp-gateway-service.ts";
@@ -643,8 +644,6 @@ and its scheduler on the way out.
 */
 function waitForStopSignal(): Promise<void> {
     return new Promise<void>((resolve) => {
-        const stop = (): void => resolve();
-        process.once("SIGTERM", stop);
-        process.once("SIGINT", stop);
+        onStopSignal(resolve);
     });
 }

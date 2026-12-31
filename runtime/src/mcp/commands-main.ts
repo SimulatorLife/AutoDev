@@ -52,6 +52,7 @@ import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/
 import { findHostWorkspace, resolveHostConfigPath } from "../shared/host-workspace.ts";
 import { resolveObservedProjectId } from "../shared/observed-project-identity.ts";
 import { writeAndSyncPrivateRecord } from "../shared/private-record.ts";
+import { onStopSignal } from "../shared/stop-signal.ts";
 import type { ChatgptGoalStore } from "./chatgpt-goals.ts";
 import { isRecordedProcessAlive, readProcessStartIdentitySync } from "./command-process-tree.ts";
 import { SUPERVISED_NOT_STARTED_KEY, SUPERVISED_SETTLED_KEY } from "./command-recovery-record.ts";
@@ -1803,15 +1804,13 @@ async function runCommandsMain(): Promise<void> {
                 })
                 .finally(() => {
                     process.stdin.off("end", shutdown);
-                    process.off("SIGINT", shutdown);
-                    process.off("SIGTERM", shutdown);
+                    stopListening();
                 });
         };
         // eslint-disable-next-line unicorn/prefer-add-event-listener -- MCP SDK Server exposes an onclose callback property, not EventTarget.
         running.server.server.server.onclose = shutdown;
         process.stdin.once("end", shutdown);
-        process.once("SIGINT", shutdown);
-        process.once("SIGTERM", shutdown);
+        const stopListening = onStopSignal(shutdown);
         if (process.stdin.readableEnded) shutdown();
     } catch (error) {
         process.stderr.write(`autodev commands mcp: ${errorMessage(error)}\n`);
