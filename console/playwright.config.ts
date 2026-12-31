@@ -142,6 +142,8 @@ export default defineConfig({
             command: `AUTODEV_PLAYTEST_FIXTURE_PORT=${fixturePort} AUTODEV_OPENLIT_USAGE_URL=http://127.0.0.1:${usageFixturePort} AUTODEV_OPENLIT_USAGE_TOKEN=${serviceToken} node e2e/playtesting-control-api-fixture.ts`,
             url: `http://127.0.0.1:${fixturePort}/health`,
             reuseExistingServer: false,
+            // The fixture removes its temporary source tree when it is asked to stop.
+            gracefulShutdown: { signal: "SIGTERM", timeout: 5000 },
             timeout: 30_000
         },
         {

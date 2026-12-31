@@ -13,7 +13,7 @@ repository and applied from there, so the fixture offers a source to read and
 a way to move it behind the Console's back, and no way to rewrite it.
 */
 
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -79,6 +79,7 @@ const fixture: { current?: { root: string; repository: RuleSyncRepository } } = 
 function canonicalRoot(): string {
     if (fixture.current) return fixture.current.root;
     const root = mkdtempSync(path.join(tmpdir(), "autodev-canonical-source-"));
+    process.once("exit", () => rmSync(root, { recursive: true, force: true }));
     mkdirSync(path.join(root, ".rulesync", "commands"), { recursive: true });
     mkdirSync(path.join(root, ".rulesync", "skills"), { recursive: true });
     for (const source of INITIAL_SOURCES) {
