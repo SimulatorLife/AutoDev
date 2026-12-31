@@ -169,7 +169,7 @@ test("fresh exhaustive missing/retired IDs are rejected in selection AND shared 
     const blocker = policy.admissionBlocker({ provider: "antigravity-gemini", model: "gemini-retired-1" });
     assert.ok(blocker && /does not offer 'gemini-retired-1'/u.test(blocker));
     await assert.rejects(
-        () => policy.reserveManagedTurn({ provider: "antigravity-gemini", model: "gemini-retired-1" }, "worker:1", "sess-retired"),
+        () => policy.reserveManagedTurn({ provider: "antigravity-gemini", model: "gemini-retired-1" }, "worker", "worker:1", "sess-retired"),
         AllocationAttemptRejected
     );
 

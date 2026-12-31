@@ -35,6 +35,8 @@ const MANAGED_TURN_DENIALS = [
     "agent_limit_across_sessions",
     "session_turn_in_progress",
     "reasoning_effort_unsupported",
+    "provider_ineligible",
+    "role_mcp_unavailable",
     "candidate_unavailable",
     "quota_exhausted",
     "rate_limited"

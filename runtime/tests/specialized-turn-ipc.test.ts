@@ -55,6 +55,7 @@ async function createFixture(t: test.TestContext) {
             const id = randomUUID();
             const result = (await current.worker.call("reserve_managed_turn", {
                 id,
+                role: "worker",
                 subject,
                 sessionId: subject,
                 provider: "codex",
@@ -262,6 +263,7 @@ test(
         const reserve = (turnId: string, subject: string) =>
             current.worker.call("reserve_managed_turn", {
                 id: turnId,
+                role: "worker",
                 subject,
                 sessionId: subject,
                 provider,

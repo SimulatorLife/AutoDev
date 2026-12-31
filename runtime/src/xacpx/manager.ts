@@ -610,6 +610,7 @@ export class XacpxSessionManager {
         try {
             lease = await this.policy.reserveManagedTurn(
                 plan.session,
+                plan.session.role,
                 plan.session.sessionId,
                 plan.session.parentSessionId ?? plan.session.sessionId,
                 plan.kind

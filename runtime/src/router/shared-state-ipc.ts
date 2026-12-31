@@ -602,8 +602,8 @@ export class SharedRouterStateServer {
             excluded: NO_EXCLUDED_CANDIDATES,
             constraints: { capability: "specialized_executor" }
         });
-        const admissionBlocker = policy.admissionBlocker(candidate);
-        if (admissionBlocker) throw new Error(`Specialized allocation denied: ${admissionBlocker}.`);
+        const admissionBlocker = policy.roleAdmissionBlocker(role, candidate);
+        if (admissionBlocker) throw new Error(`Specialized allocation denied: ${admissionBlocker.detail}.`);
         const id = randomUUID();
         const reservation: ManagedTurnReservation = {
             id,
@@ -651,13 +651,14 @@ export class SharedRouterStateServer {
         client: ClientRegistration | undefined
     ): Promise<unknown> {
         const owner = client?.generationId;
-        const { id, provider, model, reasoningEffort, subject, sessionId, pid, transport } = payload;
+        const { id, role, provider, model, reasoningEffort, subject, sessionId, pid, transport } = payload;
         const isOpencliTransport = transport === "opencli";
         if (
             !owner ||
             !isManagedTurnTransport(transport) ||
             !isPositiveSafeInteger(pid) ||
             !isBoundedRpcString(id) ||
+            !isBoundedRpcString(role) ||
             !isBoundedRpcString(provider) ||
             !isBoundedRpcString(model) ||
             !isOptionalReasoningEffort(reasoningEffort) ||
@@ -684,7 +685,8 @@ export class SharedRouterStateServer {
         // a decision the policy made, so it grants a turn the policy would
         // refuse.
         const policy = this.admissionPolicy();
-        if (policy.admissionBlocker(candidate)) return { reason: "candidate_unavailable" };
+        const admissionBlocker = policy.roleAdmissionBlocker(role, candidate);
+        if (admissionBlocker) return { reason: admissionBlocker.reason };
         const blocker = policy.allocationBlocker(candidate, Date.now(), true);
         if (blocker) return { reason: blocker.reason === "cooling_down" ? "candidate_unavailable" : blocker.reason };
         const reservation: ManagedTurnReservation = {

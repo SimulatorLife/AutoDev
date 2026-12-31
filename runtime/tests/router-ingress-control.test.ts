@@ -518,6 +518,7 @@ test("a late shared reservation releases the tentative worker fence and preserve
     const id = randomUUID();
     const reservation = (await client.call("reserve_managed_turn", {
         id,
+        role: "worker",
         subject: "late-shared-subject",
         sessionId: "late-shared-session",
         provider: "claude",

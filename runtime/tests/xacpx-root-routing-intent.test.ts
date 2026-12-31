@@ -175,7 +175,7 @@ test(
                 "quota_exhausted"
             );
             COOLDOWNS.clear(EXACT.provider);
-            const held = await policy.reserveManagedTurn(EXACT, "already-running", "another-session");
+            const held = await policy.reserveManagedTurn(EXACT, "orchestrator", "already-running", "another-session");
             try {
                 const capacity = await post<{ error: string }>("capacity", constrained, owner);
                 assert.equal(capacity.status, 400);

@@ -59,7 +59,15 @@ function managedTurnFixture() {
     return {
         async reserve(client: SharedRouterStateClient, label: string, subject: string, sessionId: string, provider: string, model: string) {
             const id = randomUUID();
-            const result = (await client.call("reserve_managed_turn", { id, subject, sessionId, provider, model, pid: process.pid })) as {
+            const result = (await client.call("reserve_managed_turn", {
+                id,
+                role: "worker",
+                subject,
+                sessionId,
+                provider,
+                model,
+                pid: process.pid
+            })) as {
                 reason: string | null;
                 receiptPath?: string;
             };
@@ -1770,6 +1778,7 @@ test("shared ingress uses one fresh local transport observation for advisory and
         const abandoned = assert.rejects(
             disappearing.call("reserve_managed_turn", {
                 id: randomUUID(),
+                role: "worker",
                 subject: "abandoned",
                 sessionId: "abandoned",
                 provider,
@@ -1804,6 +1813,7 @@ test("shared ingress uses one fresh local transport observation for advisory and
         const crossing = assert.rejects(
             client.call("reserve_managed_turn", {
                 id: randomUUID(),
+                role: "worker",
                 subject: "crossing",
                 sessionId: "crossing",
                 provider,
@@ -1917,6 +1927,7 @@ test("forced generation purge never turns an uncertain durable managed receipt i
         const id = randomUUID();
         const result = (await client.call("reserve_managed_turn", {
             id,
+            role: "worker",
             subject: "uncertain-subject",
             sessionId: "uncertain-session",
             provider: "claude",
@@ -1961,6 +1972,7 @@ test("a restored durable managed reservation can settle capacity but cannot recr
         await originalClient.connectAndSync();
         const response = (await originalClient.call("reserve_managed_turn", {
             id,
+            role: "worker",
             subject: "restored-subject",
             sessionId: "restored-session",
             provider: "claude",
@@ -2126,6 +2138,27 @@ test("managed turn admission is atomic across generations and owner-scoped", asy
         assert.deepEqual(await reserve(loser, "disabled-provider", "child-disabled-p", "parent", "codex"), {
             reason: "candidate_unavailable"
         });
+        // A role or a provider's place in it can be withdrawn after a worker
+        // chose the candidate. The authority refuses with its own state.
+        for (const withdrawn of [
+            { disabledAgentRoles: ["worker"] },
+            { roleAssignments: { codex: { subagent: { priority: "disabled", model: null, reasoningEffort: null } } } }
+        ]) {
+            await loser.call("patch_routing_policy", { routingPolicy: { disabledProviders: [], ...withdrawn } });
+            assert.deepEqual(await reserve(loser, "withdrawn-role", "child-withdrawn", "parent", "codex"), { reason: "provider_ineligible" });
+            await loser.call("patch_routing_policy", { routingPolicy: { disabledAgentRoles: [], roleAssignments: {} } });
+        }
+        await assert.rejects(
+            loser.call("reserve_managed_turn", {
+                id: randomUUID(),
+                pid: process.pid,
+                provider: "codex",
+                model: "gpt-6-luna",
+                subject: "child-without-role",
+                sessionId: "parent"
+            }),
+            /Invalid managed turn reservation/u
+        );
         await loser.call("patch_routing_policy", {
             routingPolicy: {
                 disabledProviders: [],
@@ -2146,6 +2179,7 @@ test("managed turn admission is atomic across generations and owner-scoped", asy
         assert.deepEqual(
             await loser.call("reserve_managed_turn", {
                 id: randomUUID(),
+                role: "worker",
                 pid: process.pid,
                 provider: "not-a-provider",
                 model: "sonnet",
@@ -2157,6 +2191,7 @@ test("managed turn admission is atomic across generations and owner-scoped", asy
         assert.deepEqual(
             await loser.call("reserve_managed_turn", {
                 id: randomUUID(),
+                role: "worker",
                 pid: process.pid,
                 provider: "lattice",
                 model: "pylon-embeddinggemma-2-aerodimaris-q8",
@@ -2224,6 +2259,7 @@ test("shared managed turn admission validates reasoningEffort before capacity in
         const id = randomUUID();
         const result = (await client.call("reserve_managed_turn", {
             id,
+            role: "worker",
             subject,
             sessionId: "effort-parent",
             provider,
@@ -2319,6 +2355,7 @@ test("shared managed turn admission validates reasoningEffort before capacity in
         await assert.rejects(
             workerPolicy.reserveManagedTurn(
                 { provider: "opencli-chatgpt", model: "opencli-chatgpt-balanced", reasoningEffort: "fast" },
+                "worker",
                 "worker-opencli-fast",
                 "effort-parent",
                 "opencli"
@@ -2338,10 +2375,11 @@ test("shared managed turn admission validates reasoningEffort before capacity in
             inspectRoleEligibility: async () => {
                 throw new Error("unused");
             },
-            acquire: async (reservation, transport) => {
+            acquire: async (reservation, role, transport) => {
                 capturedEfforts.push(reservation.reasoningEffort);
                 const response = (await client.call("reserve_managed_turn", {
                     ...reservation,
+                    role,
                     pid: process.pid,
                     ...(transport && { transport })
                 })) as { reason: string | null; receiptPath?: string };
@@ -2368,6 +2406,7 @@ test("shared managed turn admission validates reasoningEffort before capacity in
         });
         const lease = await workerPolicy.reserveManagedTurn(
             { provider: "minimax", model: "MiniMax-M3", reasoningEffort: "high" },
+            "worker",
             "worker-m3-high",
             "effort-parent"
         );

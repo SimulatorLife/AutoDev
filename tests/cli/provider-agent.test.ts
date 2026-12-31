@@ -1329,6 +1329,7 @@ test("standalone role launch obtains the authoritative model and shares worker c
                     assert.deepEqual(
                         await worker.call("reserve_managed_turn", {
                             id: randomUUID(),
+                            role: "worker",
                             pid: process.pid,
                             provider: "codex",
                             model: "gpt-6-luna",
@@ -1369,6 +1370,7 @@ test("standalone role launch obtains the authoritative model and shares worker c
         const id = randomUUID();
         const reservation = await worker.call("reserve_managed_turn", {
             id,
+            role: "worker",
             pid: process.pid,
             provider: "codex",
             model: "gpt-6-luna",
@@ -1445,6 +1447,7 @@ test("standalone role launch obtains the authoritative model and shares worker c
             await assert.rejects(
                 standalone.call("reserve_managed_turn", {
                     id: "unapproved",
+                    role: "worker",
                     provider: "codex",
                     model: "gpt-6-luna",
                     subject: "other",

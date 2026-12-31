@@ -183,6 +183,11 @@ export function isProviderAllocationLimitReason(reason: string): reason is "quot
     return reason === "quota_exhausted" || reason === "rate_limited";
 }
 
+interface RoleAdmissionBlocker {
+    readonly detail: string;
+    readonly reason: "provider_ineligible" | "role_mcp_unavailable" | "candidate_unavailable";
+}
+
 interface CandidateAllocationBlocker {
     readonly detail: string;
     readonly reason: "quota_exhausted" | "rate_limited" | "cooling_down" | "reasoning_effort_unsupported" | "candidate_unavailable";
@@ -255,7 +260,7 @@ Which of a provider's operator-set agent limits refuses a new agent.
 export interface ManagedTurnAdmission {
     hasEligibleRoleCapacity(role: string, sessionId: string): Promise<boolean>;
     inspectRoleEligibility(role: string, sessionId: string): Promise<RoleEligibilitySnapshot>;
-    acquire(reservation: ManagedTurnReservation, transport?: "opencli" | "acp"): Promise<ManagedTurnDenial | null>;
+    acquire(reservation: ManagedTurnReservation, role: string, transport?: "opencli" | "acp"): Promise<ManagedTurnDenial | null>;
     bindExecutor(id: string, existingId?: string): Promise<ManagedExecutorBinding>;
     release(id: string, isSettled: boolean, isSuccessful?: boolean): Promise<void>;
 }
@@ -1190,7 +1195,7 @@ export class RoutingPolicy {
             (candidate) =>
                 candidate.status !== "excluded" &&
                 candidate.model !== null &&
-                !this.admissionBlocker({ provider: candidate.provider, model: candidate.model }) &&
+                !this.roleAdmissionBlocker(role, { provider: candidate.provider, model: candidate.model }) &&
                 reservations.denial(
                     { id: subject, owner: "readiness", provider: candidate.provider, model: candidate.model, subject, sessionId },
                     this.limitsFor(candidate.provider)
@@ -1209,6 +1214,7 @@ export class RoutingPolicy {
   */
     async reserveManagedTurn(
         candidate: Pick<Candidate, "provider" | "model" | "reasoningEffort">,
+        role: string,
         subject: string,
         sessionId: string,
         transport?: "opencli" | "acp"
@@ -1218,12 +1224,12 @@ export class RoutingPolicy {
             throw new AllocationAttemptRejected(candidate, new Error(initialBlocker.detail), initialBlocker.reason);
         }
         await this.refreshManagedTransportReadiness(candidate.provider);
-        const admissionBlocker = this.admissionBlocker(candidate);
+        const admissionBlocker = this.roleAdmissionBlocker(role, candidate);
         if (admissionBlocker) {
             throw new AllocationAttemptRejected(
                 candidate,
-                new Error(`Candidate '${candidate.provider}/${candidate.model}' is not admissible: ${admissionBlocker}.`),
-                "candidate_unavailable"
+                new Error(`Candidate '${candidate.provider}/${candidate.model}' is not admissible: ${admissionBlocker.detail}.`),
+                admissionBlocker.reason
             );
         }
         const blocker = this.allocationBlocker(candidate, Date.now(), true);
@@ -1239,7 +1245,7 @@ export class RoutingPolicy {
         };
         const admission = this.managedTurnAdmission;
         const reason = admission
-            ? await admission.acquire(reservation, transport)
+            ? await admission.acquire(reservation, role, transport)
             : this.localManagedTurns.acquire(reservation, this.limitsFor(candidate.provider), () =>
                   COOLDOWNS.captureAdmittedSettlement(candidate.provider, candidate.model)
               );
@@ -2129,6 +2135,27 @@ export class RoutingPolicy {
         if (!this.isProviderEnabled(candidate.provider)) return "the provider is disabled";
         if (!this.isModelEnabled(candidate.provider, trimmedModel)) return "the model is disabled";
         return this.modelListingBlocker(route.provider, trimmedModel);
+    }
+
+    /**
+  Why the policy would not admit this exact candidate for this role, or null
+  when it would. A role or provider can be withdrawn after a candidate was
+  selected, so a reservation asks this again with the authority's own state.
+  The assigned model is not compared: a session keeps the model it is pinned to.
+  */
+    roleAdmissionBlocker(role: string, candidate: Pick<Candidate, "provider" | "model">): RoleAdmissionBlocker | null {
+        const scope = this.scopeForRole(role);
+        if (!scope) return { detail: `'${role}' is not an agent role`, reason: "provider_ineligible" };
+        if (this.isAgentEnabled(role) === false) return { detail: `agent role '${role}' is disabled`, reason: "provider_ineligible" };
+        const blocker = this.admissionBlocker(candidate);
+        if (blocker) return { detail: blocker, reason: "candidate_unavailable" };
+        if (!this.canProviderServeRole(candidate.provider, scope)) {
+            return { detail: `the provider no longer serves the ${scope} scope`, reason: "provider_ineligible" };
+        }
+        if (!this.providerReachesRoleMcp(candidate.provider, role)) {
+            return { detail: `its transport cannot reach the MCP surface of role '${role}'`, reason: "role_mcp_unavailable" };
+        }
+        return null;
     }
 
     /**

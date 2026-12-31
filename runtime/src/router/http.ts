@@ -1335,9 +1335,10 @@ export async function initializeWorkerSharedState(): Promise<SharedRouterStateCl
         },
         inspectRoleEligibility: async (role, sessionId) =>
             roleEligibilitySnapshotSchema.parse(await client.call("inspect_role_eligibility", { role, sessionId })),
-        acquire: async (reservation, transport) => {
+        acquire: async (reservation, role, transport) => {
             const response = await client.call("reserve_managed_turn", {
                 ...reservation,
+                role,
                 pid: process.pid,
                 ...(transport && { transport })
             });
