@@ -16568,6 +16568,10 @@ test("client behavior stays in explicitly approved interaction islands", () => {
             "Submits the sessions named in the address with a filter form, because choosing one changes the address without a server render."
         ],
         [
+            join("src", "features", "playtesting", "PlaytestingViewTabs.ts"),
+            "Builds the view links from the sessions and layout named in the address, because choosing one changes the address without a server render."
+        ],
+        [
             join("src", "features", "playtesting", "PlaytestingSelectedSessions.ts"),
             "Removes sessions from the review selection and keeps the keyboard in the list when a removed row takes its button with it."
         ],

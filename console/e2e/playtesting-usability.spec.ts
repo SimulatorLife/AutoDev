@@ -898,6 +898,21 @@ test("a selection survives filters, names every session, and is removed by keybo
     await expect(page.locator("[data-session-row='episode-17']").getByRole("checkbox")).toBeChecked();
     expect(await doesDocumentFitViewport(page)).toBe(true);
 
+    // Looking at another view and coming back keeps a change the server has not seen either.
+    const latest = page.locator("[data-session-row='episode-17']").getByRole("checkbox");
+    await latest.uncheck();
+    const views = page.getByRole("navigation", { name: "Playtesting views" });
+    await views.getByRole("link", { name: "Findings" }).click();
+    await expect(page).toHaveURL(/view=findings/u);
+    await waitForPageContent(page);
+    expect(new URL(page.url()).searchParams.get("sessions")).toBe("episode-visual-debrief,episode-missing");
+    await views.getByRole("link", { name: "Sessions" }).click();
+    await expect(page).toHaveURL(/view=sessions/u);
+    await waitForPageContent(page);
+    await expect(selected.getByRole("listitem")).toHaveCount(2);
+    await latest.check();
+    await expect(selected.getByRole("listitem")).toHaveCount(3);
+
     await page.getByRole("button", { name: "Remove session episode-missing from the review" }).focus();
     await page.keyboard.press("Enter");
     await expect(selected.getByRole("listitem")).toHaveCount(2);

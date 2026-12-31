@@ -26,7 +26,6 @@ import { DetailGrid, DetailValue, StatGrid } from "../../components/panels/Detai
 import { EmptyState } from "../../components/status/EmptyState.ts";
 import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
-import { TabNav } from "../../components/tabs/Tabs.ts";
 import { TEXT_CONTROL_CLASS } from "../../components/ui/field-classes.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { ACTION_LINK_CLASS, MONO_META_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
@@ -53,13 +52,13 @@ import {
     playtestingReviewCloseHref,
     playtestingReviewHref,
     type PlaytestingScope,
-    type PlaytestingView as PlaytestingViewTab,
     playtestingViewHref
 } from "./playtesting-url.ts";
 import { PlaytestingCompare } from "./PlaytestingCompare.ts";
 import { PlaytestingFindingDetail, type PlaytestingIssueDraftState } from "./PlaytestingFindingDetail.ts";
 import { PlaytestingPager } from "./PlaytestingPager.ts";
 import { PlaytestingSelectionField } from "./PlaytestingSelectionField.ts";
+import { PlaytestingViewTabs } from "./PlaytestingViewTabs.ts";
 
 /**
 The stack a drawer's sections are laid out in.
@@ -1550,13 +1549,7 @@ export function PlaytestingView({
             }
         },
         playtestingControlsHeader(scope, selectedWorkspace, workspacePicker, runDashboard),
-        React.createElement(TabNav, {
-            navLabel: "Playtesting views",
-            basePath: "/playtesting",
-            tabs: VIEW_TABS,
-            activeTabId: scope.view,
-            hrefFor: (view) => playtestingViewHref(scope, view as PlaytestingViewTab)
-        }),
+        React.createElement(PlaytestingViewTabs, { scope, tabs: VIEW_TABS }),
         React.createElement(
             "p",
             {
