@@ -301,6 +301,7 @@ export class SharedRouterStateServer {
     private readonly closedGenerationAdmissions = new Set<string>();
     private admission: IngressAdmission = "open";
     private readonly recoveryDirectory: string;
+    private readonly reconciledAt: (coordinatorSession: string) => number | null;
     private specializedRecovery: SpecializedTurnRecovery | null = null;
     private recoveryTimer: NodeJS.Timeout | undefined;
     private readonly quotaPoll = new QuotaPoll();
@@ -313,7 +314,12 @@ export class SharedRouterStateServer {
         managedTransportReadiness?: ManagedTransportReadiness;
         isActiveGeneration?: (id: string) => boolean;
         isGenerationRetired?: (id: string) => boolean;
+        /**
+        When an operator last attested a coordinator's cleanup; null if never.
+        */
+        reconciledAt?: (coordinatorSession: string) => number | null;
     }) {
+        this.reconciledAt = options.reconciledAt ?? (() => null);
         this.isActiveGeneration = options.isActiveGeneration ?? (() => false);
         this.isGenerationRetired = options.isGenerationRetired ?? (() => false);
         this.managedTransportReadiness = options.managedTransportReadiness ?? null;
@@ -1130,7 +1136,7 @@ export class SharedRouterStateServer {
         });
         this.closeSocket = await listenOnOwnedIpcEndpoint(server, this.socketPath);
         try {
-            this.specializedRecovery ??= new SpecializedTurnRecovery(this.recoveryDirectory, this.managedTurns);
+            this.specializedRecovery ??= new SpecializedTurnRecovery(this.recoveryDirectory, this.managedTurns, undefined, this.reconciledAt);
             this.reconcileSpecializedReservations();
             this.persistence.load();
             this.recoveryTimer = setInterval(() => {

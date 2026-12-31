@@ -41,7 +41,12 @@ import {
     orchestrationPeerRequestId,
     XACPX_WORKSPACE_RETIRE_METHOD
 } from "../src/shared/xacpx-coordinator-session.ts";
-import { inspectCoordinatorCheckpoint, openXacpxCoordinatorJournal, xacpxCheckpointRequiredVersion } from "../src/xacpx/coordinator-journal.ts";
+import {
+    inspectCoordinatorCheckpoint,
+    lastOperatorReconciliationAt,
+    openXacpxCoordinatorJournal,
+    xacpxCheckpointRequiredVersion
+} from "../src/xacpx/coordinator-journal.ts";
 import { ExecutorCleanupFailure } from "../src/xacpx/executor-supervisor.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { startXacpxOrchestrationIpcServer, type XacpxPeerRequestRecord, type XacpxPeerWatchResult } from "../src/xacpx/orchestration-ipc.ts";
@@ -2114,6 +2119,8 @@ test("recovered receipt-aware coordinator requires exact trusted attestation and
         const audit = JSON.parse(readFileSync(path.join(journalDirectory, auditFile), "utf8"));
         assert.equal(audit.executorReceipts[0].ticketId, ticketId);
         assert.equal(audit.executorReceipts[0].state, "failed");
+        assert.equal(lastOperatorReconciliationAt(journalRoot, coordinatorSession), Date.parse(audit.recordedAt));
+        assert.equal(lastOperatorReconciliationAt(journalRoot, "another-coordinator"), null);
         const restored = await rpcOk<{ resultText: string }>(socketPath, "task.get", { coordinatorSession, taskId: original.taskId });
         assert.equal(restored.resultText, "RESULT_1");
         const retired = await sendIpc(socketPath, "coordinator.close", {

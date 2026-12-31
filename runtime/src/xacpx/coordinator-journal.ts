@@ -573,6 +573,29 @@ function inspectTicketInDirectory(journalDirectory: string, ticketId: string): E
     }
 }
 
+const OPERATOR_RECONCILIATION_PREFIX = "operator-reconciliation-";
+const operatorReconciliationSchema = z.object({ coordinatorSession: z.string(), evidence: z.string().min(1), recordedAt: z.iso.datetime() });
+
+/**
+When an operator last attested that everything this coordinator had run was
+cleaned up, or null when no readable attestation names it.
+*/
+export function lastOperatorReconciliationAt(root: string, session: string): number | null {
+    const journalDirectory = directory(root, session);
+    try {
+        assertPrivateDirectory(journalDirectory);
+        const times = readdirSync(journalDirectory)
+            .filter((entry) => entry.startsWith(OPERATOR_RECONCILIATION_PREFIX))
+            .map((entry) => privateRead(path.join(journalDirectory, entry)))
+            .map((raw) => operatorReconciliationSchema.parse(JSON.parse(raw)))
+            .filter((record) => record.coordinatorSession === session)
+            .map((record) => Date.parse(record.recordedAt));
+        return times.length > 0 ? Math.max(...times) : null;
+    } catch {
+        return null;
+    }
+}
+
 /**
 Existing journal directories must never be routed to a pre-journal worker.
 */
@@ -820,7 +843,7 @@ export function openXacpxCoordinatorJournal(
             recordOperatorReconciliation(digest, evidence, receipts) {
                 if (isClosed) throw new Error(JOURNAL_CLOSED_MESSAGE);
                 privateWrite(
-                    path.join(journalDirectory, `operator-reconciliation-${randomUUID()}.json`),
+                    path.join(journalDirectory, `${OPERATOR_RECONCILIATION_PREFIX}${randomUUID()}.json`),
                     JSON.stringify({
                         coordinatorSession: session,
                         workspaceRoot: resolveExistingPhysicalDirectory(workspace),

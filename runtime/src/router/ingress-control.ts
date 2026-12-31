@@ -45,6 +45,7 @@ import {
     findCoordinatorForPeerRequest,
     hasXacpxCoordinatorJournal,
     isXacpxCheckpointRestorable,
+    lastOperatorReconciliationAt,
     XACPX_COORDINATOR_JOURNAL_ENV,
     xacpxCheckpointRequiredVersion,
     xacpxCoordinatorJournalDirectory
@@ -345,6 +346,7 @@ export class RouterIngressSupervisor {
                       socketPath: options.sharedStateSocket ?? routerSharedStateSocketPath(options.controlSocket),
                       isActiveGeneration: (id) => this.ingress.getStatus().activeGenerationId === id,
                       isGenerationRetired: (id) => this.ingress.isGenerationRetired(id),
+                      reconciledAt: (session) => lastOperatorReconciliationAt(this.xacpxJournalDirectory, session),
                       ...(options.managedTransportReadiness && { managedTransportReadiness: options.managedTransportReadiness })
                   });
         this.xacpxSocketRouter = options.xacpxSocketPath

@@ -389,3 +389,46 @@ test("ACP pre-binding and pre-registration worker crashes never launch; missing 
         closeSync(original);
     }
 });
+
+test("a slot whose cleanup failed is freed by a later operator attestation for its own coordinator, and by nothing else", (t) => {
+    const directory = mkdtempSync(path.join(tmpdir(), "autodev-managed-acp-"));
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    const live = new Set([123, 456]);
+    const attestations = new Map<string, number>();
+    const capacity = new ManagedTurnReservations();
+    const store = new SpecializedTurnRecovery(
+        directory,
+        capacity,
+        { readStart: () => "start", isAlive: (pid) => live.has(pid) },
+        (session) => attestations.get(session) ?? null
+    );
+    t.after(() => store.close());
+    const turn = reservation();
+    assert.equal(capacity.acquire(turn, LIMIT), null);
+    const fd = openManagedTurnReceipt(store.reserveManaged(turn, 123, "acp"), turn.id);
+    authorizeManagedTurnReceipt(fd);
+    const executor = store.bindExecutor(turn.id, turn.owner);
+    assert.equal(store.registerExecutor(turn.id, turn.owner, 456), true);
+    writeFileSync(executor.receiptPath, "failed=observation_failed\n");
+    settleManagedTurnReceipt(fd, false);
+    closeSync(fd);
+    const isHeld = () => {
+        store.reconcile(() => false);
+        return store.owns(turn.id);
+    };
+
+    live.delete(123);
+    attestations.set(turn.sessionId, Date.now() + 1000);
+    assert.equal(isHeld(), true, "a running supervisor outranks an attestation");
+    live.delete(456);
+    attestations.set(turn.sessionId, Date.now() - 60_000);
+    assert.equal(isHeld(), true, "an attestation made before the turn ended does not cover it");
+    attestations.clear();
+    attestations.set("another-coordinator", Date.now() + 1000);
+    assert.equal(isHeld(), true);
+    assert.match(inspectSpecializedTurns(directory).reservations[0]?.recommendedAction ?? "", /autodev xacpx reconcile/u);
+
+    attestations.set(turn.sessionId, Date.now() + 1000);
+    assert.equal(isHeld(), false);
+    assert.equal(capacity.denial(reservation(), LIMIT), null);
+});

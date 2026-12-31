@@ -2,7 +2,8 @@
 Durable turn reservations owned exclusively by the Router ingress.
 Specialized launchers require independent supervisor registration before launch.
 Ordinary managed turns retain capacity until the owning worker reports settlement.
-A disconnected generation is never evidence of settlement.
+A disconnected generation is never evidence of settlement. Where cleanup could
+not be verified, only the operator's own attestation for that coordinator is.
 */
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
@@ -170,7 +171,7 @@ export function inspectSpecializedTurns(directory: string): SpecializedTurnRecov
                             record.worker.transport === "opencli"
                                 ? "Waiting for durable OpenCLI execution settlement. Do not replay or delete the reservation."
                                 : record.worker.transport === "acp"
-                                  ? "Waiting for verified executor supervisor settlement. Do not replay or delete the reservation."
+                                  ? `Waiting for verified executor supervisor settlement. If it reported a failure, verify that nothing it started is still running, then run \`autodev xacpx reconcile\` for ${record.reservation.sessionId}; that also frees this slot. Do not replay or delete the reservation.`
                                   : "Managed turn settlement has not been acknowledged. Reconcile the original execution evidence; do not replay or delete the reservation."
                     };
                 }
@@ -212,14 +213,24 @@ export class SpecializedTurnRecovery {
     private readonly directory: string;
     private readonly reservations: ManagedTurnReservations;
     private readonly processObservation: ProcessObservation;
+    private readonly reconciledAt: (coordinatorSession: string) => number | null;
     private lease: number | null;
     private opencliCursor = 0;
     private isOpencliReconciling = false;
 
-    constructor(directory: string, reservations: ManagedTurnReservations, processObservation: ProcessObservation = HOST_PROCESS_OBSERVATION) {
+    /**
+    `reconciledAt` answers when an operator last attested a coordinator's cleanup.
+    */
+    constructor(
+        directory: string,
+        reservations: ManagedTurnReservations,
+        processObservation: ProcessObservation = HOST_PROCESS_OBSERVATION,
+        reconciledAt: (coordinatorSession: string) => number | null = () => null
+    ) {
         this.directory = directory;
         this.reservations = reservations;
         this.processObservation = processObservation;
+        this.reconciledAt = reconciledAt;
         ensurePrivateDirectory(directory);
         this.indexFile = path.join(directory, "reservations.json");
         this.lease = tryAcquireDirectoryLease(directory, "exclusive");
@@ -308,7 +319,20 @@ export class SpecializedTurnRecovery {
         if (!executor || !isExecutorMatchingTurn(executor, record)) return false;
         const evidence = readPrivateReceipt(executorReceiptPath(this.directory, executor.id), executor.receipt);
         if (!executor.supervisor) return evidence === "" || evidence === ACP_EXECUTOR_SETTLED;
-        return evidence === ACP_EXECUTOR_SETTLED && !this.processObservation.isAlive(executor.supervisor.pid, executor.supervisor.start);
+        if (evidence === null || this.processObservation.isAlive(executor.supervisor.pid, executor.supervisor.start)) return false;
+        return evidence === ACP_EXECUTOR_SETTLED || this.isCleanupAttested(record, executor.id);
+    }
+
+    /**
+    Whether the operator attested this coordinator's cleanup after the turn's
+    last evidence was written. An earlier attestation says nothing about it.
+    */
+    private isCleanupAttested(record: RecoveryRecord, executorId: string): boolean {
+        const attestedAt = this.reconciledAt(record.reservation.sessionId);
+        if (attestedAt === null) return false;
+        return [this.receiptPath(record.reservation.id), executorReceiptPath(this.directory, executorId)].every(
+            (file) => (lstatSync(file, { throwIfNoEntry: false })?.mtimeMs ?? Infinity) < attestedAt
+        );
     }
 
     private remove(record: RecoveryRecord, isSuccessful = false): void {
