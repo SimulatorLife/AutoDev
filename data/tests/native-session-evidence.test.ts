@@ -1013,3 +1013,76 @@ test("verified hosted binding unknown identity survives history replay and bindi
     assert.equal(report.nativeSession?.workspace, null);
     assert.ok(report.nativeSession?.workspaceHistory?.includes("project-original"));
 });
+
+test("verified Codex lifecycle joins its exact raw rollout once and clears a lost account binding", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "native-codex-session-history-"));
+    const log = path.join(root.path, "router.log");
+    const id = "01924ba1-0123-7000-8000-000000000001";
+    const sessions = path.join(root.path, "sessions");
+    mkdirSync(sessions);
+    const rollout = path.join(sessions, "rollout-fixture-" + id + ".jsonl");
+    const cwd = path.join(root.path, "actual-project");
+    writeFileSync(
+        rollout,
+        JSON.stringify({
+            timestamp: "2026-12-30T00:00:00.000Z",
+            type: "session_meta",
+            payload: {
+                id,
+                originator: "Codex Desktop",
+                cwd,
+                timestamp: "2026-12-30T00:00:00.000Z"
+            }
+        }) + "\n"
+    );
+    const event = (timestamp: string, outcome: string, provider: string | null, thread = id) =>
+        JSON.stringify({
+            schema: "autodev-router-event-v1",
+            phase: "native_session",
+            origin: "native_session",
+            timestamp,
+            thread,
+            outcome,
+            clientSurface: "codex_desktop",
+            provider,
+            model: null,
+            workspace: "project-fixture"
+        });
+    writeFileSync(
+        log,
+        [
+            event("2026-12-30T00:01:00.000Z", "prompt", "codex"),
+            event("2026-12-30T00:02:00.000Z", "stop", null),
+            event("2026-12-30T00:03:00.000Z", "prompt", "spoofed"),
+            event("2026-12-30T00:04:00.000Z", "prompt", "codex", "native:codex_desktop:" + id)
+        ].join("\n") + "\n"
+    );
+    const native = readNativeSessionEvidence(log);
+    assert.equal(native.length, 1);
+    assert.equal(native[0]?.id, id);
+    assert.equal(native[0]?.provider, null);
+    assert.equal(native[0]?.lastEvent, "stop");
+    const recent = listRecentSessionsResponse(rolloutRoots(root.path), 10, log);
+    assert.equal(recent.sessions.length, 1);
+    assert.equal(recent.sessions[0]?.id, id);
+    assert.equal(recent.sessions[0]?.cwd, cwd, "native project key must not replace actual rollout cwd");
+    const report = await buildSessionDiagnosticsReport({
+        id,
+        codexHome: root.path,
+        routerLog: log,
+        offline: true,
+        includeEfficiency: false,
+        includeEvents: false,
+        includeItems: false,
+        eventsLimit: 50,
+        eventsOffset: 0,
+        itemsLimit: 50,
+        itemsOffset: 0
+    });
+    assert.equal(report.found, true);
+    assert.equal(report.rootSessionId, id);
+    assert.equal(report.clientSurface, "codex_desktop");
+    assert.equal(report.nativeSession?.lastEvent, "stop");
+    assert.equal(report.nativeSession?.provider, null);
+    assert.equal(report.threads.length, 1);
+});

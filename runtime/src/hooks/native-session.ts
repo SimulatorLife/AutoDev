@@ -12,9 +12,12 @@ import {
     nativeSessionClientFromMarker
 } from "@simulatorlife/autodev-core";
 
+import { CODEX_HOST_ARGUMENT } from "../shared/codex-host-argument.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
 import {
     NATIVE_SESSION_EVENTS_PATH,
+    type NativeCodexHookObservation,
+    nativeCodexHookObservationSchema,
     type NativeSessionObservation,
     nativeSessionObservationSchema,
     observedLabel,
@@ -245,7 +248,7 @@ export function nativeHookObservation(
 ): NativeSessionObservation | null {
     const payload = parseHookPayload(input);
     if (!payload) return null;
-    const context = extractHookContext(payload, environment);
+    const context = extractHookContext(payload, environment, arguments_);
     if (context.origin !== "unmanaged" || environment.AUTODEV_SESSION_ID?.trim() || environment.AUTODEV_AGENT_ROLE?.trim() || !context.sessionId) {
         return null;
     }
@@ -284,9 +287,46 @@ export function nativeHookObservation(
     return parsed.success ? parsed.data : null;
 }
 
-export async function reportNativeSession(input: string, event?: NativeSessionObservation["event"]): Promise<void> {
+const CODEX_ROOT_HOOK_EVENT = { start: "SessionStart", prompt: "UserPromptSubmit", stop: "Stop", end: "SessionEnd" } as const;
+
+export function nativeCodexHookObservation(
+    input: string,
+    event: NativeSessionObservation["event"] | undefined,
+    environment: NodeJS.ProcessEnv,
+    arguments_: readonly string[],
+    observedAt: number
+): NativeCodexHookObservation | null {
+    if (!arguments_.includes(CODEX_HOST_ARGUMENT) || environment.AUTODEV_SESSION_ID?.trim() || environment.AUTODEV_AGENT_ROLE?.trim()) return null;
+    const payload = parseHookPayload(input);
+    if (
+        !payload ||
+        event === undefined ||
+        event === "tool_start" ||
+        event === "tool_stop" ||
+        payload.hook_event_name !== CODEX_ROOT_HOOK_EVENT[event] ||
+        payload.agent_id !== undefined ||
+        payload.agent_type !== undefined ||
+        (event === "start" && payload.source === "compact")
+    )
+        return null;
+    const parsed = nativeCodexHookObservationSchema.safeParse({
+        kind: "codex_root_hook",
+        event,
+        sessionId: payload.session_id,
+        transcriptPath: payload.transcript_path,
+        observedAt,
+        ...((event === "prompt" || event === "stop") && { turnId: payload.turn_id }),
+        workspace: observedProjectId(stringOrNull(payload.cwd))
+    });
+    return parsed.success ? parsed.data : null;
+}
+
+export async function reportNativeSession(input: string, event?: NativeSessionObservation["event"], observedAt = Date.now()): Promise<void> {
     try {
-        const observation = nativeHookObservation(input, event);
+        const arguments_ = process.argv.slice(2);
+        const observation = arguments_.includes(CODEX_HOST_ARGUMENT)
+            ? nativeCodexHookObservation(input, event, process.env, arguments_, observedAt)
+            : nativeHookObservation(input, event, process.env, arguments_);
         if (observation) await postRuntimeObservation(NATIVE_SESSION_EVENTS_PATH, observation);
     } catch {
         // Observation is best effort and must not block native host work.

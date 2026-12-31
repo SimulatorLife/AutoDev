@@ -250,7 +250,7 @@ its workspace. `retrying` settles by itself; `independent_work` blocks only
 work that overlaps the listed executions; `operator_required` needs the stated
 evidence from an operator. An agent can read this but never clear it.
 */
-export const delegationRecoverySchema = z
+const delegationRecoverySchema = z
     .object({
         delegation: z.enum(["available", "blocked"]),
         disposition: z.enum(["retrying", "independent_work", "operator_required"]),

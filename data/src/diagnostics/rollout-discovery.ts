@@ -18,6 +18,7 @@ import path from "node:path";
 import {
     clientSurfaceFromOriginator,
     compareStrings,
+    isCodexNativeSessionClient,
     isRecord,
     type RecentSessionSummary,
     safeAutoDevelopmentSessionId,
@@ -333,7 +334,7 @@ export function mergeNativeRecentSessions(
                 started: native.startedAt ?? native.firstObservedAt ?? "",
                 lastWrite: native.lastObservedAt,
                 threads: 0,
-                cwd: native.workspace
+                cwd: isCodexNativeSessionClient(native.clientSurface) ? null : native.workspace
             });
         }
     }

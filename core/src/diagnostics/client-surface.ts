@@ -126,7 +126,24 @@ The host-native clients whose lifecycle hooks or authenticated gateway
 observations report sessions outside managed Runtime turns. Shared by the
 Runtime's intake schema and Data's evidence reader.
 */
+export const CODEX_NATIVE_SESSION_CLIENTS = ["codex_desktop", "codex_cli", "codex_exec", "codex_vscode"] as const;
+export type CodexNativeSessionClient = (typeof CODEX_NATIVE_SESSION_CLIENTS)[number];
+
+export function isCodexNativeSessionClient(value: unknown): value is CodexNativeSessionClient {
+    return (CODEX_NATIVE_SESSION_CLIENTS as readonly unknown[]).includes(value);
+}
+
+const CODEX_NATIVE_THREAD_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+
+/**
+Codex's native root rollout identifiers are UUIDv7. Shape alone establishes no identity.
+*/
+export function isCodexNativeThreadId(value: unknown): value is string {
+    return typeof value === "string" && CODEX_NATIVE_THREAD_ID_PATTERN.test(value);
+}
+
 export const NATIVE_SESSION_CLIENTS = [
+    ...CODEX_NATIVE_SESSION_CLIENTS,
     "claude_code",
     "copilot_cli",
     "minimax_code",
@@ -174,7 +191,7 @@ export function parseNativeSessionIdentity(value: string): NativeSessionIdentity
     const separator = rest.indexOf(":");
     if (separator <= 0) return null;
     const client = rest.slice(0, separator);
-    if (!isNativeSessionClient(client)) return null;
+    if (!isNativeSessionClient(client) || isCodexNativeSessionClient(client)) return null;
     const hostSessionId = rest.slice(separator + 1);
     if (!hostSessionId) return null;
     return { client, hostSessionId };

@@ -330,7 +330,7 @@ function openPrivateDescriptor(
 function validateOpenedFileStat(
     file: string,
     stat: BigIntStats,
-    maxBytes: number,
+    maxBytes: number | null,
     ownerPolicy: PrivateOwnerPolicy,
     platform: NodeJS.Platform,
     expectedIdentity: PrivateFileIdentity | undefined,
@@ -381,7 +381,7 @@ function validateOpenedFileStat(
             detail: `Private file inode identity does not match expected receipt: ${file}`
         };
     }
-    if (stat.size > BigInt(maxBytes)) {
+    if (maxBytes !== null && stat.size > BigInt(maxBytes)) {
         return {
             ok: false,
             status: "too_large",
@@ -468,6 +468,46 @@ following a leaf symlink or blocking on a FIFO, enforcing `maxBytes` during
 the actual descriptor read and verifying the inode did not change mid-read.
 */
 export function readPrivateTextFile(file: string, options: PrivateFileReadOptions): PrivateTextReadResult {
+    return readPrivateText(file, options, false);
+}
+
+/**
+Read only one admitted, bounded, complete first line. The file may be much
+larger than the header budget; no byte after the newline is read. Ownership,
+identity, private ancestor policy and snapshot consistency checks still apply.
+*/
+export function readPrivateFirstLine(
+    file: string,
+    options: PrivateFileReadOptions & { readonly firstLineAdmission: NonNullable<PrivateFileReadOptions["firstLineAdmission"]> }
+): PrivateTextReadResult {
+    return readPrivateText(file, options, true);
+}
+
+function readAdmittedDescriptor(
+    file: string,
+    descriptor: number,
+    before: BigIntStats,
+    filesystem: PrivateFileReadFilesystem,
+    firstLineAdmission: PrivateFileReadOptions["firstLineAdmission"],
+    isFirstLineOnly: boolean,
+    verifyAncestor: () => PrivateFileReadFailure | null
+): PrivateFileReadFailure | { readonly ok: true; readonly buffer: Buffer; readonly totalBytes: number } {
+    const expectedSize = Number(before.size);
+    const prefix = firstLineAdmission ? admitFirstLine(descriptor, expectedSize, firstLineAdmission, filesystem) : null;
+    if (firstLineAdmission) {
+        const admittedStat = filesystem.fstatSync(descriptor, { bigint: true });
+        if (!prefix || !hasUnchangedFileSnapshot(before, admittedStat) || verifyAncestor() !== null) {
+            return { ok: false, status: "unsafe", reason: "identity_mismatch", file, detail: "Private file header admission failed." };
+        }
+    }
+    if (isFirstLineOnly) return { ok: true, buffer: prefix!, totalBytes: prefix!.length };
+    const tail = readBoundedDescriptor(descriptor, expectedSize - (prefix?.length ?? 0), filesystem);
+    const totalBytes = (prefix?.length ?? 0) + tail.totalBytes;
+    const buffer = prefix ? Buffer.concat([prefix, tail.buffer], totalBytes) : tail.buffer;
+    return { ok: true, buffer, totalBytes };
+}
+
+function readPrivateText(file: string, options: PrivateFileReadOptions, isFirstLineOnly: boolean): PrivateTextReadResult {
     const {
         maxBytes,
         directoryPolicy,
@@ -479,6 +519,9 @@ export function readPrivateTextFile(file: string, options: PrivateFileReadOption
         filesystem = DEFAULT_FILESYSTEM
     } = options;
     assertPrivateReadBudget(maxBytes, firstLineAdmission);
+    if (isFirstLineOnly && !firstLineAdmission) {
+        return { ok: false, status: "unsafe", reason: "identity_mismatch", file, detail: "First-line admission is required." };
+    }
 
     const hasPrivateAncestorPolicy = directoryPolicy === "private-ancestor";
     if (hasPrivateAncestorPolicy && (!privateAncestor || !expectedIdentity || !firstLineAdmission)) {
@@ -508,23 +551,25 @@ export function readPrivateTextFile(file: string, options: PrivateFileReadOption
 
     try {
         const before = filesystem.fstatSync(opened.descriptor, { bigint: true });
-        const beforeFailure = validateOpenedFileStat(file, before, maxBytes, ownerPolicy, platform, expectedIdentity, disallowedModeBits);
+        const beforeFailure = validateOpenedFileStat(
+            file,
+            before,
+            isFirstLineOnly ? null : maxBytes,
+            ownerPolicy,
+            platform,
+            expectedIdentity,
+            disallowedModeBits
+        );
         if (beforeFailure) return beforeFailure;
 
-        const expectedSize = Number(before.size);
-        const prefix = firstLineAdmission ? admitFirstLine(opened.descriptor, expectedSize, firstLineAdmission, filesystem) : null;
-        if (firstLineAdmission) {
-            const admittedStat = filesystem.fstatSync(opened.descriptor, { bigint: true });
-            if (!prefix || !hasUnchangedFileSnapshot(before, admittedStat) || (hasPrivateAncestorPolicy && verifyDirectory() !== null)) {
-                return { ok: false, status: "unsafe", reason: "identity_mismatch", file, detail: "Private file header admission failed." };
-            }
-        }
-        const tail = readBoundedDescriptor(opened.descriptor, expectedSize - (prefix?.length ?? 0), filesystem);
-        const totalBytes = (prefix?.length ?? 0) + tail.totalBytes;
-        const buffer = prefix ? Buffer.concat([prefix, tail.buffer], totalBytes) : tail.buffer;
+        const read = readAdmittedDescriptor(file, opened.descriptor, before, filesystem, firstLineAdmission, isFirstLineOnly, () =>
+            hasPrivateAncestorPolicy ? verifyDirectory() : null
+        );
+        if (!read.ok) return read;
+        const { buffer, totalBytes } = read;
         const after = filesystem.fstatSync(opened.descriptor, { bigint: true });
 
-        if (totalBytes > maxBytes || after.size > BigInt(maxBytes)) {
+        if (totalBytes > maxBytes || (!isFirstLineOnly && after.size > BigInt(maxBytes))) {
             return {
                 ok: false,
                 status: "too_large",
@@ -536,7 +581,7 @@ export function readPrivateTextFile(file: string, options: PrivateFileReadOption
         }
 
         if (
-            BigInt(totalBytes) !== before.size ||
+            (!isFirstLineOnly && BigInt(totalBytes) !== before.size) ||
             !hasUnchangedFileSnapshot(before, after) ||
             !after.isFile() ||
             after.nlink !== 1n ||

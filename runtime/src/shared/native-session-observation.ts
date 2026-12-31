@@ -7,6 +7,8 @@ import path from "node:path";
 
 import {
     isChatgptConversationDigest,
+    isCodexNativeSessionClient,
+    isCodexNativeThreadId,
     NATIVE_SESSION_CLIENTS,
     NATIVE_SESSION_EVENTS,
     type NativeInvocationMarker,
@@ -69,6 +71,8 @@ interface ClientObservationCombination {
     readonly workspaceBinding?: ObservedWorkspaceBinding | undefined;
     readonly turnBoundary?: NativeInvocationMarker | undefined;
     readonly operationCategory?: NativeOperationCategory | undefined;
+    readonly observedAt?: number | undefined;
+    readonly turnId?: string | undefined;
 }
 
 function isValidAntigravityIdeObservation(event: ClientObservationCombination): boolean {
@@ -85,7 +89,47 @@ function isValidAntigravityIdeObservation(event: ClientObservationCombination): 
     return event.turnBoundary === undefined && event.operationCategory !== undefined;
 }
 
+const observedAtSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+const codexThreadIdSchema = z.string().refine(isCodexNativeThreadId);
+const codexTurnIdSchema = z.string().refine((id) => safeAutoDevelopmentSessionId(id) === id);
+
+function isCodexLifecycleBoundary(event: { readonly event: string; readonly turnId?: string | undefined }): boolean {
+    if (event.event === "prompt" || event.event === "stop")
+        return typeof event.turnId === "string" && safeAutoDevelopmentSessionId(event.turnId) === event.turnId;
+    return (event.event === "start" || event.event === "end") && event.turnId === undefined;
+}
+
+/**
+Unverified hook receipt: the Router resolves client and provider from the actual private rollout.
+*/
+export const nativeCodexHookObservationSchema = z
+    .strictObject({
+        kind: z.literal("codex_root_hook"),
+        sessionId: codexThreadIdSchema,
+        event: z.enum(["start", "prompt", "stop", "end"]),
+        transcriptPath: z.string().max(2048).refine(path.isAbsolute),
+        observedAt: observedAtSchema,
+        turnId: codexTurnIdSchema.optional(),
+        workspace: z.string().regex(OBSERVED_WORKSPACE).nullable()
+    })
+    .refine(isCodexLifecycleBoundary);
+export type NativeCodexHookObservation = z.infer<typeof nativeCodexHookObservationSchema>;
+
+function isValidCodexObservation(event: ClientObservationCombination): boolean {
+    return (
+        isCodexLifecycleBoundary(event) &&
+        event.observedAt !== undefined &&
+        event.workspaceBinding === undefined &&
+        event.turnBoundary === undefined &&
+        event.operationCategory === undefined &&
+        event.model === null &&
+        (event.provider === "codex" || event.provider === null)
+    );
+}
+
 function isValidClientObservationCombination(event: ClientObservationCombination): boolean {
+    if (isCodexNativeSessionClient(event.client)) return isValidCodexObservation(event);
+    if (event.observedAt !== undefined || event.turnId !== undefined) return false;
     if (event.client === "chatgpt") {
         return (
             isChatgptConversationDigest(event.sessionId) &&
@@ -124,7 +168,9 @@ export const nativeSessionObservationSchema = z
         workspaceBinding: observedWorkspaceBindingSchema.optional(),
         // Bounded content-free Antigravity IDE invocation boundary and tool category metadata.
         turnBoundary: nativeInvocationMarkerSchema.optional(),
-        operationCategory: nativeOperationCategorySchema.optional()
+        operationCategory: nativeOperationCategorySchema.optional(),
+        observedAt: observedAtSchema.optional(),
+        turnId: codexTurnIdSchema.optional()
     })
     .strict()
     .refine((event) => nativeSessionIdentity(event) !== null)
@@ -136,5 +182,6 @@ export type NativeSessionObservation = z.infer<typeof nativeSessionObservationSc
 Distinguish independent host-native identities from Runtime session IDs.
 */
 export function nativeSessionIdentity(event: { readonly client: string; readonly sessionId: string }): string | null {
+    if (isCodexNativeSessionClient(event.client)) return isCodexNativeThreadId(event.sessionId) ? event.sessionId : null;
     return safeAutoDevelopmentSessionId(`native:${event.client}:${event.sessionId}`);
 }

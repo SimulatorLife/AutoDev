@@ -34,17 +34,18 @@ export function runRepositoryBootstrapSync(cwd = process.cwd()): number {
 export interface SessionStartRunner {
     runRouterEnsure(dependencies: RouterEnsureDependencies, options: RouterEnsureOptions): Promise<RouterEnsureResult>;
     runRepoBootstrap?(cwd: string): Promise<number>;
-    observeNativeSession?(input: string): Promise<void>;
+    observeNativeSession?(input: string, observedAt: number): Promise<void>;
 }
 
 export const defaultSessionStartRunner: SessionStartRunner = {
     runRouterEnsure,
-    observeNativeSession: (input) => reportNativeSession(input, "start"),
+    observeNativeSession: (input, observedAt) => reportNativeSession(input, "start", observedAt),
     runRepoBootstrap: (cwd: string) => Promise.resolve(runRepositoryBootstrapSync(cwd))
 };
 
 export function createSessionStart(runner: SessionStartRunner = defaultSessionStartRunner): (input?: Buffer | string) => Promise<number> {
     return async function runSessionStart(input = readFileSync(0)): Promise<number> {
+        const observedAt = Date.now();
         const options = resolveRouterEnsureOptions(process.env, process.pid);
         const dependencies = createDefaultRouterEnsureDependencies(options);
         const result = await runner.runRouterEnsure(dependencies, options);
@@ -55,7 +56,7 @@ export function createSessionStart(runner: SessionStartRunner = defaultSessionSt
             for (const line of result.logTail) process.stderr.write(`${line}\n`);
         }
         if (result.exitCode === 0 && runner.observeNativeSession) {
-            await runner.observeNativeSession(input.toString());
+            await runner.observeNativeSession(input.toString(), observedAt);
         }
         if (result.exitCode === 0 && runner.runRepoBootstrap) {
             await runner.runRepoBootstrap(process.cwd());

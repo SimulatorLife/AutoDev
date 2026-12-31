@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+    appendFileSync,
     chmodSync,
     closeSync,
     fstatSync,
@@ -13,14 +14,15 @@ import {
     renameSync,
     rmSync,
     symlinkSync,
+    truncateSync,
     writeFileSync
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { readScopedCodexTurnDiagnostics } from "../../src/diagnostics/scoped-codex-rollout.ts";
-import { readPrivateTextFile } from "../../src/files/private-read.ts";
+import { readNativeCodexRootEvidence, readScopedCodexTurnDiagnostics } from "../../src/diagnostics/scoped-codex-rollout.ts";
+import { readPrivateFirstLine, readPrivateTextFile } from "../../src/files/private-read.ts";
 
 const THREAD = "01a2c352-ea80-7fd0-9b12-bb0a91b6f52b";
 const OTHER = "01a2c352-ea80-7fd0-9b12-bb0a91b6f52c";
@@ -199,3 +201,119 @@ test("0644 native file is readable only under its verified private owner-only an
     symlinkSync(file + ".prior", file);
     assert.equal(readPrivateTextFile(file, options).ok, false, "leaf symlink refused");
 });
+
+test("header-only admission reads no body bytes even when the active transcript exceeds its header budget", () => {
+    using temporary = mkdtempDisposableSync(path.join(tmpdir(), "ad-header-only-"));
+    const file = path.join(temporary.path, "rollout.jsonl");
+    const header = '{"id":"own"}\n';
+    writeFileSync(file, header + "PRIVATE_BODY", { mode: 0o600 });
+    truncateSync(file, 16 * 1024 * 1024);
+    let bytes = 0;
+    const options = {
+        maxBytes: 64,
+        directoryPolicy: "none" as const,
+        firstLineAdmission: { maxBytes: 64, accept: (line: string) => JSON.parse(line).id === "own" },
+        filesystem: {
+            openSync,
+            closeSync,
+            fstatSync,
+            lstatSync,
+            readSync: ((...arguments_: Parameters<typeof readSync>) => {
+                const count = Reflect.apply(readSync, undefined, arguments_);
+                bytes += count;
+                return count;
+            }) as typeof readSync
+        }
+    };
+    const result = readPrivateFirstLine(file, options);
+    assert.ok(result.ok);
+    assert.equal(result.content, header);
+    assert.equal(bytes, Buffer.byteLength(header));
+    assert.equal(readPrivateTextFile(file, options).status, "too_large", "full-file budget stays strict");
+    const rejected = readPrivateFirstLine(file, { ...options, firstLineAdmission: { ...options.firstLineAdmission, accept: () => false } });
+    assert.equal(rejected.ok, false);
+    assert.equal(bytes, 2 * Buffer.byteLength(header));
+    const growing = readPrivateFirstLine(file, {
+        ...options,
+        firstLineAdmission: {
+            ...options.firstLineAdmission,
+            accept: () => {
+                appendFileSync(file, "MORE_PRIVATE_BODY");
+                return true;
+            }
+        }
+    });
+    assert.equal(growing.ok, false, "a changing snapshot cannot establish source identity");
+    assert.equal(bytes, 3 * Buffer.byteLength(header));
+    writeFileSync(file, header.trimEnd());
+    assert.equal(readPrivateFirstLine(file, options).ok, false, "no incomplete header admission");
+});
+
+test(
+    "native root evidence verifies host origin, exact private rollout and actual account without emitting raw metadata",
+    { skip: process.platform === "win32" },
+    () => {
+        using temporary = mkdtempDisposableSync(path.join(tmpdir(), "ad-native-root-evidence-"));
+        const nativeRoot = realpathSync(temporary.path);
+        const sessions = path.join(nativeRoot, "sessions");
+        mkdirSync(sessions, { mode: 0o755 });
+        const file = path.join(sessions, "rollout-fixture-" + THREAD + ".jsonl");
+        const source = { nativeRoot, nativeThreadId: THREAD, rolloutPath: file, expectedAccountId: "PRIVATE_ACCOUNT" };
+        const payload = {
+            id: THREAD,
+            originator: "Codex Desktop",
+            source: "vscode",
+            model_provider: "openai",
+            account_scoped: true,
+            creator_account_id: "PRIVATE_ACCOUNT",
+            base_instructions: "PRIVATE_CONTEXT"
+        };
+        const write = (fields: Record<string, unknown> = {}) => {
+            writeFileSync(file, JSON.stringify({ timestamp: at(1), type: "session_meta", payload: { ...payload, ...fields } }) + "\nPRIVATE_BODY", {
+                mode: 0o644
+            });
+            truncateSync(file, 16 * 1024 * 1024);
+        };
+        write();
+        const positive = readNativeCodexRootEvidence(source);
+        assert.deepEqual(positive, { clientSurface: "codex_desktop", provider: "codex" });
+        assert.doesNotMatch(JSON.stringify(positive), /PRIVATE|rollout/u);
+        assert.deepEqual(readNativeCodexRootEvidence({ ...source, expectedAccountId: "OTHER" }), { clientSurface: "codex_desktop", provider: null });
+        for (const fields of [{ model_provider: "custom" }, { account_scoped: false }, { creator_account_id: undefined }]) {
+            write(fields);
+            assert.deepEqual(readNativeCodexRootEvidence(source), { clientSurface: "codex_desktop", provider: null });
+        }
+        write({ originator: "codex_cli_rs" });
+        assert.deepEqual(readNativeCodexRootEvidence(source), { clientSurface: "codex_cli", provider: "codex" });
+        for (const fields of [
+            { id: OTHER },
+            { session_id: OTHER },
+            { parent_thread_id: OTHER },
+            { thread_source: "subagent" },
+            { source: { subagent: {} } },
+            { source: "subagent" },
+            { originator: "unverified" }
+        ]) {
+            write(fields);
+            assert.equal(readNativeCodexRootEvidence(source), null);
+        }
+        write();
+        const outside = path.join(nativeRoot, path.basename(file));
+        writeFileSync(outside, JSON.stringify({ timestamp: at(1), type: "session_meta", payload }) + "\n", { mode: 0o600 });
+        assert.equal(readNativeCodexRootEvidence({ ...source, rolloutPath: outside }), null);
+        assert.equal(readNativeCodexRootEvidence({ ...source, nativeThreadId: OTHER }), null);
+        chmodSync(sessions, 0o775);
+        assert.equal(readNativeCodexRootEvidence(source), null);
+        chmodSync(sessions, 0o755);
+        chmodSync(file, 0o664);
+        assert.equal(readNativeCodexRootEvidence(source), null);
+        chmodSync(file, 0o644);
+        const linked = file + ".linked";
+        linkSync(file, linked);
+        assert.equal(readNativeCodexRootEvidence(source), null);
+        rmSync(linked);
+        rmSync(file);
+        symlinkSync(outside, file);
+        assert.equal(readNativeCodexRootEvidence(source), null);
+    }
+);

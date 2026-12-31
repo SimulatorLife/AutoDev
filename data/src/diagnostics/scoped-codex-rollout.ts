@@ -7,14 +7,17 @@ import { lstatSync, opendirSync, realpathSync } from "node:fs";
 import path from "node:path";
 
 import {
+    clientSurfaceFromOriginator,
     hasModeBits,
+    isCodexNativeThreadId,
+    isRecord,
     MAX_NATIVE_TRANSCRIPT_ROWS,
     normalizeNativeTranscriptTimestamp,
     type ScopedCodexTurnDiagnostics
 } from "@simulatorlife/autodev-core";
 
-import { resolveExistingPhysicalDirectory } from "../files/path-containment.ts";
-import { isPrivateOwnedDirectory, readPrivateTextFile } from "../files/private-read.ts";
+import { isPathWithin, resolveExistingPhysicalDirectory } from "../files/path-containment.ts";
+import { isPrivateOwnedDirectory, readPrivateFirstLine, readPrivateTextFile } from "../files/private-read.ts";
 import { hasMatchingScopedCodexRolloutHeader, summarizeScopedCodexRolloutTurn } from "./codex-native-rollout.ts";
 import { rolloutRoots } from "./rollout-discovery.ts";
 
@@ -23,7 +26,6 @@ const MAX_SCOPED_HEADER_BYTES = 64 * 1024;
 const MAX_SCOPED_DIRECTORIES = 4096;
 const MAX_SCOPED_ENTRIES = MAX_NATIVE_TRANSCRIPT_ROWS;
 const MAX_SCOPED_DEPTH = 8;
-const NATIVE_THREAD_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 
 interface NativeCodexTaskSource {
     readonly nativeRoot: string;
@@ -133,7 +135,7 @@ export function readScopedCodexTurnDiagnostics(source: NativeCodexTaskSource): S
             normalizeNativeTranscriptTimestamp(source.startExclusive) !== source.startExclusive ||
             normalizeNativeTranscriptTimestamp(source.endExclusive) !== source.endExclusive ||
             source.startExclusive >= source.endExclusive ||
-            !NATIVE_THREAD_ID_PATTERN.test(source.nativeThreadId) ||
+            !isCodexNativeThreadId(source.nativeThreadId) ||
             resolveExistingPhysicalDirectory(source.nativeRoot, { rejectLeafSymlink: true }) !== source.nativeRoot ||
             !isPrivateOwnedDirectory(source.nativeRoot) ||
             resolveExistingPhysicalDirectory(source.cwd) !== source.cwd
@@ -181,5 +183,103 @@ export function readScopedCodexTurnDiagnostics(source: NativeCodexTaskSource): S
     } catch {
         // Never return or log paths, source contents, or parser/OS errors.
         return unavailable();
+    }
+}
+
+interface NativeCodexRootSource {
+    readonly nativeRoot: string;
+    readonly nativeThreadId: string;
+    readonly rolloutPath: string;
+    /**
+    The Router's verified account, not a value inferred from the client.
+    */
+    readonly expectedAccountId: string | null;
+}
+
+export interface NativeCodexRootEvidence {
+    readonly clientSurface: "codex_desktop" | "codex_cli" | "codex_exec" | "codex_vscode";
+    /**
+    A known managed provider lane only when account and provider both match.
+    */
+    readonly provider: "codex" | null;
+}
+
+function projectNativeCodexRootHeader(raw: unknown, source: NativeCodexRootSource): NativeCodexRootEvidence | null {
+    if (!isRecord(raw) || raw.type !== "session_meta" || !isRecord(raw.payload)) return null;
+    const meta = raw.payload;
+    if (
+        normalizeNativeTranscriptTimestamp(raw.timestamp) === null ||
+        meta.id !== source.nativeThreadId ||
+        (meta.session_id !== undefined && meta.session_id !== source.nativeThreadId) ||
+        meta.parent_thread_id !== undefined ||
+        meta.thread_source === "subagent" ||
+        meta.source === "subagent" ||
+        (isRecord(meta.source) && Object.hasOwn(meta.source, "subagent"))
+    )
+        return null;
+    const clientSurface = clientSurfaceFromOriginator(typeof meta.originator === "string" ? meta.originator : null);
+    const provider =
+        meta.model_provider === "openai" &&
+        meta.account_scoped === true &&
+        source.expectedAccountId &&
+        meta.creator_account_id === source.expectedAccountId
+            ? "codex"
+            : null;
+    switch (clientSurface) {
+        case "codex_desktop":
+        case "codex_cli":
+        case "codex_exec":
+        case "codex_vscode": {
+            return { clientSurface, provider };
+        }
+        default: {
+            return null;
+        }
+    }
+}
+
+/**
+Observe only the exact native root rollout named by an authenticated local hook.
+Unlike scoped task diagnostics, this needs no transcript body or global scan.
+Do not persist a raw account identifier, path, model inference or header content.
+*/
+export function readNativeCodexRootEvidence(source: NativeCodexRootSource): NativeCodexRootEvidence | null {
+    try {
+        const file = source.rolloutPath;
+        if (
+            process.platform === "win32" ||
+            !path.isAbsolute(file) ||
+            path.resolve(file) !== file ||
+            !isCodexNativeThreadId(source.nativeThreadId) ||
+            !path.basename(file).startsWith("rollout-") ||
+            !path.basename(file).endsWith("-" + source.nativeThreadId + ".jsonl") ||
+            rolloutRoots(source.nativeRoot).every((root) => root === file || !isPathWithin(root, file)) ||
+            resolveExistingPhysicalDirectory(source.nativeRoot, { rejectLeafSymlink: true }) !== source.nativeRoot ||
+            !isPrivateOwnedDirectory(source.nativeRoot) ||
+            realpathSync(file) !== file
+        )
+            return null;
+        const before = lstatSync(file, { bigint: true });
+        if (!before.isFile()) return null;
+        let evidence: NativeCodexRootEvidence | null = null;
+        const read = readPrivateFirstLine(file, {
+            maxBytes: MAX_SCOPED_HEADER_BYTES,
+            directoryPolicy: "private-ancestor",
+            privateAncestor: source.nativeRoot,
+            expectedIdentity: { dev: before.dev, ino: before.ino },
+            firstLineAdmission: {
+                maxBytes: MAX_SCOPED_HEADER_BYTES,
+                accept: (line) => {
+                    evidence = projectNativeCodexRootHeader(JSON.parse(line) as unknown, source);
+                    return evidence !== null;
+                }
+            }
+        });
+        if (!read.ok || realpathSync(file) !== file) return null;
+        const after = lstatSync(file, { bigint: true });
+        if (!after.isFile() || after.dev !== before.dev || after.ino !== before.ino || !isPrivateOwnedDirectory(source.nativeRoot)) return null;
+        return evidence;
+    } catch {
+        return null;
     }
 }

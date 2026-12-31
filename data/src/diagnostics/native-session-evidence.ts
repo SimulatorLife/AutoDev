@@ -5,6 +5,8 @@ import { statSync } from "node:fs";
 
 import {
     type ClientSurface,
+    isCodexNativeSessionClient,
+    isCodexNativeThreadId,
     isNativeSessionClient,
     isNativeSessionEvent,
     isRecord,
@@ -128,9 +130,13 @@ function nativeEvent(line: string): ParsedNativeEvent | null {
         const client = raw.clientSurface;
         if (!isNativeSessionClient(client)) return null;
         const id = safeAutoDevelopmentSessionId(raw.thread);
-        if (id === null || !id.startsWith(`native:${client}:`)) return null;
+        if (id === null) return null;
+        const isCodex = isCodexNativeSessionClient(client);
+        if (isCodex ? !isCodexNativeThreadId(id) : !id.startsWith(`native:${client}:`)) return null;
         const event = raw.outcome;
         if (!isNativeSessionEvent(event) || typeof raw.timestamp !== "string" || !Number.isFinite(Date.parse(raw.timestamp))) return null;
+        if (isCodex && (event === "tool_start" || event === "tool_stop" || raw.model !== null || (raw.provider !== "codex" && raw.provider !== null)))
+            return null;
         const at = new Date(raw.timestamp).toISOString();
         const provider = typeof raw.provider === "string" && OBSERVED_LABEL_PATTERN.test(raw.provider) ? raw.provider : null;
         const model = typeof raw.model === "string" && OBSERVED_LABEL_PATTERN.test(raw.model) ? raw.model : null;
@@ -386,7 +392,7 @@ function applyObservedNativeEvent(sessions: Map<string, MutableObservedNativeSes
         lastObservedAt: observed.at,
         endedAt,
         lastEvent: observed.event,
-        provider: observed.provider ?? previousSession?.provider ?? null,
+        provider: isCodexNativeSessionClient(observed.client) ? observed.provider : (observed.provider ?? previousSession?.provider ?? null),
         model: observed.model ?? previousSession?.model ?? null,
         ...mergeNativeWorkspaceObservation(previousSession, observed),
         workspaceHistory,
@@ -472,7 +478,7 @@ function serializeObservedNativeSession(entry: MutableObservedNativeSession): Ob
         lastObservedAt: entry.lastObservedAt,
         endedAt: entry.endedAt,
         lastEvent: entry.lastEvent,
-        ...(entry.provider !== null && { provider: entry.provider }),
+        ...((entry.provider !== null || isCodexNativeSessionClient(entry.clientSurface)) && { provider: entry.provider }),
         model: entry.model,
         workspace: entry.workspace,
         ...(entry.workspaceBindingObserved && { workspaceBindingObserved: true as const }),

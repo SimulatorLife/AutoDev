@@ -14,6 +14,7 @@ import {
     compareStrings,
     extractCoordinatorThreadId,
     isClientOwnBuild,
+    isCodexNativeSessionClient,
     type NativeInvocationEvidence,
     type NativeObservedTurn,
     nativeSessionHostId,
@@ -509,7 +510,13 @@ function resolveNativeContext(input: {
 }): ResolvedNativeContext {
     const nativeLookupId = input.resolvedNativeParentId ?? (input.requestedId.startsWith("native:") ? input.requestedId : null);
     const observedNativeSessions = readNativeSessionEvidence(input.routerLog);
+    // Codex shares the verified rollout's own identity, unlike namespaced external hosts.
+    const hasManagedIdentity = input.acpPins.some((pin) => pin.sessionId === input.requestedId || pin.acpSessionId === input.requestedId);
+    const codexRoot = hasManagedIdentity
+        ? undefined
+        : observedNativeSessions.find((session) => session.id === input.requestedId && isCodexNativeSessionClient(session.clientSurface));
     const observedNative =
+        codexRoot ??
         (nativeLookupId === null ? undefined : observedNativeSessions.find((session) => session.id === nativeLookupId)) ??
         findNativeSessionByHostId(observedNativeSessions, input.requestedId);
     const bindingWorkspace = nativeLookupId === null ? null : workspaceLabelForNativeChatgpt(nativeLookupId, input.chatgptBindings);

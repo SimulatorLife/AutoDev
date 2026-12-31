@@ -2,6 +2,7 @@ import {
     CHATGPT_OBSERVED_PROVIDER,
     type ClientSurface,
     CONTROL_API_LIVE_SESSION_IDENTITY_LIMIT,
+    isCodexNativeSessionClient,
     mergeNativeWorkspaceObservation,
     resolveDurationMs,
     safeAutoDevelopmentSessionId
@@ -109,6 +110,8 @@ interface ActivityRecord {
     origin: string | null;
     workspace: string | null;
     workspaceBindingObserved?: true;
+    nativeObservedAt?: number;
+    nativeTurnId?: string;
     requestId: string | null;
     startedAt: number;
     updatedAt: number;
@@ -674,12 +677,52 @@ export function createAgentActivityTracker({
   Keep them TTL-bound (never fabricate an open request) and independent of
   managed execution subjects, even if native IDs happen to match.
   */
+    function isCodexObservationAccepted(rec: ActivityRecord | undefined, observation: NativeSessionObservation, at: number): boolean {
+        const observedAt = observation.observedAt;
+        if (observedAt === undefined || observedAt > at || at - observedAt > effectiveTtlMs) return false;
+        if (!rec) return true;
+        if (rec.nativeObservedAt !== undefined && observedAt < rec.nativeObservedAt) return false;
+        const { event, turnId } = observation;
+        if (event === "start" && rec.state === "active") return false;
+        if (event === "stop" && rec.nativeTurnId !== undefined && turnId !== rec.nativeTurnId) return false;
+        if (turnId !== undefined && rec.lifecycleEventIds.has(`native:${event}:${turnId}`)) return false;
+        return !TERMINAL_STATES.has(rec.state) || event === "start" || event === "prompt";
+    }
+
+    function applyNativeObservationMetadata(rec: ActivityRecord, observation: NativeSessionObservation): void {
+        rec.origin = "native_session";
+        rec.clientSurface = observation.client;
+        if (isCodexNativeSessionClient(observation.client)) {
+            rec.role = "orchestrator";
+            rec.provider = observation.provider;
+            rec.nativeObservedAt = observation.observedAt!;
+            if (observation.turnId === undefined) {
+                delete rec.nativeTurnId;
+            } else {
+                rec.nativeTurnId = observation.turnId;
+                hasTrackedEventId(rec.lifecycleEventIds, `native:${observation.event}:${observation.turnId}`);
+            }
+        } else {
+            if (observation.client === "chatgpt") rec.provider = CHATGPT_OBSERVED_PROVIDER;
+            rec.provider = observation.provider ?? rec.provider;
+        }
+        rec.model = observation.model ?? rec.model;
+        const workspace = mergeNativeWorkspaceObservation(rec, {
+            workspace: observation.workspace,
+            ...(observation.workspaceBinding && { workspaceBindingObserved: true })
+        });
+        rec.workspace = workspace.workspace;
+        if (workspace.workspaceBindingObserved) rec.workspaceBindingObserved = true;
+    }
+
     function observeNativeSession(observation: NativeSessionObservation): AgentActivitySnapshot | null {
         const sessionId = nativeSessionIdentity(observation);
         if (!sessionId) return null;
         const at = now();
         let rec = subjects.get(sessionId);
         if (rec && rec.origin !== "native_session") return null;
+        const isCodex = isCodexNativeSessionClient(observation.client);
+        if (isCodex && !isCodexObservationAccepted(rec, observation, at)) return null;
         if (!rec) {
             const native = subjects
                 .values()
@@ -702,17 +745,7 @@ export function createAgentActivityTracker({
             }
             rec.startedAt = at;
         }
-        rec.origin = "native_session";
-        rec.clientSurface = observation.client;
-        if (observation.client === "chatgpt") rec.provider = CHATGPT_OBSERVED_PROVIDER;
-        rec.provider = observation.provider ?? rec.provider;
-        rec.model = observation.model ?? rec.model;
-        const workspace = mergeNativeWorkspaceObservation(rec, {
-            workspace: observation.workspace,
-            ...(observation.workspaceBinding && { workspaceBindingObserved: true })
-        });
-        rec.workspace = workspace.workspace;
-        if (workspace.workspaceBindingObserved) rec.workspaceBindingObserved = true;
+        applyNativeObservationMetadata(rec, observation);
         transition(
             rec,
             observation.event === "end"
@@ -722,7 +755,7 @@ export function createAgentActivityTracker({
                     (observation.client === "antigravity_ide" && observation.event === "tool_stop")
                   ? "active"
                   : "user_wait",
-            at
+            isCodex ? observation.observedAt : at
         );
         return snapshotRecord(rec, at);
     }
