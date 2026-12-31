@@ -231,7 +231,10 @@ test("an operator can have every tool called as each role that has it, in each w
     // One role's tool can be unready while another's works in the same workspace.
     assert.equal(verdicts.get("code-graph for worker in owner/project")?.status, "blocked");
     assert.equal(verdicts.get("code-graph for explorer in owner/project")?.status, "passed");
-    assert.match(verdicts.get("commands for worker in owner/project")?.detail ?? "", /commit\. Asked again, it took [\d,]+ ms\.$/u);
+    assert.match(
+        verdicts.get("commands for worker in owner/project")?.detail ?? "",
+        /commit\. Asked again, it took [\d,]+ ms\. Asked four times at once, the slowest took [\d,]+ ms\.$/u
+    );
     const ids = Array.from(verdicts.values(), ({ id }) => id);
     assert.equal(new Set(ids).size, verdicts.size);
     assert.ok(gateway.calls.every(({ role }) => role !== "orchestrator"));
@@ -245,16 +248,23 @@ test("an operator can have every tool called as each role that has it, in each w
     await assert.rejects(fixture.qualify({ roles: ["orchestrator"] }), /No such role with a local code tool: orchestrator\./u);
 });
 
-test("a tool that stops working after its first answer has not passed", async (t) => {
-    using directory = mkdtempDisposableSync(path.join(tmpdir(), "autodev-tool-repeat-"));
-    const fixture = toolFixture(directory.path);
-    let calls = 0;
-    const gateway = await startLocalGatewayFixture(fixture.codexHome, PROBED_TOOLS, (call) => {
-        calls += call.server === "commands" ? 1 : 0;
-        return json(calls === 2 && call.server === "commands" ? { status: "failed" } : healthyAnswer(call));
+for (const { failing, says } of [
+    { failing: 2, says: /^Asked a second time: /u },
+    // The third to sixth calls are made together, and one bad answer is enough.
+    { failing: 5, says: /^Asked four times at once: /u }
+]) {
+    test(`a tool whose call ${String(failing)} fails has not passed`, async (t) => {
+        using directory = mkdtempDisposableSync(path.join(tmpdir(), "autodev-tool-repeat-"));
+        const fixture = toolFixture(directory.path);
+        let calls = 0;
+        const gateway = await startLocalGatewayFixture(fixture.codexHome, PROBED_TOOLS, (call) => {
+            if (call.server !== "commands") return json(healthyAnswer(call));
+            calls += 1;
+            return json(calls === failing ? { status: "failed" } : healthyAnswer(call));
+        });
+        t.after(() => gateway.close());
+        const verdict = (await fixture.qualify({ roles: ["worker"] })).get("commands for worker in owner/project");
+        assert.equal(verdict?.status, "failed");
+        assert.match(verdict?.detail ?? "", says);
     });
-    t.after(() => gateway.close());
-    const verdict = (await fixture.qualify({ roles: ["worker"] })).get("commands for worker in owner/project");
-    assert.equal(verdict?.status, "failed");
-    assert.match(verdict?.detail ?? "", /^Asked a second time: /u);
-});
+}

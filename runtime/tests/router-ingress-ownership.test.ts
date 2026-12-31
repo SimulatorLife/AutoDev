@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
+import { existsSync, readFileSync } from "node:fs";
 import { rm, stat } from "node:fs/promises";
 import { createConnection, createServer } from "node:net";
 import path from "node:path";
@@ -12,6 +13,8 @@ import { ensureIngressControlSecret, ingressControlSocketPath, ingressSocketDire
 import { didWaitForProbe } from "../src/shared/bounded-wait.ts";
 import { queryIngressStatus, readIngressControlSecret } from "../src/shared/router-ingress-client.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
+import { removeTestDirectory } from "./support/router-ingress-process.ts";
+import { publishRouterWorker } from "./support/router-worker-release.ts";
 
 const ingressEntry = fileURLToPath(new URL("../src/router/ingress-main.ts", import.meta.url));
 
@@ -112,6 +115,38 @@ test("live secret rotation preserves socket ownership and survives an ingress cr
     } finally {
         await stopIngress(owner, "SIGTERM");
     }
+});
+
+test("a stop during startup cancels the starting worker and removes every socket", { timeout: 30_000 }, async (t) => {
+    const home = createShortTemporaryDirectory("adio-", DAEMON_SOCKET_RESERVED_BYTES);
+    const { token } = await ensureIngressControlSecret(home);
+    // A worker that says it has started and then never becomes ready.
+    const started = path.join(home, "worker.pid");
+    const entry = publishRouterWorker(
+        home,
+        `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(started)}, String(process.pid)); setInterval(() => {}, 1000);`
+    );
+    const environment = {
+        ...ingressEnvironment(home),
+        AUTODEV_ROUTER_INITIAL_GENERATION_ID: "never-ready",
+        AUTODEV_ROUTER_INITIAL_WORKER_ENTRY: entry,
+        AUTODEV_ROUTER_INGRESS_WORKER_SHUTDOWN_MS: "1000"
+    };
+    const controlSocket = environment.AUTODEV_ROUTER_INGRESS_CONTROL_SOCKET;
+    const owner = spawn(process.execPath, [ingressEntry], { env: environment, stdio: "ignore" });
+    t.after(() => stopIngress(owner, "SIGKILL"));
+    t.after(() => removeTestDirectory(home));
+    const isStarting = await didWaitForProbe({ sleep: delay, probe: () => Promise.resolve(existsSync(started)) }, 15_000);
+    assert.ok(isStarting, "the first worker is starting");
+    assert.equal(await queryIngressStatus(controlSocket, token, 1000), null, "the ingress is not serving yet");
+
+    const exited = once(owner, "exit");
+    owner.kill("SIGTERM");
+    assert.deepEqual(await exited, [0, null], "it closes itself instead of dying to the signal");
+    const sockets = [controlSocket, path.join(ingressSocketDirectory(home), "shared-state.sock"), environment.AUTODEV_XACPX_ORCHESTRATION_SOCKET];
+    for (const socket of sockets) assert.equal(existsSync(socket), false, socket);
+    const worker = Number(readFileSync(started, "utf8"));
+    assert.throws(() => process.kill(worker, 0), { code: "ESRCH" }, "no worker outlives its ingress");
 });
 
 test("a busy external XACPX socket is preserved when ingress startup rolls back", async (t) => {

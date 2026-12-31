@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempDisposableSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempDisposableSync, readdirSync, realpathSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -22,18 +22,19 @@ function fixture(directory: string) {
         assert.ok(snapshot);
         return receipts.open(scope, snapshot);
     };
-    return { root, workspace, clock, receipts, scope, open };
+    const listed = () => receipts.unconfirmed(scope).unconfirmedFileChanges ?? [];
+    return { root, workspace, clock, receipts, scope, open, listed };
 }
 
 test("a file change with no reply stays on record, and says whether its path has changed since", async () => {
     using directory = mkdtempDisposableSync(path.join(tmpdir(), "autodev-file-receipts-"));
-    const { workspace, clock, receipts, scope, open } = fixture(directory.path);
+    const { workspace, clock, receipts, scope, open, listed } = fixture(directory.path);
     const edited = path.join(workspace, "edited.txt");
     const created = path.join(workspace, "created.txt");
     writeFileSync(edited, "before");
 
     await open("append_file", { path: edited, content: "x" });
-    const since = () => receipts.unconfirmed(scope).map(({ paths }) => paths.map((entry) => entry.since));
+    const since = () => listed().map(({ paths }) => paths.map((entry) => entry.since));
     assert.deepEqual(since(), [["unchanged"]]);
     writeFileSync(edited, "beforex");
     assert.deepEqual(since(), [["changed"]]);
@@ -45,34 +46,72 @@ test("a file change with no reply stays on record, and says whether its path has
 
     // Another conversation, role or workspace is never shown it.
     for (const other of [{ conversationKey: "conversation-b" }, { role: "explorer" }, { workspace: `${workspace}-other` }]) {
-        assert.deepEqual(receipts.unconfirmed({ ...scope, ...other }), []);
+        assert.deepEqual(receipts.unconfirmed({ ...scope, ...other }), {});
     }
 });
 
-test("a known outcome closes its own record, and only a success answers for earlier ones on the same path", async () => {
+test("a known outcome closes its own record and no other", async () => {
     using directory = mkdtempDisposableSync(path.join(tmpdir(), "autodev-file-receipts-settle-"));
-    const { workspace, clock, receipts, scope, open } = fixture(directory.path);
+    const { workspace, clock, open, listed } = fixture(directory.path);
     const target = path.join(workspace, "a.txt");
-    const other = path.join(workspace, "b.txt");
-    const tools = () => receipts.unconfirmed(scope).map(({ tool }) => tool);
+    const tools = () => listed().map(({ tool }) => tool);
+    // Both start in the same millisecond, on the same path.
+    const answered = await open("write_file", { path: target, content: "answered" });
     await open("append_file", { path: target, content: "lost" });
-    clock.now += 1000;
-    await open("move_file", { source: target, destination: other });
+    answered?.settle();
+    assert.deepEqual(tools(), ["append_file"]);
 
     clock.now += 1000;
-    const refused = await open("write_file", { path: target, content: "refused" });
-    refused?.settle(false);
-    assert.deepEqual(tools(), ["append_file", "move_file"]);
+    const later = await open("write_file", { path: target, content: "later" });
+    later?.settle();
+    assert.deepEqual(tools(), ["append_file"], "a later success does not show the lost change applied");
+});
 
-    const written = await open("write_file", { path: target, content: "written" });
-    written?.settle(true);
-    // The move also touched another path, which this write says nothing about.
-    assert.deepEqual(tools(), ["move_file"]);
+test("a path that leads out of the workspace is never compared", async () => {
+    using directory = mkdtempDisposableSync(path.join(tmpdir(), "autodev-file-receipts-redirect-"));
+    const { root, workspace, open, listed } = fixture(directory.path);
+    const outside = path.join(root, "outside");
+    const inside = path.join(workspace, "folder");
+    mkdirSync(outside);
+    mkdirSync(inside);
+    writeFileSync(path.join(outside, "file.txt"), "private");
+    writeFileSync(path.join(inside, "file.txt"), "before");
+    linkSync(path.join(outside, "file.txt"), path.join(workspace, "hard.txt"));
+    symlinkSync(path.join(outside, "file.txt"), path.join(workspace, "soft.txt"));
+    await open("append_file", { path: path.join(inside, "file.txt"), content: "x" });
+    await open("append_file", { path: path.join(workspace, "hard.txt"), content: "x" });
+    await open("append_file", { path: path.join(workspace, "soft.txt"), content: "x" });
+    const since = () => listed().flatMap(({ paths }) => paths.map((entry) => [path.basename(entry.path), entry.since]));
+    const before = Object.fromEntries(since());
+    assert.equal(before["file.txt"], "unchanged");
+    assert.equal(before["hard.txt"], "unobserved");
+    assert.notEqual(before["soft.txt"], "unchanged");
+
+    renameSync(inside, path.join(workspace, "moved"));
+    symlinkSync(outside, inside);
+    for (const [name, state] of since()) assert.equal(state, "unobserved", name);
+});
+
+test("records are read and removed only in the private directory", async () => {
+    using directory = mkdtempDisposableSync(path.join(tmpdir(), "autodev-file-receipts-private-"));
+    const { root, workspace, clock, receipts, scope, open, listed } = fixture(directory.path);
+    await open("write_file", { path: path.join(workspace, "a.txt"), content: "x" });
+    const receiptRoot = path.join(autodevRunDirectory({ HOME: root }), "file-change-receipts");
+    const [name = ""] = readdirSync(receiptRoot);
+    const elsewhere = path.join(root, "elsewhere");
+    renameSync(path.join(receiptRoot, name), elsewhere);
+    symlinkSync(elsewhere, path.join(receiptRoot, name));
+    clock.now += 2 * DAY_MS;
+    assert.deepEqual(listed(), []);
+    const snapshot = await snapshotFilesystemMutation(workspace, "write_file", { path: path.join(workspace, "b.txt"), content: "x" });
+    assert.ok(snapshot);
+    receipts.open({ ...scope, conversationKey: "other" }, snapshot);
+    assert.equal(readdirSync(elsewhere).length, 1, "an expired record behind a link is left alone");
 });
 
 test("records are bounded, expire after a day, and never cover a path outside the workspace", async () => {
     using directory = mkdtempDisposableSync(path.join(tmpdir(), "autodev-file-receipts-bounds-"));
-    const { root, workspace, clock, receipts, scope, open } = fixture(directory.path);
+    const { root, workspace, clock, receipts, scope, open, listed } = fixture(directory.path);
     assert.equal(await open("write_file", { path: path.join(root, "outside.txt"), content: "x" }), null);
 
     for (let index = 0; index < 70; index += 1) {
@@ -80,11 +119,12 @@ test("records are bounded, expire after a day, and never cover a path outside th
 
         await open("write_file", { path: path.join(workspace, `${String(index)}.txt`), content: "x" });
     }
-    const kept = receipts.unconfirmed(scope);
+    const kept = listed();
+    assert.equal(receipts.unconfirmed(scope).hasDroppedFileChanges, true, "a short list says it is short");
     assert.equal(kept.length, 64);
     assert.equal(kept[0]?.paths[0]?.path, path.join(workspace, "6.txt"));
     clock.now += DAY_MS;
-    assert.deepEqual(receipts.unconfirmed(scope), []);
+    assert.deepEqual(receipts.unconfirmed(scope), {});
 
     // A conversation that never returns leaves nothing behind once its records expire.
     const receiptRoot = path.join(autodevRunDirectory({ HOME: root }), "file-change-receipts");
@@ -94,6 +134,6 @@ test("records are bounded, expire after a day, and never cover a path outside th
     clock.now += DAY_MS;
     const change = receipts.open({ ...scope, conversationKey: "later" }, abandoned);
     assert.equal(readdirSync(receiptRoot).length, 1);
-    change?.settle(true);
+    change?.settle();
     assert.deepEqual(readdirSync(receiptRoot), []);
 });

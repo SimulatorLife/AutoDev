@@ -26,9 +26,10 @@ import {
     type PlaytestVisualViewport,
     withPlaytestPageSignalEntry
 } from "@simulatorlife/autodev-core";
-import { type Browser, type BrowserContext, chromium, type Dialog, type ElementHandle, type Page, type Request } from "playwright-core";
+import type { Browser, BrowserContext, BrowserType, Dialog, ElementHandle, Page, Request } from "playwright-core";
 
 import { didSettleWithin, rejectAfter } from "../shared/bounded-wait.ts";
+import { playwrightChromium } from "../shared/executables.ts";
 import { PLAYESTS_ARTIFACT_MAX_WINDOW_STEPS, type PlaytestArtifactStore, PLAYTESTS_ARTIFACT_MAX_BYTES } from "./artifact-store.ts";
 import type { EpisodeBrowser } from "./episode-tools/episode-tool-session.ts";
 import { relocalizePoint } from "./episode-tools/relocalize.ts";
@@ -48,7 +49,7 @@ The Chromium revision the pinned `playwright-core` launches, or null when it
 is not installed. A browser from another revision is never adopted in its
 place: the AutoDev installer provisions this one.
 */
-function resolveChromiumExecutablePath(browserType: Pick<typeof chromium, "executablePath">): string | null {
+function resolveChromiumExecutablePath(browserType: Pick<BrowserType, "executablePath">): string | null {
     try {
         const candidate = browserType.executablePath();
         return existsSync(candidate) ? candidate : null;
@@ -67,9 +68,9 @@ lifetime since the installed browser binary does not change between
 requests. Call {@link resetPlaytestVisualBrowserDriverAvailabilityCache}
 in tests that need to force re-resolution.
 */
-export function isPlaytestVisualBrowserDriverAvailable(browserType: Pick<typeof chromium, "executablePath"> = chromium): boolean {
+export function isPlaytestVisualBrowserDriverAvailable(browserType?: Pick<BrowserType, "executablePath">): boolean {
     if (cachedChromiumAvailability.value === null) {
-        cachedChromiumAvailability.value = resolveChromiumExecutablePath(browserType) !== null;
+        cachedChromiumAvailability.value = resolveChromiumExecutablePath(browserType ?? playwrightChromium()) !== null;
     }
     return cachedChromiumAvailability.value;
 }
@@ -445,7 +446,7 @@ export interface PlaytestVisualBrowserDriverOptions {
     readonly renderWaitMs?: number;
     readonly now?: () => number;
     readonly id?: () => string;
-    readonly browserType?: Pick<typeof chromium, "launch" | "executablePath">;
+    readonly browserType?: Pick<BrowserType, "launch" | "executablePath">;
 }
 
 /**
@@ -821,7 +822,7 @@ export class PlaytestVisualBrowserDriver {
         ) {
             throw new PlaytestVisualBrowserDriverError("visual-step-budget-invalid", "Visual browser action limits are invalid.");
         }
-        const browserType = options.browserType ?? chromium;
+        const browserType = options.browserType ?? playwrightChromium();
         const executable = resolveChromiumExecutablePath(browserType);
         if (!executable) {
             throw new PlaytestVisualBrowserDriverError("driver-unavailable", "The isolated Chromium executable is not installed.");

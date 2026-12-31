@@ -13,15 +13,17 @@ Each receipt is a file of its own, so two gateways that overlap during a
 replacement cannot overwrite each other's.
 */
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, readdirSync, rmdirSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, rmdirSync, rmSync } from "node:fs";
 import path from "node:path";
 
 import { compareStrings } from "@simulatorlife/autodev-core";
+import { isPathWithin } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
 import { autodevRunDirectory } from "../shared/autodev-home.ts";
-import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
-import { currentFileState, type FilesystemMutationSnapshot, priorFileStates } from "../telemetry/change-attribution-ledger.ts";
+import { confinedFileState } from "../shared/confined-file-state.ts";
+import { assertPrivateDirectory, ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
+import type { FilesystemMutationSnapshot } from "../telemetry/change-attribution-ledger.ts";
 import type { ChatgptGoalScope } from "./chatgpt-goals.ts";
 
 const RECEIPT_RETENTION_MS = 24 * 60 * 60_000;
@@ -31,31 +33,46 @@ The most receipts one conversation keeps in a workspace; the oldest go first.
 const MAX_RECEIPTS = 64;
 const MAX_RECEIPT_BYTES = 64 * 1024;
 const RECEIPT_SUFFIX = ".json";
+/**
+When a receipt was last dropped to make room. It lasts as long as that receipt
+would have, so a short list is never taken for a complete one.
+*/
+const DROPPED_MARKER = "dropped";
 
 const recordedPathSchema = z.strictObject({ path: z.string().min(1), state: z.string().nullable() });
 const receiptSchema = z.strictObject({ tool: z.string().min(1), startedAt: z.iso.datetime(), paths: z.array(recordedPathSchema).min(1) });
 
 const comparedPathSchema = z.strictObject({ path: z.string(), since: z.enum(["changed", "unchanged", "unobserved"]) });
 
-export const unconfirmedFileChangeSchema = z.strictObject({
+const unconfirmedFileChangeSchema = z.strictObject({
     tool: z.string(),
     startedAt: z.iso.datetime(),
     paths: z.array(comparedPathSchema)
 });
 
-export type UnconfirmedFileChange = z.infer<typeof unconfirmedFileChangeSchema>;
+type UnconfirmedFileChange = z.infer<typeof unconfirmedFileChangeSchema>;
 
 export type FileChangeScope = Pick<ChatgptGoalScope, "conversationKey" | "role" | "workspace">;
+
+/**
+What `get_workspace` says about a conversation's unconfirmed changes.
+*/
+export const fileChangeReportSchema = z.strictObject({
+    unconfirmedFileChanges: z.array(unconfirmedFileChangeSchema).optional(),
+    hasDroppedFileChanges: z.literal(true).optional()
+});
+
+export type FileChangeReport = z.infer<typeof fileChangeReportSchema>;
 
 /**
 A change that has been forwarded, or is about to be.
 */
 export interface PendingFileChange {
     /**
-    The outcome is known. A change that succeeded also answers for the earlier
-    unconfirmed ones on the same paths.
+    This change's own outcome is known. It says nothing about any other change,
+    so an earlier one on the same path stays on record.
     */
-    settle(didSucceed: boolean): void;
+    settle(): void;
 }
 
 type StoredReceipt = z.infer<typeof receiptSchema> & { readonly file: string };
@@ -79,9 +96,37 @@ export class FileChangeReceipts {
         return path.join(this.#root, digest.digest("hex").slice(0, 32));
     }
 
+    #isRetained(time: number): boolean {
+        return time + RECEIPT_RETENTION_MS > this.#now();
+    }
+
+    #discardExpiredFile(file: string): void {
+        try {
+            if (!this.#isRetained(lstatSync(file).mtimeMs)) rmSync(file, { force: true });
+        } catch {
+            // It is already gone, or not ours to remove.
+        }
+    }
+
+    #hasDropped(directory: string): boolean {
+        const marker = path.join(directory, DROPPED_MARKER);
+        try {
+            assertPrivateDirectory(directory);
+            if (!existsSync(marker)) return false;
+            if (this.#isRetained(Date.parse(privateRead(marker)))) return true;
+            rmSync(marker, { force: true });
+            return false;
+        } catch {
+            return false;
+        }
+    }
+
     #read(directory: string): StoredReceipt[] {
         let names: string[];
         try {
+            // A link in place of either directory is never followed.
+            assertPrivateDirectory(this.#root);
+            assertPrivateDirectory(directory);
             names = readdirSync(directory).filter((name) => name.endsWith(RECEIPT_SUFFIX));
         } catch {
             return [];
@@ -91,10 +136,11 @@ export class FileChangeReceipts {
             const file = path.join(directory, name);
             try {
                 const receipt = receiptSchema.parse(JSON.parse(privateRead(file, MAX_RECEIPT_BYTES)));
-                if (Date.parse(receipt.startedAt) + RECEIPT_RETENTION_MS > this.#now()) receipts.push({ ...receipt, file });
+                if (this.#isRetained(Date.parse(receipt.startedAt))) receipts.push({ ...receipt, file });
                 else rmSync(file, { force: true });
             } catch {
                 // A receipt that cannot be read says nothing about its change.
+                this.#discardExpiredFile(file);
             }
         }
         return receipts.sort((left, right) => compareStrings(left.startedAt, right.startedAt));
@@ -108,6 +154,7 @@ export class FileChangeReceipts {
         for (const name of readdirSync(this.#root)) {
             const directory = path.join(this.#root, name);
             this.#read(directory);
+            this.#hasDropped(directory);
             this.#discardWhenEmpty(directory);
         }
     }
@@ -125,7 +172,9 @@ export class FileChangeReceipts {
     permission: one that cannot be written does not stop the change.
     */
     open(scope: FileChangeScope, snapshot: FilesystemMutationSnapshot): PendingFileChange | null {
-        const paths = priorFileStates(snapshot);
+        const paths = snapshot.before
+            .filter(({ absolutePath }) => isPathWithin(scope.workspace, absolutePath))
+            .map(({ absolutePath }) => ({ path: absolutePath, state: confinedFileState(scope.workspace, absolutePath) }));
         if (paths.length === 0) return null;
         const directory = this.#directory(scope);
         const file = path.join(directory, randomUUID() + RECEIPT_SUFFIX);
@@ -135,20 +184,21 @@ export class FileChangeReceipts {
             if (!existsSync(directory)) this.#sweep();
             ensurePrivateDirectory(directory);
             const surplus = this.#read(directory).slice(0, 1 - MAX_RECEIPTS);
+            const newest = surplus.at(-1);
+            if (newest) privateWrite(path.join(directory, DROPPED_MARKER), newest.startedAt);
             for (const oldest of surplus) rmSync(oldest.file, { force: true });
             privateWrite(file, JSON.stringify(receipt));
         } catch {
             return null;
         }
         return {
-            settle: (didSucceed) => {
-                const touched = new Set(paths.map((entry) => entry.path));
-                const isAnswered = (earlier: StoredReceipt) =>
-                    earlier.startedAt <= receipt.startedAt && earlier.paths.every((entry) => touched.has(entry.path));
-                const answered = didSucceed ? this.#read(directory).filter(isAnswered) : [];
-                const settled = [file, ...answered.map((entry) => entry.file)];
-                for (const closed of settled) rmSync(closed, { force: true });
-                this.#discardWhenEmpty(directory);
+            settle: () => {
+                try {
+                    rmSync(file, { force: true });
+                    this.#discardWhenEmpty(directory);
+                } catch {
+                    // The change succeeded or failed on its own; only its record is left over.
+                }
             }
         };
     }
@@ -157,11 +207,16 @@ export class FileChangeReceipts {
     The changes with no known outcome, oldest first, and whether each path has
     changed since. Reading them changes no project file.
     */
-    unconfirmed(scope: FileChangeScope): UnconfirmedFileChange[] {
-        return this.#read(this.#directory(scope)).map(({ tool, startedAt, paths }) => ({
-            tool,
-            startedAt,
-            paths: paths.map((entry) => ({ path: entry.path, since: since(entry.state, currentFileState(entry.path)) }))
-        }));
+    unconfirmed(scope: FileChangeScope): FileChangeReport {
+        const directory = this.#directory(scope);
+        const compare = (entry: StoredReceipt["paths"][number]) => ({
+            path: entry.path,
+            since: since(entry.state, confinedFileState(scope.workspace, entry.path))
+        });
+        const changes = this.#read(directory).map(({ tool, startedAt, paths }) => ({ tool, startedAt, paths: paths.map(compare) }));
+        return {
+            ...(changes.length > 0 && { unconfirmedFileChanges: changes }),
+            ...(this.#hasDropped(directory) && { hasDroppedFileChanges: true })
+        };
     }
 }

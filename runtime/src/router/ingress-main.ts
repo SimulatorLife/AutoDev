@@ -12,6 +12,12 @@ import { enableRuntimeCompileCache } from "../shared/compile-cache.ts";
 
 if (isEntryPoint(import.meta.url)) {
     void (async () => {
+        // The ingress owns sockets and a worker before its startup is over, so
+        // a stop is handled from here on, not only once it is serving.
+        const stop = new AbortController();
+        const requestStop = () => stop.abort();
+        process.once("SIGINT", requestStop);
+        process.once("SIGTERM", requestStop);
         try {
             enableRuntimeCompileCache();
             const [{ startRouterIngressProcess }, { ManagedTransportReadiness }, { HostPressureMonitor }] = await Promise.all([
@@ -19,13 +25,16 @@ if (isEntryPoint(import.meta.url)) {
                 import("./managed-transport-readiness.ts"),
                 import("../shared/host-pressure/host-pressure-monitor.ts")
             ]);
-            const handle = await startRouterIngressProcess(process.env, new ManagedTransportReadiness(), new HostPressureMonitor());
-            const shutdown = () => {
+            if (stop.signal.aborted) process.exit(0);
+            const handle = await startRouterIngressProcess(process.env, new ManagedTransportReadiness(), new HostPressureMonitor(), stop.signal);
+            const exitWhenClosed = () => {
                 void handle.close().finally(() => process.exit(0));
             };
-            process.once("SIGINT", shutdown);
-            process.once("SIGTERM", shutdown);
+            if (stop.signal.aborted) exitWhenClosed();
+            else stop.signal.addEventListener("abort", exitWhenClosed, { once: true });
         } catch (error) {
+            // A stop cancels the starting worker, which ends startup with an error.
+            if (stop.signal.aborted) process.exit(0);
             process.stderr.write("Ingress startup failed: " + errorMessage(error) + "\n");
             process.exitCode = 1;
         }

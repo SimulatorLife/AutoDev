@@ -240,7 +240,7 @@ for (const mode of ["drop", "late"] as const)
             assert.notEqual(next.result?.isError, true);
             assert.notEqual(next.result?.structuredContent?.status, "refused");
             assert.equal(readFileSync(target, "utf8"), "seed\none mutation\nnew deliberate mutation\n");
-            assert.equal(await unconfirmed(pool), undefined, "a confirmed change to the same path answers for the lost one");
+            assert.deepEqual(withoutTimes(await unconfirmed(pool)), lost, "a later success on the same path does not answer for the lost change");
         } finally {
             await pool.close();
         }

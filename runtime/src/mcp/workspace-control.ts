@@ -48,7 +48,7 @@ import {
     type GoalProbeScope,
     requestContinuationInputSchema
 } from "./chatgpt-goals.ts";
-import { type FileChangeScope, type UnconfirmedFileChange, unconfirmedFileChangeSchema } from "./file-change-receipts.ts";
+import { type FileChangeReport, fileChangeReportSchema, type FileChangeScope } from "./file-change-receipts.ts";
 import { gatewayCallStatusSchema, type GatewayLastCall } from "./gateway-observations.ts";
 
 export const WORKSPACE_CONTROL_SERVER = "workspace";
@@ -234,7 +234,7 @@ const getWorkspaceOutputSchema = z.strictObject({
     status: z.enum(["assigned", "unbound"]),
     workspace: z.string().optional(),
     access: roleAccessSchema,
-    unconfirmedFileChanges: z.array(unconfirmedFileChangeSchema).optional()
+    ...fileChangeReportSchema.shape
 });
 
 const assignWorkspaceOutputSchema = z.strictObject({
@@ -397,7 +397,7 @@ export interface WorkspaceControlOperationsOptions {
     /**
     The conversation's file changes whose outcome never came back.
     */
-    readonly unconfirmedFileChanges?: (scope: FileChangeScope) => UnconfirmedFileChange[];
+    readonly unconfirmedFileChanges?: (scope: FileChangeScope) => FileChangeReport;
     readonly changeWorkspace: (key: string, role: string, nomination: string, metadata: unknown) => Promise<{ workspace: string; session: string }>;
 }
 
@@ -461,7 +461,7 @@ export function createWorkspaceControlOperations(options: WorkspaceControlOperat
     if (allowed.has("get_workspace")) {
         cli = cli.command("get-workspace", {
             description:
-                "Return this conversation's assigned workspace or unbound status, and what its role is granted: servers, tools and skills, and the roles that hold the servers it lacks. The app lists every role's tools, so check here before relying on one. A grant is not evidence that a server works: `lastCall` is when this role last called it since the gateway started, in any workspace, and how that call ended. A server without one has not been tried. To use a listed skill, read its `instructions` file with the filesystem server; a skill without one cannot be read here. `repositorySkills` are the project's own, each at `<directory>/<name>/SKILL.md`. `unconfirmedFileChanges` are this conversation's file changes whose outcome was lost, and whether each path has changed since; read the file before deciding what to do.",
+                "Return this conversation's assigned workspace or unbound status, and what its role is granted: servers, tools and skills, and the roles that hold the servers it lacks. The app lists every role's tools, so check here before relying on one. A grant is not evidence that a server works: `lastCall` is when this role last called it since the gateway started, in any workspace, and how that call ended. A server without one has not been tried. To use a listed skill, read its `instructions` file with the filesystem server; a skill without one cannot be read here. `repositorySkills` are the project's own, each at `<directory>/<name>/SKILL.md`. `unconfirmedFileChanges` are this conversation's file changes whose outcome was lost, and whether each path has changed since. Neither a changed path nor a later success shows that one applied; read the file before deciding what to do. Each is kept for a day, and `hasDroppedFileChanges` means there were too many to keep.",
             options: z.strictObject({}),
             output: getWorkspaceOutputSchema,
             mcp: {
@@ -479,8 +479,8 @@ export function createWorkspaceControlOperations(options: WorkspaceControlOperat
                     const access = { ...granted, servers };
                     if (!binding) return { status: "unbound" as const, access };
                     const { workspace } = binding;
-                    const changes = options.unconfirmedFileChanges?.({ conversationKey: key, role: options.role, workspace }) ?? [];
-                    return { status: "assigned" as const, workspace, access, ...(changes.length > 0 && { unconfirmedFileChanges: changes }) };
+                    const changes = options.unconfirmedFileChanges?.({ conversationKey: key, role: options.role, workspace });
+                    return { status: "assigned" as const, workspace, access, ...changes };
                 })
         });
     }

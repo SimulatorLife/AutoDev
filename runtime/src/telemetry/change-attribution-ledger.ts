@@ -711,28 +711,6 @@ export async function snapshotFilesystemMutation(
 }
 
 /**
-What a path held, as one comparable value, or null when it could not be read.
-*/
-function fileState({ kind, size, sha256 }: FileSnapshot): string | null {
-    if (kind === "other" || (kind === "file" && sha256 === null)) return null;
-    return [kind, size, sha256 ?? ""].join(":");
-}
-
-/**
-The paths a mutation names inside its workspace, and what each held before it.
-*/
-export function priorFileStates(snapshot: FilesystemMutationSnapshot) {
-    return snapshot.before
-        .filter(({ absolutePath, repoRelativePath }) => repoRelativePath !== null && isPathWithin(snapshot.workspace, absolutePath))
-        .map((entry) => ({ path: entry.absolutePath, state: fileState(entry) }));
-}
-
-export function currentFileState(absolutePath: string): string | null {
-    const directory = path.dirname(absolutePath);
-    return fileState(snapshotSinglePath(directory, directory, absolutePath));
-}
-
-/**
 Release any in-flight target concurrency lease when a filesystem mutation
 snapshot is abandoned without calling `confirmFilesystemMutation`.
 */

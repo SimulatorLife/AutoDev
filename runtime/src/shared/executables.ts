@@ -414,6 +414,15 @@ export function resolvePinnedReleaseBinary(release: PinnedRelease, environment: 
 }
 
 /**
+The Chromium launcher of the pinned `playwright-core`. It is loaded when a
+browser is first needed: most processes that can open one never do, and the
+library is a large part of their start.
+*/
+export function playwrightChromium(): typeof PlaywrightCoreModule.chromium {
+    return (createRequire(import.meta.url)("playwright-core") as typeof PlaywrightCoreModule).chromium;
+}
+
+/**
 The Chromium build the Runtime's pinned `playwright-core` launches, or null
 when that exact revision is not installed.
 
@@ -425,8 +434,7 @@ this module that never ask about a browser do not load it.
 */
 export function resolvePlaywrightChromium(): string | null {
     try {
-        const { chromium } = createRequire(import.meta.url)("playwright-core") as typeof PlaywrightCoreModule;
-        const executable = chromium.executablePath();
+        const executable = playwrightChromium().executablePath();
         return existsSync(executable) ? executable : null;
     } catch {
         return null;

@@ -38,7 +38,8 @@ async function closeListeningServer(server: Server | null): Promise<void> {
 export async function startRouterIngressProcess(
     environment: NodeJS.ProcessEnv = process.env,
     managedTransportReadiness?: ManagedTransportReadiness,
-    hostPressure?: HostPressureObservationOwner
+    hostPressure?: HostPressureObservationOwner,
+    stop?: AbortSignal
 ): Promise<RouterIngressProcessHandle> {
     const controlSocket = environment.AUTODEV_ROUTER_INGRESS_CONTROL_SOCKET;
     const releasesDirectory = environment.AUTODEV_ROUTER_RELEASES_DIRECTORY;
@@ -125,10 +126,8 @@ export async function startRouterIngressProcess(
         throw error;
     }
 
-    let isClosed = false;
-    const close = async (): Promise<void> => {
-        if (isClosed) return;
-        isClosed = true;
+    let closing: Promise<void> | null = null;
+    const closeOnce = async (): Promise<void> => {
         supervisor.reportStop();
         const observationStopped = hostPressure?.stop();
         try {
@@ -139,6 +138,15 @@ export async function startRouterIngressProcess(
             await observationStopped;
         }
     };
+    const close = (): Promise<void> => {
+        closing ??= closeOnce();
+        return closing;
+    };
+    // Closing is what cancels a first worker that is still starting. Whoever
+    // holds the handle, or the failed startup, awaits this same close.
+    const closeEarly = () => {
+        void Promise.allSettled([close()]);
+    };
 
     const initialGenerationId = environment.AUTODEV_ROUTER_INITIAL_GENERATION_ID?.trim();
     const initialWorkerEntry = environment.AUTODEV_ROUTER_INITIAL_WORKER_ENTRY?.trim();
@@ -146,6 +154,8 @@ export async function startRouterIngressProcess(
         // Observe the host even while the first worker starts, without waiting
         // on a sample or making observation a condition of ingress readiness.
         hostPressure?.start();
+        stop?.addEventListener("abort", closeEarly, { once: true });
+        if (stop?.aborted) closeEarly();
         await supervisor.startInitialWorker(
             initialGenerationId && initialWorkerEntry ? { id: initialGenerationId, entry: initialWorkerEntry } : null
         );
@@ -156,6 +166,8 @@ export async function startRouterIngressProcess(
             // Preserve the startup error if cleanup also fails.
         }
         throw error;
+    } finally {
+        stop?.removeEventListener("abort", closeEarly);
     }
 
     return { ingress, supervisor, controlApiServer, close };

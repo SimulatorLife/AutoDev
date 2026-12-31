@@ -228,7 +228,7 @@ function settleFileChange(change: PendingFileChange | null, response: JsonRecord
     const result = isRecord(response.result) ? response.result : null;
     const known = filesystemMutationOutcomeSchema.safeParse(result?.structuredContent);
     if (known.success && known.data.status === "outcome_unknown") return;
-    change.settle(!response.error && result?.isError !== true);
+    change.settle();
 }
 
 function hostedFilesystemMutationOutcome(response: JsonRecord): JsonRecord {

@@ -260,24 +260,39 @@ export const gatewayToolChecks: readonly QualificationCheck[] = TOOL_PROBES.map(
 }));
 
 /**
-Call the tool twice in one scope: the first call may have to start its server,
-and the second shows what the tool costs once it runs.
+The rounds one scope is called in. The first call may have to start its
+server, the second shows what the tool costs once it runs, and the last whether
+calls made together wait for each other.
 */
+const SCOPE_ROUNDS = [
+    { calls: 1, failure: "", report: null },
+    { calls: 1, failure: "Asked a second time: ", report: (ms: string) => ` Asked again, it took ${ms} ms.` },
+    { calls: 4, failure: "Asked four times at once: ", report: (ms: string) => ` Asked four times at once, the slowest took ${ms} ms.` }
+] as const;
+
 async function observeScope(probe: ToolProbe, scope: ProbeScope, context: QualificationContext): Promise<QualificationOutcome> {
     if (context.platform !== "darwin") return unsupported(UNSUPPORTED_HOST);
     const call = `${probe.server} ${probe.tool} as ${scope.role} in ${scope.workspace}`;
-    const refused = blocked(`The gateway did not admit the checkout of ${scope.workspace}.`, "Check the checkout path of the workspace.");
-    const first = await callInScope(probe, scope, context);
-    if (first.outcome.status === "workspace_not_admitted") return refused;
-    const verdict = judgeOutcome(probe, call, first.outcome);
-    if (verdict.status !== "passed" || first.outcome.status !== "answered") return verdict;
-    const again = await callInScope(probe, scope, context, TOOL_CALL_TIMEOUT_MS - first.outcome.durationMs);
-    if (again.outcome.status === "workspace_not_admitted") return refused;
-    const repeated = judgeOutcome(probe, call, again.outcome);
-    if (repeated.status !== "passed" || again.outcome.status !== "answered") {
-        return { ...repeated, detail: `Asked a second time: ${repeated.detail ?? ""}` };
+    const deadline = performance.now() + TOOL_CALL_TIMEOUT_MS;
+    let detail = "";
+    for (const { calls, failure, report } of SCOPE_ROUNDS) {
+        const remainingMs = Math.max(1, Math.round(deadline - performance.now()));
+        const round = Array.from({ length: calls }, () => callInScope(probe, scope, context, remainingMs));
+        // eslint-disable-next-line no-await-in-loop -- each round is timed on its own, after the one before it.
+        const answers = await Promise.all(round);
+        let slowestMs = 0;
+        for (const { outcome } of answers) {
+            if (outcome.status === "workspace_not_admitted") {
+                return blocked(`The gateway did not admit the checkout of ${scope.workspace}.`, "Check the checkout path of the workspace.");
+            }
+            const verdict = judgeOutcome(probe, call, outcome);
+            if (verdict.status !== "passed" || outcome.status !== "answered") return { ...verdict, detail: failure + (verdict.detail ?? "") };
+            slowestMs = Math.max(slowestMs, outcome.durationMs);
+            if (!report) detail = verdict.detail ?? "";
+        }
+        if (report) detail += report(slowestMs.toLocaleString("en-US"));
     }
-    return passed(`${verdict.detail ?? ""} Asked again, it took ${again.outcome.durationMs.toLocaleString("en-US")} ms.`);
+    return passed(detail);
 }
 
 /**

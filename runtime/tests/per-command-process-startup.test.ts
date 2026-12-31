@@ -39,3 +39,13 @@ test("the command supervisor loads no schema library, Core or file-configuration
         []
     );
 });
+
+// A session's first call to an AutoDev tool waits for this whole import.
+test("the AutoDev operation tree starts without the browser library", () => {
+    const loaded = loadedModules("operations/autodev.ts");
+    assert.ok(loaded.some((url) => url.endsWith("/visual-browser-driver.ts")));
+    assert.deepEqual(
+        loaded.filter((url) => url.includes("/node_modules/playwright-core/")),
+        []
+    );
+});
