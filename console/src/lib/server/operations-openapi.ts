@@ -19893,6 +19893,7 @@ export interface operations {
                                                           unknownOutcomes: number;
                                                           unmatchedCalls: number;
                                                           runningMs: number | null;
+                                                          waitingMs: number | null;
                                                           attemptMs: number | null;
                                                       };
                                             };

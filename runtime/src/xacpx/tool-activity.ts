@@ -56,9 +56,22 @@ export class AcpToolActivityCollector {
         let progress: TurnToolProgress | null = null;
         let openSinceMs = 0;
         let runningMs = 0;
+        // Since when no call has run and the model has sent nothing.
+        let waitingSinceMs: number | null = Date.now();
+        let waitingMs = 0;
+        const endWaiting = (nowMs: number): void => {
+            if (waitingSinceMs !== null) waitingMs += Math.max(0, nowMs - waitingSinceMs);
+            waitingSinceMs = null;
+        };
         // A call first reported with its outcome says nothing about its length.
         let hasUntimedCall = false;
         return {
+            /**
+            The model sent text or reasoning.
+            */
+            observeOutput: (): void => {
+                if ((progress?.openToolCalls ?? 0) === 0) endWaiting(Date.now());
+            },
             observe: (update: ToolUpdate): void => {
                 isObserved = true;
                 const id = update.toolCallId;
@@ -85,8 +98,14 @@ export class AcpToolActivityCollector {
                 const nowMs = Date.now();
                 const openBefore = progress?.openToolCalls ?? 0;
                 const openToolCalls = openBefore + Number(isOpen) - Number(wasOpen);
-                if (openBefore === 0 && openToolCalls > 0) openSinceMs = nowMs;
-                if (openToolCalls === 0 && openBefore > 0) runningMs += Math.max(0, nowMs - openSinceMs);
+                if (openBefore === 0 && openToolCalls > 0) {
+                    openSinceMs = nowMs;
+                    endWaiting(nowMs);
+                }
+                if (openToolCalls === 0 && openBefore > 0) {
+                    runningMs += Math.max(0, nowMs - openSinceMs);
+                    waitingSinceMs = nowMs;
+                }
                 if (isNewCall && !isOpen) hasUntimedCall = true;
                 progress = {
                     toolCalls: (progress?.toolCalls ?? 0) + (isNewCall ? 1 : 0),
@@ -132,7 +151,8 @@ export class AcpToolActivityCollector {
                     cancelledCalls,
                     unknownOutcomes: observedCalls - completedCalls - failedCalls - cancelledCalls,
                     unmatchedCalls,
-                    runningMs: isTimed ? runningMs : null
+                    runningMs: isTimed ? runningMs : null,
+                    waitingMs: isTimed ? waitingMs : null
                 };
             }
         };

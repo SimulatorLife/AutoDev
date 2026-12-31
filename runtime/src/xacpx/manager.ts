@@ -15,7 +15,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync } from "node:fs";
 import path from "node:path";
 
-import { type ActiveSession, AGENT_METHODS, RequestError, type SessionUpdate } from "@agentclientprotocol/sdk";
+import { type ActiveSession, AGENT_METHODS, RequestError } from "@agentclientprotocol/sdk";
 import {
     type ClientSurface,
     clientSurfaceFromCoordinatorSession,
@@ -102,7 +102,7 @@ import {
     withdrawUnpresentedRoleBinding
 } from "./opencli-session-runner.ts";
 import type { AcpPinLedgerPublisher } from "./pin-ledger.ts";
-import type { TurnToolProgress } from "./tool-activity.ts";
+import type { AcpToolActivityCollector, TurnToolProgress } from "./tool-activity.ts";
 
 export type {
     AcpTransportConnection,
@@ -148,6 +148,8 @@ type TurnEventMetadata = Pick<
 while projecting only bounded, content-free execution milestones. */
 type AcpTurnUpdateMessage = Awaited<ReturnType<ActiveSession["nextUpdate"]>>;
 
+type TurnToolObserver = Pick<ReturnType<AcpToolActivityCollector["startTurn"]>, "observe" | "observeOutput">;
+
 function acpTurnUpdates(session: ActiveSession): AsyncIterable<AcpTurnUpdateMessage> {
     return {
         [Symbol.asyncIterator]() {
@@ -166,26 +168,28 @@ function observeAcpTurnUpdate(
     message: AcpTurnUpdateMessage,
     observe: (summary: string) => void,
     onCompaction: (update: AcpCompactionUpdate) => void,
-    onTool: (update: Extract<SessionUpdate, { sessionUpdate: "tool_call" | "tool_call_update" }>) => void
+    tools: TurnToolObserver
 ): string {
     if (message.kind === "stop") return "";
     const update = message.update;
     switch (update.sessionUpdate) {
         case "agent_message_chunk": {
+            tools.observeOutput();
             observe("Provider producing response");
             return update.content.type === "text" ? update.content.text : "";
         }
         case "agent_thought_chunk": {
+            tools.observeOutput();
             observe("Provider reasoning");
             return "";
         }
         case "tool_call": {
-            onTool(update);
+            tools.observe(update);
             observe("Provider reported a tool call");
             return "";
         }
         case "tool_call_update": {
-            onTool(update);
+            tools.observe(update);
             observe("Provider reported a tool update");
             return "";
         }
@@ -213,11 +217,11 @@ async function readAcpTurnText(
     session: ActiveSession,
     observe: (summary: string) => void,
     onCompaction: (update: AcpCompactionUpdate) => void,
-    onTool: (update: Extract<SessionUpdate, { sessionUpdate: "tool_call" | "tool_call_update" }>) => void
+    tools: TurnToolObserver
 ): Promise<string> {
     let output = "";
     for await (const message of acpTurnUpdates(session)) {
-        output += observeAcpTurnUpdate(message, observe, onCompaction, onTool);
+        output += observeAcpTurnUpdate(message, observe, onCompaction, tools);
     }
     return output;
 }
@@ -768,7 +772,7 @@ export class XacpxSessionManager {
                             compaction: observation
                         });
                     },
-                    toolActivity.observe
+                    toolActivity
                 )
             ]);
             isToolObservationComplete = true;

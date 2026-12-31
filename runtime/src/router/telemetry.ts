@@ -1132,6 +1132,12 @@ export interface ProviderToolActivityEvidence {
     arrived. Null unless every call reported both a start and an outcome.
     */
     readonly runningMs: number | null;
+    /**
+    How long no call was running and the model had sent nothing yet: from the
+    prompt, or from the last outcome, to its next text, reasoning or call.
+    Null under the same conditions as `runningMs`.
+    */
+    readonly waitingMs: number | null;
 }
 
 export function recordProviderToolActivity(span: Span, evidence: ProviderToolActivityEvidence): void {
@@ -1143,7 +1149,8 @@ export function recordProviderToolActivity(span: Span, evidence: ProviderToolAct
         "autodev.acp.tool_activity.cancelled_calls": evidence.cancelledCalls,
         "autodev.acp.tool_activity.unknown_outcomes": evidence.unknownOutcomes,
         "autodev.acp.tool_activity.unmatched_calls": evidence.unmatchedCalls,
-        ...(evidence.runningMs !== null && { "autodev.acp.tool_activity.running_ms": evidence.runningMs })
+        ...(evidence.runningMs !== null && { "autodev.acp.tool_activity.running_ms": evidence.runningMs }),
+        ...(evidence.waitingMs !== null && { "autodev.acp.tool_activity.waiting_ms": evidence.waitingMs })
     });
 }
 

@@ -269,6 +269,7 @@ test("ACP tool notifications publish bounded provider tool activity without clai
         { sessionUpdate: "tool_call_update", toolCallId: "timed", status: "completed" }
     ]);
     assert.equal(typeof timed.attributes["autodev.acp.tool_activity.running_ms"], "number");
+    assert.equal(typeof timed.attributes["autodev.acp.tool_activity.waiting_ms"], "number");
     const withoutUpdates = await attemptSpanOf(null);
     assert.equal(withoutUpdates.attributes["autodev.acp.tool_activity.observed_calls"], undefined);
 });

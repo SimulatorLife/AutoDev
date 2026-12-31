@@ -47,8 +47,11 @@ async function withLspMcpSession<T>(
     configDirectory = LSP_MCP_CONFIG_DIRECTORY
 ): Promise<T> {
     const command = resolveMcpCommand("lsp", {});
+    // The TypeScript language server leaves an empty folder per start in TMPDIR.
+    const temporary = mkdtempSync(join(tmpdir(), "autodev-lsp-session-"));
     const environment: NodeJS.ProcessEnv = {
         ...process.env,
+        TMPDIR: temporary,
         PATH: [...command.pathPrepend, process.env.PATH ?? ""].filter(Boolean).join(delimiter)
     };
     if (isLaunchFromWorkspace) {
@@ -111,6 +114,7 @@ async function withLspMcpSession<T>(
         reader.close();
         child.kill("SIGTERM");
         await exited;
+        rmSync(temporary, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
 }
 

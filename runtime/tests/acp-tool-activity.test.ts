@@ -17,7 +17,8 @@ test("tool observations distinguish missing, unmatched, replayed and contradicto
         cancelledCalls: 0,
         unknownOutcomes: 0,
         unmatchedCalls: 0,
-        runningMs: null
+        runningMs: null,
+        waitingMs: null
     });
     const second = collector.startTurn();
     second.observe({ sessionUpdate: "tool_call", toolCallId: "later", title: "replayed", status: "completed" });
@@ -31,7 +32,8 @@ test("tool observations distinguish missing, unmatched, replayed and contradicto
         cancelledCalls: 0,
         unknownOutcomes: 1,
         unmatchedCalls: 0,
-        runningMs: null
+        runningMs: null,
+        waitingMs: null
     });
     const third = collector.startTurn();
     third.observe({ sessionUpdate: "tool_call", toolCallId: "third", title: "private", status: "completed" });
@@ -83,6 +85,28 @@ test("time with a tool running counts overlapping calls once and is unknown when
     const instant = collector.startTurn();
     report(instant, 10_000, "d", "completed", true);
     assert.equal(instant.evidence(true)?.runningMs, null, "a call first reported with its outcome");
+});
+
+test("waiting runs from the prompt or the last outcome to the model's next output or call", (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: 0 });
+    const turn = new AcpToolActivityCollector().startTurn();
+    const at = (time: number, step: () => void) => {
+        t.mock.timers.setTime(time);
+        step();
+    };
+    const start = (toolCallId: string) => () => turn.observe({ sessionUpdate: "tool_call", toolCallId, title: "private", status: "pending" });
+    const end = (toolCallId: string) => () => turn.observe({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
+    at(3000, turn.observeOutput); // 3000 waiting, then the model writes
+    at(3500, turn.observeOutput);
+    at(4000, start("a"));
+    at(4500, turn.observeOutput); // text during a call ends no wait
+    at(6000, end("a"));
+    at(6700, start("b")); // 700 waiting
+    at(7000, end("b"));
+    at(7200, turn.observeOutput); // 200 waiting
+    at(9000, turn.observeOutput);
+    assert.deepEqual([turn.evidence(true)?.runningMs, turn.evidence(true)?.waitingMs], [2300, 3900]);
+    assert.equal(turn.evidence(false)?.waitingMs, null, "a turn that did not finish");
 });
 
 test("tool observation capacity is bounded without counting overflow as zero or a completed call", () => {

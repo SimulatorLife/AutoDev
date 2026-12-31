@@ -15,7 +15,7 @@ import {
     writeFileSync
 } from "node:fs";
 import path from "node:path";
-import test from "node:test";
+import test, { afterEach } from "node:test";
 import { pathToFileURL } from "node:url";
 
 import { compareStrings } from "@simulatorlife/autodev-core";
@@ -45,13 +45,17 @@ import { createRouterIngressTemporaryDirectory, removeDirectoryTree } from "../s
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+const homes: string[] = [];
+
 function codexHome(): string {
-    return createRouterIngressTemporaryDirectory("gen-");
+    const home = createRouterIngressTemporaryDirectory("gen-");
+    homes.push(home);
+    return home;
 }
 
-function removeCodexHome(home: string): void {
-    removeDirectoryTree(home);
-}
+afterEach(() => {
+    for (const home of homes.splice(0)) removeDirectoryTree(home);
+});
 
 function tree(files: Record<string, string>, nodeModules = "/nonexistent/node_modules"): RuntimeSourceTree {
     return { files: new Map(Object.entries(files)), nodeModules };
@@ -331,71 +335,59 @@ test("install-check verifies the generation symlink, package.json and node_modul
 
 test("a process started through the generation symlink satisfies isEntryPoint", () => {
     const home = codexHome();
-    try {
-        const entryPointUrl = pathToFileURL(path.resolve(import.meta.dirname, "../../runtime/src/shared/entry-point.ts")).href;
-        const entrySource = [
-            `import { isEntryPoint } from ${JSON.stringify(entryPointUrl)};`,
-            `process.stdout.write(String(isEntryPoint(import.meta.url)));`
-        ].join("\n");
-        materializeRuntimeSourceGeneration(home, tree({ "router/server.ts": entrySource }), 1000);
+    const entryPointUrl = pathToFileURL(path.resolve(import.meta.dirname, "../../runtime/src/shared/entry-point.ts")).href;
+    const entrySource = [
+        `import { isEntryPoint } from ${JSON.stringify(entryPointUrl)};`,
+        `process.stdout.write(String(isEntryPoint(import.meta.url)));`
+    ].join("\n");
+    materializeRuntimeSourceGeneration(home, tree({ "router/server.ts": entrySource }), 1000);
 
-        const output = execFileSync(process.execPath, [path.join(home, "src", "router", "server.ts")], { encoding: "utf8" });
-        assert.equal(output, "true");
-    } finally {
-        removeCodexHome(home);
-    }
+    const output = execFileSync(process.execPath, [path.join(home, "src", "router", "server.ts")], { encoding: "utf8" });
+    assert.equal(output, "true");
 });
 
 test("protected live and rollback generations are never garbage-collected regardless of age", () => {
     const home = codexHome();
-    try {
-        const oldest = materializeRuntimeSourceGeneration(home, tree({ "router/server.ts": "export const v = 1;\n" }), 1000);
-        const second = materializeRuntimeSourceGeneration(home, tree({ "router/server.ts": "export const v = 2;\n" }), 2000);
-        const stateFile = ingressGenerationsStateFile(home);
-        mkdirSync(path.dirname(stateFile), { recursive: true, mode: 0o700 });
-        writeFileSync(stateFile, JSON.stringify({ protectedReleases: [oldest.generation] }), { mode: 0o600 });
-        assert.ok(resolveProtectedRuntimeGenerations(home).has(oldest.generation));
+    const oldest = materializeRuntimeSourceGeneration(home, tree({ "router/server.ts": "export const v = 1;\n" }), 1000);
+    const second = materializeRuntimeSourceGeneration(home, tree({ "router/server.ts": "export const v = 2;\n" }), 2000);
+    const stateFile = ingressGenerationsStateFile(home);
+    mkdirSync(path.dirname(stateFile), { recursive: true, mode: 0o700 });
+    writeFileSync(stateFile, JSON.stringify({ protectedReleases: [oldest.generation] }), { mode: 0o600 });
+    assert.ok(resolveProtectedRuntimeGenerations(home).has(oldest.generation));
 
-        const thirdTree = tree({ "router/server.ts": "export const v = 3;\n" });
-        const third = materializeRuntimeSourceGeneration(home, thirdTree, 3000 + GENERATION_RETENTION_MS * 2);
-        // `second` was replaced just now, so its retention starts here; the
-        // protected `oldest` is long past its retention and still kept.
-        assert.deepEqual(third.collected, []);
+    const thirdTree = tree({ "router/server.ts": "export const v = 3;\n" });
+    const third = materializeRuntimeSourceGeneration(home, thirdTree, 3000 + GENERATION_RETENTION_MS * 2);
+    // `second` was replaced just now, so its retention starts here; the
+    // protected `oldest` is long past its retention and still kept.
+    assert.deepEqual(third.collected, []);
 
-        const later = materializeRuntimeSourceGeneration(
-            home,
-            thirdTree,
-            3000 + GENERATION_RETENTION_MS * 4,
-            new Set() // An install may have read its initial protection snapshot before cutover.
-        );
-        assert.deepEqual(later.collected, [second.generation]);
-        assert.ok(readdirSync(home).includes(oldest.generation));
-    } finally {
-        removeCodexHome(home);
-    }
+    const later = materializeRuntimeSourceGeneration(
+        home,
+        thirdTree,
+        3000 + GENERATION_RETENTION_MS * 4,
+        new Set() // An install may have read its initial protection snapshot before cutover.
+    );
+    assert.deepEqual(later.collected, [second.generation]);
+    assert.ok(readdirSync(home).includes(oldest.generation));
 });
 
 test("generation collection fails closed on an unreadable protection snapshot", () => {
     const home = codexHome();
-    try {
-        const old = materializeRuntimeSourceGeneration(home, tree({ "a.ts": "1" }), 0);
-        const currentTree = tree({ "a.ts": "2" });
-        const current = materializeRuntimeSourceGeneration(home, currentTree, 1000);
-        const stateFile = ingressGenerationsStateFile(home);
-        mkdirSync(path.dirname(stateFile), { recursive: true, mode: 0o700 });
-        const now = 1000 + GENERATION_RETENTION_MS * 2;
-        for (const invalid of ["{", "{}", JSON.stringify({ protectedReleases: [old.generation, null] })]) {
-            writeFileSync(stateFile, invalid, { mode: 0o600 });
-            assert.ok(resolveProtectedRuntimeGenerations(home).has(old.generation));
-            const result = materializeRuntimeSourceGeneration(home, currentTree, now, new Set());
-            assert.deepEqual(result.collected, []);
-            assert.ok(generations(home).includes(old.generation));
-        }
-        writeFileSync(stateFile, JSON.stringify({ protectedReleases: [current.generation] }), { mode: 0o600 });
-        assert.deepEqual(materializeRuntimeSourceGeneration(home, currentTree, now).collected, [old.generation]);
-    } finally {
-        removeCodexHome(home);
+    const old = materializeRuntimeSourceGeneration(home, tree({ "a.ts": "1" }), 0);
+    const currentTree = tree({ "a.ts": "2" });
+    const current = materializeRuntimeSourceGeneration(home, currentTree, 1000);
+    const stateFile = ingressGenerationsStateFile(home);
+    mkdirSync(path.dirname(stateFile), { recursive: true, mode: 0o700 });
+    const now = 1000 + GENERATION_RETENTION_MS * 2;
+    for (const invalid of ["{", "{}", JSON.stringify({ protectedReleases: [old.generation, null] })]) {
+        writeFileSync(stateFile, invalid, { mode: 0o600 });
+        assert.ok(resolveProtectedRuntimeGenerations(home).has(old.generation));
+        const result = materializeRuntimeSourceGeneration(home, currentTree, now, new Set());
+        assert.deepEqual(result.collected, []);
+        assert.ok(generations(home).includes(old.generation));
     }
+    writeFileSync(stateFile, JSON.stringify({ protectedReleases: [current.generation] }), { mode: 0o600 });
+    assert.deepEqual(materializeRuntimeSourceGeneration(home, currentTree, now).collected, [old.generation]);
 });
 
 test("ensureIngressControlSecret provisions mode 0700 dir, 0600 secret, and supports rotation", async () => {
@@ -420,7 +412,6 @@ test("ensureIngressControlSecret provisions mode 0700 dir, 0600 secret, and supp
         assert.equal(lstatSync(rotated.tokenFile).mode & 0o777, 0o600);
     } finally {
         rmSync(ingressSocketDirectory(home), { recursive: true, force: true });
-        removeCodexHome(home);
     }
 });
 
@@ -439,6 +430,5 @@ test("ingress credential reads and rotation refuse a linked token file", async (
         assert.equal(readlinkSync(tokenFile), external);
     } finally {
         rmSync(ingressSocketDirectory(home), { recursive: true, force: true });
-        removeCodexHome(home);
     }
 });

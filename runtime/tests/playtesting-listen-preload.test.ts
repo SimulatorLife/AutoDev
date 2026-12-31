@@ -69,7 +69,7 @@ const listen = (server, ...args) => new Promise((resolve) => server.listen(...ar
     report.explicitIpv6Loopback = (await listen(net.createServer(), 0, "::1")).address;
     report.https = (await listen(require("node:https").createServer(), 0)).address;
     report.http2 = (await listen(require("node:http2").createServer(), 0)).address;
-    const socketPath = require("node:path").join(require("node:os").tmpdir(), "listen-preload-" + process.pid + ".sock");
+    const socketPath = require("node:path").join(__dirname, "game.sock");
     report.path = await listen(net.createServer(), socketPath);
     const udp4 = dgram.createSocket("udp4");
     await new Promise((resolve) => udp4.bind(0, resolve));
@@ -102,7 +102,7 @@ test("every listen and bind on an unspecified or all-interface host lands on loo
         udp4: "127.0.0.1",
         udp6: "::1"
     });
-    assert.match(report.path!, /listen-preload-\d+\.sock$/u, "A path is listened on as the game named it.");
+    assert.match(report.path!, /game\.sock$/u, "A path is listened on as the game named it.");
 });
 
 test("the constraint reaches child processes, which inherit NODE_OPTIONS", (t) => {

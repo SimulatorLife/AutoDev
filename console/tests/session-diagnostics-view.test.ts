@@ -309,6 +309,7 @@ test("session activity links attributed MCP and skill names to their detail page
             unknownOutcomes: 3,
             unmatchedCalls: 1,
             runningMs: null,
+            waitingMs: null,
             attemptMs: 24_500
         },
         toolElapsedMs: 5900,

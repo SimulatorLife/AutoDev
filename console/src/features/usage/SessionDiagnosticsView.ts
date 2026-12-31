@@ -1954,12 +1954,13 @@ function renderProviderToolActivityPanel(spans: UsageSessionEvidence | null, sco
         ["Unknown outcome", activity.unknownOutcomes],
         ["Unmatched updates", activity.unmatchedCalls]
     ] as const;
-    // Provider tools run inside an attempt; what is left of it is the model and waiting.
-    const { runningMs, attemptMs } = activity;
-    const outsideMs = runningMs === null || attemptMs === null ? null : Math.max(0, attemptMs - runningMs);
+    // Tools and waiting are inside an attempt; the rest is the model sending output, and starting and ending the attempt.
+    const { runningMs, waitingMs, attemptMs } = activity;
+    const restMs = runningMs === null || waitingMs === null || attemptMs === null ? null : Math.max(0, attemptMs - runningMs - waitingMs);
     const times = [
         ["Time in tools", runningMs],
-        ["Model and waiting", outsideMs]
+        ["Waiting for the model", waitingMs],
+        ["Model output and setup", restMs]
     ] as const;
     const stats = [
         ...cards.map(([title, value]) => React.createElement(StatCard, { key: title, title, value: `${prefix}${count(value)}` })),

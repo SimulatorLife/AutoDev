@@ -1553,6 +1553,7 @@ test("OpenLITUsageClient rejects malformed or contradictory v7 session pages", a
                 unknownOutcomes: 0,
                 unmatchedCalls: 0,
                 runningMs: 3000,
+                waitingMs: 4000,
                 attemptMs: 24_500
             }
         },
@@ -1676,6 +1677,7 @@ test("OpenLITUsageClient reads the separate session-wide MCP, skill, and provide
             unknownOutcomes: 3,
             unmatchedCalls: 1,
             runningMs: null,
+            waitingMs: null,
             attemptMs: 24_500
         },
         toolElapsedMs: 5900,

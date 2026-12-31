@@ -662,6 +662,11 @@ export type UsageProviderToolActivity =
           */
           readonly runningMs: number | null;
           /**
+          How long no call was running and the model had sent nothing yet. Null
+          under the same conditions as `runningMs`.
+          */
+          readonly waitingMs: number | null;
+          /**
           The reporting attempts' own durations, added up.
           */
           readonly attemptMs: number | null;

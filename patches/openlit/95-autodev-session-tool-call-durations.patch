@@ -36,7 +36,7 @@ index 760466c..3fadf83 100644
  	mockResolveTelemetrySourceDescriptor.mockReset();
  	mockResolveTelemetrySourceDescriptor.mockResolvedValue({ id: "source-1" });
 diff --git a/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts b/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts
-index d6716dc..7414d51 100644
+index d6716dc..2cd67f2 100644
 --- a/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts
 +++ b/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts
 @@ -130,7 +130,8 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
@@ -103,7 +103,7 @@ index d6716dc..7414d51 100644
  		const body = await response.json();
  		expect(body.providerToolActivity).toEqual({ status: "reported", partial: true, reportingAttempts: 3,
 -			observedCalls: 8, completedCalls: 2, failedCalls: 2, cancelledCalls: 1, unknownOutcomes: 3, unmatchedCalls: 1 });
-+			observedCalls: 8, completedCalls: 2, failedCalls: 2, cancelledCalls: 1, unknownOutcomes: 3, unmatchedCalls: 1, runningMs: null, attemptMs: null });
++			observedCalls: 8, completedCalls: 2, failedCalls: 2, cancelledCalls: 1, unknownOutcomes: 3, unmatchedCalls: 1, runningMs: null, waitingMs: null, attemptMs: null });
  		expect(body.toolCalls).toEqual({ status: "observed", partial: false, rows: [] });
  		const query = mockAggregateSpans.mock.calls.find(([query]) => query.groupBy?.[0] === "span:autodev.acp.tool_activity.coverage")?.[0];
  		expect(query.filters).toEqual([
@@ -111,15 +111,15 @@ index d6716dc..7414d51 100644
  		expect(query.offset).toBeUndefined();
  	});
  
-+	it("adds up how long provider tools ran, and leaves it unknown when an attempt did not time them", async () => {
++	it("adds up tool and waiting time, and leaves each unknown when an attempt did not time it", async () => {
 +		const attempt = { g0: "reported", g1: "2", g2: "2", g3: "0", g4: "0", g5: "0", g6: "0" };
-+		for (const [untimed, runningMs] of [[{ g7: "0" }, 3000], [{ g7: "" }, null], [{}, null]] as const) {
++		for (const [untimed, runningMs, waitingMs] of [[{ g7: "0", g8: "250" }, 3000, 1450], [{ g7: "0", g8: "" }, 3000, null], [{ g7: "" }, null, null], [{}, null, null]] as const) {
 +			mockAggregateSpans.mockImplementation(async (query: { groupBy?: string[] }) =>
 +				query.groupBy?.[0] === "span:autodev.acp.tool_activity.coverage"
-+					? { rows: [{ ...attempt, g7: "1500", attempts: "2", attempt_seconds: "20.5" }, { ...attempt, ...untimed, attempts: "1", attempt_seconds: 4 }] }
++					? { rows: [{ ...attempt, g7: "1500", g8: "600", attempts: "2", attempt_seconds: "20.5" }, { ...attempt, ...untimed, attempts: "1", attempt_seconds: 4 }] }
 +					: query.groupBy ? { rows: [] } : { rows: [{ total: "1", cost: "0" }] });
 +			const body = await (await POST(request({ sessionId: SESSION_ID, range: "24H" }))).json();
-+			expect(body.providerToolActivity).toMatchObject({ partial: false, reportingAttempts: 3, runningMs, attemptMs: 24500 });
++			expect(body.providerToolActivity).toMatchObject({ partial: false, reportingAttempts: 3, runningMs, waitingMs, attemptMs: 24500 });
 +		}
 +	});
 +
@@ -212,7 +212,7 @@ index 781331d..0aef159 100644
  		mockDataCollector.mockResolvedValue({ data: [] });
  		await adapter.aggregateSpans({
 diff --git a/src/client/src/app/api/autodev/usage/session/route.ts b/src/client/src/app/api/autodev/usage/session/route.ts
-index a4cf338..7dff70e 100644
+index a4cf338..fd0e50d 100644
 --- a/src/client/src/app/api/autodev/usage/session/route.ts
 +++ b/src/client/src/app/api/autodev/usage/session/route.ts
 @@ -15,7 +15,7 @@ import { runUsageQuery } from "@/lib/autodev/usage-query-scheduler";
@@ -236,18 +236,20 @@ index a4cf338..7dff70e 100644
  }
  
  /** One skill's observed reads in the session: delivered, and failed. */
-@@ -102,6 +107,10 @@ type SessionProviderToolActivity =
+@@ -102,6 +107,12 @@ type SessionProviderToolActivity =
  		readonly cancelledCalls: number;
  		readonly unknownOutcomes: number;
  		readonly unmatchedCalls: number;
 +		/** How long at least one provider tool call was running, or null when an attempt did not time its calls. */
 +		readonly runningMs: number | null;
++		/** How long no call was running and the model had sent nothing yet, or null like `runningMs`. */
++		readonly waitingMs: number | null;
 +		/** The reporting attempts' own durations, added up. */
 +		readonly attemptMs: number | null;
  	};
  
  interface SessionUsageResponse {
-@@ -122,6 +131,8 @@ interface SessionUsageResponse {
+@@ -122,6 +133,8 @@ interface SessionUsageResponse {
  	 * gateway spans, not Router spans.
  	 */
  	readonly toolCalls: SessionBreakdown<SessionToolCallRow>;
@@ -256,7 +258,7 @@ index a4cf338..7dff70e 100644
  	/** Every skill read the Runtime recorded for the session. */
  	readonly skillReads: SessionBreakdown<SessionSkillReadRow>;
  	readonly providerToolActivity: SessionProviderToolActivity;
-@@ -156,6 +167,7 @@ function unavailable(limit: number, offset: number): Response {
+@@ -156,6 +169,7 @@ function unavailable(limit: number, offset: number): Response {
  		estimatedCostUsd: null,
  		spans: [],
  		toolCalls: UNAVAILABLE_BREAKDOWN,
@@ -264,7 +266,7 @@ index a4cf338..7dff70e 100644
  		skillReads: UNAVAILABLE_BREAKDOWN,
  		providerToolActivity: UNAVAILABLE_BREAKDOWN,
  	});
-@@ -241,6 +253,24 @@ function aggregateCount(value: unknown): number | null {
+@@ -241,6 +255,24 @@ function aggregateCount(value: unknown): number | null {
  		: null;
  }
  
@@ -289,7 +291,7 @@ index a4cf338..7dff70e 100644
  /**
   * The tool's own name. The gateway records a call as
   * `<scope>.<server>__<tool>`, so the server is its own attribute and the tool
-@@ -257,6 +287,38 @@ function isErrorStatus(value: unknown): boolean {
+@@ -257,6 +289,38 @@ function isErrorStatus(value: unknown): boolean {
  
  type TelemetryAdapter = Awaited<ReturnType<typeof getTelemetryAdapter>>;
  
@@ -328,7 +330,7 @@ index a4cf338..7dff70e 100644
  /**
   * The session's MCP tool calls, grouped by the server that served them, the
   * tool, and the outcome, then folded into one row per server and tool.
-@@ -271,20 +333,22 @@ async function sessionToolCalls(
+@@ -271,20 +335,22 @@ async function sessionToolCalls(
  			adapter.aggregateSpans({
  				signal: "traces",
  				timeRange,
@@ -358,7 +360,7 @@ index a4cf338..7dff70e 100644
  		for (const row of frame.rows.slice(0, MAX_BREAKDOWN_ROWS)) {
  			const recorded = isRecord(row) ? row.g1 : undefined;
  			const calls = isRecord(row) ? aggregateCount(row.calls) : null;
-@@ -295,10 +359,21 @@ async function sessionToolCalls(
+@@ -295,10 +361,21 @@ async function sessionToolCalls(
  			const server = safeLabel(row.g0);
  			const tool = bareToolName(recorded);
  			const key = JSON.stringify([server, tool]);
@@ -384,13 +386,13 @@ index a4cf338..7dff70e 100644
  		}
  		return {
  			status: "observed",
-@@ -388,8 +463,11 @@ async function sessionProviderToolActivity(
+@@ -388,8 +465,11 @@ async function sessionProviderToolActivity(
  				{ target: "attribute", scope: "span", key: "autodev.session.id", op: "eq", value: sessionId },
  				{ target: "attribute", scope: "span", key: `${ACP_ACTIVITY_PREFIX}coverage`, op: "exists" },
  			],
 -			groupBy: ["coverage", ...ACP_ACTIVITY_FIELDS].map((field) => `span:${ACP_ACTIVITY_PREFIX}${field}`),
 -			aggregations: [{ fn: "count", as: "attempts" }],
-+			groupBy: ["coverage", ...ACP_ACTIVITY_FIELDS, "running_ms"].map((field) => `span:${ACP_ACTIVITY_PREFIX}${field}`),
++			groupBy: ["coverage", ...ACP_ACTIVITY_FIELDS, "running_ms", "waiting_ms"].map((field) => `span:${ACP_ACTIVITY_PREFIX}${field}`),
 +			aggregations: [
 +				{ fn: "count", as: "attempts" },
 +				{ fn: "sum", field: "duration", as: "attempt_seconds" },
@@ -398,32 +400,35 @@ index a4cf338..7dff70e 100644
  			limit: MAX_BREAKDOWN_ROWS + 1,
  			aiSelector: false,
  		}));
-@@ -398,6 +476,8 @@ async function sessionProviderToolActivity(
+@@ -398,6 +478,9 @@ async function sessionProviderToolActivity(
  		if (frame.rows.length === 0) return partial ? UNAVAILABLE_BREAKDOWN : { status: "not-reported" };
  		let reportingAttempts = 0;
  		let totals = ACP_ACTIVITY_FIELDS.map(() => 0);
 +		let runningMs: number | null = 0;
++		let waitingMs: number | null = 0;
 +		let attemptMs: number | null = 0;
  		const seen = new Set<string>();
  		for (const row of frame.rows.slice(0, MAX_BREAKDOWN_ROWS)) {
  			if (!isRecord(row)) { partial = true; continue; }
-@@ -409,7 +489,10 @@ async function sessionProviderToolActivity(
+@@ -409,7 +492,11 @@ async function sessionProviderToolActivity(
  				continue;
  			}
  			const [calls, completed, failed, cancelled, unknown, unmatched] = counts as number[];
 -			const key = JSON.stringify([coverage, ...counts]);
 +			// Attempts from before the Runtime timed calls carry no value, which is not zero.
 +			const running = aggregateCount(row[`g${ACP_ACTIVITY_FIELDS.length + 1}`]);
++			const waiting = aggregateCount(row[`g${ACP_ACTIVITY_FIELDS.length + 2}`]);
 +			const attemptTime = aggregateMilliseconds(row.attempt_seconds);
-+			const key = JSON.stringify([coverage, ...counts, running]);
++			const key = JSON.stringify([coverage, ...counts, running, waiting]);
  			const nextAttempts = reportingAttempts + attempts;
  			const nextTotals = totals.map((total, index) => total + counts[index]! * attempts);
  			if (seen.has(key) || completed! + failed! + cancelled! + unknown! !== calls ||
-@@ -422,12 +505,15 @@ async function sessionProviderToolActivity(
+@@ -422,12 +509,16 @@ async function sessionProviderToolActivity(
  			partial ||= coverage === "partial";
  			reportingAttempts = nextAttempts;
  			totals = nextTotals;
 +			runningMs = runningMs === null || running === null ? null : runningMs + running * attempts;
++			waitingMs = waitingMs === null || waiting === null ? null : waitingMs + waiting * attempts;
 +			attemptMs = attemptMs === null || attemptTime === null ? null : attemptMs + attemptTime;
  		}
  		if (reportingAttempts === 0) return UNAVAILABLE_BREAKDOWN;
@@ -431,11 +436,11 @@ index a4cf338..7dff70e 100644
  			status: "reported", partial, reportingAttempts,
  			observedCalls: totals[0]!, completedCalls: totals[1]!, failedCalls: totals[2]!,
  			cancelledCalls: totals[3]!, unknownOutcomes: totals[4]!, unmatchedCalls: totals[5]!,
-+			runningMs: partial ? null : runningMs, attemptMs,
++			runningMs: partial ? null : runningMs, waitingMs: partial ? null : waitingMs, attemptMs,
  		};
  	} catch {
  		return UNAVAILABLE_BREAKDOWN;
-@@ -585,6 +671,7 @@ export async function POST(request: Request): Promise<Response> {
+@@ -585,6 +676,7 @@ export async function POST(request: Request): Promise<Response> {
  		// No breakdown rejects: a source failure is unavailable.
  		const breakdowns = Promise.all([
  			sessionToolCalls(adapter, timeRange, sessionId),
@@ -443,7 +448,7 @@ index a4cf338..7dff70e 100644
  			sessionSkillReads(adapter, timeRange, sessionId),
  			sessionProviderToolActivity(adapter, timeRange, sessionId),
  		]);
-@@ -616,7 +703,7 @@ export async function POST(request: Request): Promise<Response> {
+@@ -616,7 +708,7 @@ export async function POST(request: Request): Promise<Response> {
  				aiSelector: false,
  			}),
  		);
@@ -452,7 +457,7 @@ index a4cf338..7dff70e 100644
  		if (!Array.isArray(frame.rows)) return unavailable(limit, offset);
  		const rawRows = frame.rows;
  		const pageRows = rawRows.slice(0, limit);
-@@ -654,6 +741,7 @@ export async function POST(request: Request): Promise<Response> {
+@@ -654,6 +746,7 @@ export async function POST(request: Request): Promise<Response> {
  			estimatedCostUsd,
  			spans,
  			toolCalls,

@@ -256,6 +256,7 @@ test("a shared worker session is stated rather than left to the reader", () => {
                     unknownOutcomes: 0,
                     unmatchedCalls: 0,
                     runningMs: 3000,
+                    waitingMs: 4000,
                     attemptMs: 24_500
                 }
             },
@@ -267,7 +268,7 @@ test("a shared worker session is stated rather than left to the reader", () => {
     );
     assert.match(markup, /also carried another delegated task/u);
     assert.match(markup, /Counts cover the entire worker session, including other tasks/u);
-    assert.match(markup, /Time in tools.*?>3 s<.*?Model and waiting.*?>21\.5 s</su);
+    assert.match(markup, /Time in tools.*?>3 s<.*?Waiting for the model.*?>4 s<.*?Model output and setup.*?>17\.5 s</su);
     // A single delegated task records no group; that is the record, not a gap.
     assert.match(markup, /None \(single task\)/u);
 });
