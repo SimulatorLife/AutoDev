@@ -12,6 +12,7 @@ uses the same entry shape; earlier 64-entry readers reject it in full rather
 than truncate it or permit a replay on rollback. Do not roll back such an
 index by discarding retained bindings.
 */
+import { createHash } from "node:crypto";
 import { closeSync, lstatSync } from "node:fs";
 import path from "node:path";
 
@@ -20,6 +21,7 @@ import { CallToolResultSchema, type Task } from "@modelcontextprotocol/sdk/types
 import { tryAcquireDirectoryLease } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
+import { autodevRunDirectory } from "../shared/autodev-home.ts";
 import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
 import { isRecordedProcessAlive } from "./command-process-tree.ts";
 import { commandNotAdmittedResult, type HostedRecovery } from "./command-task-store.ts";
@@ -378,6 +380,14 @@ cleanup. A missing native deadline cannot qualify an archive record.
 */
 function isArchivedUncertainFence(entry: DurableHostedCommandEntry, now: number): boolean {
     return entry.uncertain === true && entry.expiresAt <= now && entry.nativeResultExpiresAt !== undefined && entry.nativeResultExpiresAt <= now;
+}
+
+/**
+Where one Commands backend keeps its index.
+*/
+export function hostedCommandIndexFile(environment: NodeJS.ProcessEnv, backend: string): string {
+    const scope = createHash("sha256").update(backend).digest("hex").slice(0, 24);
+    return path.join(autodevRunDirectory(environment), "hosted-command-index", `${scope}.json`);
 }
 
 export class HostedCommandIndex {

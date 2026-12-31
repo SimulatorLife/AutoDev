@@ -30,6 +30,7 @@ import type { CommandInputCoverage } from "./commands-catalogue.ts";
 import type { CommandsServer, HostedCommandAdmissionDecision } from "./commands-server.ts";
 import { type CommandsServiceRecoveryRequest, type CommandsServiceRecoveryResponse } from "./commands-service-recovery.ts";
 import { CommandsServiceClientTransport } from "./commands-service-transport.ts";
+import type { FileChangeScope, UnconfirmedFileChange } from "./file-change-receipts.ts";
 import type { GatewayLastCall } from "./gateway-observations.ts";
 import type * as McpTelemetry from "./mcp-telemetry.ts";
 import { createRemoteMcpTransport, publicRemoteMcpMessage, remoteTransportErrorMessage } from "./remote-transport.ts";
@@ -239,6 +240,7 @@ export function connectWorkspaceControlBackend(
         readonly isExternalSwitching?: ((key: string, role: string) => boolean) | undefined;
         readonly inspectScopeActivity?: InspectWorkspaceScopeActivity | undefined;
         readonly lastServerCall?: ((server: string) => GatewayLastCall | null) | undefined;
+        readonly unconfirmedFileChanges?: ((scope: FileChangeScope) => UnconfirmedFileChange[]) | undefined;
         readonly changeExternalWorkspace?:
             ((key: string, role: string, nomination: string, metadata: unknown) => Promise<{ workspace: string; session: string }>) | undefined;
         readonly browserDriver?: ChatgptBrowserTabDriver | undefined;
@@ -253,6 +255,7 @@ export function connectWorkspaceControlBackend(
         ...(options.isExternalSwitching && { isWorkspaceChanging: options.isExternalSwitching }),
         ...(options.inspectScopeActivity && { inspectScopeActivity: options.inspectScopeActivity }),
         ...(options.lastServerCall && { lastServerCall: options.lastServerCall }),
+        ...(options.unconfirmedFileChanges && { unconfirmedFileChanges: options.unconfirmedFileChanges }),
         changeWorkspace: options.changeExternalWorkspace ?? (() => Promise.reject(new Error("Workspace switching is unavailable."))),
         ...(options.browserDriver && { browserDriver: options.browserDriver })
     });

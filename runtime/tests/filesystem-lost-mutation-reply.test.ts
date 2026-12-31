@@ -7,6 +7,8 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js";
 
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
@@ -106,25 +108,44 @@ for (const mode of ["drop", "late"] as const)
                 args: [relay, marker, mode, native.binary, ...native.args, "--confine-roots", "--", workspace]
             })
         });
-        const pool = await startChatgptBackendPool(
-            {
-                version: 1,
-                servers: {
-                    "orchestrator.filesystem": {
-                        kind: "external-admitted",
-                        role: "orchestrator",
-                        server: "filesystem",
-                        tools: ["read_text_file", "append_file"]
+        const startPool = () =>
+            startChatgptBackendPool(
+                {
+                    version: 1,
+                    servers: {
+                        "orchestrator.workspace": { kind: "workspace-control", server: "workspace", role: "orchestrator", tools: ["get_workspace"] },
+                        "orchestrator.filesystem": {
+                            kind: "external-admitted",
+                            role: "orchestrator",
+                            server: "filesystem",
+                            tools: ["read_text_file", "append_file"]
+                        }
                     }
+                },
+                {
+                    admission,
+                    codexHome,
+                    gatewayEnv: { HOME: home, CODEX_HOME: codexHome, PATH: process.env.PATH ?? "/usr/bin:/bin" },
+                    toolCallTimeoutMs: mode === "late" ? 4000 : 1500
                 }
-            },
-            {
-                admission,
-                codexHome,
-                gatewayEnv: { HOME: home, CODEX_HOME: codexHome, PATH: process.env.PATH ?? "/usr/bin:/bin" },
-                toolCallTimeoutMs: mode === "late" ? 4000 : 1500
+            );
+        const unconfirmed = async (from: Awaited<ReturnType<typeof startPool>>): Promise<unknown> => {
+            const client = new Client({ name: "lost-reply-workspace", version: "1.0.0" });
+            const transport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${from.port}/mcp/orchestrator.workspace`), {
+                requestInit: { headers: { Authorization: `Bearer ${from.token}` } }
+            });
+            await client.connect(transport);
+            try {
+                const answer = await client.callTool({ name: "get_workspace", arguments: {}, _meta: { "openai/session": conversation } });
+                return (answer.structuredContent as { unconfirmedFileChanges?: unknown }).unconfirmedFileChanges;
+            } finally {
+                await client.close();
             }
-        );
+        };
+        const withoutTimes = (changes: unknown) =>
+            (changes as { readonly startedAt: string }[] | undefined)?.map(({ startedAt: _startedAt, ...change }) => change);
+        const lost = [{ tool: "append_file", paths: [{ path: target, since: "changed" }] }];
+        const pool = await startPool();
         try {
             const url = `http://127.0.0.1:${pool.port}/mcp/orchestrator.filesystem`;
             const post = (method: string, parameters: Record<string, unknown>, id: number, transport?: string) =>
@@ -181,6 +202,8 @@ for (const mode of ["drop", "late"] as const)
             assert.equal(outcome.result?.structuredContent?.status, "outcome_unknown");
             assert.equal(outcome.result?.structuredContent?.retryable, false);
             assert.notEqual(outcome.result?.isError, true);
+            // The change is on record with what the file shows now, for whoever lost the reply.
+            assert.deepEqual(withoutTimes(await unconfirmed(pool)), lost);
             if (pendingRead) {
                 // The held read prevents retirement while the committed reply is still delayed.
                 const refused = await call("append_file", { path: target, content: "must not run\n" }, 5);
@@ -204,12 +227,20 @@ for (const mode of ["drop", "late"] as const)
                     "the empty owned backend was retired before inspection"
                 );
             }
+            // The record outlives the gateway that was waiting for the reply.
+            const replacement = await startPool();
+            try {
+                assert.deepEqual(withoutTimes(await unconfirmed(replacement)), lost);
+            } finally {
+                await replacement.close();
+            }
             // Verified process retirement or the exact matching late reply ends the in-flight fence. A distinct new operation is allowed.
             const next = await call("append_file", { path: target, content: "new deliberate mutation\n" }, 6);
             assert.equal(next.error, undefined);
             assert.notEqual(next.result?.isError, true);
             assert.notEqual(next.result?.structuredContent?.status, "refused");
             assert.equal(readFileSync(target, "utf8"), "seed\none mutation\nnew deliberate mutation\n");
+            assert.equal(await unconfirmed(pool), undefined, "a confirmed change to the same path answers for the lost one");
         } finally {
             await pool.close();
         }

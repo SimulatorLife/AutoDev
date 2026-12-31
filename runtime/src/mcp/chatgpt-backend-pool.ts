@@ -29,7 +29,6 @@ upstreams:
 
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { Server, ServerResponse } from "node:http";
-import path from "node:path";
 
 import { isTerminal } from "@modelcontextprotocol/sdk/experimental/tasks/interfaces.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
@@ -54,7 +53,6 @@ import {
 import { compareStrings, isRecord, type NativeTaskCounts, safeAutoDevelopmentSessionId } from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
-import { autodevRunDirectory } from "../shared/autodev-home.ts";
 import { didSettleWithin } from "../shared/bounded-wait.ts";
 import { errorMessage } from "../shared/error-message.ts";
 import { chatgptConversationDigest, type ObservedWorkspaceBinding } from "../shared/native-session-observation.ts";
@@ -146,6 +144,7 @@ import { hostedNativeRequestId } from "./command-task-store.ts";
 import { commandResultSchema, HOSTED_COMMAND_SUBMISSION_KEY, hostedCommandSubmissionKeySchema, isGoalEvidenceCommand } from "./commands-catalogue.ts";
 import type { CommandsServer, HostedCommandAdmissionDecision } from "./commands-server.ts";
 import type { CommandsServiceOrigin } from "./commands-service-origin.ts";
+import { FileChangeReceipts, type PendingFileChange } from "./file-change-receipts.ts";
 import {
     collectNativeTaskEvidence,
     type GatewayCallObservations,
@@ -160,6 +159,7 @@ import {
     type DurableHostedCommandEntry,
     HOSTED_TERMINAL_RETENTION_MS,
     HostedCommandIndex,
+    hostedCommandIndexFile,
     hostedSubmissionBindingExpiresAt,
     hostedSubmissionDeadlineMs,
     isVerifiedHostedCommandSettlement,
@@ -211,13 +211,24 @@ const filesystemMutationOutcomeSchema = z.discriminatedUnion("status", [
 function filesystemMutationOutcome(id: JsonRpcId, status: "outcome_unknown" | "refused"): JsonRecord {
     const message =
         status === "outcome_unknown"
-            ? "The filesystem mutation may already have executed. Its outcome is unknown. Do not retry automatically; inspect the affected path first."
+            ? "The filesystem mutation may already have executed. Its outcome is unknown. Do not retry automatically; inspect the affected path first. `workspace__get_workspace` keeps it under `unconfirmedFileChanges` and says whether the path has changed since."
             : "An earlier filesystem mutation has not settled. No new mutation was forwarded. Read-only inspection is still available.";
     return {
         jsonrpc: "2.0",
         id,
         result: { content: [{ type: "text", text: message }], structuredContent: { status, retryable: false }, isError: true }
     };
+}
+
+/**
+Close a change's receipt once its outcome is known: any reply but an unknown one.
+*/
+function settleFileChange(change: PendingFileChange | null, response: JsonRecord | null): void {
+    if (!change || !response) return;
+    const result = isRecord(response.result) ? response.result : null;
+    const known = filesystemMutationOutcomeSchema.safeParse(result?.structuredContent);
+    if (known.success && known.data.status === "outcome_unknown") return;
+    change.settle(!response.error && result?.isError !== true);
 }
 
 function hostedFilesystemMutationOutcome(response: JsonRecord): JsonRecord {
@@ -982,6 +993,7 @@ class PooledBackendController {
     private readonly browserDriver: ChatgptBrowserTabDriver | undefined;
     private readonly allowed: Set<string>;
     private readonly gatewayEnv: Record<string, string>;
+    private readonly fileChanges: FileChangeReceipts;
     private readonly commandsScheduler: CommandScheduler | undefined;
     private readonly connectCommandsBackend: typeof connectCommandsInMemoryBackend;
     private readonly secretEnv: NodeJS.ProcessEnv;
@@ -1051,6 +1063,7 @@ class PooledBackendController {
         this.browserDriver = options.browserContinuation?.driver;
         this.allowed = new Set(spec.tools);
         this.gatewayEnv = options.gatewayEnv;
+        this.fileChanges = new FileChangeReceipts(options.gatewayEnv);
         this.commandsScheduler = options.commandsScheduler;
         this.connectCommandsBackend = options.connectCommandsBackend ?? connectCommandsInMemoryBackend;
         this.secretEnv = options.secretEnv ?? process.env;
@@ -1090,9 +1103,7 @@ class PooledBackendController {
 
     private hostedIndex(): HostedCommandIndex | null {
         if (this.spec.kind !== "stdio" || this.spec.server !== MCP_SERVER_COMMANDS) return null;
-        const directory = path.join(autodevRunDirectory(this.gatewayEnv), "hosted-command-index");
-        const scopeHash = createHash("sha256").update(this.name).digest("hex").slice(0, 24);
-        return new HostedCommandIndex(path.join(directory, `${scopeHash}.json`));
+        return new HostedCommandIndex(hostedCommandIndexFile(this.gatewayEnv, this.name));
     }
 
     private abortTaskChangeCapture(pin: TaskPin): void {
@@ -2007,6 +2018,7 @@ class PooledBackendController {
                 isExternalSwitching: this.isExternalSwitching,
                 inspectScopeActivity: this.inspectScopeActivity,
                 lastServerCall: (server) => this.observations?.lastCall(server, role) ?? null,
+                unconfirmedFileChanges: (scope) => this.fileChanges.unconfirmed(scope),
                 changeExternalWorkspace: this.changeExternalWorkspace,
                 browserDriver: this.browserDriver
             });
@@ -4263,6 +4275,7 @@ class ScopedController {
     private readonly scopes = new Map<string, PooledBackendController>();
     private readonly activeOwners = new Map<string, number>();
     private readonly filesystemMutations = new Map<string, number>();
+    private readonly fileChanges: FileChangeReceipts;
     private readonly allowUnscopedSessionCancellation: boolean;
     private readonly resolve: (message: JsonRecord, isSettlementProbe?: boolean) => ScopeResolution;
     private readonly sharedSessions: RouteSessionAccess | undefined;
@@ -4281,6 +4294,7 @@ class ScopedController {
         this.name = name;
         this.resolve = resolve;
         this.options = options;
+        this.fileChanges = new FileChangeReceipts(options.gatewayEnv);
         this.allowUnscopedSessionCancellation = isUnscopedSessionCancellationAllowed;
         this.maxScopes = options.maxConversations ?? DEFAULT_MAX_CONVERSATIONS;
         const discoverySpec =
@@ -4462,6 +4476,7 @@ class ScopedController {
                     ? await beginChangeAttributionCapture(scoped, toolName, parameters?.arguments, goalId, id, sessionId)
                     : null;
             const goalCommand = this.goalCommandObservation(attempt, scoped, toolName) ?? undefined;
+            const fileChange = this.openFileChange(scoped, changeCapture);
             try {
                 const response = await controller.handleRequest(
                     scoped.message,
@@ -4473,6 +4488,7 @@ class ScopedController {
                     changeCapture,
                     scoped.isAdmissionCurrent
                 );
+                settleFileChange(fileChange, response);
                 const isGoalChangeObserved = await this.observeGoalToolChange(
                     workspaceControl,
                     scoped,
@@ -4496,6 +4512,14 @@ class ScopedController {
             finishMutation();
             finishOwner();
         }
+    }
+
+    /**
+    Only a hosted conversation can lose a reply it cannot ask for again.
+    */
+    private openFileChange({ goalScope }: AdmittedScope, capture: PendingChangeAttribution | null): PendingFileChange | null {
+        if (!goalScope || capture?.kind !== "filesystem" || this.name.startsWith("local.")) return null;
+        return this.fileChanges.open(goalScope, capture.snapshot);
     }
 
     private attributedResolution(resolution: AdmittedScope, workspaceControl: WorkspaceControl | undefined): AdmittedScope | string {
