@@ -251,9 +251,19 @@ A refusal names each `xacpx_coordinator`. `autodev xacpx list` gives its
 workspace, and `autodev xacpx inspect <coordinator> <workspace>` the evidence
 it needs.
 
+#### Replacing the services that run commands
+
+The Runtime Commands service and the MCP gateway each own a command scheduler,
+and stopping either one cancels the commands it runs. The installer drains each
+of them first: no new command starts, and running ones finish within their own
+deadlines. A command refused meanwhile says that nothing ran. A service that
+offers no drain is replaced once no command runs below it, for which the
+installer waits up to 10 minutes. If the commands do not settle, or cannot be
+observed, that service keeps running and the installation fails there.
+
 An installation unloads or disables only the launchd jobs of its own home. A job
-loaded from another home's existing launch agent is left running and the install
-stops with an error.
+loaded from another home's launch agent is left running and the install stops
+with an error, also when that file is gone but the job still runs.
 
 A Router worker uses its assigned generation-private XACPX socket for its own
 orchestration calls, even when it inherits the `XACPX_ORCHESTRATION_SOCKET`

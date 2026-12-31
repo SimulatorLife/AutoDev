@@ -199,8 +199,20 @@ function assignTransportCallbacks(transport: Transport, callbacks: Partial<Trans
     Object.assign(transport, callbacks);
 }
 
-function errorResponse(id: JsonRpcId, message: string, code = -32_601): JsonRecord {
+const JSON_RPC_METHOD_NOT_FOUND = -32_601;
+const JSON_RPC_INVALID_PARAMS = -32_602;
+const JSON_RPC_INTERNAL_ERROR = -32_603;
+
+/**
+A refusal or failure as JSON-RPC. The default says that an existing method could
+not be served; only a capability this gateway does not offer is "not found".
+*/
+function errorResponse(id: JsonRpcId, message: string, code = JSON_RPC_INTERNAL_ERROR): JsonRecord {
     return { jsonrpc: "2.0", id, error: { code, message } };
+}
+
+function failureResponse(id: JsonRpcId, error: unknown, fallback: string): JsonRecord {
+    return errorResponse(id, error instanceof Error ? error.message : fallback);
 }
 
 const filesystemMutationOutcomeSchema = z.discriminatedUnion("status", [
@@ -1241,7 +1253,7 @@ class PooledBackendController {
             : pending.method === TASK_LIST_METHOD
               ? "Backend task list unavailable"
               : "Backend task reply unavailable";
-        return errorResponse(pending.clientId, message, -32_603);
+        return errorResponse(pending.clientId, message);
     }
 
     private noteGoalTaskResultUnavailable(pending: PendingRpc, outcome: "unavailable" | "unknown", detail: string): void {
@@ -1260,7 +1272,7 @@ class PooledBackendController {
             }
         }
         if (pending.method.startsWith("tasks/")) {
-            const outcome = error?.code === -32_601 ? "unavailable" : "unknown";
+            const outcome = error?.code === JSON_RPC_METHOD_NOT_FOUND ? "unavailable" : "unknown";
             const tool = pending.taskPin?.invocation.tool ?? "validation";
             const detail = "commands__" + tool + ": " + pending.method + " unavailable; outcome=" + outcome + ".";
             this.noteGoalTaskResultUnavailable(pending, outcome, detail);
@@ -1268,11 +1280,11 @@ class PooledBackendController {
         // Preserve the distinction between client argument validation rejections
         // (-32602) and backend infrastructure unavailability (-32603) using a
         // fixed non-leaking message.
-        if (pending.createsTask && error?.code === -32_602) {
+        if (pending.createsTask && error?.code === JSON_RPC_INVALID_PARAMS) {
             return errorResponse(
                 pending.clientId,
                 "Invalid command arguments; verify required parameters, allowed values, and workspace-relative paths.",
-                -32_602
+                JSON_RPC_INVALID_PARAMS
             );
         }
         return this.unavailableTaskReply(pending);
@@ -1429,9 +1441,9 @@ class PooledBackendController {
     }): Promise<JsonRecord> {
         const { backend, owner, id, sessionId, parameters, signal } = options;
         const { cursor: requestedCursor, ...query } = isRecord(parameters) ? parameters : {};
-        const invalidCursor = (): JsonRecord => errorResponse(id, "Invalid task list cursor", -32_602);
+        const invalidCursor = (): JsonRecord => errorResponse(id, "Invalid task list cursor", JSON_RPC_INVALID_PARAMS);
         if (requestedCursor !== undefined && !this.isCurrentTaskListCursor(backend, owner, requestedCursor)) return invalidCursor();
-        const unavailable = (): JsonRecord => errorResponse(id, "Backend task list unavailable", -32_603);
+        const unavailable = (): JsonRecord => errorResponse(id, "Backend task list unavailable");
         const deadline = performance.now() + this.requestTimeoutMs;
         const sourceIds = new Set<string>();
         const cursors = new Set<string>();
@@ -1511,7 +1523,7 @@ class PooledBackendController {
         // resolving any individual waiter or performing ancillary attribution.
         const isHosted = pin.hostedSubmissionId !== undefined;
         if (isHosted && !(await this.retainHostedTask(pending.backend, taskId, pin.owner, parsed.data))) return this.unavailableTaskReply(pending);
-        if (this.ownedTaskPin(pending, taskId) !== pin) return errorResponse(pending.clientId, TASK_NOT_FOUND_MESSAGE);
+        if (this.ownedTaskPin(pending, taskId) !== pin) return errorResponse(pending.clientId, TASK_NOT_FOUND_MESSAGE, JSON_RPC_INVALID_PARAMS);
         const envelope = this.taskResultEnvelope(pending, parsed.data);
         if (!isHosted) this.observeTaskResult(pin, taskId, parsed.data);
         return envelope;
@@ -1578,9 +1590,9 @@ class PooledBackendController {
         this.pruneTaskPins();
         if (pending.method === TASK_LIST_METHOD) return Promise.resolve(this.listTasksReply(pending, message));
         const taskId = pending.taskId;
-        if (taskId === undefined) return Promise.resolve(errorResponse(id, TASK_NOT_FOUND_MESSAGE));
+        if (taskId === undefined) return Promise.resolve(errorResponse(id, TASK_NOT_FOUND_MESSAGE, JSON_RPC_INVALID_PARAMS));
         const pin = this.ownedTaskPin(pending, taskId);
-        if (!pin || pin !== pending.taskPin) return Promise.resolve(errorResponse(id, TASK_NOT_FOUND_MESSAGE));
+        if (!pin || pin !== pending.taskPin) return Promise.resolve(errorResponse(id, TASK_NOT_FOUND_MESSAGE, JSON_RPC_INVALID_PARAMS));
         if (pending.method === TASK_RESULT_METHOD) return this.taskResultReply(pending, message, taskId, pin);
         if (pending.method === "tasks/get" || pending.method === "tasks/cancel")
             return Promise.resolve(this.taskStatusReply(pending, message, taskId, pin));
@@ -1829,7 +1841,7 @@ class PooledBackendController {
                 if (!native || native.admissionPending || this.pending.get(entry.internalId) !== entry || entry.replyProcessing) return;
                 this.removePending(entry);
                 if (native.notAdmitted) {
-                    entry.resolve(errorResponse(entry.clientId, "Native command admission ended before launch.", -32_603));
+                    entry.resolve(errorResponse(entry.clientId, "Native command admission ended before launch."));
                     return;
                 }
                 entry.resolve(this.createTaskReply(entry, { jsonrpc: "2.0", result: { task: native.task } }));
@@ -1872,7 +1884,7 @@ class PooledBackendController {
         const id = typeof rawId === "string" || typeof rawId === "number" ? rawId : null;
         if (typeof message.method === "string") {
             if (id !== null) {
-                backend.send(errorResponse(id, "MCP client capability is not externally approved"));
+                backend.send(errorResponse(id, "MCP client capability is not externally approved", JSON_RPC_METHOD_NOT_FOUND));
                 return;
             }
             if (message.method === "notifications/tools/list_changed" && this.live === backend) {
@@ -2152,17 +2164,16 @@ class PooledBackendController {
             }
             if (!backend.hostedRecovery) return { entry: persisted };
         } else if (!backend.hostedRecovery) {
-            return { response: errorResponse(id, "Hosted native recovery is unavailable.", -32_603) };
+            return { response: errorResponse(id, "Hosted native recovery is unavailable.") };
         }
         if (backend.hostedRecovery) {
             const outcome = await index.reconcileNative(persisted, backend.hostedRecovery);
-            if (request.isAdmissionCurrent?.() === false) return { response: errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT, -32_603) };
+            if (request.isAdmissionCurrent?.() === false) return { response: errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT) };
             if (outcome.status === "unavailable") {
                 return {
                     response: errorResponse(
                         id,
-                        "Prior command submission has no verified native task receipt; its outcome is unknown. It was not replayed.",
-                        -32_603
+                        "Prior command submission has no verified native task receipt; its outcome is unknown. It was not replayed."
                     )
                 };
             }
@@ -2180,7 +2191,7 @@ class PooledBackendController {
                 };
             }
         }
-        if (recovered.status !== "settled") return { response: errorResponse(id, "Prior command recovery state is unavailable.", -32_603) };
+        if (recovered.status !== "settled") return { response: errorResponse(id, "Prior command recovery state is unavailable.") };
         return { entry: recovered };
     }
 
@@ -2226,16 +2237,16 @@ class PooledBackendController {
         request: HostedCommandRequest
     ): Promise<JsonRecord> {
         const { backend, toolName, id, goalCommand, signal } = request;
-        if (request.isAdmissionCurrent?.() === false) return errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT, -32_603);
+        if (request.isAdmissionCurrent?.() === false) return errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT);
         const recoveredEntry = await this.recoverHostedEntry(index, persisted, request);
-        if (request.isAdmissionCurrent?.() === false) return errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT, -32_603);
+        if (request.isAdmissionCurrent?.() === false) return errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT);
         if ("response" in recoveredEntry) return recoveredEntry.response;
         const recovered = recoveredEntry.entry;
         if (goalCommand?.isGoalWorkspaceRoot) {
             await this.reconcileHostedGoalCommands(goalCommand.scope, goalCommand.attempt.expectedGoalId, backend.hostedRecovery);
         }
         if (signal?.aborted) return errorResponse(id, EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE);
-        if (request.isAdmissionCurrent?.() === false) return errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT, -32_603);
+        if (request.isAdmissionCurrent?.() === false) return errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT);
         return {
             jsonrpc: "2.0",
             id,
@@ -2311,7 +2322,7 @@ class PooledBackendController {
         const { backend, toolName, parameters, id, sessionId, owner, invocation, goalCommand, changeCapture } = request;
         // No native dispatch may occur before durable preparation and authorization.
         if (!this.canCreateTask()) return { kind: "reply", response: errorResponse(id, "Backend task retention capacity unavailable") };
-        if (!backend.hostedRecovery) return { kind: "reply", response: errorResponse(id, "Hosted native admission identity unavailable.", -32_603) };
+        if (!backend.hostedRecovery) return { kind: "reply", response: errorResponse(id, "Hosted native admission identity unavailable.") };
         const deadlineMs = backend.commandTimeoutMs?.(toolName, parameters.arguments) ?? 900_000;
         const intent = await this.prepareHostedCommand(index, key, request, deadlineMs);
         // The capture belongs to the native admission from here, even if
@@ -2345,7 +2356,7 @@ class PooledBackendController {
             const taskId = receipt.data.task.taskId;
             if (taskId !== intent.submissionId?.replaceAll("-", "")) throw new Error("Hosted native task identity did not match submission.");
             pin = this.taskPins.get(taskId);
-            if (!pin) return { kind: "reply", response: errorResponse(id, "Backend task creation unavailable", -32_603) };
+            if (!pin) return { kind: "reply", response: errorResponse(id, "Backend task creation unavailable") };
             index.upsert({
                 ...intent,
                 taskId,
@@ -2402,7 +2413,7 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
     private hostedCommandCall(request: HostedCommandRequest): Promise<JsonRecord> {
         const { backend, toolName, id, owner, changeCapture, submissionKey, requestDigest } = request;
         if (request.signal?.aborted) return Promise.resolve(errorResponse(id, EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE));
-        if (request.isAdmissionCurrent?.() === false) return Promise.resolve(errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT, -32_603));
+        if (request.isAdmissionCurrent?.() === false) return Promise.resolve(errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT));
         const index = this.hostedIndex();
         if (!index) throw new Error("Hosted command recovery index is unavailable.");
         const key = hostedCommandSubmissionIdentity(owner, submissionKey);
@@ -2457,7 +2468,7 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
             const refusal = this.freshAdmissionRefusal(backend, toolName, request.parameters.arguments);
             if (refusal !== undefined) {
                 discardRejoinCapture();
-                return Promise.resolve(errorResponse(id, refusal, -32_602));
+                return Promise.resolve(errorResponse(id, refusal, JSON_RPC_INVALID_PARAMS));
             }
             creation = this.createHostedCommandTask(index, key, request);
             this.hostedCommandCreations.set(key, { owner, promise: creation });
@@ -2481,11 +2492,11 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
     ): Promise<JsonRecord> {
         const { id, owner, toolName, startedAt } = request;
         if (!(await didSettleWithin(creation, this.hostedWaitRemaining(startedAt), request.signal))) {
-            if (request.isAdmissionCurrent?.() === false) return errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT, -32_603);
+            if (request.isAdmissionCurrent?.() === false) return errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT);
             if (request.signal?.aborted) return errorResponse(id, EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE);
             const retained = index.read().get(key);
             if (!retained || retained.owner !== owner || retained.toolName !== toolName || !retained.submissionId) {
-                return errorResponse(id, "Native command admission is unverified; no retry was started.", -32_603);
+                return errorResponse(id, "Native command admission is unverified; no retry was started.");
             }
             // A durable submission identifies the eventual native task even
             // before its creation acknowledgement arrives. Do not imply that
@@ -2499,7 +2510,7 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
             );
         }
         const outcome = await creation;
-        if (request.isAdmissionCurrent?.() === false) return errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT, -32_603);
+        if (request.isAdmissionCurrent?.() === false) return errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT);
         if (outcome.kind === "reply") return { ...outcome.response, id };
         return this.waitHostedCommand(index, key, request, { taskId: outcome.taskId, pin: outcome.pin, startedAt });
     }
@@ -2516,7 +2527,7 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
     ): Promise<JsonRecord> {
         const { backend, id, sessionId, owner, signal } = request;
         const { taskId, pin, startedAt } = run;
-        if (request.isAdmissionCurrent?.() === false) return errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT, -32_603);
+        if (request.isAdmissionCurrent?.() === false) return errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT);
         const retained = index.read().get(key);
         if (retained?.status === "settled") return this.recoverHostedSubmissionReceipt(index, retained, request);
         const budget = new AbortController();
@@ -2535,7 +2546,7 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
                 waitSignal,
                 pin
             );
-            if (request.isAdmissionCurrent?.() === false) return errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT, -32_603);
+            if (request.isAdmissionCurrent?.() === false) return errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT);
             if (budget.signal.aborted && !signal?.aborted) {
                 return this.hostedPendingResponse(request, taskId, pin.createdAt, pin.statusMessage, hostedSubmissionDeadlineMs(retained));
             }
@@ -2548,7 +2559,7 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
             // regardless of whether this caller is still waiting.
             if (pin.changeCaptureSettlement && !(await didSettleWithin(pin.changeCaptureSettlement, this.hostedWaitRemaining(startedAt), signal))) {
                 if (signal?.aborted) return errorResponse(id, EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE);
-                if (request.isAdmissionCurrent?.() === false) return errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT, -32_603);
+                if (request.isAdmissionCurrent?.() === false) return errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT);
                 return this.hostedPendingResponse(
                     request,
                     taskId,
@@ -2559,11 +2570,11 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
             }
             await pin.changeCaptureSettlement;
             if (signal?.aborted) return reply;
-            if (request.isAdmissionCurrent?.() === false) return errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT, -32_603);
+            if (request.isAdmissionCurrent?.() === false) return errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT);
             this.hostedCommandTasks.delete(key);
             const settled = index.read().get(key);
             if (settled?.status !== "settled" || settled.taskId !== taskId) {
-                return errorResponse(id, "Native command result retention is unverified; retry the same submission.", -32_603);
+                return errorResponse(id, "Native command result retention is unverified; retry the same submission.");
             }
             return hostedSettledResponse(id, reply.result, taskId, pin.createdAt);
         } finally {
@@ -2598,7 +2609,7 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
             await this.rejectUnforwardedHosted(entry.backend, submissionId, entry.internalId);
             if (this.pending.get(entry.internalId) === entry) {
                 this.removePending(entry);
-                entry.resolve(errorResponse(entry.clientId, "Native command registration is unverified; no command was forwarded.", -32_603));
+                entry.resolve(errorResponse(entry.clientId, "Native command registration is unverified; no command was forwarded."));
                 this.armIdleTimer();
             }
             return;
@@ -2613,7 +2624,7 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
             await this.rejectUnforwardedHosted(entry.backend, submissionId, entry.internalId);
             if (this.pending.get(entry.internalId) === entry) {
                 this.removePending(entry);
-                entry.resolve(errorResponse(entry.clientId, "Native command registration ended before forwarding.", -32_603));
+                entry.resolve(errorResponse(entry.clientId, "Native command registration ended before forwarding."));
                 this.armIdleTimer();
             }
             return;
@@ -2641,7 +2652,7 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
                 // late registration cannot send, and only authoritative
                 // native rejection (including owned close) settles the fence.
                 this.removePending(entry);
-                entry.resolve(errorResponse(entry.clientId, "Native command registration timed out before forwarding.", -32_603));
+                entry.resolve(errorResponse(entry.clientId, "Native command registration timed out before forwarding."));
                 this.armIdleTimer();
             } else {
                 // A forwarded request may have been admitted. Keep its
@@ -2704,7 +2715,7 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
         if (signal?.aborted) return { message: EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE };
         if (isTaskCreation && !this.canCreateTask()) return { message: "Backend task retention capacity unavailable" };
         if (hostedSubmissionId !== undefined && (this.closing || this.live !== backend || isAdmissionCurrent?.() === false)) {
-            return { message: "Native command backend ended before forwarding.", code: -32_603 };
+            return { message: "Native command backend ended before forwarding." };
         }
         return null;
     }
@@ -2761,7 +2772,7 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
             this.pruneTaskPins();
             taskPin = taskId === undefined ? undefined : this.taskPins.get(taskId);
             if (!taskPin || taskPin !== expectedTaskPin || taskPin.backend !== backend || taskPin.owner !== taskOwnerId)
-                return errorResponse(clientId, TASK_NOT_FOUND_MESSAGE);
+                return errorResponse(clientId, TASK_NOT_FOUND_MESSAGE, JSON_RPC_INVALID_PARAMS);
         }
         if (hostedSubmissionId !== undefined && (!createsTask || !backend.hostedRecovery)) {
             throw new Error("Hosted native submission registration unavailable.");
@@ -3153,7 +3164,7 @@ controller; never relay resource operations to arbitrary backends.
                     await this.ensureStarted();
                 }
             } catch (error) {
-                return errorResponse(id, error instanceof Error ? error.message : "Backend failed to start");
+                return failureResponse(id, error, "Backend failed to start");
             }
         }
         const init = this.cachedInitialize!;
@@ -3176,7 +3187,7 @@ controller; never relay resource operations to arbitrary backends.
             const tools = await this.fetchFilteredTools();
             return { jsonrpc: "2.0", id, result: { tools } };
         } catch (error) {
-            return errorResponse(id, error instanceof Error ? error.message : "Failed to list MCP tools");
+            return failureResponse(id, error, "Failed to list MCP tools");
         }
     }
 
@@ -3188,8 +3199,9 @@ controller; never relay resource operations to arbitrary backends.
         signal: AbortSignal | undefined
     ): Promise<JsonRecord> {
         const parameters = isRecord(message.params) ? message.params : {};
-        if (method === "resources/read" && parameters.uri !== GOAL_UI_URI) return errorResponse(id, "MCP resource is not externally approved");
-        if (parameters.cursor !== undefined) return errorResponse(id, "Invalid resource cursor", -32_602);
+        if (method === "resources/read" && parameters.uri !== GOAL_UI_URI)
+            return errorResponse(id, "MCP resource is not externally approved", JSON_RPC_METHOD_NOT_FOUND);
+        if (parameters.cursor !== undefined) return errorResponse(id, "Invalid resource cursor", JSON_RPC_INVALID_PARAMS);
         if (method === "resources/templates/list") return { jsonrpc: "2.0", id, result: { resourceTemplates: [] } };
         this.activeCalls += 1;
         this.clearIdleTimer();
@@ -3213,7 +3225,7 @@ controller; never relay resource operations to arbitrary backends.
                 ? this.approvedResourceListResponse(id, response.result)
                 : this.approvedResourceContentResponse(id, response.result);
         } catch (error) {
-            return errorResponse(id, error instanceof Error ? error.message : "Failed to read approved UI resource");
+            return failureResponse(id, error, "Failed to read approved UI resource");
         } finally {
             this.activeCalls = Math.max(0, this.activeCalls - 1);
             this.armIdleTimer();
@@ -3257,7 +3269,8 @@ controller; never relay resource operations to arbitrary backends.
             const role = "role" in this.spec ? this.spec.role : correlation?.role;
             return errorResponse(
                 id,
-                role && typeof toolName === "string" ? roleToolRefusal(role, this.spec.server, toolName) : "Tool is not enabled for this role"
+                role && typeof toolName === "string" ? roleToolRefusal(role, this.spec.server, toolName) : "Tool is not enabled for this role",
+                JSON_RPC_METHOD_NOT_FOUND
             );
         }
         if (owner === null && parameters?.task !== undefined) {
@@ -3309,7 +3322,7 @@ controller; never relay resource operations to arbitrary backends.
                         : runCall()
                 );
             } catch (error) {
-                return errorResponse(id, error instanceof Error ? error.message : "External MCP call failed");
+                return failureResponse(id, error, "External MCP call failed");
             }
             this.publishToolCallObservations({
                 conversation,
@@ -3583,7 +3596,7 @@ changes the tool reply.
                 isLocal
                     ? "idempotencyKey is not a key a running result named; no command was started."
                     : "A valid idempotencyKey is required for a hosted command submission; no command was started.",
-                -32_602
+                JSON_RPC_INVALID_PARAMS
             );
         }
         const { [HOSTED_COMMAND_SUBMISSION_KEY]: _submission, ...commandArguments } = arguments_;
@@ -3673,7 +3686,7 @@ changes the tool reply.
         return hasFailed
             ? {
                   status: "error",
-                  errorType: responseError?.code === -32_602 ? "invalid_arguments" : "tool_error",
+                  errorType: responseError?.code === JSON_RPC_INVALID_PARAMS ? "invalid_arguments" : "tool_error",
                   ...(goalContinuation && { goalContinuation })
               }
             : {
@@ -3704,7 +3717,7 @@ tasks its caller created.
             this.pruneTaskPins();
             // Not found, whether it never existed or belongs to someone else.
             requestedPin = named === undefined ? undefined : this.taskPins.get(named);
-            if (!requestedPin || requestedPin.owner !== owner) return errorResponse(id, TASK_NOT_FOUND_MESSAGE);
+            if (!requestedPin || requestedPin.owner !== owner) return errorResponse(id, TASK_NOT_FOUND_MESSAGE, JSON_RPC_INVALID_PARAMS);
         }
         const taskConversation = this.chatgptSessions && isRecord(message.params) ? chatgptConversationKey(message.params._meta) : null;
         const taskObserved = taskConversation
@@ -3750,7 +3763,7 @@ tasks its caller created.
             }
             return observedReply;
         } catch (error) {
-            return errorResponse(id, error instanceof Error ? error.message : "External MCP request failed");
+            return failureResponse(id, error, "External MCP request failed");
         } finally {
             taskObserved?.finish();
             this.activeCalls = Math.max(0, this.activeCalls - 1);
@@ -3982,7 +3995,11 @@ tasks its caller created.
         // controller; never relay resource operations to arbitrary backends.
         const approvedResourceMethod = this.isApprovedResourceMethod(method);
         if (!this.isApprovedMethod(method, approvedResourceMethod)) {
-            return Promise.resolve(id !== null && typeof method === "string" ? errorResponse(id, "MCP capability is not externally approved") : null);
+            return Promise.resolve(
+                id !== null && typeof method === "string"
+                    ? errorResponse(id, "MCP capability is not externally approved", JSON_RPC_METHOD_NOT_FOUND)
+                    : null
+            );
         }
 
         if (method === "notifications/initialized") {

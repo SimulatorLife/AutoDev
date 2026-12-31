@@ -1543,7 +1543,6 @@ function serviceFixture(root: string) {
         portFree: () => true,
         drainCommands: async (pid) => {
             events.push(`drain ${pid}`);
-            return "drained";
         },
         wait: async ({ probe }) => probe(),
         run: (command, arguments_) => {

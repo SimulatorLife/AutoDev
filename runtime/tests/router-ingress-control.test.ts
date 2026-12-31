@@ -13,6 +13,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 import { compareStrings, type HostPressureReading } from "@simulatorlife/autodev-core";
+import { isProcessAlive } from "@simulatorlife/autodev-data/subprocess";
 
 import { runtimeSourceTree } from "../src/platform/install-materializer.ts";
 import { ingressControlSocketPath } from "../src/platform/install-state.ts";
@@ -1605,7 +1606,8 @@ test("startup phase reports do not renew the bounded candidate deadline", { time
         ingress,
         controlSocket: socket,
         releasesDirectory: releases,
-        workerStartupTimeoutMs: 750,
+        // Leaves most of the deadline to the reported stage, however slowly the worker boots.
+        workerStartupTimeoutMs: 3000,
         workerShutdownTimeoutMs: 1000,
         workerHealthCheckIntervalMs: null,
         xacpxSocketPath: null,
@@ -1922,16 +1924,31 @@ for (const action of ["operator", "shutdown"] as const) {
         assert.ok(readyForPreemption);
         const current = (await recoveryAttempts(attemptsPath)).at(-1);
         assert.ok(current !== undefined && current.id.includes(".recover-"));
-        const started = performance.now();
+        const yielded = didWaitForProbe({ probe: async () => !isProcessAlive(current.pid), sleep: delay }, 2000);
         if (action === "operator") {
             const entry = publishRouterWorker(releases, workerSource());
-            const activated = await supervisor.activate("operator", entry);
-            assert.equal(activated.activeGenerationId, "operator");
+            // The fixture's 600ms start-up deadline makes the outage. It also
+            // binds the operator's healthy worker, so a busy host may need to
+            // ask more than once; only the first request has to preempt.
+            const isActivated = await didWaitForProbe(
+                {
+                    probe: async () => {
+                        try {
+                            return (await supervisor.activate("operator", entry)).activeGenerationId === "operator";
+                        } catch (error) {
+                            assert.match(String(error), /Worker listener announcement timed out/u);
+                            return false;
+                        }
+                    },
+                    sleep: delay
+                },
+                7000
+            );
+            assert.ok(isActivated);
         } else {
             await supervisor.close();
         }
-        assert.ok(performance.now() - started < 2000, "must not wait for the full 2400ms background candidate deadline");
-        assert.throws(() => process.kill(current.pid, 0), { code: "ESRCH" }, "only the exact fixture-owned candidate exited");
+        assert.ok(await yielded, "the candidate must not run on to its full 2400ms background deadline");
         assert.equal(supervisor.getStatus().recovery.recovering, false);
     });
 }

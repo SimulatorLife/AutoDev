@@ -438,6 +438,11 @@ Options one warm hosted workspace may declare.
 */
 interface WarmScriptHarnessOptions {
     /**
+    How long a call waits before it answers with a running receipt. Tests of a
+    settled outcome raise it, so that a slow host cannot answer early.
+    */
+    readonly responseBudgetMs?: number;
+    /**
     Scripts the Commands service no longer declares while the gateway still
     sees them declared. This reproduces the window in which a script is
     withdrawn between the gateway's fresh-admission check and the service's
@@ -612,7 +617,7 @@ async function createWarmScriptHarness(t: TestContext, prefix: string, options: 
                 }
             }
         },
-        { gatewayEnv: environment, commandsScheduler: service.scheduler, admission, hostedResponseBudgetMs: 2000 }
+        { gatewayEnv: environment, commandsScheduler: service.scheduler, admission, hostedResponseBudgetMs: options.responseBudgetMs ?? 2000 }
     );
     t.after(() => pool.close());
 
@@ -791,6 +796,7 @@ scope's admission capacity.
 */
 test("hosted submissions that end before native admission are released once the hosted index holds them", { timeout: 120_000 }, async (t) => {
     const harness = await createWarmScriptHarness(t, "autodev-hosted-not-admitted-", {
+        responseBudgetMs: 60_000,
         serviceWithdrawnScripts: ["build"]
     });
     harness.declareScripts({
@@ -841,6 +847,7 @@ submission, even while that submission ends before native admission.
 */
 test("concurrent callers of one hosted submission key observe one outcome", { timeout: 60_000 }, async (t) => {
     const harness = await createWarmScriptHarness(t, "autodev-hosted-concurrent-", {
+        responseBudgetMs: 60_000,
         serviceWithdrawnScripts: ["build"]
     });
     harness.declareScripts({ build: { description: "Build workspace", args: ["--fast"] } });

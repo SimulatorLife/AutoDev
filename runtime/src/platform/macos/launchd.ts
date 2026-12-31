@@ -29,16 +29,18 @@ export function launchdJobPid(printOutput: string): number | null {
 const LAUNCHD_PLIST_LINE_PATTERN = /^\s*path = (\/.+\.plist)$/mu;
 
 /**
-The launch agent a loaded job came from, when it still exists and belongs to a
-home other than `home`. A label is global to the user, but an installation
-owns only the jobs of its own home.
+What a loaded job came from when that is not `home`, or null when this home may
+unload it. A label is global to the user, but an installation owns only the jobs
+of its own home. A process outlives the launch agent it started from, so a
+deleted or unreadable origin leaves only a job that is not running unowned.
 */
-function foreignLaunchAgent(printOutput: string, home: string): string | null {
+function foreignJobOrigin(printOutput: string, home: string): string | null {
+    const isRunning = launchdJobPid(printOutput) !== null;
     const plist = LAUNCHD_PLIST_LINE_PATTERN.exec(printOutput)?.[1];
-    if (!plist || !existsSync(plist)) return null;
-    const directory = path.join(home, "Library", "LaunchAgents");
-    const owned = existsSync(directory) ? realpathSync(directory) : directory;
-    return realpathSync(path.dirname(plist)) === owned ? null : plist;
+    if (!plist) return isRunning ? "an unreadable launch agent" : null;
+    const resolved = (directory: string): string => (existsSync(directory) ? realpathSync(directory) : directory);
+    if (resolved(path.dirname(plist)) === resolved(path.join(home, "Library", "LaunchAgents"))) return null;
+    return isRunning || existsSync(plist) ? plist : null;
 }
 
 export class LaunchdError extends Error {
@@ -117,7 +119,7 @@ export class LaunchdClient {
     }
 
     private assertOwned(label: string, printOutput: string): void {
-        const foreign = this.home === undefined ? null : foreignLaunchAgent(printOutput, this.home);
+        const foreign = this.home === undefined ? null : foreignJobOrigin(printOutput, this.home);
         if (foreign) throw new LaunchdError(`${label} belongs to another installation (${foreign}); it was left running`);
     }
 

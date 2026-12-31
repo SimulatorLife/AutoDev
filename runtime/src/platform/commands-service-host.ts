@@ -37,6 +37,12 @@ import { doesLaunchAgentMatch, type LaunchAgentValues, renderLaunchAgent, resolv
 import { LaunchdClient, launchdJobPid } from "./macos/launchd.ts";
 import { failureDetail, installedServiceRunner, serviceSearchPath } from "./mcp-gateway-service.ts";
 import { currentRuntimeSourceGeneration } from "./runtime-source-generation.ts";
+import {
+    defaultServiceReplacementDependencies,
+    drainServiceForReplacement,
+    replacementStatusFile,
+    serveReplacementDrain
+} from "./service-replacement.ts";
 import { sleep } from "./sleep.ts";
 
 /**
@@ -330,6 +336,10 @@ export interface CommandsServiceHostDependencies {
   Whether the service's socket answers.
   */
     readonly probe: (socketPath: string) => Promise<boolean>;
+    /**
+  Return once this service process runs no command and starts none.
+  */
+    readonly drainCommands: (pid: number, codexHome: string) => Promise<void>;
     readonly wait: typeof didWaitForProbe;
     readonly sleep: (ms: number) => Promise<void>;
 }
@@ -345,6 +355,12 @@ export function defaultCommandsServiceHostDependencies(): CommandsServiceHostDep
         socketDirectory: commandsServiceHostSocketDirectory,
         startService: startRuntimeCommandsService,
         probe: (socketPath) => doesCommandsServiceSocketAnswer(socketPath),
+        drainCommands: (pid, codexHome) =>
+            drainServiceForReplacement(
+                pid,
+                { service: "Runtime Commands service", file: replacementStatusFile(commandsServiceHostDirectory(codexHome)) },
+                defaultServiceReplacementDependencies(writeLine)
+            ),
         wait: didWaitForProbe,
         sleep
     };
@@ -484,8 +500,9 @@ Reconcile the Runtime Commands service host: provision its protected
 state, publish its job and prove that it serves.
 
 A reconcile that finds the installed host already serving its current
-generation changes nothing. A candidate that fails leaves the previous
-service running.
+generation changes nothing. A replaced service first finishes the commands it
+runs; one that cannot, or a candidate that fails, leaves the previous service
+running.
 */
 export async function ensureCommandsServiceHost(
     paths: CommandsServiceHostPaths,
@@ -519,6 +536,10 @@ export async function ensureCommandsServiceHost(
     let isStopped = false;
     let stage = "staging";
     try {
+        // Stopping this service cancels every command it runs.
+        stage = "command drain";
+        const runningPid = wasRunning ? launchdJobPid(launchd.print(COMMANDS_SERVICE_HOST_LABEL)) : null;
+        if (runningPid !== null) await dependencies.drainCommands(runningPid, paths.codexHome);
         stage = "launchd stop";
         launchd.bootout(COMMANDS_SERVICE_HOST_LABEL);
         isStopped = true;
@@ -632,7 +653,12 @@ export async function runCommandsServiceHost(
         return 1;
     }
     writeLine("AutoDev Runtime Commands service serving: " + state.socketPath);
+    const replacement = serveReplacementDrain({
+        file: replacementStatusFile(commandsServiceHostDirectory(paths.codexHome)),
+        scheduler: service.scheduler
+    });
     await waitForStopSignal();
+    replacement.close();
     await service.close();
     return 0;
 }

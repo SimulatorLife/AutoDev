@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { once } from "node:events";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -8,11 +9,11 @@ import test from "node:test";
 import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
 import type { CommandResult } from "../src/mcp/commands-catalogue.ts";
 import {
-    defaultGatewayReplacementDrainDependencies,
-    drainGatewayForReplacement,
-    type GatewayReplacementDrainDependencies,
-    serveGatewayReplacementDrain
-} from "../src/platform/mcp-gateway-replacement.ts";
+    defaultServiceReplacementDependencies,
+    drainServiceForReplacement,
+    serveReplacementDrain,
+    type ServiceReplacementDependencies
+} from "../src/platform/service-replacement.ts";
 import { privateRead, privateWrite } from "../src/shared/private-service-files.ts";
 
 interface ReplacementStatus {
@@ -91,7 +92,7 @@ test(
         const file = path.join(directory, "replacement.json");
         const scheduler = new CommandScheduler();
         const host = fakeProcess(4242);
-        const drain = serveGatewayReplacementDrain({
+        const drain = serveReplacementDrain({
             file,
             scheduler,
             leaseMs: 50,
@@ -120,7 +121,7 @@ test(
             assert.ok(draining?.settlesBy && draining.settlesBy > Date.now());
             assert.equal(
                 (await submit(scheduler, "/workspace/b", async () => result())).result.stderr,
-                "Command not started: the MCP gateway is being replaced by an installation. Nothing ran; resubmit it once the gateway restarts."
+                "Command not started: the service that runs commands is being replaced by an installation. Nothing ran; resubmit it once the installation finishes."
             );
             finish.resolve(result());
             assert.equal((await running).result.status, "succeeded");
@@ -141,14 +142,14 @@ test(
 function scripted(
     statuses: readonly (ReplacementStatus | null)[],
     file: string,
-    options: { readonly clock?: number[]; readonly alive?: boolean } = {}
+    options: { readonly clock?: number[]; readonly alive?: boolean; readonly running?: readonly (number | null)[] } = {}
 ) {
     const signalled: number[] = [];
     const logged: string[] = [];
     let sleeps = 0;
     const write = (status: ReplacementStatus | null): void => privateWrite(file, status ? JSON.stringify(status) : "");
     write(statuses[0] ?? null);
-    const dependencies: GatewayReplacementDrainDependencies = {
+    const dependencies: ServiceReplacementDependencies = {
         signal: (pid) => {
             signalled.push(pid);
             return options.alive ?? true;
@@ -156,6 +157,10 @@ function scripted(
         sleep: async () => {
             sleeps += 1;
             write(statuses[Math.min(sleeps, statuses.length - 1)] ?? null);
+        },
+        runningCommands: async () => {
+            assert.ok(options.running, "a service that advertises its drain is not observed from outside");
+            return options.running[Math.min(sleeps, options.running.length - 1)] ?? null;
         },
         now: () => options.clock?.[Math.min(sleeps, options.clock.length - 1)] ?? 0,
         log: (line) => {
@@ -181,23 +186,69 @@ test(
             [status("serving"), status("draining", 2, 1000), status("draining", 1, 1000), status("drained")],
             file
         );
-        assert.equal(await drainGatewayForReplacement(77, file, dependencies), "drained");
+        await drainServiceForReplacement(77, { service: "MCP gateway", file }, dependencies);
         assert.deepEqual(signalled, [77, 77, 77]);
         assert.deepEqual(logged, [
-            "Waiting for 2 running MCP gateway commands to finish before replacing the gateway",
-            "Waiting for 1 running MCP gateway command to finish before replacing the gateway"
+            "Waiting for 2 running commands to finish before replacing the MCP gateway",
+            "Waiting for 1 running command to finish before replacing the MCP gateway"
         ]);
     })
 );
 
 test(
-    "the installer never signals a gateway that does not advertise the drain",
+    "a service that offers no drain is never signalled, and is released only once none of its commands runs",
     withDirectory(async (directory) => {
-        const file = path.join(directory, "replacement.json");
+        const target = { service: "Runtime Commands service", file: path.join(directory, "replacement.json") };
         for (const advertised of [null, status("serving", 0, null, 78)]) {
-            const { dependencies, signalled } = scripted([advertised], file);
-            assert.equal(await drainGatewayForReplacement(77, file, dependencies), "unsupported");
+            const { dependencies, signalled, logged } = scripted([advertised], target.file, { running: [2, 2, 1, 0] });
+            await drainServiceForReplacement(77, target, dependencies);
             assert.deepEqual(signalled, []);
+            assert.deepEqual(logged, [
+                "Waiting for 2 running commands to finish before replacing the Runtime Commands service",
+                "Waiting for 1 running command to finish before replacing the Runtime Commands service"
+            ]);
+        }
+        const busy = scripted([null], target.file, { running: [1], clock: [0, 599_999, 600_000] });
+        await assert.rejects(drainServiceForReplacement(77, target, busy.dependencies), /still runs 1 command; it was left running/u);
+        const unobservable = scripted([null], target.file, { running: [null] });
+        await assert.rejects(drainServiceForReplacement(77, target, unobservable.dependencies), /could not be observed; it was left running/u);
+    })
+);
+
+test(
+    "the commands of a real process are its supervisor descendants",
+    { timeout: 20_000 },
+    withDirectory(async (directory) => {
+        const supervisor = path.join(directory, "command-supervisor.ts");
+        writeFileSync(supervisor, "process.send?.('up'); process.on('message', () => process.exit(0)); setInterval(() => {}, 1000);");
+        const service = spawn(
+            process.execPath,
+            [
+                "--input-type=module",
+                "-e",
+                `
+        import { fork, spawn } from "node:child_process";
+        spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+        const command = fork(${JSON.stringify(supervisor)}, { detached: true, execArgv: [] });
+        command.once("message", () => process.send("running"));
+        command.once("exit", () => process.send("ended"));
+        process.on("message", () => command.send("stop"));
+        process.once("SIGTERM", () => process.exit(0));
+        `
+            ],
+            { stdio: ["ignore", "inherit", "inherit", "ipc"], detached: true }
+        );
+        const { runningCommands } = defaultServiceReplacementDependencies(() => {});
+        try {
+            await once(service, "message");
+            assert.equal(await runningCommands(service.pid!), 1);
+            service.send("stop");
+            await once(service, "message");
+            assert.equal(await runningCommands(service.pid!), 0, "another child of the service is not a command");
+        } finally {
+            const exited = once(service, "exit");
+            process.kill(-service.pid!, "SIGTERM");
+            await exited;
         }
     })
 );
@@ -207,7 +258,10 @@ test(
     withDirectory(async (directory) => {
         const file = path.join(directory, "replacement.json");
         const { dependencies } = scripted([status("serving"), status("draining", 1, 1000)], file, { clock: [0, 500, 1000, 1000 + 30_001] });
-        await assert.rejects(drainGatewayForReplacement(77, file, dependencies), /did not settle by their deadlines; the gateway was left running/u);
+        await assert.rejects(
+            drainServiceForReplacement(77, { service: "MCP gateway", file }, dependencies),
+            /did not settle by their deadlines; it was left running/u
+        );
     })
 );
 
@@ -218,9 +272,13 @@ test(
         const stuck = scripted([status("serving"), status("draining")], file, {
             clock: [0, 0, 30_001]
         });
-        await assert.rejects(drainGatewayForReplacement(77, file, stuck.dependencies), /did not finish draining its commands/u);
+        await assert.rejects(
+            drainServiceForReplacement(77, { service: "MCP gateway", file }, stuck.dependencies),
+            /did not finish draining its commands/u
+        );
         const gone = scripted([status("serving")], file, { alive: false });
-        assert.equal(await drainGatewayForReplacement(77, file, gone.dependencies), "exited");
+        await drainServiceForReplacement(77, { service: "MCP gateway", file }, gone.dependencies);
+        assert.deepEqual(gone.signalled, [77], "a process that already ended has nothing to wait for");
     })
 );
 
@@ -229,7 +287,7 @@ test(
     { timeout: 20_000 },
     withDirectory(async (directory) => {
         const file = path.join(directory, "replacement.json");
-        const module = path.resolve(import.meta.dirname, "../src/platform/mcp-gateway-replacement.ts");
+        const module = path.resolve(import.meta.dirname, "../src/platform/service-replacement.ts");
         const scheduler = path.resolve(import.meta.dirname, "../src/mcp/command-scheduler.ts");
         // One running command that settles 1.5s after the drain begins.
         const child = spawn(
@@ -239,7 +297,7 @@ test(
                 "-e",
                 `
         const { CommandScheduler } = await import(${JSON.stringify(scheduler)});
-        const { serveGatewayReplacementDrain } = await import(${JSON.stringify(module)});
+        const { serveReplacementDrain } = await import(${JSON.stringify(module)});
         const scheduler = new CommandScheduler();
         let settle;
         const running = scheduler.submit({
@@ -248,7 +306,7 @@ test(
           authorize() {}, acquire: () => ({ noteCommand() {}, release() {} }),
           run: () => new Promise((resolve) => { settle = resolve; })
         });
-        const drain = serveGatewayReplacementDrain({ file: ${JSON.stringify(file)}, scheduler });
+        const drain = serveReplacementDrain({ file: ${JSON.stringify(file)}, scheduler });
         process.once("SIGUSR2", () => setTimeout(() => settle({
           commandId: "test", status: "succeeded", exitCode: 0, durationMs: 1,
           stdout: "", stderr: "", outputTruncated: false
@@ -272,17 +330,16 @@ test(
                 await new Promise((resolve) => setTimeout(resolve, 25));
             }
             const logged: string[] = [];
-            const outcome = await drainGatewayForReplacement(
+            await drainServiceForReplacement(
                 child.pid!,
-                file,
-                defaultGatewayReplacementDrainDependencies((line) => {
+                { service: "MCP gateway", file },
+                defaultServiceReplacementDependencies((line) => {
                     logged.push(line);
                 })
             );
-            assert.equal(outcome, "drained");
             // The command finished with its real result; nothing was cancelled.
             assert.equal(stdout, "succeeded\n");
-            assert.deepEqual(logged, ["Waiting for 1 running MCP gateway command to finish before replacing the gateway"]);
+            assert.deepEqual(logged, ["Waiting for 1 running command to finish before replacing the MCP gateway"]);
         } finally {
             const exited = new Promise((resolve) => child.once("exit", resolve));
             child.kill("SIGTERM");

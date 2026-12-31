@@ -322,14 +322,14 @@ test("a quiescing scheduler finishes running work and launches nothing new", asy
     assert.equal(notStarted.result.status, "infrastructure_error");
     assert.equal(
         notStarted.result.stderr,
-        "Command not started: the MCP gateway is being replaced by an installation. Nothing ran; resubmit it once the gateway restarts."
+        "Command not started: the service that runs commands is being replaced by an installation. Nothing ran; resubmit it once the installation finishes."
     );
     assert.equal(notStarted.cleanupVerified, true);
     // A disjoint workspace would otherwise launch at once.
     const disjoint = await scheduler.submit(request("/workspace/b", "build"));
     assert.equal(
         disjoint.result.stderr,
-        "Command not started: the MCP gateway is being replaced by an installation. Nothing ran; resubmit it once the gateway restarts."
+        "Command not started: the service that runs commands is being replaced by an installation. Nothing ran; resubmit it once the installation finishes."
     );
     // An equivalent request still joins the running execution.
     const joining = Promise.withResolvers<void>();

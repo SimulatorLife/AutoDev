@@ -133,16 +133,26 @@ test("an owner that appears while the fences close prevents the commit and retur
     await maintenance.release(request);
 });
 
-test("expiry reopens a draining and a committed ingress, and a renewal outlives the first lease", async () => {
+test("expiry reopens a draining and a committed ingress, and a renewal outlives the first lease", async (t) => {
+    // The lease reads both clocks, so the test owns both.
+    let clock = 0;
+    t.mock.method(performance, "now", () => clock);
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const pass = async (milliseconds: number): Promise<void> => {
+        clock += milliseconds;
+        t.mock.timers.tick(milliseconds);
+        await new Promise((resolve) => setImmediate(resolve));
+    };
     for (const isCommitting of [false, true]) {
         const { maintenance, request, state } = fakeOwners();
         maintenance.prepare(request, 150);
-        await delay(100);
+        await pass(100);
         if (isCommitting) assert.equal((await maintenance.commit(request, 150)).state, "committed");
         else maintenance.prepare(request, 150);
-        await delay(100);
+        await pass(149);
         assert.notEqual(state.admission, "open", "the renewed lease is still held");
-        assert.ok(await didEventually(async () => state.admission === "open", 2000));
+        await pass(1);
+        assert.equal(state.admission, "open");
         assert.equal(maintenance.isCommitted(), false);
         await assert.rejects(maintenance.commit(request), refusal("maintenance_not_prepared"));
         assert.throws(() => maintenance.prepare(request), refusal("maintenance_not_prepared"));

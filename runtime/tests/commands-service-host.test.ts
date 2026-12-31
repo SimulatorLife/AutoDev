@@ -14,6 +14,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 
@@ -42,8 +43,10 @@ import {
     isCommandsServiceHostReady,
     readCommandsServiceHostSecret,
     readCommandsServiceHostState,
+    runCommandsServiceHost,
     stopCommandsServiceHost
 } from "../src/platform/commands-service-host.ts";
+import { defaultServiceReplacementDependencies, drainServiceForReplacement, replacementStatusFile } from "../src/platform/service-replacement.ts";
 import type { ProbeWaitDependencies } from "../src/shared/bounded-wait.ts";
 import { createShortTemporaryDirectory } from "../src/shared/short-temporary-directory.ts";
 import { createProcessFixtureScope } from "./support/commands-service-process-fixture.ts";
@@ -173,6 +176,9 @@ function createHostFixture(fixtureOptions: { readonly runRealService?: boolean }
             serviceStartup = undefined;
             if (startup) liveService = await startup;
             return doesCommandsServiceSocketAnswer(socketPath);
+        },
+        drainCommands: async (pid) => {
+            calls.push(`drain ${pid}`);
         },
         wait: async (waitDependencies: ProbeWaitDependencies) => {
             await waitDependencies.sleep(0);
@@ -355,6 +361,71 @@ test("generation replacement restarts the real Runtime Commands service with cur
     await upgradedClient.connect(new CommandsServiceClientTransport({ socketPath: upgraded.socketPath, token: upgradedToken }));
     assert.ok((await upgradedClient.listTools()).tools.some((tool) => tool.name === "test"));
     await upgradedClient.close();
+});
+
+test("a replaced service finishes its commands before it is stopped, or is not stopped", async (t) => {
+    const fixture = createHostFixture();
+    t.after(() => fixture.cleanup());
+    const first = await ensureCommandsServiceHost(fixture.paths, fixture.dependencies);
+    assert.deepEqual(fixture.calls, ["bootout", "enable", "bootstrap"], "nothing runs before the first start");
+    const plist = readFileSync(commandsServiceHostLaunchAgentPath(fixture.paths), "utf8");
+    fixture.publishGeneration(".src-fedcba9876543210");
+    fixture.calls.length = 0;
+    await assert.rejects(
+        ensureCommandsServiceHost(fixture.paths, {
+            ...fixture.dependencies,
+            drainCommands: async () => {
+                throw new Error("fixture commands did not settle");
+            }
+        }),
+        /\(command drain\): fixture commands did not settle; the previous service configuration was retained/u
+    );
+    assert.deepEqual(fixture.calls, [], "the serving job is untouched");
+    assert.deepEqual(readCommandsServiceHostState(fixture.paths.codexHome), first);
+    assert.equal(readFileSync(commandsServiceHostLaunchAgentPath(fixture.paths), "utf8"), plist);
+    await ensureCommandsServiceHost(fixture.paths, fixture.dependencies);
+    assert.deepEqual(fixture.calls, ["drain 4242", "bootout", "enable", "bootstrap"]);
+});
+
+test("a serving host answers the installer's drain and withdraws it when it stops", async (t) => {
+    const fixture = createHostFixture();
+    t.after(() => fixture.cleanup());
+    await ensureCommandsServiceHost(fixture.paths, fixture.dependencies);
+    fixture.setServing(false);
+    let scheduler: CommandScheduler | undefined;
+    const running = runCommandsServiceHost(
+        fixture.paths,
+        {},
+        {
+            ...fixture.dependencies,
+            startService: async (options) => {
+                const service = await fixture.dependencies.startService(options);
+                ({ scheduler } = service);
+                return service;
+            }
+        }
+    );
+    // The host runs in this process, whose test runner writes a report on the drain's signal.
+    const { reportOnSignal } = process.report;
+    process.report.reportOnSignal = false;
+    t.after(() => {
+        process.report.reportOnSignal = reportOnSignal;
+    });
+    const file = replacementStatusFile(commandsServiceHostDirectory(fixture.paths.codexHome));
+    for (let attempt = 0; attempt < 100 && !existsSync(file); attempt += 1) await delay(10);
+    const waited: string[] = [];
+    await drainServiceForReplacement(
+        process.pid,
+        { service: "Runtime Commands service", file },
+        defaultServiceReplacementDependencies((line) => {
+            waited.push(line);
+        })
+    );
+    assert.equal(scheduler?.quiescence().quiescent, true);
+    assert.deepEqual(waited, []);
+    process.emit("SIGTERM");
+    assert.equal(await running, 0);
+    assert.equal(existsSync(file), false);
 });
 
 test("reconciling an unchanged host changes nothing", async (t) => {

@@ -232,6 +232,17 @@ abstract class CommandsServiceTransport implements Transport {
 }
 
 /**
+Says nothing about an earlier request: only this one is known not to have arrived.
+*/
+const COMMANDS_SERVICE_ABSENT =
+    "The Runtime Commands service is not running, so this request did not reach it. An installation may be replacing the service; retry shortly.";
+
+function isServiceAbsent(error: Error): boolean {
+    const { code } = error as NodeJS.ErrnoException;
+    return code === "ENOENT" || code === "ECONNREFUSED";
+}
+
+/**
 The gateway-facing MCP client transport. It authenticates the local socket
 before allowing the SDK to initialize the MCP session.
 */
@@ -309,7 +320,8 @@ export class CommandsServiceClientTransport extends CommandsServiceTransport {
             this.socket = socket;
             socket.setEncoding("utf8");
 
-            const fail = (error: Error): void => {
+            const fail = (cause: Error): void => {
+                const error = isServiceAbsent(cause) ? new Error(COMMANDS_SERVICE_ABSENT, { cause }) : cause;
                 if (!this.ready) this.settleStart?.(error);
                 socket.destroy();
                 this.onerror?.(error);

@@ -32,7 +32,6 @@ import { MCP_SERVER_COMMANDS, MCP_SERVER_XACPX } from "../shared/tool-names.ts";
 import type { XacpxDiscoveryProbe } from "../shared/xacpx-discovery.ts";
 import { type CommandsServiceHostState, readCommandsServiceHostSecret, readCommandsServiceHostState } from "./commands-service-host.ts";
 import { httpHealthProbe } from "./health-probe.ts";
-import { gatewayReplacementStatusFile, serveGatewayReplacementDrain } from "./mcp-gateway-replacement.ts";
 import {
     BACKEND_POOL_CONFIG_FILE,
     gatewayStateSchema,
@@ -42,6 +41,7 @@ import {
     type ServicePaths,
     SUPERGATEWAY_CONFIG_FILE
 } from "./mcp-gateway-service.ts";
+import { replacementStatusFile, serveReplacementDrain } from "./service-replacement.ts";
 import { sleep } from "./sleep.ts";
 import { preflightManagedToolchain } from "./toolchain-preflight.ts";
 
@@ -126,8 +126,8 @@ export async function runMcpGatewayDaemon(
             nativeTasks: () => backendPool?.nativeTaskEvidence() ?? null,
             commandScheduler: () => (backendPool ? commandsScheduler.snapshot() : null)
         });
-        const replacement = serveGatewayReplacementDrain({
-            file: gatewayReplacementStatusFile(paths.codexHome),
+        const replacement = serveReplacementDrain({
+            file: replacementStatusFile(mcpGatewayDirectory(paths.codexHome)),
             scheduler: commandsScheduler
         });
         let closing: Promise<void> | undefined;

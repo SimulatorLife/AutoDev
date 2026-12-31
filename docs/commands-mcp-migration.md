@@ -1335,7 +1335,7 @@ Confirmed pre-change source-level gaps (independent of incident causation):
 - `chatgpt-backend-pool.ts`: hosted requests may wait 100 s inside the documented 120 s tunnel deadline; preparation, routing and delivery also consume headroom. Rejoin keys combine caller, command and normalized arguments, conflating retry/retrieval and deliberate new submission. The terminal response path consumes the index mapping before confirmed client delivery.
 - `command-task-store.ts` and `hosted-command-index.ts`: native records retain terminal results and protect uncertain admission, but a dead task-owning backend reconciles a nonterminal run to an interrupted unknown outcome. Hosted acknowledgement is internal storage transfer, not proof of client receipt.
 - `command-supervisor.ts`: loss of the private broker IPC channel aborts an active command. It records independent cleanup/non-start evidence through a protected recovery descriptor, not a durable command result independently recoverable after broker loss.
-- `platform/mcp-gateway-daemon.ts` and `platform/mcp-gateway-replacement.ts`: the gateway owns backend/pool lifetime and planned replacement currently drains commands. Gateway failure remains an execution failure domain; preserve the existing authenticated drain mechanism for replacement of the actual execution owner.
+- `platform/mcp-gateway-daemon.ts` and `platform/service-replacement.ts`: the gateway owns backend/pool lifetime, and planned replacement of the gateway or of the Runtime Commands service drains its commands first. Gateway failure remains an execution failure domain; preserve the existing authenticated drain mechanism for replacement of the actual execution owner.
 
 Implementation order (keep one authority at each boundary):
 

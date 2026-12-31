@@ -96,7 +96,7 @@ test("an installation never unloads or disables a job that another home's launch
         mkdirSync(path.dirname(plist(home)), { recursive: true });
         writeFileSync(plist(home), "");
     }
-    const unload = (loadedFrom: string, action: "bootout" | "disable") => {
+    const unload = (loadedFrom: string, action: "bootout" | "disable", isRunning = false) => {
         let isLoaded = true;
         const changes: string[] = [];
         const client = new LaunchdClient({
@@ -104,7 +104,7 @@ test("an installation never unloads or disables a job that another home's launch
                 if (verb !== "print") changes.push(verb);
                 if (verb === "bootout") isLoaded = false;
                 return {
-                    stdout: `gui/501/com.autodev.router = {\n\tpath = ${loadedFrom}\n}`,
+                    stdout: `gui/501/com.autodev.router = {\n\tpath = ${loadedFrom}\n${isRunning ? "\tpid = 42\n" : ""}}`,
                     stderr: "",
                     status: verb !== "print" || isLoaded ? 0 : 113
                 };
@@ -118,7 +118,10 @@ test("an installation never unloads or disables a job that another home's launch
     for (const action of ["bootout", "disable"] as const) {
         assert.throws(() => unload(plist("theirs"), action), /belongs to another installation .*theirs.*left running/u);
         assert.deepEqual(unload(plist("mine"), action), [action]);
-        assert.deepEqual(unload(plist("removed"), action), [action], "a job whose home is gone belongs to nobody");
+        assert.deepEqual(unload(plist("mine"), action, true), [action]);
+        assert.deepEqual(unload(plist("removed"), action), [action], "a stopped job whose home is gone belongs to nobody");
+        assert.throws(() => unload(plist("removed"), action, true), /removed.*left running/u, "its process outlives a deleted launch agent");
+        assert.throws(() => unload("(unknown)", action, true), /unreadable launch agent.*left running/u);
     }
 });
 

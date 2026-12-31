@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { rmSync } from "node:fs";
 import { connect, createServer, type Socket } from "node:net";
@@ -307,4 +308,33 @@ test("explicit close settles a pending client handshake and rejects overlength t
     await transport.close();
     await started;
     await assert.rejects(transport.send(PING), /not connected/u);
+});
+
+test("a service that is not running is named as such, whether its socket is gone or was left behind", async (t) => {
+    const directory = createShortTemporaryDirectory("adcs-gone-", Buffer.byteLength(SOCKET_FILE));
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    const socketPath = path.join(directory, "commands.sock");
+    const refused = async (code: string) => {
+        const transport = new CommandsServiceClientTransport({ socketPath, token: TOKEN });
+        await assert.rejects(transport.start(), (error: Error) => {
+            assert.match(error.message, /Runtime Commands service is not running, so this request did not reach it/u);
+            assert.ok(!error.message.includes(socketPath), "the private socket path stays private");
+            assert.equal((error.cause as NodeJS.ErrnoException).code, code);
+            return true;
+        });
+        await transport.close();
+    };
+    await refused("ENOENT");
+    const owner = spawn(
+        process.execPath,
+        ["-e", `require("node:net").createServer().listen(${JSON.stringify(socketPath)}, () => console.log("up"))`],
+        {
+            stdio: ["ignore", "pipe", "inherit"]
+        }
+    );
+    await once(owner.stdout, "data");
+    const exited = once(owner, "exit");
+    owner.kill("SIGKILL");
+    await exited;
+    await refused("ECONNREFUSED");
 });
