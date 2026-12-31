@@ -60,12 +60,15 @@ Give each subagent mutable scope, each task one primary implementer. Avoid concu
 Each delegated task must define:
 
 - concrete outcome and acceptance criteria
+- the exact paths and symbols to start from, and what you already established about them; when you do not know them, the one question that finds them
 - allowed read/write scope
 - important constraints and non-goals
-- expected tests, checks, or evidence
+- the checks that prove the result, sized to the change (`references/validation.md`), and nothing broader
 - repository or worktree context
 
 Delegated roles are leaves unless nested delegation is explicitly designed. Read-only roles may inspect authorized external state but must not edit, stage, commit, or push.
+
+A task that asks a worker to find its own target makes it do discovery, selection, implementation and review in one turn. Settle the target first, then delegate the edit; keep open-ended tasks for exploratory roles.
 
 Allow discovery and worker subagents to complete their assignments. Do not close or kill in-flight subagents on wait timeouts; if progress or partial evidence is urgently needed, prompt the subagent for an interim summary rather than terminating it. Reuse compatible delegated sessions when the runtime supports it; leave session allocation and cleanup to the canonical lifecycle owner.
 
