@@ -39,6 +39,7 @@ function skillsResponse(overrides: Record<string, unknown> = {}): Record<string,
                 description: "Reduce duplication.",
                 path: ".rulesync/skills/dry/SKILL.md",
                 roles: ["reviewer"],
+                roleAssignment: "explicit",
                 scope: "repo",
                 scopeLocation: "/repo/.agents/skills/dry",
                 workspace: "autodev",
@@ -63,6 +64,11 @@ test("skills contract accepts canonical read-only responses and refuses writable
         true
     );
     assert.equal(controlApiSkillsResponseSchema.safeParse(skillsResponse({ readOnly: false })).success, false);
+    const [row] = skillsResponse().skills as Record<string, unknown>[];
+    for (const roleAssignment of ["default", "unavailable"]) {
+        assert.equal(controlApiSkillsResponseSchema.safeParse(skillsResponse({ skills: [{ ...row, roleAssignment }] })).success, true);
+    }
+    assert.equal(controlApiSkillsResponseSchema.safeParse(skillsResponse({ skills: [{ ...row, roleAssignment: "everyone" }] })).success, false);
     assert.equal(controlApiSkillsResponseSchema.safeParse(skillsResponse({ executionContractRevision: "not-a-sha" })).success, false);
     assert.equal(
         controlApiSkillsResponseSchema.safeParse({
