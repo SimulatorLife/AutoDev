@@ -83,12 +83,15 @@ async function runGithubScriptBody(body: string, stubs: GithubScriptStubs): Prom
         ...arguments_: string[]
     ) => (...values: unknown[]) => Promise<unknown>;
     const function_ = new AsyncFunction("github", "context", "core", "exec", "glob", "io", "require", body);
-    const previousEnvironment: Record<string, string | undefined> = {};
+    // A github-script step sees only the env keys its workflow declares, not
+    // whatever ambient vars (e.g. AUTODEV_WORKSPACES_JSON, set by this very
+    // validation job) happen to be present in the host process -- otherwise
+    // a real repository/organization Actions variable silently overrides the
+    // fixture a test set up.
+    const previousEnvironment = { ...process.env };
     const environmentOverrides = stubs.env ?? {};
-    for (const [key, value] of Object.entries(environmentOverrides)) {
-        previousEnvironment[key] = process.env[key];
-        process.env[key] = value;
-    }
+    for (const key of Object.keys(process.env)) delete process.env[key];
+    Object.assign(process.env, environmentOverrides);
     try {
         return await function_(
             stubs.github ?? {},
@@ -100,10 +103,8 @@ async function runGithubScriptBody(body: string, stubs: GithubScriptStubs): Prom
             githubScriptRequire
         );
     } finally {
-        for (const [key, value] of Object.entries(previousEnvironment)) {
-            if (value === undefined) delete process.env[key];
-            else process.env[key] = value;
-        }
+        for (const key of Object.keys(process.env)) delete process.env[key];
+        Object.assign(process.env, previousEnvironment);
     }
 }
 

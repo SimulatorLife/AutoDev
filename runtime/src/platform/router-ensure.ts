@@ -78,6 +78,7 @@ export interface StartedLauncher {
 
 export interface RouterEnsureDependencies {
     readonly launchd: LaunchdClient;
+    readonly launchdAvailable: () => boolean;
     readonly probe: () => Promise<boolean>;
     /**
     The bounded OS observations. An unavailable observation is never read
@@ -200,6 +201,7 @@ export function createDefaultRouterEnsureDependencies(options: RouterEnsureOptio
     const probeUrl = serviceEndpointUrl(options.routerHost, options.routerPort, "/health/liveliness");
     return {
         launchd: new LaunchdClient(),
+        launchdAvailable: isLaunchctlAvailable,
         probe: httpHealthProbe(probeUrl),
         observeProcessExists,
         observeProcessStart,
@@ -433,7 +435,7 @@ function safeLaunchctlPrint(dependencies: RouterEnsureDependencies, options: Rou
 }
 
 async function ensureViaLaunchd(dependencies: RouterEnsureDependencies, options: RouterEnsureOptions): Promise<0 | 1 | 2> {
-    if (!isLaunchctlAvailable()) return 2;
+    if (!dependencies.launchdAvailable()) return 2;
 
     if (dependencies.launchd.isLoaded(options.label)) {
         if (await dependencies.probe()) {
@@ -635,7 +637,6 @@ export const __testing = {
     acquireLock: didAcquireLock,
     ensureViaLaunchd,
     ensureViaFallback,
-    safeLaunchctlAvailable: isLaunchctlAvailable,
     safeLaunchctlPrint,
     proveFallbackOwner,
     isSoleRouterListener,
