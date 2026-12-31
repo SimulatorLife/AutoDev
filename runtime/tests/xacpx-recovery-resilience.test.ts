@@ -50,7 +50,7 @@ import { COOLDOWNS } from "../src/router/cooldown/index.ts";
 import { RoutingPolicy } from "../src/router/routing.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { type ProcessRecord } from "../src/shared/os-observation.ts";
-import { writeAndSyncPrivateRecord } from "../src/shared/private-service-files.ts";
+import { writeAndSyncPrivateRecord } from "../src/shared/private-record.ts";
 import {
     findCoordinatorForPeerRequest,
     listCoordinatorJournals,

@@ -7,13 +7,8 @@ import path from "node:path";
 import test from "node:test";
 
 import { CLEANUP_BUDGET_MS, CommandProcessLedger } from "../src/mcp/command-process-ledger.ts";
-import {
-    CommandProcessTree,
-    didReleaseObservedExecutor,
-    encodeExecutorLaunch,
-    observedExecutorGate,
-    observeExecutorGate
-} from "../src/mcp/command-process-tree.ts";
+import { CommandProcessTree, didReleaseObservedExecutor, observeExecutorGate } from "../src/mcp/command-process-tree.ts";
+import { encodeExecutorLaunch, observedExecutorGate } from "../src/mcp/executor-gate.ts";
 import { parsePosixProcessSnapshot, type ProcessRecord } from "../src/shared/os-observation.ts";
 
 const BROKER = "10 1 10 S broker-start";

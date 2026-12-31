@@ -5,7 +5,8 @@ inode survives lost IPC replies and ingress replacement.
 */
 import path from "node:path";
 
-import { openPrivateEmptyFile, writeAndSyncPrivateRecord } from "./private-service-files.ts";
+import { writeAndSyncPrivateRecord } from "./private-record.ts";
+import { openPrivateEmptyFile } from "./private-service-files.ts";
 
 export const MANAGED_TURN_AUTHORIZED = "managed-turn-authorized\n";
 export const MANAGED_TURN_SETTLED = MANAGED_TURN_AUTHORIZED + "managed-turn-settled\n";

@@ -44,7 +44,7 @@ import { readRuntimeSecret } from "@simulatorlife/autodev-runtime/shared/runtime
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
 import { resolveObservedProjectId } from "../shared/observed-project-identity.ts";
-import { writeAndSyncPrivateRecord } from "../shared/private-service-files.ts";
+import { writeAndSyncPrivateRecord } from "../shared/private-record.ts";
 import type { ChatgptGoalStore } from "./chatgpt-goals.ts";
 import { isRecordedProcessAlive, readProcessStartIdentitySync } from "./command-process-tree.ts";
 import { SUPERVISED_NOT_STARTED_KEY, SUPERVISED_SETTLED_KEY } from "./command-recovery-record.ts";

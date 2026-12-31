@@ -9,12 +9,10 @@ import { accessSync, constants, statSync } from "node:fs";
 import path from "node:path";
 
 import { isEntryPoint } from "../shared/entry-point.ts";
-import { writeAndSyncPrivateRecord } from "../shared/private-service-files.ts";
+import { writeAndSyncPrivateRecord } from "../shared/private-record.ts";
 import {
     CommandProcessTree,
     didReleaseObservedExecutor,
-    encodeExecutorLaunch,
-    observedExecutorGate,
     observeExecutorGate,
     PROCESS_OBSERVATION_INTERVAL_MS,
     startProcessTreeObserver
@@ -22,6 +20,7 @@ import {
 import { SUPERVISED_NOT_STARTED_KEY, SUPERVISED_SETTLED_KEY } from "./command-recovery-record.ts";
 import type { CommandResult } from "./commands-catalogue.ts";
 import type { PreparedCommand } from "./commands-execution.ts";
+import { encodeExecutorLaunch, observedExecutorGate } from "./executor-gate.ts";
 
 const OUTPUT_LIMIT_BYTES = 256 * 1024;
 const OUTPUT_HEAD_BYTES = 64 * 1024;

@@ -26,7 +26,7 @@ import { COPILOT_DEFAULT_MODEL } from "@simulatorlife/autodev-runtime/shared/pro
 
 import { didSettleWithin, rejectAfter } from "../shared/bounded-wait.ts";
 import { openManagedTurnReceipt } from "../shared/managed-turn-receipt.ts";
-import { writeAndSyncPrivateRecord } from "../shared/private-service-files.ts";
+import { writeAndSyncPrivateRecord } from "../shared/private-record.ts";
 import {
     ACP_CANCEL_GRACE_MS,
     ACP_STARTUP_TIMEOUT_MS,

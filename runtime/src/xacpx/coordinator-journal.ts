@@ -18,13 +18,8 @@ import {
 import { z } from "zod";
 
 import { xacpxTaskProvenanceSchema } from "../shared/execution-context.ts";
-import {
-    assertPrivateDirectory,
-    ensurePrivateDirectory,
-    privateRead,
-    privateWrite,
-    writeAndSyncPrivateRecord
-} from "../shared/private-service-files.ts";
+import { writeAndSyncPrivateRecord } from "../shared/private-record.ts";
+import { assertPrivateDirectory, ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
 import { type ScopedCoordinatorTaskLookup, scopedTaskEvidenceSchema } from "../shared/scoped-task-evidence.ts";
 import { isSameXacpxCoordinatorSession } from "../shared/xacpx-coordinator-session.ts";
 import { ACP_EXECUTOR_FAILURE_REASONS, ACP_EXECUTOR_SETTLED, type ExecutorAttribution, type ExecutorTicket } from "./executor-supervisor.ts";

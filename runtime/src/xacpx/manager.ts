@@ -55,7 +55,7 @@ import {
     runOpencliRoleTurn
 } from "../providers/opencli-role.ts";
 import { isOpencliModelSelectionRefusal, OpencliCommandError } from "../providers/opencli-turn.ts";
-import { writeAndSyncPrivateRecord } from "../shared/private-service-files.ts";
+import { writeAndSyncPrivateRecord } from "../shared/private-record.ts";
 import {
     ACP_CANCEL_GRACE_MS,
     acpErrorDetail,

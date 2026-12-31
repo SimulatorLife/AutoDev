@@ -11,16 +11,15 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
     CommandProcessTree,
     didReleaseObservedExecutor,
-    encodeExecutorLaunch,
-    observedExecutorGate,
     observeExecutorGate,
     PROCESS_OBSERVATION_INTERVAL_MS,
     type ProcessObservationFailureCause,
     startProcessTreeObserver
 } from "../mcp/command-process-tree.ts";
+import { encodeExecutorLaunch, observedExecutorGate } from "../mcp/executor-gate.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
 import type { ExecutorLaunch } from "../shared/executor-launch.ts";
-import { writeAndSyncPrivateRecord } from "../shared/private-service-files.ts";
+import { writeAndSyncPrivateRecord } from "../shared/private-record.ts";
 
 /** Optional diagnostic descriptor is separate from the settlement receipt.
 Old workers continue to read the unchanged settlement proof format. */

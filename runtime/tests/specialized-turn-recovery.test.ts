@@ -10,7 +10,7 @@ import { type ManagedTurnReservation, ManagedTurnReservations } from "@simulator
 import type { OpencliExecutionLookupResult } from "../src/providers/opencli-role.ts";
 import { inspectSpecializedTurns, SpecializedTurnRecovery } from "../src/router/specialized-turn-recovery.ts";
 import { authorizeManagedTurnReceipt, openManagedTurnReceipt, settleManagedTurnReceipt } from "../src/shared/managed-turn-receipt.ts";
-import { writeAndSyncPrivateRecord } from "../src/shared/private-service-files.ts";
+import { writeAndSyncPrivateRecord } from "../src/shared/private-record.ts";
 import { ACP_EXECUTOR_SETTLED } from "../src/xacpx/executor-supervisor.ts";
 
 const LIMIT = { perSession: null, acrossSessions: 1 };
