@@ -20,6 +20,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { atomicWriteSync } from "../../src/files/atomic-write.ts";
 import { isPrivateOwnedDirectory, type PrivateFileReadFilesystem, readPrivateJsonFile, readPrivateTextFile } from "../../src/files/private-read.ts";
 
 function makePrivateWorkspace(prefix: string): { readonly root: string; readonly directory: string; readonly cleanup: () => void } {
@@ -320,6 +321,77 @@ test("rejects files that grow within maxBytes or are truncated mid-read", () => 
         assert.equal(truncatedResult.ok, false);
         assert.equal(truncatedResult.status, "unsafe");
         assert.equal(truncatedResult.reason, "changed_during_read");
+    } finally {
+        cleanup();
+    }
+});
+
+/**
+A filesystem whose reader is overtaken: `replace` runs right after the open,
+or right after the content was read, for as many reads as it is asked to.
+*/
+function overtakenFilesystem(moment: "opened" | "read", times: number, replace: () => void): PrivateFileReadFilesystem {
+    let remaining = times;
+    const overtake = () => {
+        if (remaining === 0) return;
+        remaining -= 1;
+        replace();
+    };
+    return {
+        lstatSync,
+        fstatSync,
+        closeSync,
+        openSync: (...parameters: Parameters<typeof openSync>) => {
+            const descriptor = openSync(...parameters);
+            if (moment === "opened") overtake();
+            return descriptor;
+        },
+        readSync: ((...parameters: Parameters<typeof readSync>) => {
+            const count = readSync(...parameters);
+            if (moment === "read" && count > 0) overtake();
+            return count;
+        }) as typeof readSync
+    };
+}
+
+test("a file its owner atomically replaces during a read is read again, with every check repeated", { skip: process.platform === "win32" }, () => {
+    const { directory, cleanup } = makePrivateWorkspace("autodev-private-read-replaced-");
+    try {
+        const file = path.join(directory, "state.json");
+        const options = { maxBytes: 1024, directoryPolicy: "private-owned" } as const;
+        for (const moment of ["opened", "read"] as const) {
+            writePrivateFile(file, "old");
+            const replaced = readPrivateTextFile(file, {
+                ...options,
+                filesystem: overtakenFilesystem(moment, 1, () => atomicWriteSync(file, "new content", { mode: 0o600 }))
+            });
+            assert.ok(replaced.ok, `${moment}: ${replaced.ok ? "" : replaced.detail}`);
+            assert.equal(replaced.content, "new content", moment);
+        }
+
+        writePrivateFile(file, "old");
+        const exposed = readPrivateTextFile(file, {
+            ...options,
+            filesystem: overtakenFilesystem("opened", 1, () => atomicWriteSync(file, "exposed", { mode: 0o644 }))
+        });
+        assert.ok(!exposed.ok && exposed.status === "unsafe");
+        if (process.platform !== "win32")
+            assert.equal(exposed.reason, "insecure_permissions", "the replacement passes no check the first file passed");
+
+        writePrivateFile(file, "old");
+        const removed = readPrivateTextFile(file, { ...options, filesystem: overtakenFilesystem("opened", 1, () => rmSync(file)) });
+        assert.equal(removed.status, "missing");
+
+        writePrivateFile(file, "0");
+        let writes = 0;
+        const rewrite = () => {
+            writes += 1;
+            atomicWriteSync(file, String(writes), { mode: 0o600 });
+        };
+        const restless = readPrivateTextFile(file, { ...options, filesystem: overtakenFilesystem("opened", Infinity, rewrite) });
+        assert.ok(!restless.ok && restless.status === "unsafe");
+        assert.equal(restless.reason, "replaced", "a file that never settles is refused, not read forever");
+        assert.ok(writes <= 10);
     } finally {
         cleanup();
     }

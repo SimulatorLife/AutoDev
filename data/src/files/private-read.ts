@@ -5,6 +5,10 @@ import { hasModeBits } from "@simulatorlife/autodev-core";
 
 const READ_CHUNK_BYTES = 64 * 1024;
 const PRIVATE_DISALLOWED_MODE_BITS = 0o077;
+/**
+How often a read starts again after its file was atomically replaced.
+*/
+const MAX_REPLACED_READS = 8;
 const CURRENT_USER_OWNER_POLICY = "current-user";
 
 export type PrivateDirectoryPolicy = "private-owned" | "private-ancestor" | "none";
@@ -26,6 +30,7 @@ export type PrivateFileUnsafeReason =
     | "symlink"
     | "not_regular_file"
     | "multiple_links"
+    | "replaced"
     | "insecure_permissions"
     | "wrong_owner"
     | "identity_mismatch"
@@ -327,6 +332,13 @@ function openPrivateDescriptor(
     }
 }
 
+/**
+The opened file no longer has a name: its owner replaced or removed it.
+*/
+function replacedFile(file: string): PrivateFileReadFailure {
+    return { ok: false, status: "unsafe", reason: "replaced", file, detail: `Private file was replaced during read: ${file}` };
+}
+
 function validateOpenedFileStat(
     file: string,
     stat: BigIntStats,
@@ -345,6 +357,7 @@ function validateOpenedFileStat(
             detail: `Private file must be a regular file: ${file}`
         };
     }
+    if (stat.nlink === 0n) return replacedFile(file);
     if (stat.nlink !== 1n) {
         return {
             ok: false,
@@ -466,6 +479,7 @@ function assertPrivateReadBudget(maxBytes: number, firstLineAdmission: PrivateFi
 Read UTF-8 text from a private, single-link, owned regular file without
 following a leaf symlink or blocking on a FIFO, enforcing `maxBytes` during
 the actual descriptor read and verifying the inode did not change mid-read.
+A file its owner atomically replaced meanwhile is opened and checked again.
 */
 export function readPrivateTextFile(file: string, options: PrivateFileReadOptions): PrivateTextReadResult {
     return readPrivateText(file, options, false);
@@ -508,6 +522,14 @@ function readAdmittedDescriptor(
 }
 
 function readPrivateText(file: string, options: PrivateFileReadOptions, isFirstLineOnly: boolean): PrivateTextReadResult {
+    let result = readPrivateTextOnce(file, options, isFirstLineOnly);
+    for (let read = 1; read < MAX_REPLACED_READS && result.status === "unsafe" && result.reason === "replaced"; read += 1) {
+        result = readPrivateTextOnce(file, options, isFirstLineOnly);
+    }
+    return result;
+}
+
+function readPrivateTextOnce(file: string, options: PrivateFileReadOptions, isFirstLineOnly: boolean): PrivateTextReadResult {
     const {
         maxBytes,
         directoryPolicy,
@@ -580,6 +602,7 @@ function readPrivateText(file: string, options: PrivateFileReadOptions, isFirstL
             };
         }
 
+        if (after.nlink === 0n) return replacedFile(file);
         if (
             (!isFirstLineOnly && BigInt(totalBytes) !== before.size) ||
             !hasUnchangedFileSnapshot(before, after) ||

@@ -25,7 +25,6 @@ export function privateWrite(file: string, content: string): void {
         throw new Error("Refusing non-private service file: " + file);
     }
     atomicWriteSync(file, content, { mode: 0o600, skipUnchanged: true });
-    chmodSync(file, 0o600);
 }
 
 /**
