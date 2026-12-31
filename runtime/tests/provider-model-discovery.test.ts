@@ -503,12 +503,37 @@ rl.on("line", (line) => {
     try {
         await assert.rejects(discoverMiniMaxModels(internalFailure.env), (error: unknown) => {
             assert.ok(error instanceof Error);
-            assert.match(error.message, /model discovery failed/u);
+            assert.equal(error.message, "MiniMax Code ACP refused session/new during model discovery (error -32000).");
+            assert.doesNotMatch(error.message, /Internal ACP startup failure/u, "the provider's own text stays in the cause");
             assert.doesNotMatch(error.message, /requires sign-in/u);
             return true;
         });
     } finally {
         internalFailure.cleanup();
+    }
+
+    for (const stage of ["initialize", "session/new"]) {
+        const crashing = fakeMcode(
+            () => String.raw`
+import { createInterface } from "node:readline";
+createInterface({ input: process.stdin }).on("line", (line) => {
+    if (!line.trim()) return;
+    const message = JSON.parse(line);
+    if (message.method === ${JSON.stringify(stage)}) process.exit(3);
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { protocolVersion: 1, agentCapabilities: {} } }) + "\n");
+});
+`
+        );
+        try {
+            await assert.rejects(discoverMiniMaxModels(crashing.env), {
+                message: new RegExp(
+                    String.raw`^MiniMax Code ACP (?:exited|closed its connection) at ${stage}, before advertising its model catalog\.$`,
+                    "u"
+                )
+            });
+        } finally {
+            crashing.cleanup();
+        }
     }
 
     const hanging = fakeMcode((directory) =>

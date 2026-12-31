@@ -581,6 +581,8 @@ export async function discoverMiniMaxModels(
         stopWaitingOnCancel: true
     } as const;
 
+    // Named in the failure, because the provider's own text is never published.
+    let stage: "initialize" | "session/new" = "initialize";
     try {
         if (!child.stdin || !child.stdout) {
             throw new Error("MiniMax Code ACP did not open stdio pipes.");
@@ -598,6 +600,7 @@ export async function discoverMiniMaxModels(
             requestOptions
         );
         probeSignal.throwIfAborted();
+        stage = "session/new";
         const session = await connection.agent.request(
             AGENT_METHODS.session_new,
             {
@@ -611,13 +614,18 @@ export async function discoverMiniMaxModels(
     } catch (error) {
         if (parentSignal?.aborted) throw error;
         if (didSpawnFail) throw new Error("MiniMax Code (mcode) could not be started for model discovery.", { cause: error });
-        if (timeoutSignal.aborted) throw new Error("MiniMax Code ACP model discovery timed out.", { cause: error });
+        if (timeoutSignal.aborted) throw new Error(`MiniMax Code ACP model discovery timed out at ${stage}.`, { cause: error });
         if (error instanceof RequestError && MCODE_AUTH_ERROR_PATTERN.test(error.message)) {
             throw new ProviderSignInRequiredError("MiniMax Code requires sign-in (run mcode login in the managed profile).");
         }
-        if (didExitEarly) throw new Error("MiniMax Code ACP exited before advertising its model catalog.", { cause: error });
+        if (error instanceof RequestError) {
+            throw new Error(`MiniMax Code ACP refused ${stage} during model discovery (error ${String(error.code)}).`, { cause: error });
+        }
+        if (didExitEarly) throw new Error(`MiniMax Code ACP exited at ${stage}, before advertising its model catalog.`, { cause: error });
         if (error instanceof Error && error.message.startsWith("MiniMax Code ACP")) throw error;
-        throw new Error("MiniMax Code ACP model discovery failed.", { cause: error });
+        // The pipe can close before the exit is observed, so this is what a
+        // process that died looks like from the protocol side.
+        throw new Error(`MiniMax Code ACP closed its connection at ${stage}, before advertising its model catalog.`, { cause: error });
     } finally {
         try {
             await terminateProcessTree(child);
