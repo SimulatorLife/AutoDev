@@ -15,7 +15,7 @@ import { CONTROL_API_OPERATIONS_PATH, type ControlApiActor } from "@simulatorlif
 import { agentActivity } from "../src/agents/agent-activity.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { createBackendPoolHttpServer, type PoolHttpRoute } from "../src/mcp/chatgpt-backend-pool-http.ts";
-import { startGitHubPushProxy } from "../src/mcp/commands-github-push-proxy.ts";
+import { startGitHubProxy } from "../src/mcp/commands-github-proxy.ts";
 import { createAutoDevelopmentControlCli } from "../src/operations/control-api.ts";
 import { RouterEventRecorder, setDefaultRouterEventRecorder } from "../src/router/events.ts";
 import { RouterIngress } from "../src/router/ingress.ts";
@@ -276,14 +276,14 @@ test("backend pool local HTTP server enforces exact bearer credentials and rejec
     }
 });
 
-test("GitHub push proxy local HTTP server enforces exact raw-header bearer credentials without leaking secrets", async (t) => {
+test("GitHub proxy local HTTP server enforces exact raw-header bearer credentials without leaking secrets", async (t) => {
     const originToken = "ghp-origin-secret-token-do-not-leak";
     const presentedSentinel = "push-presented-sentinel-secret-88";
     let upstreamCallsA = 0;
     let upstreamCallsB = 0;
 
-    const proxyA = await startGitHubPushProxy(
-        { repository: { owner: "AutoDev", repository: "fixture-a" }, branch: "feature-a", token: originToken },
+    const proxyA = await startGitHubProxy(
+        { repository: { owner: "AutoDev", repository: "fixture-a" }, access: { operation: "push", branch: "feature-a" }, token: originToken },
         {
             requestUpstream: createStubUpstream(() => {
                 upstreamCallsA += 1;
@@ -292,8 +292,8 @@ test("GitHub push proxy local HTTP server enforces exact raw-header bearer crede
     );
     t.after(() => proxyA.close());
 
-    const proxyB = await startGitHubPushProxy(
-        { repository: { owner: "AutoDev", repository: "fixture-b" }, branch: "feature-b", token: originToken },
+    const proxyB = await startGitHubProxy(
+        { repository: { owner: "AutoDev", repository: "fixture-b" }, access: { operation: "push", branch: "feature-b" }, token: originToken },
         {
             requestUpstream: createStubUpstream(() => {
                 upstreamCallsB += 1;

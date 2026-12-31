@@ -518,7 +518,7 @@ function canUseCommandAwareCoverage(definition: CommandDefinition, selectedPaths
         definition.concurrency !== "read_only" ||
         definition.cacheScope !== "execution" ||
         definition.requiresPackageRegistry === true ||
-        definition.requiresGitHubPushTransport === true ||
+        definition.gitHubTransport !== undefined ||
         Object.keys(definition.parameters).length > 0 ||
         definition.selectors?.paths !== undefined ||
         definition.exactlyOneOf !== undefined ||

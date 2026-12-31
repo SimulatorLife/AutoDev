@@ -7,32 +7,46 @@ import { pipeline } from "node:stream/promises";
 import { hasControlCharacters } from "@simulatorlife/autodev-core";
 
 import { isExactBearerRequest } from "../shared/bearer-credential.ts";
-import { type GitHubPushTransport, type GitHubRepositoryIdentity, isSafeGitBranchName } from "./commands-github-push-policy.ts";
+import { type GitHubOperation, type GitHubRepositoryIdentity, type GitHubTransport, isSafeGitBranchName } from "./commands-github-policy.ts";
 
 const MAX_ACTIVE_REQUESTS = 4;
-const MAX_RECEIVE_PACK_BYTES = 512 * 1024 * 1024;
-const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
+const MAX_PACK_BYTES = 512 * 1024 * 1024;
+const MAX_CONVERSATION_BYTES = 8 * 1024 * 1024;
 const MAX_COMMAND_SECTION_BYTES = 64 * 1024;
 const UPSTREAM_TIMEOUT_MS = 240_000;
-const RECEIVE_PACK_REQUEST_TYPE = "application/x-git-receive-pack-request";
-const RECEIVE_PACK_RESULT_TYPE = "application/x-git-receive-pack-result";
-const RECEIVE_PACK_ADVERTISEMENT_TYPE = "application/x-git-receive-pack-advertisement";
 const CONTENT_LENGTH_PATTERN = /^[0-9]{1,12}$/u;
 const PACKET_LENGTH_PATTERN = /^[0-9a-fA-F]{4}$/u;
 const OBJECT_ID_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/iu;
 const TRAILING_NEWLINE_PATTERN = /\n$/u;
 const AGENT_CAPABILITY_PATTERN = /^agent=git\/[A-Za-z0-9._+-]{1,64}$/u;
 const OBJECT_FORMAT_CAPABILITY_PATTERN = /^object-format=(?:sha1|sha256)$/u;
+const GIT_PROTOCOL = "version=2";
 const RESPONSE_HEADER_NEWLINE_PATTERN = /[\r\n]/u;
 
-export interface GitHubPushProxyOptions {
+/**
+Git's own service behind each operation, and which side of it carries the pack.
+`git-upload-pack` can only read, whatever a client sends it.
+*/
+const GIT_SERVICES: Readonly<
+    Record<GitHubOperation, { readonly name: string; readonly maximumRequestBytes: number; readonly maximumResponseBytes: number }>
+> = {
+    push: { name: "git-receive-pack", maximumRequestBytes: MAX_PACK_BYTES, maximumResponseBytes: MAX_CONVERSATION_BYTES },
+    fetch: { name: "git-upload-pack", maximumRequestBytes: MAX_CONVERSATION_BYTES, maximumResponseBytes: MAX_PACK_BYTES }
+};
+
+/**
+What one proxy lets its client do.
+*/
+export type GitHubAccess = { readonly operation: "push"; readonly branch: string } | { readonly operation: "fetch" };
+
+export interface GitHubProxyOptions {
     readonly repository: GitHubRepositoryIdentity;
-    readonly branch: string;
+    readonly access: GitHubAccess;
     readonly token: string;
     readonly signal?: AbortSignal;
 }
 
-export interface GitHubPushProxy extends GitHubPushTransport {
+export interface GitHubProxy extends GitHubTransport {
     close(): Promise<void>;
 }
 
@@ -45,7 +59,7 @@ interface UpstreamRequestOptions {
 
 type UpstreamRequestFactory = (options: UpstreamRequestOptions, callback: (response: IncomingMessage) => void) => ClientRequest;
 
-export interface GitHubPushProxyDependencies {
+export interface GitHubProxyDependencies {
     /**
     Local Git fixture injection. Production leaves this unset and always uses
     the fixed github.com HTTPS origin below.
@@ -53,7 +67,7 @@ export interface GitHubPushProxyDependencies {
     readonly requestUpstream?: UpstreamRequestFactory;
 }
 
-class PushPayloadTooLargeError extends Error {}
+class PayloadTooLargeError extends Error {}
 
 function requestGitHub(options: UpstreamRequestOptions, callback: (response: IncomingMessage) => void): ClientRequest {
     return httpsRequest(
@@ -81,7 +95,7 @@ function responseError(response: ServerResponse, statusCode: number): void {
         response.destroy();
         return;
     }
-    const body = "GitHub push transport refused the request.\n";
+    const body = "The GitHub transport refused the request.\n";
     response.writeHead(statusCode, {
         "content-type": "text/plain; charset=utf-8",
         "cache-control": "no-store",
@@ -111,15 +125,15 @@ function repositoryPath(repository: GitHubRepositoryIdentity): string {
     return "/" + repository.owner + "/" + repository.repository + ".git";
 }
 
-function requestKind(request: IncomingMessage, repository: GitHubRepositoryIdentity): "advertisement" | "receive-pack" | null {
+function requestKind(request: IncomingMessage, repository: GitHubRepositoryIdentity, service: string): "advertisement" | "exchange" | null {
     const url = requestPath(request);
     if (!url) return null;
     const base = repositoryPath(repository);
     if (request.method === "GET" && url.pathname === base + "/info/refs") {
         const entries = Array.from(url.searchParams.entries());
-        return entries.length === 1 && entries[0]?.[0] === "service" && entries[0]?.[1] === "git-receive-pack" ? "advertisement" : null;
+        return entries.length === 1 && entries[0]?.[0] === "service" && entries[0]?.[1] === service ? "advertisement" : null;
     }
-    if (request.method === "POST" && url.pathname === base + "/git-receive-pack" && url.search === "") return "receive-pack";
+    if (request.method === "POST" && url.pathname === base + "/" + service && url.search === "") return "exchange";
     return null;
 }
 
@@ -219,17 +233,23 @@ function validateUpdatePacket(packet: Buffer, expectedBranch: string): void {
     if (!hasStatus) throw new Error("GitHub push requires a receive status.");
 }
 
-async function* boundedBody(prefix: ReceivePackPrefix): AsyncGenerator<Buffer> {
-    let total = prefix.prefix.length + prefix.bodyInFirstChunk.length;
-    if (total > MAX_RECEIVE_PACK_BYTES) throw new PushPayloadTooLargeError();
-    yield prefix.prefix;
-    if (prefix.bodyInFirstChunk.length > 0) yield prefix.bodyInFirstChunk;
-    for await (const next of iterableFromAsyncIterator(prefix.iterator)) {
+async function* boundedBody(body: AsyncIterable<Buffer | string>, maximum: number): AsyncGenerator<Buffer> {
+    let total = 0;
+    for await (const next of body) {
         const chunk = Buffer.isBuffer(next) ? next : Buffer.from(next);
         total += chunk.length;
-        if (total > MAX_RECEIVE_PACK_BYTES) throw new PushPayloadTooLargeError();
+        if (total > maximum) throw new PayloadTooLargeError();
         yield chunk;
     }
+}
+
+/**
+A push whose one ref update was checked, put back together in full.
+*/
+async function* checkedPushBody({ prefix, bodyInFirstChunk, iterator }: ReceivePackPrefix): AsyncGenerator<Buffer | string> {
+    yield prefix;
+    if (bodyInFirstChunk.length > 0) yield bodyInFirstChunk;
+    yield* iterableFromAsyncIterator(iterator);
 }
 
 function responseLimit(maximum: number): Transform {
@@ -255,8 +275,9 @@ function allowedResponseHeaders(response: IncomingMessage): Record<string, strin
     return headers;
 }
 
-interface GitHubPushRelayContext {
+interface GitHubRelayContext {
     readonly repository: GitHubRepositoryIdentity;
+    readonly access: GitHubAccess;
     readonly clientToken: string;
     readonly originAuthorization: string;
     readonly controllers: Set<AbortController>;
@@ -264,98 +285,100 @@ interface GitHubPushRelayContext {
     readonly upstreamRequest: UpstreamRequestFactory;
 }
 
-interface GitHubPushProxyRequestState {
+interface GitHubProxyRequestState {
     closing: Promise<void> | undefined;
     activeRequests: number;
-    isReceivePackUsed: boolean;
+    isPushUsed: boolean;
 }
 
-interface GitHubPushProxyRequestContext extends GitHubPushRelayContext {
-    readonly branch: string;
+interface GitHubProxyRequestContext extends GitHubRelayContext {
     readonly signal?: AbortSignal;
-    readonly state: GitHubPushProxyRequestState;
+    readonly state: GitHubProxyRequestState;
 }
 
-async function relayAdvertisement(request: IncomingMessage, response: ServerResponse, context: GitHubPushRelayContext): Promise<void> {
+/**
+The headers every upstream request carries. A fetch may also ask for Git's
+second protocol version, which lists only the branch it names.
+*/
+function upstreamHeaders(request: IncomingMessage, { access, originAuthorization }: GitHubRelayContext, accept: string): Record<string, string> {
+    return {
+        authorization: originAuthorization,
+        accept,
+        "user-agent": "AutoDev-Commands/1.0",
+        ...(access.operation === "fetch" && request.headers["git-protocol"] === GIT_PROTOCOL && { "git-protocol": GIT_PROTOCOL })
+    };
+}
+
+async function relayAdvertisement(request: IncomingMessage, response: ServerResponse, context: GitHubRelayContext): Promise<void> {
     if ((contentLength(request) ?? 0) !== 0 || request.headers["transfer-encoding"] !== undefined) {
         rejectRequest(request, response, 400);
         return;
     }
-    const { repository, originAuthorization, controllers, upstreamRequests, upstreamRequest } = context;
-    await relayUpstream(request, response, {
+    const { repository, access } = context;
+    const { name } = GIT_SERVICES[access.operation];
+    await relayUpstream(request, response, context, {
         method: "GET",
-        path: repositoryPath(repository) + "/info/refs?service=git-receive-pack",
-        headers: {
-            authorization: originAuthorization,
-            accept: RECEIVE_PACK_ADVERTISEMENT_TYPE + ", */*",
-            "user-agent": "AutoDev-Commands/1.0"
-        },
-        controller: new AbortController(),
-        controllers,
-        upstreamRequests,
-        upstreamRequest
+        path: repositoryPath(repository) + "/info/refs?service=" + name,
+        headers: upstreamHeaders(request, context, `application/x-${name}-advertisement, */*`)
     });
 }
 
-function receivePackRejectionStatus(request: IncomingMessage, length: number | null): number | null {
-    const transferEncoding = request.headers["transfer-encoding"];
-    const contentType = request.headers["content-type"];
-    const mediaTypeSeparator = contentType?.indexOf(";") ?? -1;
-    const requestType =
-        contentType === undefined
-            ? undefined
-            : (mediaTypeSeparator === -1 ? contentType : contentType.slice(0, mediaTypeSeparator)).trim().toLowerCase();
-    const isInvalid =
-        requestType !== RECEIVE_PACK_REQUEST_TYPE ||
-        length === -1 ||
-        (length !== null && length > MAX_RECEIVE_PACK_BYTES) ||
-        (length === null && transferEncoding === undefined) ||
-        (length !== null && transferEncoding !== undefined) ||
-        (transferEncoding !== undefined && transferEncoding !== "chunked");
-    if (!isInvalid) return null;
-    return length !== null && length > MAX_RECEIVE_PACK_BYTES ? 413 : 400;
+function mediaType(contentType = ""): string {
+    const parameters = contentType.indexOf(";");
+    return (parameters === -1 ? contentType : contentType.slice(0, parameters)).trim().toLowerCase();
 }
 
-async function relayReceivePack(
-    request: IncomingMessage,
-    response: ServerResponse,
-    branch: string,
-    length: number | null,
-    context: GitHubPushRelayContext
-): Promise<void> {
-    let prefix: ReceivePackPrefix;
-    try {
-        prefix = await readReceivePackPrefix(request, branch);
-    } catch {
-        rejectRequest(request, response, 400);
+function exchangeRejectionStatus(request: IncomingMessage, length: number | null, operation: GitHubOperation): number | null {
+    const { name, maximumRequestBytes } = GIT_SERVICES[operation];
+    const transferEncoding = request.headers["transfer-encoding"];
+    const contentEncoding = request.headers["content-encoding"];
+    const isInvalid =
+        mediaType(request.headers["content-type"]) !== `application/x-${name}-request` ||
+        length === -1 ||
+        (length === null) === (transferEncoding === undefined) ||
+        (transferEncoding !== undefined && transferEncoding !== "chunked") ||
+        // The one ref update of a push is checked here, so it must be readable.
+        (contentEncoding !== undefined && (operation === "push" || contentEncoding !== "gzip"));
+    if (length !== null && length > maximumRequestBytes) return 413;
+    return isInvalid ? 400 : null;
+}
+
+async function relayExchange(request: IncomingMessage, response: ServerResponse, context: GitHubRelayContext): Promise<void> {
+    const { repository, access } = context;
+    const length = contentLength(request);
+    const rejectionStatus = exchangeRejectionStatus(request, length, access.operation);
+    if (rejectionStatus !== null) {
+        rejectRequest(request, response, rejectionStatus);
         return;
     }
-    const { repository, originAuthorization, controllers, upstreamRequests, upstreamRequest } = context;
-    const headers: Record<string, string> = {
-        authorization: originAuthorization,
-        accept: RECEIVE_PACK_RESULT_TYPE,
-        "content-type": RECEIVE_PACK_REQUEST_TYPE,
-        "user-agent": "AutoDev-Commands/1.0"
-    };
+    let body: AsyncIterable<Buffer | string> = request;
+    if (access.operation === "push") {
+        try {
+            body = checkedPushBody(await readReceivePackPrefix(request, access.branch));
+        } catch {
+            rejectRequest(request, response, 400);
+            return;
+        }
+    }
+    const { name, maximumRequestBytes } = GIT_SERVICES[access.operation];
+    const headers = upstreamHeaders(request, context, `application/x-${name}-result`);
+    headers["content-type"] = `application/x-${name}-request`;
     if (length !== null) headers["content-length"] = String(length);
+    if (request.headers["content-encoding"]) headers["content-encoding"] = request.headers["content-encoding"];
     try {
-        await relayUpstream(request, response, {
+        await relayUpstream(request, response, context, {
             method: "POST",
-            path: repositoryPath(repository) + "/git-receive-pack",
+            path: repositoryPath(repository) + "/" + name,
             headers,
-            body: boundedBody(prefix),
-            controller: new AbortController(),
-            controllers,
-            upstreamRequests,
-            upstreamRequest
+            body: boundedBody(body, maximumRequestBytes)
         });
     } catch (error) {
-        responseError(response, error instanceof PushPayloadTooLargeError ? 413 : 502);
+        responseError(response, error instanceof PayloadTooLargeError ? 413 : 502);
     }
 }
 
-async function handleProxyRequest(request: IncomingMessage, response: ServerResponse, context: GitHubPushProxyRequestContext): Promise<void> {
-    const { repository, branch, signal, state } = context;
+async function handleProxyRequest(request: IncomingMessage, response: ServerResponse, context: GitHubProxyRequestContext): Promise<void> {
+    const { repository, access, signal, state } = context;
     if (state.closing || signal?.aborted) {
         responseError(response, 503);
         request.resume();
@@ -366,7 +389,7 @@ async function handleProxyRequest(request: IncomingMessage, response: ServerResp
         request.resume();
         return;
     }
-    const kind = requestKind(request, repository);
+    const kind = requestKind(request, repository, GIT_SERVICES[access.operation].name);
     if (!kind) {
         responseError(response, 404);
         request.resume();
@@ -383,34 +406,28 @@ async function handleProxyRequest(request: IncomingMessage, response: ServerResp
             await relayAdvertisement(request, response, context);
             return;
         }
-        if (state.isReceivePackUsed) {
-            responseError(response, 409);
-            request.resume();
-            return;
+        // A push is one exchange; a fetch negotiates over several.
+        if (access.operation === "push") {
+            if (state.isPushUsed) {
+                responseError(response, 409);
+                request.resume();
+                return;
+            }
+            state.isPushUsed = true;
         }
-        state.isReceivePackUsed = true;
-        const length = contentLength(request);
-        const rejectionStatus = receivePackRejectionStatus(request, length);
-        if (rejectionStatus !== null) {
-            rejectRequest(request, response, rejectionStatus);
-            return;
-        }
-        await relayReceivePack(request, response, branch, length, context);
+        await relayExchange(request, response, context);
     } finally {
         state.activeRequests -= 1;
     }
 }
 
-export async function startGitHubPushProxy(
-    options: GitHubPushProxyOptions,
-    dependencies: GitHubPushProxyDependencies = {}
-): Promise<GitHubPushProxy> {
-    const { repository, branch, signal } = options;
+export async function startGitHubProxy(options: GitHubProxyOptions, dependencies: GitHubProxyDependencies = {}): Promise<GitHubProxy> {
+    const { repository, access, signal } = options;
     const token = options.token;
-    if (!repository || !isSafeGitBranchName(branch) || !isValidCredential(token)) {
-        throw new Error("GitHub push authorization is unavailable.");
+    if (!repository || (access.operation === "push" && !isSafeGitBranchName(access.branch)) || !isValidCredential(token)) {
+        throw new Error("GitHub authorization is unavailable.");
     }
-    if (signal?.aborted) throw new Error("GitHub push was cancelled before transport startup.");
+    if (signal?.aborted) throw new Error("The GitHub command was cancelled before its transport started.");
 
     const clientToken = randomBytes(32).toString("base64url");
     const clientAuthorization = "Bearer " + clientToken;
@@ -418,14 +435,14 @@ export async function startGitHubPushProxy(
     const controllers = new Set<AbortController>();
     const upstreamRequests = new Set<ClientRequest>();
     const originAuthorization = "Basic " + Buffer.from("x-access-token:" + token, "utf8").toString("base64");
-    const state: GitHubPushProxyRequestState = {
+    const state: GitHubProxyRequestState = {
         closing: undefined,
         activeRequests: 0,
-        isReceivePackUsed: false
+        isPushUsed: false
     };
-    const requestContext: GitHubPushProxyRequestContext = {
+    const requestContext: GitHubProxyRequestContext = {
         repository,
-        branch,
+        access,
         ...(signal && { signal }),
         clientToken,
         originAuthorization,
@@ -461,7 +478,7 @@ export async function startGitHubPushProxy(
                 resolve();
             });
         });
-        throw new Error("GitHub push transport could not start.");
+        throw new Error("The GitHub transport could not start.");
     }
 
     const endpoint = "http://127.0.0.1:" + address.port;
@@ -500,18 +517,10 @@ export async function startGitHubPushProxy(
 async function relayUpstream(
     clientRequest: IncomingMessage,
     clientResponse: ServerResponse,
-    options: {
-        readonly method: "GET" | "POST";
-        readonly path: string;
-        readonly headers: Readonly<Record<string, string>>;
-        readonly body?: AsyncIterable<Buffer>;
-        readonly controller: AbortController;
-        readonly controllers: Set<AbortController>;
-        readonly upstreamRequests: Set<ClientRequest>;
-        readonly upstreamRequest: UpstreamRequestFactory;
-    }
+    { access, controllers, upstreamRequests, upstreamRequest }: GitHubRelayContext,
+    options: Omit<UpstreamRequestOptions, "signal"> & { readonly body?: AsyncIterable<Buffer> }
 ): Promise<void> {
-    const { controller, controllers, upstreamRequests } = options;
+    const controller = new AbortController();
     controllers.add(controller);
     const abortClient = (): void => controller.abort();
     const abortResponse = (): void => {
@@ -528,7 +537,7 @@ async function relayUpstream(
     void upstreamResponse.catch(() => {});
 
     try {
-        upstream = options.upstreamRequest(
+        upstream = upstreamRequest(
             {
                 method: options.method,
                 path: options.path,
@@ -554,7 +563,7 @@ async function relayUpstream(
             return;
         }
         clientResponse.writeHead(statusCode, allowedResponseHeaders(response));
-        await pipeline(response, responseLimit(MAX_RESPONSE_BYTES), clientResponse);
+        await pipeline(response, responseLimit(GIT_SERVICES[access.operation].maximumResponseBytes), clientResponse);
     } finally {
         controller.abort();
         controllers.delete(controller);

@@ -50,14 +50,14 @@ import {
     requiresGoalInputObservation,
     resolveProfileCommands
 } from "./commands-catalogue.ts";
-import { type CommandExecutionScope, createGitHubPushGitInvocation, prepareCommand, runConfinedCommand } from "./commands-execution.ts";
+import { type CommandExecutionScope, prepareCommand, requestedGitHubBranch, runConfinedCommand } from "./commands-execution.ts";
 import {
     type GitHubRepositoryIdentity,
     hasCanonicalGitHubOrigin,
     isPublishableBranch,
     parseGitHubRepositoryIdentity
-} from "./commands-github-push-policy.ts";
-import { startGitHubPushProxy } from "./commands-github-push-proxy.ts";
+} from "./commands-github-policy.ts";
+import { startGitHubProxy } from "./commands-github-proxy.ts";
 import {
     recordCommandCleanupOutcome,
     recordCommandDenial,
@@ -110,7 +110,7 @@ interface ActiveCommand {
     cancelling: boolean;
 }
 
-interface GitHubPushAuthorization {
+interface GitHubAuthorization {
     readonly repository: GitHubRepositoryIdentity;
     /**
     How the workspace publishes, which decides the branches a push may name.
@@ -122,13 +122,13 @@ interface GitHubPushAuthorization {
     readonly readToken: () => string | null;
 }
 
-async function runAuthorizedGitHubPush(
+async function runAuthorizedGitHubCommand(
     commandId: string,
     definition: CommandDefinition,
     requestedArguments: readonly string[],
     role: string,
     scope: CommandExecutionScope,
-    authorization: GitHubPushAuthorization | undefined,
+    authorization: GitHubAuthorization | undefined,
     workspaceId: string | null,
     signal: AbortSignal,
     onStarted: (pid: number) => void,
@@ -148,36 +148,24 @@ async function runAuthorizedGitHubPush(
     });
 
     const identity = parseGitHubRepositoryIdentity(workspaceId);
-    const branch =
-        requestedArguments.length === 3 && requestedArguments[0] === "push" && requestedArguments[1] === "--" ? requestedArguments[2] : undefined;
+    const operation = definition.gitHubTransport;
+    const branch = operation ? requestedGitHubBranch(operation, requestedArguments) : null;
     if (
         role !== "orchestrator" ||
         !authorization ||
         !identity ||
-        !branch ||
+        !operation ||
         authorization.repository.owner !== identity.owner ||
         authorization.repository.repository !== identity.repository
     ) {
-        return failure("GitHub push authorization is unavailable for this workspace.");
+        return failure("GitHub authorization is unavailable for this workspace.");
     }
-    try {
-        createGitHubPushGitInvocation(
-            {
-                repository: authorization.repository,
-                endpoint: "http://127.0.0.1:1",
-                remoteUrl: "http://127.0.0.1:1/" + identity.owner + "/" + identity.repository + ".git",
-                clientAuthorization: "Bearer " + "A".repeat(43)
-            },
-            requestedArguments
-        );
-    } catch {
-        return failure("GitHub push branch or transport is invalid.");
-    }
-    if (!isPublishableBranch(branch, authorization.delivery)) {
+    if (!branch) return failure("The command must name one valid Git branch.");
+    if (operation === "push" && !isPublishableBranch(branch, authorization.delivery)) {
         return failure("This workspace delivers through pull requests: only an autodev/<name> branch can be pushed, never the base branch.");
     }
     if (!hasCanonicalGitHubOrigin(scope.workspace, identity)) {
-        return failure("GitHub push requires a checkout configured for its canonical authorized repository.");
+        return failure("GitHub access requires a checkout configured for its canonical authorized repository.");
     }
 
     let token: string | null;
@@ -187,14 +175,14 @@ async function runAuthorizedGitHubPush(
         token = null;
     }
     if (!token || token.trim() !== token || hasControlCharacters(token)) {
-        return failure("GitHub push authorization is unavailable for this workspace.");
+        return failure("GitHub authorization is unavailable for this workspace.");
     }
 
-    let proxy: Awaited<ReturnType<typeof startGitHubPushProxy>>;
+    let proxy: Awaited<ReturnType<typeof startGitHubProxy>>;
     try {
-        proxy = await startGitHubPushProxy({ repository: identity, branch, token, signal });
+        proxy = await startGitHubProxy({ repository: identity, access: { operation, branch }, token, signal });
     } catch {
-        return failure("GitHub push transport could not start.");
+        return failure("The GitHub transport could not start.");
     }
     try {
         return await runConfinedCommand(
@@ -203,7 +191,7 @@ async function runAuthorizedGitHubPush(
             requestedArguments,
             {
                 ...scope,
-                gitHubPushTransport: {
+                gitHubTransport: {
                     repository: identity,
                     endpoint: proxy.endpoint,
                     remoteUrl: proxy.remoteUrl,
@@ -232,7 +220,7 @@ export interface CommandsServerGrant {
   */
     readonly workspaceId: string | null;
     /**
-  Observation only. Never used by a role, profile, recovery or push grant.
+  Observation only. Never used by a role, profile, recovery or GitHub grant.
   */
     readonly observedProjectId?: string | null;
     readonly commandProfile?: string | null;
@@ -242,7 +230,7 @@ export interface CommandsServerGrant {
     /**
   Broker-only authorization for the orchestrator's scoped GitHub push.
   */
-    readonly gitHubPushAuthorization?: GitHubPushAuthorization;
+    readonly gitHubAuthorization?: GitHubAuthorization;
     /**
   The private directory this scope's task records live in. It belongs to
   the Runtime's own run directory, never to the workspace.
@@ -612,8 +600,8 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
     // Do not advertise a tool the scope cannot actually launch.
     const isLaunchable = (definition: CommandDefinition): boolean => {
         try {
-            if (definition.requiresGitHubPushTransport) {
-                const authorization = grant.gitHubPushAuthorization;
+            if (definition.gitHubTransport) {
+                const authorization = grant.gitHubAuthorization;
                 const canonical = parseGitHubRepositoryIdentity(grant.workspaceId);
                 if (!authorization || !canonical || grant.role !== "orchestrator") return false;
                 const isRepositoryMatching =
@@ -626,9 +614,9 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                     remoteUrl: "http://127.0.0.1:1/" + canonical.owner + "/" + canonical.repository + ".git",
                     clientAuthorization: "Bearer " + "A".repeat(43)
                 };
-                const invocation = createGitHubPushGitInvocation(transport, ["push", "--", "launch-check"]);
-                prepareCommand({ ...grant.scope, gitHubPushTransport: transport }, definition, ["push", "--", "launch-check"], grant.scope.scratch);
-                return invocation.gitHubPushPort === 1;
+                const launchCheck = [definition.gitHubTransport, "--", "launch-check"];
+                prepareCommand({ ...grant.scope, gitHubTransport: transport }, definition, launchCheck, grant.scope.scratch);
+                return true;
             }
             prepareCommand(grant.scope, definition, [], grant.scope.scratch);
             return true;
@@ -742,14 +730,14 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                                                     workspaceReadRoots: inputObservation.workspaceReadRoots
                                                 })
                                             };
-                                            if (definition.requiresGitHubPushTransport) {
-                                                return runAuthorizedGitHubPush(
+                                            if (definition.gitHubTransport) {
+                                                return runAuthorizedGitHubCommand(
                                                     commandId,
                                                     definition,
                                                     invocation.argv,
                                                     grant.role,
                                                     executionScope,
-                                                    grant.gitHubPushAuthorization,
+                                                    grant.gitHubAuthorization,
                                                     grant.workspaceId,
                                                     runSignal,
                                                     (pid) => lease.noteCommand(pid),

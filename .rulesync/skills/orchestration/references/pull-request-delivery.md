@@ -14,13 +14,13 @@ The checkout holds one pull request at a time, because every agent here shares
 it. Check `git_status` first: if there are changes that are not yours, or the
 checkout is on another `autodev/` branch, tell the user instead of switching.
 
-```bash
-git fetch origin
-git switch --create autodev/<name> origin/<base_branch>
-```
+1. `git_fetch` the base branch.
+2. `git_start_branch` with branch `autodev/<name>` and start point
+   `origin/<base_branch>`.
 
-`<name>` is one lower-case segment, such as `fix-login`. If you have no shell to
-switch branches with, say so; do not commit to the base branch instead.
+`<name>` is one lower-case segment, such as `fix-login`. If a switch is refused or
+fails, check `git_status` and tell the user; do not commit to the base branch
+instead.
 
 ## 2. Change, commit, open
 
@@ -51,11 +51,7 @@ After three rounds, stop and tell the user which threads and checks remain.
 ## 5. Merge
 
 When the decision is `merge`, call `merge_pull_request` with that head. Then
-bring the checkout back:
-
-```bash
-git switch <base_branch>
-git pull --ff-only origin <base_branch>
-```
+bring the checkout back: `git_switch` to the base branch, `git_fetch` it, then
+`git_fast_forward` to `origin/<base_branch>`.
 
 **Gate:** the merge commit is on the base branch, and the checkout is on it

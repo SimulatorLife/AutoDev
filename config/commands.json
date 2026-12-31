@@ -333,7 +333,81 @@
             "timeoutMs": 300000,
             "executionClass": "workspace_mutation",
             "concurrency": "exclusive",
-            "requiresGitHubPushTransport": true
+            "gitHubTransport": "push"
+        },
+        "git_fetch": {
+            "description": "Read one branch of the authorized GitHub repository into its remote-tracking branch, origin/<branch>, through the trusted broker. Local branches and files do not change.",
+            "executable": "git",
+            "args": ["fetch", "--", "{branch}"],
+            "parameters": {
+                "branch": {
+                    "description": "The branch to read from GitHub.",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$",
+                    "forbidLeadingDash": true
+                }
+            },
+            "timeoutMs": 300000,
+            "executionClass": "workspace_mutation",
+            "concurrency": "exclusive",
+            "gitHubTransport": "fetch"
+        },
+        "git_start_branch": {
+            "description": "Create a local branch at a revision and switch the shared checkout to it. Refused when that would overwrite uncommitted changes.",
+            "executable": "git",
+            "args": ["switch", "--no-track", "--create", "{branch}", "--end-of-options", "{start_point}"],
+            "parameters": {
+                "branch": {
+                    "description": "The new branch, such as autodev/fix-login.",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$",
+                    "forbidLeadingDash": true
+                },
+                "start_point": {
+                    "description": "The revision to start from, such as origin/main.",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "forbidLeadingDash": true
+                }
+            },
+            "timeoutMs": 120000,
+            "executionClass": "workspace_mutation",
+            "concurrency": "exclusive"
+        },
+        "git_switch": {
+            "description": "Switch the shared checkout to an existing local branch. Refused when that would overwrite uncommitted changes.",
+            "executable": "git",
+            "args": ["switch", "--no-guess", "--end-of-options", "{branch}"],
+            "parameters": {
+                "branch": {
+                    "description": "The existing local branch.",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$",
+                    "forbidLeadingDash": true
+                }
+            },
+            "timeoutMs": 120000,
+            "executionClass": "workspace_mutation",
+            "concurrency": "exclusive"
+        },
+        "git_fast_forward": {
+            "description": "Move the current branch forward to a revision that already contains it, such as origin/main after git_fetch. Refused when the two have diverged.",
+            "executable": "git",
+            "args": ["merge", "--ff-only", "--end-of-options", "{revision}"],
+            "parameters": {
+                "revision": {
+                    "description": "The revision to move to.",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "forbidLeadingDash": true
+                }
+            },
+            "timeoutMs": 120000,
+            "executionClass": "workspace_mutation",
+            "concurrency": "exclusive"
         },
         "delete_file": {
             "description": "Delete exactly one existing workspace file. A selected in-workspace symbolic link is removed as a link, not followed.",

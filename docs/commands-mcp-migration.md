@@ -299,14 +299,19 @@ error` rather than implicitly installing dependencies. The broker marks an
   explicit branch (in a workspace whose catalogue entry says
   `"delivery": "github-pr"`, only an `autodev/<name>` one) and forwards Git's receive-pack exchange through a per-run
   loopback proxy pinned to the canonical `owner/repository` identity; workspace
-  Git configuration is checked only as a refusal condition. The GitHub token
+  Git configuration is checked only as a refusal condition. `git_fetch` uses the
+  same proxy with Git's read-only upload-pack service, which cannot publish, and
+  moves only `refs/remotes/origin/<branch>`. `git_start_branch`, `git_switch` and
+  `git_fast_forward` move the shared checkout without network access; these four
+  are also granted only to the orchestrator. The GitHub token
   remains in the trusted broker. The capability still requires the exact
   catalogue revision to be explicitly approved and installed. No role holds
   `git reset`, `git config`, `git rebase` or `git clean`, and no read-only role
   holds a command at all.
-- `runtime/tests/commands-github-push.test.ts` runs the actual Git client against
-  a temporary local `git http-backend` repository through the same receive-pack
-  proxy path. It verifies one same-branch update, local-only upstream credentials,
+- `runtime/tests/commands-github.test.ts` runs the actual Git client against
+  a temporary local `git http-backend` repository through the same proxy path. It
+  verifies a fetch that moves only the remote-tracking branch, a branch taken from
+  its start back to the updated base branch in the real sandbox, one same-branch update, local-only upstream credentials,
   rejected deletes and multiple refs, credential-helper and hook suppression,
   authentication failure, non-fast-forward rejection and cancellation. It makes
   no live GitHub request; deployment and live remote acceptance remain open.
@@ -699,6 +704,9 @@ A no-argument call keeps the command's whole-project default where one is meanin
 | `git_show`                                       | `revision`, `paths`                                                                   |                                                                 |
 | `git_blame`                                      | exactly one existing file                                                             |                                                                 |
 | `git_add`, `git_unstage`                         | exactly one of `paths` or `all`                                                       |                                                                 |
+| `git_push`, `git_fetch`, `git_switch`            | `branch`                                                                              |                                                                 |
+| `git_start_branch`                               | `branch`, `start_point`                                                               |                                                                 |
+| `git_fast_forward`                               | `revision`                                                                            |                                                                 |
 
 `scripts/run-scoped-check.ts` (`pnpm run check:scoped`) is the zero-shell runner behind every scoped run. It resolves packages the same way, runs tests per package with the Runtime's state-isolation preload and the `[host] ` skip pattern, runs each package's own `typecheck`/`build` script (the root's `<check>:root` script when present), and keeps lint and format within the canonical source scope. The canonical `lint`, `lint:fix`, `format` and `format:check` scripts call the same runner. The server resolves workspace, executable, argv, environment and policy from trusted context. Do not expose a generic execute(command, args, cwd, env) tool, shell string, arbitrary stdin or PID manipulation.
 

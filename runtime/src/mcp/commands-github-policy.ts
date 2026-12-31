@@ -8,7 +8,13 @@ export interface GitHubRepositoryIdentity {
     readonly repository: string;
 }
 
-export interface GitHubPushTransport {
+/**
+What a command may ask the broker's GitHub transport to do: publish one branch,
+or read the repository.
+*/
+export type GitHubOperation = "push" | "fetch";
+
+export interface GitHubTransport {
     readonly repository: GitHubRepositoryIdentity;
     readonly endpoint: string;
     readonly remoteUrl: string;

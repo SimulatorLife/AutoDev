@@ -7,16 +7,23 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 
+import { resolveCommandInvocation } from "../src/mcp/command-invocation.ts";
 import { parseCommandCatalogue, parseCommandCatalogueText, parseCommandInput } from "../src/mcp/commands-catalogue.ts";
-import { commandSandboxProfile, createGitHubPushGitInvocation, prepareCommand, resolveTrustedExecutables } from "../src/mcp/commands-execution.ts";
+import {
+    commandSandboxProfile,
+    createGitHubGitInvocation,
+    prepareCommand,
+    resolveTrustedExecutables,
+    runConfinedCommand
+} from "../src/mcp/commands-execution.ts";
 import {
     type GitHubRepositoryIdentity,
     hasCanonicalGitHubOrigin,
     isPublishableBranch,
     isSafeGitBranchName,
     parseGitHubRepositoryIdentity
-} from "../src/mcp/commands-github-push-policy.ts";
-import { startGitHubPushProxy } from "../src/mcp/commands-github-push-proxy.ts";
+} from "../src/mcp/commands-github-policy.ts";
+import { type GitHubAccess, startGitHubProxy } from "../src/mcp/commands-github-proxy.ts";
 import { gitConfigEnvironment } from "../src/mcp/git-config-environment.ts";
 
 const OWNER = "AutoDev";
@@ -24,6 +31,11 @@ const REPOSITORY = "commands-fixture";
 const TOKEN = "fixture-runtime-token";
 const REPOSITORY_IDENTITY: GitHubRepositoryIdentity = { owner: OWNER, repository: REPOSITORY };
 const CANONICAL_ORIGIN = `https://github.com/${OWNER}/${REPOSITORY}.git`;
+
+function installedCatalogue() {
+    const file = path.join(import.meta.dirname, "..", "..", "config", "commands.json");
+    return parseCommandCatalogueText(readFileSync(file, "utf8"));
+}
 
 interface ProcessResult {
     readonly status: number | null;
@@ -159,6 +171,8 @@ async function startGitBackend(projectRoot: string, home: string): Promise<GitBa
                 REQUEST_METHOD: request.method ?? "GET",
                 CONTENT_TYPE: request.headers["content-type"] ?? "",
                 CONTENT_LENGTH: String(body.length),
+                HTTP_CONTENT_ENCODING: request.headers["content-encoding"] ?? "",
+                GIT_PROTOCOL: String(request.headers["git-protocol"] ?? ""),
                 GATEWAY_INTERFACE: "CGI/1.1",
                 SERVER_PROTOCOL: "HTTP/1.1",
                 SERVER_NAME: "127.0.0.1",
@@ -232,7 +246,7 @@ function upstreamFor(port: number) {
     };
 }
 
-function pushEnvironment(home: string, config: readonly (readonly [string, string])[]): NodeJS.ProcessEnv {
+function brokerEnvironment(home: string, config: readonly (readonly [string, string])[]): NodeJS.ProcessEnv {
     return {
         ...setupEnvironment(home),
         GIT_TERMINAL_PROMPT: "0",
@@ -240,11 +254,12 @@ function pushEnvironment(home: string, config: readonly (readonly [string, strin
     };
 }
 
-async function runScopedPush(workspace: string, home: string, backend: GitBackendFixture): Promise<ProcessResult> {
-    const proxy = await startGitHubPushProxy({ repository: REPOSITORY_IDENTITY, branch: "main", token: TOKEN }, upstreamFor(backend.port));
+async function runScopedGit(workspace: string, home: string, backend: GitBackendFixture, access: GitHubAccess, branch: string) {
+    const proxy = await startGitHubProxy({ repository: REPOSITORY_IDENTITY, access, token: TOKEN }, upstreamFor(backend.port));
     try {
-        const invocation = createGitHubPushGitInvocation(proxy, ["push", "--", "main"]);
-        const environment = pushEnvironment(home, [["core.fsmonitor", "false"], ...invocation.gitConfiguration]);
+        const { operation } = access;
+        const invocation = createGitHubGitInvocation(operation, proxy, [operation, "--", branch]);
+        const environment = brokerEnvironment(home, [["core.fsmonitor", "false"], ...invocation.gitConfiguration]);
         assert.equal(environment.AUTODEV_GITHUB_TOKEN, undefined);
         assert.equal(environment.GITHUB_PERSONAL_ACCESS_TOKEN, undefined);
         assert.ok(!invocation.arguments.includes(TOKEN));
@@ -252,6 +267,10 @@ async function runScopedPush(workspace: string, home: string, backend: GitBacken
     } finally {
         await proxy.close();
     }
+}
+
+function runScopedPush(workspace: string, home: string, backend: GitBackendFixture): Promise<ProcessResult> {
+    return runScopedGit(workspace, home, backend, { operation: "push", branch: "main" }, "main");
 }
 
 async function proxyRequest(
@@ -348,7 +367,7 @@ async function startWorkspaceFixture(root: string) {
 }
 
 test("a broker-owned GitHub proxy pushes only one explicit branch through a local Git HTTP fixture", async (context: TestContext) => {
-    const root = mkdtempSync(path.join(tmpdir(), "commands-github-push-"));
+    const root = mkdtempSync(path.join(tmpdir(), "commands-github-"));
     const fixture = await startWorkspaceFixture(root);
     const backend = await startGitBackend(fixture.projectRoot, root);
     context.after(async () => {
@@ -381,7 +400,8 @@ test("a broker-owned GitHub proxy pushes only one explicit branch through a loca
     assert.equal(readFileSync(path.join(fixture.workspace, ".git", "config"), "utf8").includes("workspace-config"), true);
     assert.equal(isMarkerMissing(fixture.hookMarker), true);
 
-    const safeInvocation = createGitHubPushGitInvocation(
+    const safeInvocation = createGitHubGitInvocation(
+        "push",
         {
             repository: REPOSITORY_IDENTITY,
             endpoint: "http://127.0.0.1:43210",
@@ -411,14 +431,17 @@ test("a broker-owned GitHub proxy pushes only one explicit branch through a loca
     mkdirSync(scratch, { mode: 0o700 });
     mkdirSync(cache, { mode: 0o700 });
     const profile = commandSandboxProfile(fixture.workspace, scratch, cache, [path.dirname(realpathSync(process.execPath))], {
-        gitHubPushPort: safeInvocation.gitHubPushPort
+        gitHubPort: safeInvocation.gitHubPort
     });
-    assert.ok(profile.includes(`(allow network-outbound (remote ip "localhost:${safeInvocation.gitHubPushPort}"))`));
-    assert.ok(profile.includes(`(allow network-inbound (remote ip "localhost:${safeInvocation.gitHubPushPort}"))`));
+    assert.ok(profile.includes(`(allow network-outbound (remote ip "localhost:${safeInvocation.gitHubPort}"))`));
+    assert.ok(profile.includes(`(allow network-inbound (remote ip "localhost:${safeInvocation.gitHubPort}"))`));
     assert.ok(!profile.includes('(allow network-outbound (remote ip "localhost:*"))'));
 
     const upstreamCount = backend.requests.length;
-    const policyProxy = await startGitHubPushProxy({ repository: REPOSITORY_IDENTITY, branch: "main", token: TOKEN }, upstreamFor(backend.port));
+    const policyProxy = await startGitHubProxy(
+        { repository: REPOSITORY_IDENTITY, access: { operation: "push", branch: "main" }, token: TOKEN },
+        upstreamFor(backend.port)
+    );
     try {
         const wrongAuth = await proxyRequest(
             policyProxy.endpoint,
@@ -449,8 +472,8 @@ test("a broker-owned GitHub proxy pushes only one explicit branch through a loca
         await policyProxy.close();
     }
 
-    const multiReferenceProxy = await startGitHubPushProxy(
-        { repository: REPOSITORY_IDENTITY, branch: "main", token: TOKEN },
+    const multiReferenceProxy = await startGitHubProxy(
+        { repository: REPOSITORY_IDENTITY, access: { operation: "push", branch: "main" }, token: TOKEN },
         upstreamFor(backend.port)
     );
     try {
@@ -502,7 +525,7 @@ function isMarkerMissing(marker: string): boolean {
     return !existsSync(marker);
 }
 
-function safeInvocationTransportNonce(invocation: ReturnType<typeof createGitHubPushGitInvocation>): string {
+function safeInvocationTransportNonce(invocation: ReturnType<typeof createGitHubGitInvocation>): string {
     const header = invocation.gitConfiguration.find(([key, value]) => key === "http.extraHeader" && value.startsWith("Authorization: Bearer "));
     return header?.[1].slice("Authorization: Bearer ".length) ?? "";
 }
@@ -521,7 +544,7 @@ test(
         const trusted = resolveTrustedExecutables(["git"]);
         const git = trusted.executables.git;
         assert.ok(git);
-        const catalogue = parseCommandCatalogueText(readFileSync(path.join(import.meta.dirname, "..", "..", "config", "commands.json"), "utf8"));
+        const catalogue = installedCatalogue();
         const definition = catalogue.commands.git_push!;
         const nonce = "A".repeat(43);
         const transport = {
@@ -537,13 +560,13 @@ test(
                 cache,
                 toolchainRoots: trusted.toolchainRoots,
                 executables: { git },
-                gitHubPushTransport: transport
+                gitHubTransport: transport
             },
             definition,
             ["push", "--", "main"],
             scratch
         );
-        const invocation = createGitHubPushGitInvocation(transport, ["push", "--", "main"]);
+        const invocation = createGitHubGitInvocation("push", transport, ["push", "--", "main"]);
 
         assert.deepEqual(prepared.args.slice(-invocation.arguments.length), invocation.arguments);
         assert.equal(prepared.env.GIT_CONFIG_NOSYSTEM, "1");
@@ -570,7 +593,7 @@ test("GitHub push policy rejects unsupported remotes and malformed catalogue bra
     context.after(() => rmSync(root, { recursive: true, force: true }));
 
     assert.equal(hasCanonicalGitHubOrigin(fixture.workspace, REPOSITORY_IDENTITY), true);
-    const catalogue = parseCommandCatalogueText(readFileSync(path.join(import.meta.dirname, "..", "..", "config", "commands.json"), "utf8"));
+    const catalogue = installedCatalogue();
     const push = catalogue.commands.git_push!;
     for (const branch of ["--all", "main:other", "bad..name", "bad//name", ".hidden", "branch.lock", "main~1"]) {
         assert.throws(() => parseCommandInput(push, { branch }));
@@ -582,6 +605,154 @@ test("GitHub push policy rejects unsupported remotes and malformed catalogue bra
     runGitSync(fixture.workspace, ["remote", "set-url", "origin", CANONICAL_ORIGIN], fixture.environment);
     runGitSync(fixture.workspace, ["remote", "set-url", "--push", "origin", "https://github.com/other/repository.git"], fixture.environment);
     assert.equal(hasCanonicalGitHubOrigin(fixture.workspace, REPOSITORY_IDENTITY), false);
+});
+
+function createCheckoutScope(root: string, workspace: string) {
+    const scratch = path.join(root, "scratch");
+    const cache = path.join(root, "cache");
+    for (const directory of [scratch, cache]) mkdirSync(directory, { mode: 0o700 });
+    return { workspace, scratch, cache, ...resolveTrustedExecutables(["git"]) };
+}
+
+/**
+Another clone publishes a commit and a tag, as a merged pull request would.
+*/
+function advanceRemote(root: string, bare: string, environment: NodeJS.ProcessEnv): string {
+    const peer = path.join(root, "peer");
+    runGitSync(root, ["clone", bare, peer], environment);
+    writeFileSync(path.join(peer, "merged.txt"), "merged elsewhere\n");
+    runGitSync(peer, ["add", "merged.txt"], environment);
+    runGitSync(peer, ["-c", "user.name=Peer", "-c", "user.email=peer@example.invalid", "commit", "-m", "merged elsewhere"], environment);
+    runGitSync(peer, ["tag", "v1"], environment);
+    runGitSync(peer, ["push", "origin", "main", "v1"], environment);
+    return runGitSync(peer, ["rev-parse", "HEAD"], environment);
+}
+
+test("a fetch moves only the remote-tracking branch, and its transport cannot publish", async (context: TestContext) => {
+    const root = mkdtempSync(path.join(tmpdir(), "commands-github-fetch-"));
+    const { projectRoot, bare, workspace, environment, ...markers } = await startWorkspaceFixture(root);
+    const backend = await startGitBackend(projectRoot, root);
+    context.after(async () => {
+        await closeServer(backend.server);
+        rmSync(root, { recursive: true, force: true });
+    });
+    const merged = advanceRemote(root, bare, environment);
+    const read = (...arguments_: string[]) => runGitSync(workspace, arguments_, environment);
+    const localHead = read("rev-parse", "HEAD");
+    const config = readFileSync(path.join(workspace, ".git", "config"), "utf8");
+
+    const fetched = await runScopedGit(workspace, root, backend, { operation: "fetch" }, "main");
+    assert.equal(fetched.status, 0, fetched.stderr);
+    assert.equal(read("rev-parse", "refs/remotes/origin/main"), merged);
+    assert.equal(read("rev-parse", "HEAD"), localHead, "the local branch stays");
+    assert.equal(read("tag", "--list"), "", "no tag is copied");
+    assert.equal(read("status", "--porcelain"), "", "no file changes");
+    assert.equal(existsSync(path.join(workspace, ".git", "FETCH_HEAD")), false);
+    assert.equal(readFileSync(path.join(workspace, ".git", "config"), "utf8"), config);
+    assert.ok(backend.requests.every(({ path: requested }) => requested.includes("git-upload-pack")));
+    assert.ok([markers.hookMarker, markers.credentialMarker, markers.askpassMarker].every(isMarkerMissing));
+
+    const missing = await runScopedGit(workspace, root, backend, { operation: "fetch" }, "absent");
+    assert.notEqual(missing.status, 0);
+
+    const upstreamCount = backend.requests.length;
+    const proxy = await startGitHubProxy(
+        { repository: REPOSITORY_IDENTITY, access: { operation: "fetch" }, token: TOKEN },
+        upstreamFor(backend.port)
+    );
+    context.after(() => proxy.close());
+    const repositoryUrl = `/${OWNER}/${REPOSITORY}.git`;
+    const update = Buffer.concat([pktLine(`${localHead} ${merged} refs/heads/main\0report-status\n`), Buffer.from("0000", "ascii")]);
+    const refused = await Promise.all([
+        proxyRequest(proxy.endpoint, `${repositoryUrl}/info/refs?service=git-receive-pack`, "GET", proxy.clientAuthorization),
+        proxyRequest(proxy.endpoint, `${repositoryUrl}/git-receive-pack`, "POST", proxy.clientAuthorization, update),
+        proxyRequest(proxy.endpoint, "/other/repository.git/info/refs?service=git-upload-pack", "GET", proxy.clientAuthorization)
+    ]);
+    assert.deepEqual(
+        refused.map(({ status }) => status),
+        [404, 404, 404]
+    );
+    assert.equal(backend.requests.length, upstreamCount, "nothing reached GitHub");
+});
+
+test(
+    "[host] a root without a shell takes a pull request from its branch back to the updated base branch",
+    { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec") },
+    async (context: TestContext) => {
+        const temporary = realpathSync(tmpdir());
+        const root = mkdtempSync(path.join(temporary, "commands-github-branch-"));
+        const { projectRoot, bare, workspace, environment } = await startWorkspaceFixture(root);
+        const backend = await startGitBackend(projectRoot, root);
+        context.after(async () => {
+            await closeServer(backend.server);
+            rmSync(root, { recursive: true, force: true });
+        });
+        const read = (...arguments_: string[]) => runGitSync(workspace, arguments_, environment);
+        const checkoutScope = createCheckoutScope(root, workspace);
+        read("reset", "--hard", "refs/remotes/origin/main");
+        const merged = advanceRemote(root, bare, environment);
+        const { commands } = installedCatalogue();
+        const run = (name: string, input: Record<string, string>) => {
+            const definition = commands[name]!;
+            const { argv } = resolveCommandInvocation(definition, input, workspace);
+            return runConfinedCommand(
+                name,
+                definition,
+                argv,
+                checkoutScope,
+                new AbortController().signal,
+                () => {},
+                () => {}
+            );
+        };
+        const expectSuccess = async (name: string, input: Record<string, string>) => {
+            const result = await run(name, input);
+            assert.equal(result.status, "succeeded", `${name}: ${result.stderr}`);
+        };
+        const fetchMain = () => runScopedGit(workspace, root, backend, { operation: "fetch" }, "main");
+
+        assert.equal((await fetchMain()).status, 0);
+        await expectSuccess("git_start_branch", { branch: "autodev/fix-login", start_point: "origin/main" });
+        assert.equal(read("branch", "--show-current"), "autodev/fix-login");
+        assert.equal(read("rev-parse", "HEAD"), merged, "the branch starts from GitHub's base branch, not the stale local one");
+        assert.throws(() => read("config", "branch.autodev/fix-login.merge"), "a plain push or pull has no upstream to act on");
+
+        writeFileSync(path.join(workspace, "merged.txt"), "uncommitted work\n");
+        assert.equal((await run("git_switch", { branch: "main" })).status, "failed");
+        assert.equal(readFileSync(path.join(workspace, "merged.txt"), "utf8"), "uncommitted work\n", "uncommitted work is never overwritten");
+        read("checkout", "--", "merged.txt");
+
+        await expectSuccess("git_switch", { branch: "main" });
+        await expectSuccess("git_fast_forward", { revision: "origin/main" });
+        assert.equal(read("rev-parse", "main"), merged);
+
+        writeFileSync(path.join(workspace, "local.txt"), "only here\n");
+        read("add", "local.txt");
+        read("commit", "-m", "only here");
+        const diverged = read("rev-parse", "HEAD");
+        read("update-ref", "refs/remotes/origin/main", read("commit-tree", merged + "^{tree}", "-p", merged, "-m", "other work"));
+        assert.equal((await run("git_fast_forward", { revision: "origin/main" })).status, "failed");
+        assert.equal(read("rev-parse", "HEAD"), diverged, "diverged work is left for the user");
+    }
+);
+
+test("branch commands take one plain branch name and no option", () => {
+    const { commands } = installedCatalogue();
+    for (const [name, rest] of [
+        ["git_fetch", {}],
+        ["git_start_branch", { start_point: "origin/main" }],
+        ["git_switch", {}]
+    ] as const) {
+        assert.equal(parseCommandInput(commands[name]!, { branch: "autodev/fix-login", ...rest }).options.branch, "autodev/fix-login");
+        for (const branch of ["--all", "-f", "main:other", "bad..name", "main~1", "@{-1}"]) {
+            assert.throws(() => parseCommandInput(commands[name]!, { branch, ...rest }), `${name} ${branch}`);
+        }
+    }
+    assert.throws(() => parseCommandInput(commands.git_start_branch!, { branch: "autodev/x", start_point: "--force" }));
+    assert.throws(() => parseCommandInput(commands.git_fast_forward!, { revision: "--no-ff" }));
+    const fetch = commands.git_fetch!;
+    assert.throws(() => parseCommandCatalogue({ version: 1, commands: { git_fetch: { ...fetch, args: ["fetch", "--all"] } } }));
+    assert.throws(() => parseCommandCatalogue({ version: 1, commands: { git_fetch: { ...fetch, gitHubTransport: "push" } } }));
 });
 
 test("pull-request delivery publishes only AutoDev's own branches", () => {
@@ -608,8 +779,8 @@ test("cancelling a scoped GitHub proxy aborts its upstream request", async (cont
     });
 
     const controller = new AbortController();
-    const proxy = await startGitHubPushProxy(
-        { repository: REPOSITORY_IDENTITY, branch: "main", token: TOKEN, signal: controller.signal },
+    const proxy = await startGitHubProxy(
+        { repository: REPOSITORY_IDENTITY, access: { operation: "push", branch: "main" }, token: TOKEN, signal: controller.signal },
         upstreamFor(port)
     );
     const pending = resolveOrNull(
@@ -627,13 +798,13 @@ test("the push proxy refuses a credential that carries a control character", asy
     for (const code of [0, 0x09, 0x0a, 0x1f, 0x7f]) {
         await assert.rejects(
             // Already aborted, so a credential that is wrongly accepted fails here instead of leaving a proxy listening.
-            startGitHubPushProxy({
+            startGitHubProxy({
                 repository: REPOSITORY_IDENTITY,
-                branch: "main",
+                access: { operation: "push", branch: "main" },
                 token: `fixture${String.fromCharCode(code)}token`,
                 signal: AbortSignal.abort()
             }),
-            /GitHub push authorization is unavailable/u
+            /GitHub authorization is unavailable/u
         );
     }
 });

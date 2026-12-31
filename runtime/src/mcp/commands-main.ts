@@ -66,7 +66,7 @@ import {
     type PostSettleStatus
 } from "./commands-catalogue.ts";
 import { type CommandExecutionScope, commandWorkspaceKey, resolveTrustedExecutables } from "./commands-execution.ts";
-import { parseGitHubRepositoryIdentity } from "./commands-github-push-policy.ts";
+import { parseGitHubRepositoryIdentity } from "./commands-github-policy.ts";
 import { startRegistryProxy } from "./commands-registry-proxy.ts";
 import {
     type CommandWorkspaceLease,
@@ -1678,13 +1678,13 @@ export async function startCommandsServer(
     assertStartupAuthorized();
     const lease = createWorkspaceLease(resolved.runDirectory, resolved.workspaceKey);
     const effective = effectiveCommands(resolved);
-    const pushIdentity =
-        resolved.isGithubWorkspace && resolved.role === "orchestrator" && effective.get("git_push")?.requiresGitHubPushTransport
+    const gitHubIdentity =
+        resolved.isGithubWorkspace && resolved.role === "orchestrator" && effective.values().some((definition) => definition.gitHubTransport)
             ? parseGitHubRepositoryIdentity(resolved.workspaceId)
             : null;
-    const gitHubPushAuthorization = pushIdentity
+    const gitHubAuthorization = gitHubIdentity
         ? {
-              repository: pushIdentity,
+              repository: gitHubIdentity,
               delivery: resolved.delivery,
               readToken: () => readRuntimeSecret(GITHUB_MCP_TOKEN_SECRET, environment)
           }
@@ -1716,7 +1716,7 @@ export async function startCommandsServer(
             catalogue: resolved.catalogue,
             catalogueRevision: resolved.digest,
             scope,
-            ...(gitHubPushAuthorization && { gitHubPushAuthorization }),
+            ...(gitHubAuthorization && { gitHubAuthorization }),
             taskDirectory: resolved.taskDirectory,
             isAuthorized: resolved.isAuthorized,
             tryAcquireWorkspace: lease.tryAcquire,

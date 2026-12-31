@@ -23,7 +23,7 @@ import { findPnpmGlobalBinary, managedNode, pnpmHome } from "@simulatorlife/auto
 
 import type { SupervisedCommandProgress } from "./command-supervisor.ts";
 import { type CommandDefinition, commandExecutableNameSchema, type CommandResult, isPackageRegistryRequired } from "./commands-catalogue.ts";
-import { type GitHubPushTransport, isSafeGitBranchName, parseGitHubRepositoryIdentity } from "./commands-github-push-policy.ts";
+import { type GitHubOperation, type GitHubTransport, isSafeGitBranchName, parseGitHubRepositoryIdentity } from "./commands-github-policy.ts";
 import { REGISTRY_IDENTITY_ORIGIN, REGISTRY_PROXY_MAX_ACTIVE_REQUESTS } from "./commands-registry-proxy.ts";
 import { gitConfigEnvironment } from "./git-config-environment.ts";
 import { runSupervisedCommand } from "./supervised-command.ts";
@@ -95,7 +95,7 @@ export interface CommandExecutionScope {
   One execution's loopback GitHub transport. The broker creates and destroys
   it around this command; it contains only an ephemeral client nonce.
   */
-    readonly gitHubPushTransport?: GitHubPushTransport;
+    readonly gitHubTransport?: GitHubTransport;
     /**
   The environment a command's Git commits are attributed through.
 
@@ -390,7 +390,7 @@ export function commandSandboxProfile(
     toolchainRoots: readonly string[],
     options: {
         readonly registryPort?: number;
-        readonly gitHubPushPort?: number;
+        readonly gitHubPort?: number;
         readonly readOnly?: boolean;
         /**
         Exact workspace and installed dependency roots from the admitted
@@ -537,10 +537,10 @@ export function commandSandboxProfile(
               ]
             : [])
     ];
-    if (options.registryPort !== undefined && options.gitHubPushPort !== undefined) {
+    if (options.registryPort !== undefined && options.gitHubPort !== undefined) {
         throw new Error("A command may use only one broker network transport.");
     }
-    const brokerPort = options.gitHubPushPort ?? options.registryPort;
+    const brokerPort = options.gitHubPort ?? options.registryPort;
     if (brokerPort !== undefined) {
         // The only reachable network peer is the trusted broker proxy, on one
         // known loopback port. Seatbelt cannot express "this host", so the
@@ -694,31 +694,68 @@ function commandCacheBoundary(
     return definition.cacheScope === "execution" ? { directory: scratch, excludedCacheRoot: persistentCache } : { directory: persistentCache };
 }
 
-export interface GitHubPushGitInvocation {
+export interface GitHubGitInvocation {
     readonly arguments: readonly string[];
-    readonly gitHubPushPort: number;
+    readonly gitHubPort: number;
     readonly gitConfiguration: readonly (readonly [string, string])[];
 }
 
 /**
-Build the only Git invocation the push broker permits. The input is the
-catalogue's `push -- <branch>` tuple; URL, refspec and transport settings are
-constructed from trusted broker state.
+The branch a catalogue's `<operation> -- <branch>` tuple names.
 */
-export function createGitHubPushGitInvocation(
-    transport: GitHubPushTransport | undefined,
+export function requestedGitHubBranch(operation: GitHubOperation, requestedArguments: readonly string[]): string | null {
+    const [command, separator, branch] = requestedArguments;
+    const isTuple = requestedArguments.length === 3 && command === operation && separator === "--";
+    return isTuple && branch && isSafeGitBranchName(branch) ? branch : null;
+}
+
+interface GitHubGitCommand {
+    readonly options: readonly string[];
+    readonly refspec: (branch: string) => string;
+    readonly configuration: readonly (readonly [string, string])[];
+}
+
+const GITHUB_GIT_COMMANDS: Readonly<Record<GitHubOperation, GitHubGitCommand>> = {
+    push: {
+        options: ["--porcelain", "--no-verify", "--no-follow-tags", "--no-force"],
+        refspec: (branch) => `refs/heads/${branch}:refs/heads/${branch}`,
+        configuration: [
+            ["push.followTags", "false"],
+            ["push.recurseSubmodules", "no"],
+            ["push.gpgSign", "false"],
+            ["push.pushOption", ""]
+        ]
+    },
+    fetch: {
+        // Only the remote-tracking branch moves: no local branch, tag or file.
+        options: ["--no-tags", "--no-prune", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance"],
+        refspec: (branch) => `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
+        configuration: [
+            ["protocol.version", "2"],
+            ["transfer.bundleURI", "false"]
+        ]
+    }
+};
+
+/**
+Build the only Git invocations the GitHub broker permits. The input is the
+catalogue's `<operation> -- <branch>` tuple; URL, refspec and transport
+settings are constructed from trusted broker state.
+*/
+export function createGitHubGitInvocation(
+    operation: GitHubOperation,
+    transport: GitHubTransport | undefined,
     requestedArguments: readonly string[]
-): GitHubPushGitInvocation {
-    const branch =
-        requestedArguments.length === 3 && requestedArguments[0] === "push" && requestedArguments[1] === "--" ? requestedArguments[2] : undefined;
-    if (!transport || !branch || !isSafeGitBranchName(branch)) throw new Error("GitHub push transport is unavailable.");
+): GitHubGitInvocation {
+    const branch = requestedGitHubBranch(operation, requestedArguments);
+    if (!transport || !branch) throw new Error("GitHub transport is unavailable.");
 
     const identity = parseGitHubRepositoryIdentity(transport.repository.owner + "/" + transport.repository.repository);
     let endpoint: URL;
     try {
         endpoint = new URL(transport.endpoint);
     } catch {
-        throw new Error("GitHub push transport is unavailable.");
+        throw new Error("GitHub transport is unavailable.");
     }
     if (
         !identity ||
@@ -734,22 +771,13 @@ export function createGitHubPushGitInvocation(
         transport.remoteUrl !== endpoint.origin + "/" + identity.owner + "/" + identity.repository + ".git" ||
         !BEARER_AUTHORIZATION_PATTERN.test(transport.clientAuthorization)
     ) {
-        throw new Error("GitHub push transport is unavailable.");
+        throw new Error("GitHub transport is unavailable.");
     }
 
+    const { options, refspec, configuration } = GITHUB_GIT_COMMANDS[operation];
     return {
-        arguments: [
-            "--no-pager",
-            "push",
-            "--porcelain",
-            "--no-verify",
-            "--no-follow-tags",
-            "--no-force",
-            "--",
-            transport.remoteUrl,
-            "refs/heads/" + branch + ":refs/heads/" + branch
-        ],
-        gitHubPushPort: Number(endpoint.port),
+        arguments: ["--no-pager", operation, ...options, "--", transport.remoteUrl, refspec(branch)],
+        gitHubPort: Number(endpoint.port),
         gitConfiguration: [
             ["core.hooksPath", "/dev/null"],
             ["core.askPass", "/usr/bin/false"],
@@ -762,10 +790,7 @@ export function createGitHubPushGitInvocation(
             ["http.saveCookies", "false"],
             ["http.extraHeader", ""],
             ["http.extraHeader", "Authorization: " + transport.clientAuthorization],
-            ["push.followTags", "false"],
-            ["push.recurseSubmodules", "no"],
-            ["push.gpgSign", "false"],
-            ["push.pushOption", ""]
+            ...configuration
         ]
     };
 }
@@ -880,7 +905,7 @@ export function prepareCommand(
         return path.dirname(resolved);
     });
     const registryPort = resolveRegistryPort(scope, definition);
-    const gitHubPush = definition.requiresGitHubPushTransport ? createGitHubPushGitInvocation(scope.gitHubPushTransport, arguments_) : null;
+    const gitHub = definition.gitHubTransport ? createGitHubGitInvocation(definition.gitHubTransport, scope.gitHubTransport, arguments_) : null;
     const hostInstall = resolveHostInstall(scope, definition);
     const isPnpmDependencyInstall = isConfinedPnpmInstall(workspace, definition);
     // pnpm and other installed scripts may use /usr/bin/env node. Include
@@ -934,7 +959,7 @@ export function prepareCommand(
         ...(hostInstall === null && { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" }),
         // A host fsmonitor daemon is outside the command sandbox. Use Git's
         // ordinary index/worktree scan instead of attempting its IPC or hook.
-        ...gitConfigEnvironment([["core.fsmonitor", "false"], ...(gitHubPush?.gitConfiguration ?? [])]),
+        ...gitConfigEnvironment([["core.fsmonitor", "false"], ...(gitHub?.gitConfiguration ?? [])]),
         // A confined command has no terminal to answer a credential prompt on.
         GIT_TERMINAL_PROMPT: "0",
         // Inspection must not attempt optional index refreshes or other locks.
@@ -949,7 +974,7 @@ export function prepareCommand(
             "-p",
             commandSandboxProfile(workspace, scratch, cache, roots, {
                 ...(registryPort !== null && { registryPort }),
-                ...(gitHubPush && { gitHubPushPort: gitHubPush.gitHubPushPort }),
+                ...(gitHub && { gitHubPort: gitHub.gitHubPort }),
                 ...(definition.concurrency === "read_only" && { readOnly: true }),
                 ...(workspaceReadRoots && { workspaceReadRoots }),
                 pnpmDependencyInstall: isPnpmDependencyInstall,
@@ -962,7 +987,7 @@ export function prepareCommand(
                 })
             }),
             executable,
-            ...(gitHubPush?.arguments ?? arguments_)
+            ...(gitHub?.arguments ?? arguments_)
         ],
         cwd: workspace,
         env: {

@@ -397,7 +397,10 @@ test("a role's grant decides the effective command set, and a read-only role get
     const installedCatalogue = parseCommandCatalogueText(readFileSync(path.join(import.meta.dirname, "..", "..", "config", "commands.json"), "utf8"));
     for (const role of ["orchestrator", "worker", "validator", "explorer"] as const) {
         const commands = roleContract(role, null).mcpTools?.commands ?? [];
-        assert.equal(commands.includes("git_push"), role === "orchestrator", role);
+        // Only the root publishes, and only it moves the checkout every agent shares.
+        for (const command of ["git_push", "git_fetch", "git_start_branch", "git_switch", "git_fast_forward"]) {
+            assert.equal(commands.includes(command), role === "orchestrator", `${role} ${command}`);
+        }
     }
     assert.equal(effectiveCommands({ role: "orchestrator", workspaceId: null, catalogue: installedCatalogue }).has("git_push"), true);
     assert.equal(effectiveCommands({ role: "worker", workspaceId: null, catalogue: installedCatalogue }).has("git_push"), false);
@@ -447,7 +450,7 @@ test("git_push is not advertised without its broker identity and runtime secret"
         taskDirectory,
         isAuthorized: () => true,
         tryAcquireWorkspace: () => null,
-        gitHubPushAuthorization: {
+        gitHubAuthorization: {
             repository: { owner: "owner", repository: "repository" },
             delivery: "local",
             readToken: () => {
@@ -464,7 +467,7 @@ test("git_push is not advertised without its broker identity and runtime secret"
         taskDirectory: secretTaskDirectory,
         isAuthorized: () => true,
         tryAcquireWorkspace: () => null,
-        gitHubPushAuthorization: { repository: { owner: "owner", repository: "repository" }, delivery: "local", readToken: () => null }
+        gitHubAuthorization: { repository: { owner: "owner", repository: "repository" }, delivery: "local", readToken: () => null }
     });
     t.after(async () => {
         await missingIdentity.close();
@@ -494,7 +497,7 @@ test(
             taskDirectory,
             isAuthorized: () => true,
             tryAcquireWorkspace: () => inertLease(),
-            gitHubPushAuthorization: {
+            gitHubAuthorization: {
                 repository: { owner: "owner", repository: "repository" },
                 delivery: "github-pr",
                 readToken: () => "fixture-token"
@@ -2863,6 +2866,10 @@ test("the installed catalogue separates universal git commands from reusable too
         "git_unstage",
         "git_commit",
         "git_push",
+        "git_fetch",
+        "git_start_branch",
+        "git_switch",
+        "git_fast_forward",
         "delete_file",
         "delete_directory"
     ]);
@@ -2933,6 +2940,10 @@ test("the installed catalogue separates universal git commands from reusable too
         "git_unstage",
         "git_commit",
         "git_push",
+        "git_fetch",
+        "git_start_branch",
+        "git_switch",
+        "git_fast_forward",
         "delete_file",
         "delete_directory",
         "run_script",
@@ -2973,7 +2984,7 @@ test("the installed catalogue separates universal git commands from reusable too
         assert.equal(definition.coalescing, undefined);
     }
     const push = effectiveAutodev.git_push!;
-    assert.equal(push.requiresGitHubPushTransport, true);
+    assert.equal(push.gitHubTransport, "push");
     assert.deepEqual(push.args, ["push", "--", "{branch}"]);
     assert.equal(push.executionClass, "workspace_mutation");
     assert.equal(push.concurrency, "exclusive");
@@ -2999,7 +3010,19 @@ test("the installed catalogue separates universal git commands from reusable too
         assert.equal(effectiveAutodev[id]!.coalescing, "verified_inputs", id);
         assert.equal(effectiveAutodev[id]!.cacheScope, "execution", id);
     }
-    for (const id of ["lint_fix", "format_fix", "build", "git_add", "git_unstage", "git_commit", "git_push"]) {
+    for (const id of [
+        "lint_fix",
+        "format_fix",
+        "build",
+        "git_add",
+        "git_unstage",
+        "git_commit",
+        "git_push",
+        "git_fetch",
+        "git_start_branch",
+        "git_switch",
+        "git_fast_forward"
+    ]) {
         assert.equal(effectiveAutodev[id]!.executionClass, "workspace_mutation", id);
         assert.equal(effectiveAutodev[id]!.coalescing, undefined, id);
     }

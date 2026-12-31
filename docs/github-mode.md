@@ -113,7 +113,9 @@ The orchestration skill's development lifecycle asks `get_delivery` before a cha
 
 `.rulesync/skills/orchestration/references/pull-request-delivery.md` holds the workflow, and the `validator` role says how to review a pull request. The root owns the branch, commits, pull request and merge, as it owns commits in local delivery; workers only change files.
 
-The work happens in the registered checkout itself, on its `autodev/` branch, one pull request at a time. That keeps the command tools, LSP and code search working on the files being changed, which a separate worktree would not. The cost is that a workspace cannot have two pull requests in progress, and that a root without a shell cannot switch branches.
+The work happens in the registered checkout itself, on its `autodev/` branch, one pull request at a time. That keeps the command tools, LSP and code search working on the files being changed, which a separate worktree would not. The cost is that a workspace cannot have two pull requests in progress.
+
+The root moves the checkout with four command tools, so a root without a shell can do all of it: `git_fetch` reads one branch from GitHub into `origin/<branch>`, `git_start_branch` creates a branch and switches to it, `git_switch` returns to an existing one, and `git_fast_forward` brings the base branch up to date. Only the orchestrator holds them, because every agent shares the checkout. Git refuses a switch that would overwrite uncommitted changes.
 
 ### 9. Setup documentation (done)
 
@@ -123,6 +125,7 @@ The work happens in the registered checkout itself, on its `autodev/` branch, on
 
 - GitHub takes only the head commit as a condition of a merge. The base branch, the review and the checks are read immediately before it, so a pull request retargeted or vetoed in that moment is still merged. Branch protection on GitHub closes that gap.
 - A merged branch is deleted only while it still points at the merged commit (`updateRefs` with `beforeOid`); otherwise it stays, and the tool says so.
+- The command sandbox cannot write credential-like files or agent state (`.env*`, `.npmrc`, `.codex/`, `.autodev/`). A switch between commits that differ in such a tracked file fails and can leave other files changed; the workflow checks `git_status` and stops there.
 - One GitHub account does all the work, so a repository whose branch protection requires an approving review cannot be merged this way. `get_pull_request` says so.
 - A repository without checks on pull requests is blocked: configure CI for it, or use local delivery.
 

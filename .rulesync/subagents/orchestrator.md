@@ -62,6 +62,10 @@ autodev:
         - build
         - git_commit
         - git_push
+        - git_fetch
+        - git_start_branch
+        - git_switch
+        - git_fast_forward
         - run_script
         - delete_directory
         - delete_file
