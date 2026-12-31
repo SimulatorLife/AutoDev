@@ -1603,8 +1603,11 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
         [
             "--input-type=module",
             "-e",
+            // A command that has answered must exit. If something keeps it
+            // running, its error output names what, before the bound below ends it.
             `import { createAutoDevelopmentCli } from "./runtime/src/operations/autodev.ts";
-             await createAutoDevelopmentCli().serve(["update-provider-routing", "--provider", "codex", "--scope", "subagent", "--priority", "3", "--json"]);`
+             await createAutoDevelopmentCli().serve(["update-provider-routing", "--provider", "codex", "--scope", "subagent", "--priority", "3", "--json"]);
+             setTimeout(() => console.error("still running:", process.getActiveResourcesInfo().join(", ")), 10_000).unref();`
         ],
         {
             cwd: REPOSITORY_ROOT,

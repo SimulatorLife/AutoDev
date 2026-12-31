@@ -241,11 +241,11 @@ export function checkManagedToolchain(paths: RunInstallPaths, failures: { value:
     else writeLine(`ok managed toolchain (Node ${report.node.version}, pnpm ${report.pnpm.version ?? "unknown"} at ${report.binDirectory})`);
 }
 
-export function checkDependencies(paths: RunInstallPaths, failures: { value: number }): void {
+export async function checkDependencies(paths: RunInstallPaths, failures: { value: number }): Promise<void> {
     const options = resolveDependencyOptions(process.env);
     if (checkUv() !== 0) failures.value = 1;
     if (checkCocoIndex(options) !== 0) failures.value = 1;
-    if (checkCodeGraphEngine() !== 0) failures.value = 1;
+    if ((await checkCodeGraphEngine()) !== 0) failures.value = 1;
     if (checkGitHubMcpServer(options) !== 0) failures.value = 1;
     if (checkPlaywrightChromium(options) !== 0) failures.value = 1;
     if (

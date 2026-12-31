@@ -340,9 +340,9 @@ test("the CocoIndex check honors a skip and never adopts a ccc on PATH", async (
     });
 });
 
-test("the code graph check loads the native parser backend the Runtime's pnpm install provides", (t) => {
+test("the code graph check loads the native parser backend the Runtime's pnpm install provides", async (t) => {
     const lines = captureOutput(t);
-    const status = checkCodeGraphEngine();
+    const status = await checkCodeGraphEngine();
     t.mock.restoreAll();
     assert.equal(status, 0);
     assert.deepEqual(lines, ["ok code graph native parser backend\n"]);

@@ -43,6 +43,23 @@ test("the command line compiles through the cache, so the cache holds what it co
     }
 });
 
+test("a command starts without loading the code graph engine", () => {
+    // The engine is over 500 files, which every command and MCP server would
+    // read at each start; from a cold disk that alone can outlast a client's wait.
+    const program = `
+        import { registerHooks } from "node:module";
+        const loaded = [];
+        registerHooks({ load(url, context, nextLoad) { loaded.push(url); return nextLoad(url, context); } });
+        await import("./runtime/src/operations/autodev.ts");
+        const engine = loaded.filter((url) => url.includes("codegraph-core")).length;
+        process.stdout.write(JSON.stringify({ engine, isObserved: loaded.some((url) => url.endsWith("/operations/autodev.ts")) }));
+        process.exit(0);
+    `;
+    const result = spawnSync(process.execPath, ["--input-type=module", "-e", program], { cwd: REPOSITORY_ROOT, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), { engine: 0, isObserved: true });
+});
+
 test("the test harness gives every process it starts the same compile cache", () => {
     const cacheDirectory = process.env.NODE_COMPILE_CACHE;
     assert.ok(cacheDirectory, "the harness names the compile cache its processes share");

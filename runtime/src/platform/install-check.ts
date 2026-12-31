@@ -663,7 +663,7 @@ function checkLaunchAgents(paths: RunInstallPaths, failures: { value: number }):
         );
 }
 
-export function runInstallCheck(overrides: InstallCheckOptions = {}): number {
+export async function runInstallCheck(overrides: InstallCheckOptions = {}): Promise<number> {
     trackedFilesCache.clear();
     const paths = resolveRunInstallPaths(overrides);
     requireSupportedNodeRuntime(paths.repositoryRoot);
@@ -689,7 +689,7 @@ export function runInstallCheck(overrides: InstallCheckOptions = {}): number {
         checkCommandCatalogue(paths, failures);
         checkGitExcludes(paths, failures);
         checkGlobalExcludes(paths, failures);
-        checkDependencies(paths, failures);
+        await checkDependencies(paths, failures);
         checkManagedToolchain(paths, failures);
         checkSecrets({ codexHome: paths.codexHome }, failures);
         checkRemoteBackendCredentials(paths.repositoryRoot);
@@ -720,9 +720,9 @@ export function runInstallCheck(overrides: InstallCheckOptions = {}): number {
     }
 }
 
-function runEntryPoint(): void {
+async function runEntryPoint(): Promise<void> {
     try {
-        process.exitCode = runInstallCheck();
+        process.exitCode = await runInstallCheck();
     } catch (error) {
         writeErrorLine(`install-check: ${errorMessage(error)}`);
         process.exitCode = 1;
@@ -730,5 +730,5 @@ function runEntryPoint(): void {
 }
 
 if (isEntryPoint(import.meta.url)) {
-    runEntryPoint();
+    await runEntryPoint();
 }

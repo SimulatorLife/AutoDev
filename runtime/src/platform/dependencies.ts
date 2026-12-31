@@ -20,7 +20,6 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
-import { getNativeTreeSitterLoadError, isNativeTreeSitterAvailable } from "@lzehrung/codegraph-core";
 import { autodevHome } from "@simulatorlife/autodev-data";
 import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 import { runCommandSync } from "@simulatorlife/autodev-data/subprocess";
@@ -657,9 +656,12 @@ export function checkCocoIndex(
 The code graph's parser backend: the prebuilt `@lzehrung/codegraph-native`
 binary pnpm installs as a platform optional dependency. A host whose platform
 package did not install cannot build a code graph; nothing is installed here
-because the binary comes with the Runtime's own dependencies.
+because the binary comes with the Runtime's own dependencies. The engine is
+loaded only here: every command and MCP server imports this module, and the
+engine is several hundred files.
 */
-export function checkCodeGraphEngine(): number {
+export async function checkCodeGraphEngine(): Promise<number> {
+    const { getNativeTreeSitterLoadError, isNativeTreeSitterAvailable } = await import("@lzehrung/codegraph-core");
     if (isNativeTreeSitterAvailable()) {
         writeLine("ok code graph native parser backend");
         return 0;
