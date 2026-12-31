@@ -12,8 +12,10 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { CallToolResultSchema, type ContentBlock } from "@modelcontextprotocol/sdk/types.js";
+import { CallToolResultSchema, type ContentBlock, type Tool } from "@modelcontextprotocol/sdk/types.js";
 import { CONTROL_API_RUNTIME_SCHEMA_ID, controlApiRuntimeResponseSchema } from "@simulatorlife/autodev-core";
+import { SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
+import { runCommand } from "@simulatorlife/autodev-data/subprocess";
 
 import {
     chatgptSupergatewayEnvironment,
@@ -21,14 +23,15 @@ import {
     renderChatgptSupergatewayConfig,
     supergatewayConfigSchema
 } from "../src/config/render-chatgpt-supergateway.ts";
+import { writeExecutionContractToFile } from "../src/config/render-execution-contract.ts";
 import { describeMcpBackendStartupFailure, MCP_STARTUP_STDERR_LIMIT } from "../src/mcp/backend-startup-diagnostics.ts";
 import { CHATGPT_MCP_POOL_PORT_ENV, CHATGPT_MCP_POOL_TOKEN_ENV, startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { preflightFailureKind, probeSupergateway, verifyApprovedMcpInventory } from "../src/mcp/chatgpt-supergateway-probe.ts";
 import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { WORKSPACE_CONTROL_SERVER, WORKSPACE_CONTROL_TOOLS } from "../src/mcp/workspace-control.ts";
 import { runtimeModules, runtimeSourceTree } from "../src/platform/install-materializer.ts";
+import { publishRuntimeSourceTree } from "../src/platform/install-runtime-closure.ts";
 import { resolveSupergateway } from "../src/platform/mcp-gateway-service.ts";
-import { materializeRuntimeDependencyClosure } from "../src/platform/runtime-dependency-closure.ts";
 import { runtimeTarget } from "../src/platform/runtime-files.ts";
 import { didStopChild } from "../src/shared/bounded-wait.ts";
 import { supergatewaySpawnCommand } from "../src/shared/executable-path.ts";
@@ -40,6 +43,7 @@ import {
     WORKSPACE_GOAL_TOOL_PREFIX
 } from "../src/shared/tool-names.ts";
 import { selectFixtureWorkspace } from "./support/external-workspace-store.ts";
+import { temporaryDirectory } from "./support/temporary-directory.ts";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const RUNTIME_ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -81,9 +85,9 @@ async function stopProcess(process: ChildProcess | undefined): Promise<void> {
     assert.ok(stopped, "Supergateway fixture did not exit after SIGKILL.");
 }
 
-function materializeRuntimeSource(root: string, nodeModules = path.join(REPOSITORY_ROOT, "runtime", "node_modules")): string {
+function materializeRuntimeSource(root: string): string {
     const runtimeSource = path.join(root, "runtime-source");
-    const tree = runtimeSourceTree(REPOSITORY_ROOT, root, nodeModules);
+    const tree = runtimeSourceTree(REPOSITORY_ROOT, root, path.join(RUNTIME_ROOT, "node_modules"));
     // Match the installed layout, including executable assets outside runtime/src.
     for (const module of runtimeModules(REPOSITORY_ROOT)) {
         if (module.startsWith("runtime/src/")) continue;
@@ -137,7 +141,7 @@ async function verifyStagedAutoDevelopmentInventory(
     cwd: string,
     environment: Record<string, string>,
     expectedTools: readonly string[]
-): Promise<void> {
+): Promise<Tool[]> {
     const client = new Client({ name: "staged-autodev-entrypoint-check", version: "1.0.0" });
     const transport = new StdioClientTransport({
         command,
@@ -150,14 +154,13 @@ async function verifyStagedAutoDevelopmentInventory(
     transport.stderr?.on("data", (chunk: Buffer | string) => {
         stderr = (stderr + String(chunk)).slice(-MCP_STARTUP_STDERR_LIMIT);
     });
-    let listedTools: string[] = [];
+    let tools: Tool[];
     try {
         try {
             await client.connect(transport, { timeout: 20_000 });
-            const listed = await client.listTools();
-            listedTools = listed.tools.map((tool) => tool.name);
+            ({ tools } = await client.listTools());
             assert.deepEqual(
-                listedTools.filter((name) => expectedTools.includes(name)),
+                tools.map((tool) => tool.name).filter((name) => expectedTools.includes(name)),
                 expectedTools,
                 "the staged AutoDev MCP entrypoint must list its complete approved inventory"
             );
@@ -167,7 +170,11 @@ async function verifyStagedAutoDevelopmentInventory(
             // Do not attach raw child or transport error messages to startup diagnostics.
             assert.fail(`The staged AutoDev MCP entrypoint failed its stdio inventory check (${name}): ${diagnostic}`);
         }
-        await verifyCanonicalRuntimeStatus(client, listedTools);
+        await verifyCanonicalRuntimeStatus(
+            client,
+            tools.map((tool) => tool.name)
+        );
+        return tools;
     } finally {
         await Promise.allSettled([client.close(), transport.close()]);
     }
@@ -246,46 +253,169 @@ createInterface({input: process.stdin}).on("line", (line) => {
     );
 });
 
-test("[host] the AutoDev MCP starts from the deployed production dependency closure", { timeout: 180_000 }, async (t) => {
-    const root = temporaryFixtureRoot("autodev-operation-deployed-");
-    t.after(() => rmSync(root, { recursive: true, force: true }));
+const PLAYTEST_EPISODE_OUTPUT_PATHS = {
+    "playtest.listEpisodes": ["properties", "page", "properties", "rows", "items"],
+    "playtest.readEpisode": ["properties", "record"]
+} as const;
+
+function playtestEntryPathSchema(tools: readonly Tool[], toolName: keyof typeof PLAYTEST_EPISODE_OUTPUT_PATHS): unknown {
+    const outputSchema = tools.find(({ name }) => name === toolName)?.outputSchema;
+    assert.ok(outputSchema, `${toolName} must advertise an output schema`);
+    const keys = [
+        ...PLAYTEST_EPISODE_OUTPUT_PATHS[toolName],
+        "properties",
+        "launchReceipt",
+        "anyOf",
+        0,
+        "properties",
+        "attempts",
+        "items",
+        "properties",
+        "result",
+        "oneOf",
+        0,
+        "properties",
+        "entryPath"
+    ];
+    return keys.reduce<unknown>((schema, key) => {
+        assert.ok(schema && typeof schema === "object" && Object.hasOwn(schema, key), `${toolName} output schema is missing ${key}`);
+        return (schema as Record<string | number, unknown>)[key];
+    }, outputSchema);
+}
+
+function assertPortableEntryPathSchema(schema: unknown, toolName: string): void {
+    assert.deepEqual(
+        schema,
+        { type: "string", maxLength: 2048, pattern: String.raw`^\/` },
+        `${toolName} must advertise a standard entryPath pattern`
+    );
+}
+
+test("[host] the deployed Runtime qualifies AutoDev, Delivery, and Playtesting through Supergateway", { timeout: 180_000 }, async (t) => {
+    const root = realpathSync(temporaryDirectory(t, "autodev-operation-deployed-", { isReadOnlyTree: true }));
     const home = path.join(root, "home");
     const codexHome = path.join(home, ".codex");
-    mkdirSync(codexHome, { recursive: true });
-    const { nodeModules } = materializeRuntimeDependencyClosure(REPOSITORY_ROOT, codexHome);
-    const runtimeSource = materializeRuntimeSource(codexHome, nodeModules);
+    mkdirSync(codexHome, { recursive: true, mode: 0o700 });
+    const publishGeneration = (shouldOmitDelivery = false): string => {
+        publishRuntimeSourceTree(REPOSITORY_ROOT, codexHome, (nodeModules) => {
+            const tree = runtimeSourceTree(REPOSITORY_ROOT, codexHome, nodeModules);
+            if (!shouldOmitDelivery) return tree;
+            const files = new Map(tree.files);
+            assert.ok(files.delete("mcp/delivery-main.ts"), "the fault fixture must omit the staged Delivery entrypoint");
+            return { ...tree, files };
+        });
+        return realpathSync(path.join(codexHome, "src"));
+    };
+
+    const runtimeSource = publishGeneration();
+    writeExecutionContractToFile({
+        subagentsDirectory: path.join(REPOSITORY_ROOT, SUBAGENTS_SOURCE),
+        rootConfigPath: path.join(REPOSITORY_ROOT, ".rulesync", "mcp.jsonc"),
+        contractPath: path.join(REPOSITORY_ROOT, "config", "execution-contract.json"),
+        outputPath: path.join(codexHome, "config", "execution-contract.json")
+    });
+    const role = "orchestrator";
     const environment = {
         ...chatgptSupergatewayEnvironment(
             { home, codexHome, repositoryRoot: REPOSITORY_ROOT },
             REPOSITORY_ROOT,
             process.execPath,
             process.env.PATH ?? "/usr/bin:/bin",
-            { role: "orchestrator", coordinatorSession: "operation-deployed" }
+            { role, coordinatorSession: "operation-deployed" }
         ),
+        AUTODEV_HOME: path.join(home, ".autodev"),
         AUTODEV_INTERNAL_REPO_ROOT: REPOSITORY_ROOT,
         AUTODEV_DISABLE_KEYCHAIN: "1"
     };
     const expected = ["list-model-providers", "update-provider-routing"];
-    await verifyStagedAutoDevelopmentInventory(
+    let tools = await verifyStagedAutoDevelopmentInventory(
         process.execPath,
         [path.join(runtimeSource, "mcp", "autodev-main.ts")],
         REPOSITORY_ROOT,
         environment,
         expected
     );
-    // On macOS also qualify the exact sandboxed gateway admission launcher.
-    if (process.platform !== "darwin") return;
-    ensureLocalAdmission(codexHome);
-    const admission = createGatewayAdmission({
-        repositoryRoot: REPOSITORY_ROOT,
-        node: process.execPath,
-        home,
-        codexHome,
-        catalogueWorkspace: REPOSITORY_ROOT,
-        runtimeSource
+    if (process.platform === "darwin") {
+        ensureLocalAdmission(codexHome);
+        const admission = createGatewayAdmission({
+            repositoryRoot: REPOSITORY_ROOT,
+            node: process.execPath,
+            home,
+            codexHome,
+            catalogueWorkspace: REPOSITORY_ROOT,
+            runtimeSource
+        });
+        const launch = admission.provision(MCP_SERVER_AUTODEV, role, REPOSITORY_ROOT, undefined, "external");
+        tools = await verifyStagedAutoDevelopmentInventory(launch.command, launch.args, launch.cwd, { ...environment, ...launch.env }, expected);
+    }
+
+    const playtestTools = ["playtest.listEpisodes", "playtest.readEpisode"] as const;
+    await t.test("both deployed Playtesting tools advertise portable entry paths", () => {
+        for (const name of playtestTools) assertPortableEntryPathSchema(playtestEntryPathSchema(tools, name), name);
     });
-    const launch = admission.provision(MCP_SERVER_AUTODEV, "orchestrator", REPOSITORY_ROOT, undefined, "external");
-    await verifyStagedAutoDevelopmentInventory(launch.command, launch.args, launch.cwd, { ...environment, ...launch.env }, expected);
+    await t.test("the schema check rejects an unsupported format on each advertised entry path", () => {
+        for (const name of playtestTools) {
+            const tool = structuredClone(tools.find(({ name: toolName }) => toolName === name));
+            assert.ok(tool);
+            const schema = playtestEntryPathSchema([tool], name);
+            assert.ok(schema && typeof schema === "object");
+            Object.assign(schema, { format: "starts_with" });
+            assert.throws(() => assertPortableEntryPathSchema(playtestEntryPathSchema([tool], name), name), {
+                code: "ERR_ASSERTION",
+                message: /must advertise a standard entryPath pattern/u
+            });
+        }
+    });
+
+    // The production admitted launcher uses macOS workspace confinement.
+    if (process.platform !== "darwin") return;
+    const grants = {
+        [MCP_SERVER_AUTODEV]: [CANONICAL_RUNTIME_STATUS_OPERATION, ...expected, ...playtestTools],
+        [MCP_SERVER_DELIVERY]: [
+            "get_delivery",
+            "get_pull_request",
+            "open_pull_request",
+            "review_pull_request",
+            "answer_review_thread",
+            "merge_pull_request"
+        ]
+    };
+    const surfaces = [{ role, grants, reviewed: grants }];
+    const configPath = path.join(root, "supergateway.json");
+    const apiKeyFile = path.join(root, "supergateway.key");
+    const localKeyFile = path.join(root, "supergateway-local.key");
+    const local = { roles: surfaces, apiKeyFile: localKeyFile };
+    writeFileSync(apiKeyFile, "fixture-external-key\n", { mode: 0o600 });
+    writeFileSync(localKeyFile, "fixture-local-key\n", { mode: 0o600 });
+    const port = await allocateLoopbackPort();
+    const runInstalledProbe = (source: string) => {
+        const launcher = path.join(source, "mcp", "launcher.ts");
+        const catalogue = Object.fromEntries(Object.keys(grants).map((server) => [server, { command: process.execPath, args: [launcher, server] }]));
+        writeFileSync(configPath, renderChatgptSupergatewayConfig(catalogue, surfaces, REPOSITORY_ROOT, { port, apiKeyFile }, undefined, local), {
+            mode: 0o600
+        });
+        writeFileSync(path.join(root, "backend-pool.json"), renderChatgptBackendPoolConfig(catalogue, surfaces, REPOSITORY_ROOT, undefined, local), {
+            mode: 0o600
+        });
+        return runCommand(process.execPath, [path.join(source, "mcp", "chatgpt-supergateway-probe.ts"), resolveSupergateway(source), configPath], {
+            cwd: REPOSITORY_ROOT,
+            env: environment,
+            signal: t.signal,
+            timeoutMs: 65_000,
+            maxOutput: 64 * 1024
+        });
+    };
+
+    await t.test("the installed preflight accepts the approved external and local inventories", async () => {
+        const probe = await runInstalledProbe(runtimeSource);
+        assert.equal(probe.status, 0, probe.stderr || probe.failure);
+        assert.doesNotMatch(probe.stderr, /unknown format [^\n]*\/entryPath/iu);
+    });
+    await t.test("the installed preflight rejects a generation without the Delivery entrypoint", async () => {
+        const probe = await runInstalledProbe(publishGeneration(true));
+        assert.equal(probe.status, 1, probe.stderr || probe.failure);
+        assert.match(probe.stderr, /tool_inventory_mismatch[^\n]*missing-namespaces=delivery[^\n]*backend-startup=delivery:module-not-found/u);
+    });
 });
 
 test("the staged AutoDev and Delivery MCP inventories are served through pinned Supergateway", { timeout: 120_000 }, async (t) => {

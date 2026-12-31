@@ -15,11 +15,12 @@ is removed when that process ends, except the module compile cache, which
 the processes of one run share and the last of them removes. A test run
 leaves the operating system's temporary directory as it found it.
 */
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { enableRuntimeCompileCache } from "../../src/shared/compile-cache.ts";
+import { removeReadOnlyTemporaryDirectory } from "./temporary-directory.ts";
 
 function canonicalPath(value: string): string {
     try {
@@ -71,21 +72,10 @@ function isProcessAlive(pid: number): boolean {
     }
 }
 
-function makeDirectoryTreeWritable(directory: string): void {
-    const info = lstatSync(directory, { throwIfNoEntry: false });
-    if (!info?.isDirectory() || info.isSymbolicLink()) return;
-    chmodSync(directory, (info.mode & 0o777) | 0o700);
-    const entries = readdirSync(directory, { withFileTypes: true });
-    for (const entry of entries) {
-        if (entry.isDirectory()) makeDirectoryTreeWritable(join(directory, entry.name));
-    }
-}
-
 process.once("exit", () => {
     for (const directory of [...isolatedDirectories].reverse()) {
         try {
-            makeDirectoryTreeWritable(directory);
-            rmSync(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+            removeReadOnlyTemporaryDirectory(directory);
         } catch {
             // A directory a child process still holds open cannot be removed
             // here; it is left for the operating system to reclaim.
