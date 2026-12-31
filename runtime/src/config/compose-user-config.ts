@@ -1,13 +1,16 @@
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import { CODEX_ROUTER_MODEL_PROVIDER } from "@simulatorlife/autodev-core";
 import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 import { parseRuleSyncSubagent, type RuleSyncSubagent } from "@simulatorlife/autodev-data/rulesync-subagents";
 import { BUNDLED_PLUGIN_KEY_SUFFIX } from "@simulatorlife/autodev-runtime/shared/bundled-plugins";
+import { parse } from "smol-toml";
 import { z } from "zod";
 
 import { isPathEntryPresent } from "../shared/path-entry.ts";
+import { compareStrings } from "../shared/sorting.ts";
 import { ConfigError, parseTomlFile, serializeToml, type TomlTable, type TomlValue } from "./config-files.ts";
 
 function table(value: TomlValue | undefined): TomlTable {
@@ -238,6 +241,9 @@ export function compose(portable: TomlTable, existing: TomlTable, options: Compo
     return result;
 }
 
+// The top-level settings that differ, by name only.
+const differingSettingsSchema = z.array(z.string());
+
 export const composeUserConfigResultSchema = z.discriminatedUnion("status", [
     z.strictObject({
         status: z.literal("written"),
@@ -257,16 +263,36 @@ export const composeUserConfigResultSchema = z.discriminatedUnion("status", [
     z.strictObject({
         status: z.literal("drift"),
         outputPath: z.string(),
-        reason: z.enum(["symlink", "mismatch"]),
+        reason: z.enum(["symlink", "unreadable", "mismatch"]),
+        settings: differingSettingsSchema,
         bytes: z.number().int().nonnegative()
     })
 ]);
 export type ComposeUserConfigResult = z.infer<typeof composeUserConfigResultSchema>;
 
 export function composeUserConfigDriftMessage(result: Extract<ComposeUserConfigResult, { status: "drift" }>): string {
-    return result.reason === "symlink"
-        ? `drift detected: ${result.outputPath} is a symlink, expected a composed regular file`
-        : `drift detected: ${result.outputPath} does not match the composed portable source + existing state`;
+    if (result.reason === "symlink") return `drift detected: ${result.outputPath} is a symlink, expected a composed regular file`;
+    if (result.reason === "unreadable") return `drift detected: ${result.outputPath} cannot be read as a TOML configuration`;
+    const difference = result.settings.length > 0 ? `in ${result.settings.join(", ")}` : "only in formatting";
+    return `drift detected: ${result.outputPath} differs from the composed config ${difference}`;
+}
+
+/**
+The names of the top-level settings two configurations disagree on. Values may
+hold credentials, so none is reported.
+*/
+function differingSettings(expected: TomlTable, installed: TomlTable): string[] {
+    return [...new Set([...Object.keys(expected), ...Object.keys(installed)])]
+        .filter((key) => !isDeepStrictEqual(expected[key], installed[key]))
+        .toSorted(compareStrings);
+}
+
+function readInstalledConfig(file: string): TomlTable | null {
+    try {
+        return parseTomlFile(file, "installed config");
+    } catch {
+        return null;
+    }
 }
 
 export function composeUserConfigToFile(
@@ -283,12 +309,20 @@ export function composeUserConfigToFile(
     if (isCheckOnly) {
         if (!existsSync(output)) {
             return isPathEntryPresent(output)
-                ? { status: "drift", outputPath: output, reason: "symlink", bytes }
+                ? { status: "drift", outputPath: output, reason: "symlink", settings: [], bytes }
                 : { status: "would-create", outputPath: output, bytes };
         }
-        if (lstatSync(output).isSymbolicLink()) return { status: "drift", outputPath: output, reason: "symlink", bytes };
+        if (lstatSync(output).isSymbolicLink()) return { status: "drift", outputPath: output, reason: "symlink", settings: [], bytes };
         if (readFileSync(output, "utf8") === rendered) return { status: "matches", outputPath: output, bytes };
-        return { status: "drift", outputPath: output, reason: "mismatch", bytes };
+        const installed = readInstalledConfig(output);
+        if (installed === null) return { status: "drift", outputPath: output, reason: "unreadable", settings: [], bytes };
+        return {
+            status: "drift",
+            outputPath: output,
+            reason: "mismatch",
+            settings: differingSettings(parse(rendered) as TomlTable, installed),
+            bytes
+        };
     }
 
     atomicWriteSync(output, rendered, { mode: 0o644, skipUnchanged: true });

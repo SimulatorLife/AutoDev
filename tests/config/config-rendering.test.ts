@@ -10,6 +10,8 @@ import { RuleSyncRepository } from "@simulatorlife/autodev-data";
 import { readRuleSyncSubagent, readRuleSyncSubagents, SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
 import {
     compose,
+    composeUserConfigDriftMessage,
+    composeUserConfigToFile,
     isBridgeMcpCatalogueCurrent,
     loadPortable,
     renderBridgeMcpCatalogue,
@@ -21,6 +23,8 @@ import {
 import { userLevelSkills } from "@simulatorlife/autodev-runtime/platform/user-level-skills";
 import { listBundledPlugins } from "@simulatorlife/autodev-runtime/shared/bundled-plugins";
 import { parse } from "smol-toml";
+
+import { createCodexMcpSource } from "../../runtime/src/platform/codex-mcp-source.ts";
 
 test("TOML serialization is parseable and ends with one newline", () => {
     const input: TomlTable = { z: "last", a: true, nested: { value: 2 } };
@@ -142,6 +146,34 @@ test("the composed config disables a bundled plugin Codex has installed", async 
         });
     } finally {
         await rm(codexHome, { recursive: true, force: true });
+    }
+});
+
+test("a changed setting is reported by name, without its value", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "autodev-compose-drift-"));
+    const output = join(directory, "config.toml");
+    const mcp = createCodexMcpSource(process.cwd());
+    const run = (isCheckOnly: boolean) =>
+        composeUserConfigToFile("config/config.autodev.toml", mcp.source, join(SUBAGENTS_SOURCE, "orchestrator.md"), output, output, isCheckOnly);
+    try {
+        run(false);
+        assert.equal(run(true).status, "matches");
+        const installed = readFileSync(output, "utf8");
+        const changed = installed.replace(/^model_reasoning_effort = .*$/mu, 'model_reasoning_effort = "an-operator-value"');
+        assert.notEqual(changed, installed);
+        await writeFile(output, changed);
+        const drift = run(true);
+        assert.ok(drift.status === "drift");
+        assert.deepEqual(drift.settings, ["model_reasoning_effort"]);
+        assert.match(composeUserConfigDriftMessage(drift), /differs from the composed config in model_reasoning_effort$/u);
+
+        await writeFile(output, installed + "\n# a note\n");
+        const reformatted = run(true);
+        assert.ok(reformatted.status === "drift");
+        assert.match(composeUserConfigDriftMessage(reformatted), /only in formatting$/u);
+    } finally {
+        await rm(mcp.root, { recursive: true, force: true });
+        await rm(directory, { recursive: true, force: true });
     }
 });
 

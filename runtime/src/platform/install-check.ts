@@ -4,7 +4,12 @@ import path from "node:path";
 
 import { SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
 import { runCheckedCommandSync, runCommandSync } from "@simulatorlife/autodev-data/subprocess";
-import { composeUserConfigToFile, isBridgeMcpCatalogueCurrent, renderBridgeMcpCatalogue } from "@simulatorlife/autodev-runtime/config";
+import {
+    composeUserConfigDriftMessage,
+    composeUserConfigToFile,
+    isBridgeMcpCatalogueCurrent,
+    renderBridgeMcpCatalogue
+} from "@simulatorlife/autodev-runtime/config";
 import { listBundledPlugins } from "@simulatorlife/autodev-runtime/shared/bundled-plugins";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
@@ -384,7 +389,8 @@ function checkUserConfigAndContract(
             permissionsSource: permissionsProjection.configSource
         }
     );
-    check("user config", userConfigResult.status === "matches" || userConfigResult.status === "would-create", failures);
+    const userConfigDrift = userConfigResult.status === "drift" ? ` (${composeUserConfigDriftMessage(userConfigResult)})` : "";
+    check(`user config${userConfigDrift}`, userConfigResult.status !== "drift", failures);
     const canonicalMcpSource = path.join(paths.repositoryRoot, ".rulesync", "mcp.jsonc");
     const contractInput = {
         subagentsDirectory: path.join(paths.repositoryRoot, SUBAGENTS_SOURCE),

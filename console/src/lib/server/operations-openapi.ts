@@ -28495,7 +28495,8 @@ export interface operations {
                                   /**
                             @enum {string}
                             */
-                                  reason: "symlink" | "mismatch";
+                                  reason: "symlink" | "unreadable" | "mismatch";
+                                  settings: string[];
                                   bytes: number;
                               };
                         meta: {

@@ -3,6 +3,7 @@ Codex-facing RuleSync and user-configuration projections: command rules,
 user MCP configuration, user hooks and hook trust hashes, and user instructions.
 */
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
@@ -216,7 +217,7 @@ function withCodexHostArgument(hooksJson: string): string {
 Render the Codex hooks file Rulesync projects for a user-level install.
 */
 export function renderCodexUserHooks(repositoryRoot: string): string {
-    const projectedHome = mkdtempSync(path.join(repositoryRoot, ".autodev-hooks-home-"));
+    const projectedHome = mkdtempSync(path.join(tmpdir(), "autodev-hooks-home-"));
     try {
         runRulesyncGenerate(
             repositoryRoot,

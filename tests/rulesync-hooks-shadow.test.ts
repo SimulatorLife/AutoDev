@@ -1,12 +1,24 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+    chmodSync,
+    cpSync,
+    existsSync,
+    lstatSync,
+    mkdirSync,
+    mkdtempSync,
+    readdirSync,
+    readFileSync,
+    rmSync,
+    symlinkSync,
+    writeFileSync
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { writeCodexUserHooks } from "@simulatorlife/autodev-runtime/platform";
+import { renderCodexUserHooks, writeCodexUserHooks } from "@simulatorlife/autodev-runtime/platform";
 import { generateRepositoryRulesync } from "@simulatorlife/autodev-runtime/platform/install-materializer";
 import { CODEX_HOST_ARGUMENT } from "@simulatorlife/autodev-runtime/shared/codex-host-argument";
 import { parse } from "smol-toml";
@@ -244,7 +256,17 @@ test("install projects Codex hooks once, at user level only", () => {
 
         generateRepositoryRulesync(repository);
         generateRepositoryRulesync(repository, { check: true });
+        // The install check renders the same document, so rendering must not
+        // write in the checkout.
+        chmodSync(repository, 0o555);
+        let rendered: string;
+        try {
+            rendered = renderCodexUserHooks(repository);
+        } finally {
+            chmodSync(repository, 0o755);
+        }
         writeCodexUserHooks(repository, codexHome);
+        assert.equal(readFileSync(join(codexHome, "hooks.json"), "utf8"), rendered);
 
         assert.equal(existsSync(join(repository, ".codex", "hooks.json")), false);
         const projectTargets = targets.filter((name) => name !== "codexcli");
