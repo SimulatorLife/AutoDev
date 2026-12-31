@@ -19836,6 +19836,8 @@ export interface operations {
                                                               tool: string;
                                                               calls: number;
                                                               errors: number;
+                                                              totalDurationMs: number | null;
+                                                              slowestDurationMs: number | null;
                                                           }[];
                                                       };
                                                 skillReads:

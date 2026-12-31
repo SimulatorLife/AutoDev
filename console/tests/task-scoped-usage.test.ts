@@ -73,7 +73,11 @@ function evidence(spans: readonly UsageSessionSpanSummary[], total: number | nul
         partial: false,
         estimatedCostUsd: 0.03,
         spans,
-        toolCalls: { status: "observed", partial: false, rows: [{ server: "filesystem", tool: "read_text_file", calls: 3, errors: 1 }] },
+        toolCalls: {
+            status: "observed",
+            partial: false,
+            rows: [{ server: "filesystem", tool: "read_text_file", calls: 3, errors: 1, totalDurationMs: 90, slowestDurationMs: 60 }]
+        },
         providerToolActivity: { status: "not-reported" },
         skillReads: { status: "observed", partial: false, rows: [{ skill: "bug-fix", reads: 2, errors: 0 }] }
     };

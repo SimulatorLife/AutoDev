@@ -1342,7 +1342,7 @@ test("OpenLITUsageClient reads a bounded exact-session span view without metric 
             requestUrl = String(input);
             requestInit = init;
             return response({
-                schema: "autodev-openlit-session-usage-v7",
+                schema: "autodev-openlit-session-usage-v8",
                 toolCalls: { status: "observed", partial: false, rows: [] },
                 providerToolActivity: { status: "not-reported" },
                 skillReads: { status: "observed", partial: false, rows: [] },
@@ -1420,7 +1420,7 @@ test("OpenLIT session evidence keeps unknown conversation identity distinct", as
         serviceToken: "session-secret",
         fetchImpl: async () =>
             response({
-                schema: "autodev-openlit-session-usage-v7",
+                schema: "autodev-openlit-session-usage-v8",
                 toolCalls: { status: "observed", partial: false, rows: [] },
                 providerToolActivity: { status: "not-reported" },
                 skillReads: { status: "observed", partial: false, rows: [] },
@@ -1455,7 +1455,7 @@ test("OpenLITUsageClient asks for the requested page of a session's spans", asyn
         fetchImpl: async (_input, init) => {
             requestInit = init;
             return response({
-                schema: "autodev-openlit-session-usage-v7",
+                schema: "autodev-openlit-session-usage-v8",
                 toolCalls: { status: "observed", partial: false, rows: [] },
                 providerToolActivity: { status: "not-reported" },
                 skillReads: { status: "observed", partial: false, rows: [] },
@@ -1495,7 +1495,7 @@ test("OpenLITUsageClient asks for the requested page of a session's spans", asyn
 test("OpenLITUsageClient rejects malformed or contradictory v7 session pages", async () => {
     const sessionId = "01a0ba14-d54c-78f2-9367-3f80e9a8f75f";
     const valid = {
-        schema: "autodev-openlit-session-usage-v7",
+        schema: "autodev-openlit-session-usage-v8",
         toolCalls: { status: "observed", partial: false, rows: [] },
         providerToolActivity: { status: "not-reported" },
         skillReads: { status: "observed", partial: false, rows: [] },
@@ -1553,16 +1553,37 @@ test("OpenLITUsageClient rejects malformed or contradictory v7 session pages", a
         { ...valid, providerToolActivity: { status: "not-reported", observedCalls: 0 } },
         {
             ...valid,
-            toolCalls: { status: "observed", partial: false, rows: [{ server: "filesystem", tool: "read_text_file", calls: 2, errors: 3 }] }
+            toolCalls: {
+                status: "observed",
+                partial: false,
+                rows: [{ server: "filesystem", tool: "read_text_file", calls: 2, errors: 3, totalDurationMs: 4, slowestDurationMs: 2 }]
+            }
         },
         {
             ...valid,
-            toolCalls: { status: "observed", partial: false, rows: [{ server: "filesystem", tool: "private arguments", calls: 1, errors: 0 }] }
+            toolCalls: {
+                status: "observed",
+                partial: false,
+                rows: [{ server: "filesystem", tool: "private arguments", calls: 1, errors: 0, totalDurationMs: 4, slowestDurationMs: 2 }]
+            }
         },
         {
             ...valid,
-            toolCalls: { status: "observed", partial: false, rows: [{ server: "filesystem", tool: "read_text_file", calls: 0, errors: 0 }] }
+            toolCalls: {
+                status: "observed",
+                partial: false,
+                rows: [{ server: "filesystem", tool: "read_text_file", calls: 0, errors: 0, totalDurationMs: 4, slowestDurationMs: 2 }]
+            }
         },
+        ...[
+            { totalDurationMs: 1, slowestDurationMs: 2 },
+            { totalDurationMs: 4, slowestDurationMs: null },
+            { totalDurationMs: -1, slowestDurationMs: -1 },
+            {}
+        ].map((durations) => ({
+            ...valid,
+            toolCalls: { status: "observed", partial: false, rows: [{ server: null, tool: "echo", calls: 2, errors: 0, ...durations }] }
+        })),
         { ...valid, toolCalls: { status: "unavailable", rows: [] } },
         { ...valid, skillReads: { status: "observed", partial: false, rows: [{ skill: "../private/SKILL.md", reads: 1, errors: 0 }] } },
         { ...valid, skillReads: { status: "observed", rows: [] } },
@@ -1581,7 +1602,7 @@ test("OpenLITUsageClient rejects malformed or contradictory v7 session pages", a
 
 test("OpenLITUsageClient reads the separate session-wide MCP, skill, and provider-reported tool activity", async () => {
     const body = {
-        schema: "autodev-openlit-session-usage-v7",
+        schema: "autodev-openlit-session-usage-v8",
         status: "observed",
         partial: false,
         total: 1,
@@ -1594,8 +1615,8 @@ test("OpenLITUsageClient reads the separate session-wide MCP, skill, and provide
             status: "observed",
             partial: true,
             rows: [
-                { server: "filesystem", tool: "read_text_file", calls: 9, errors: 2 },
-                { server: null, tool: "echo", calls: 1, errors: 0 }
+                { server: "filesystem", tool: "read_text_file", calls: 9, errors: 2, totalDurationMs: 7400, slowestDurationMs: 4000 },
+                { server: null, tool: "echo", calls: 1, errors: 0, totalDurationMs: null, slowestDurationMs: null }
             ]
         },
         providerToolActivity: {
@@ -1672,7 +1693,7 @@ test("OpenLITUsageClient distinguishes an observed empty session from an unavail
         serviceToken: "session-secret",
         fetchImpl: async () =>
             response({
-                schema: "autodev-openlit-session-usage-v7",
+                schema: "autodev-openlit-session-usage-v8",
                 toolCalls: { status: "observed", partial: false, rows: [] },
                 providerToolActivity: { status: "not-reported" },
                 skillReads: { status: "observed", partial: false, rows: [] },
@@ -1700,7 +1721,7 @@ test("OpenLITUsageClient distinguishes an observed empty session from an unavail
         fetchImpl: async () =>
             response(
                 {
-                    schema: "autodev-openlit-session-usage-v7",
+                    schema: "autodev-openlit-session-usage-v8",
                     toolCalls: { status: "observed", partial: false, rows: [] },
                     providerToolActivity: { status: "unavailable" },
                     skillReads: { status: "observed", partial: false, rows: [] },

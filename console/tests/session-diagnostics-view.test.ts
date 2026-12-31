@@ -286,8 +286,8 @@ test("session activity links attributed MCP and skill names to their detail page
             status: "observed",
             partial: false,
             rows: [
-                { server: "filesystem server", tool: "read_file", calls: 2, errors: 0 },
-                { server: null, tool: "unknown", calls: 1, errors: 0 }
+                { server: "filesystem server", tool: "read_file", calls: 2, errors: 0, totalDurationMs: 3000, slowestDurationMs: 2500 },
+                { server: null, tool: "unknown", calls: 1, errors: 0, totalDurationMs: null, slowestDurationMs: null }
             ]
         },
         providerToolActivity: {
@@ -312,6 +312,8 @@ test("session activity links attributed MCP and skill names to their detail page
     assert.match(markup, /<a\b[^>]*href="\/skills\/code%20review"[^>]*>code review<\/a>/u);
     assert.ok(markup.includes('href="/tools/mcp__filesystem%20server__read_file"'));
     assert.match(markup, /Unattributed server/u);
+    // Two calls of 3 s together: their average and the slowest. An untimed call says so.
+    for (const value of ["Average time", "Slowest", "1.5 s", "2.5 s", ">Unknown<"]) assert.ok(markup.includes(value), value);
     assert.match(markup, /Provider tool activity/u);
     assert.match(markup, /Partial lower bound across 3 reporting attempt/u);
     assert.match(markup, /≥8/u);

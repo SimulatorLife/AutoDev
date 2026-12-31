@@ -36,6 +36,7 @@ import {
     type UsageSessionSpanSortDirection,
     type UsageSessionSpanSummary,
     type UsageSessionToolCallRow,
+    usageSessionToolCallRowSchema,
     type UsageSnapshot,
     type UsageTimeBucketCount,
     type UsageTraceAttempt,
@@ -55,7 +56,7 @@ const USAGE_API_PATH = "/api/autodev/usage";
 const TRACE_DETAIL_API_PATH = "/api/autodev/usage/span";
 const SESSION_USAGE_API_PATH = "/api/autodev/usage/session";
 const GOAL_USAGE_API_PATH = "/api/autodev/usage/goal";
-const SESSION_USAGE_SCHEMA = "autodev-openlit-session-usage-v7";
+const SESSION_USAGE_SCHEMA = "autodev-openlit-session-usage-v8";
 const GOAL_USAGE_SCHEMA = "autodev-openlit-goal-usage-v1";
 const MAX_SESSION_SPANS = 200;
 const DEFAULT_SESSION_SPAN_LIMIT = 50;
@@ -691,21 +692,7 @@ function parseSessionBreakdown<Row>(value: unknown, parseRow: (row: unknown) => 
 }
 
 function parseSessionToolCallRow(value: unknown): UsageSessionToolCallRow | null {
-    if (!isRecord(value) || Object.keys(value).length !== 4) return null;
-    const server = safeSessionLabel(value.server);
-    const calls = sessionNumber(value.calls, true);
-    const errors = sessionNumber(value.errors, true);
-    if (
-        typeof calls !== "number" ||
-        typeof errors !== "number" ||
-        server === undefined ||
-        typeof value.tool !== "string" ||
-        calls < 1 ||
-        errors > calls ||
-        !SESSION_TOOL_NAME_PATTERN.test(value.tool)
-    )
-        return null;
-    return { server, tool: value.tool, calls, errors };
+    return usageSessionToolCallRowSchema.safeParse(value).data ?? null;
 }
 
 function parseSessionSkillReadRow(value: unknown): UsageSessionSkillReadRow | null {

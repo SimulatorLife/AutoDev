@@ -398,14 +398,19 @@ const usageSessionSpanSchema = z.strictObject({
     costUsd: z.number().nonnegative().nullable(),
     compactionProvider: usageSessionLabelSchema.nullable()
 });
-const usageSessionToolCallRowSchema = z
+export const usageSessionToolCallRowSchema = z
     .strictObject({
         server: usageSessionLabelSchema.nullable(),
         tool: z.string().regex(/^[A-Za-z0-9_.:-]{1,64}$/u),
         calls: z.number().int().positive(),
-        errors: z.number().int().nonnegative()
+        errors: z.number().int().nonnegative(),
+        totalDurationMs: z.number().int().nonnegative().nullable(),
+        slowestDurationMs: z.number().int().nonnegative().nullable()
     })
-    .refine((row) => row.errors <= row.calls);
+    .refine((row) => row.errors <= row.calls)
+    .refine(({ totalDurationMs, slowestDurationMs }) =>
+        totalDurationMs === null || slowestDurationMs === null ? totalDurationMs === slowestDurationMs : slowestDurationMs <= totalDurationMs
+    );
 const usageSessionToolCallBreakdownSchema = z.union([
     z.strictObject({ status: z.literal("unavailable") }),
     z.strictObject({

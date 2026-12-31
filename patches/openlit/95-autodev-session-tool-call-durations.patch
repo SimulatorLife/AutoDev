@@ -1,0 +1,135 @@
+diff --git a/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts b/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts
+index d6716dc..290ad00 100644
+--- a/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts
++++ b/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts
+@@ -130,7 +130,7 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+ 
+ 		expect(response.status).toBe(200);
+ 		expect(body).toEqual({
+-			schema: "autodev-openlit-session-usage-v7",
++			schema: "autodev-openlit-session-usage-v8",
+ 			status: "observed",
+ 			partial: false,
+ 			total: 1,
+@@ -255,9 +255,9 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+ 			if (query.groupBy?.[0] === "span:autodev.mcp.server") {
+ 				return {
+ 					rows: [
+-						{ g0: "filesystem", g1: "worker.filesystem__read_text_file", g2: "STATUS_CODE_OK", calls: "7" },
+-						{ g0: "filesystem", g1: "worker.filesystem__read_text_file", g2: "STATUS_CODE_ERROR", calls: "2" },
+-						{ g0: "commands", g1: "worker.commands__test", g2: "STATUS_CODE_UNSET", calls: "3" },
++						{ g0: "filesystem", g1: "worker.filesystem__read_text_file", g2: "STATUS_CODE_OK", calls: "7", total_seconds: "1.4", slowest_seconds: "0.5" },
++						{ g0: "filesystem", g1: "worker.filesystem__read_text_file", g2: "STATUS_CODE_ERROR", calls: "2", total_seconds: 6, slowest_seconds: 4 },
++						{ g0: "commands", g1: "worker.commands__test", g2: "STATUS_CODE_UNSET", calls: "3", total_seconds: "", slowest_seconds: "2" },
+ 						{ g0: "commands", g1: "private tool name with spaces", g2: "STATUS_CODE_OK", calls: "1" },
+ 					],
+ 					meta: { truncated: false },
+@@ -282,8 +282,8 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+ 			status: "observed",
+ 			partial: true,
+ 			rows: [
+-				{ server: "filesystem", tool: "read_text_file", calls: 9, errors: 2 },
+-				{ server: "commands", tool: "test", calls: 3, errors: 0 },
++				{ server: "filesystem", tool: "read_text_file", calls: 9, errors: 2, totalDurationMs: 7400, slowestDurationMs: 4000 },
++				{ server: "commands", tool: "test", calls: 3, errors: 0, totalDurationMs: null, slowestDurationMs: null },
+ 			],
+ 		});
+ 		expect(body.skillReads).toEqual({
+@@ -424,7 +424,7 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+ 		const empty = await POST(request({ sessionId: SESSION_ID, range: "24H" }));
+ 		expect(empty.status).toBe(200);
+ 		expect(await empty.json()).toEqual({
+-			schema: "autodev-openlit-session-usage-v7",
++			schema: "autodev-openlit-session-usage-v8",
+ 			status: "observed",
+ 			partial: false,
+ 			total: 0,
+@@ -443,7 +443,7 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+ 		const failedBody = await failed.json();
+ 		expect(failed.status).toBe(503);
+ 		expect(failedBody).toEqual({
+-			schema: "autodev-openlit-session-usage-v7",
++			schema: "autodev-openlit-session-usage-v8",
+ 			status: "unavailable",
+ 			partial: false,
+ 			total: null,
+diff --git a/src/client/src/app/api/autodev/usage/session/route.ts b/src/client/src/app/api/autodev/usage/session/route.ts
+index a4cf338..345f5c1 100644
+--- a/src/client/src/app/api/autodev/usage/session/route.ts
++++ b/src/client/src/app/api/autodev/usage/session/route.ts
+@@ -15,7 +15,7 @@ import { runUsageQuery } from "@/lib/autodev/usage-query-scheduler";
+ export const runtime = "nodejs";
+ 
+ const SERVICE_TOKEN = process.env.AUTODEV_OPENLIT_USAGE_TOKEN ?? "";
+-const SESSION_USAGE_SCHEMA = "autodev-openlit-session-usage-v7" as const;
++const SESSION_USAGE_SCHEMA = "autodev-openlit-session-usage-v8" as const;
+ const MAX_SESSION_SPAN_LIMIT = 200;
+ const DEFAULT_SESSION_SPAN_LIMIT = 50;
+ const MAX_SESSION_SPAN_OFFSET = 100_000;
+@@ -70,6 +70,9 @@ interface SessionToolCallRow {
+ 	readonly tool: string;
+ 	readonly calls: number;
+ 	readonly errors: number;
++	/** The calls' own durations added up; calls that overlap each count in full. */
++	readonly totalDurationMs: number | null;
++	readonly slowestDurationMs: number | null;
+ }
+ 
+ /** One skill's observed reads in the session: delivered, and failed. */
+@@ -241,6 +244,11 @@ function aggregateCount(value: unknown): number | null {
+ 		: null;
+ }
+ 
++function aggregateMilliseconds(seconds: unknown): number | null {
++	const value = aggregateNumber(seconds);
++	return value !== null && value >= 0 ? Math.round(value * 1000) : null;
++}
++
+ /**
+  * The tool's own name. The gateway records a call as
+  * `<scope>.<server>__<tool>`, so the server is its own attribute and the tool
+@@ -277,14 +285,19 @@ async function sessionToolCalls(
+ 					{ target: "attribute", scope: "span", key: "gen_ai.operation.name", op: "eq", value: "execute_tool" },
+ 				],
+ 				groupBy: ["span:autodev.mcp.server", "span:gen_ai.tool.name", "StatusCode"],
+-				aggregations: [{ fn: "count", as: "calls" }],
++				// A sum and a maximum still hold once the outcomes are folded together; a percentile would not.
++				aggregations: [
++					{ fn: "count", as: "calls" },
++					{ fn: "sum", field: "duration", as: "total_seconds" },
++					{ fn: "max", field: "duration", as: "slowest_seconds" },
++				],
+ 				limit: MAX_BREAKDOWN_ROWS + 1,
+ 				aiSelector: false,
+ 			}),
+ 		);
+ 		if (!Array.isArray(frame.rows)) return UNAVAILABLE_BREAKDOWN;
+ 		let partial = Boolean(frame.meta?.truncated) || frame.rows.length > MAX_BREAKDOWN_ROWS;
+-		const rows = new Map<string, { server: string | null; tool: string; calls: number; errors: number }>();
++		const rows = new Map<string, SessionToolCallRow>();
+ 		for (const row of frame.rows.slice(0, MAX_BREAKDOWN_ROWS)) {
+ 			const recorded = isRecord(row) ? row.g1 : undefined;
+ 			const calls = isRecord(row) ? aggregateCount(row.calls) : null;
+@@ -295,10 +308,18 @@ async function sessionToolCalls(
+ 			const server = safeLabel(row.g0);
+ 			const tool = bareToolName(recorded);
+ 			const key = JSON.stringify([server, tool]);
+-			const entry = rows.get(key) ?? { server, tool, calls: 0, errors: 0 };
+-			entry.calls += calls;
+-			if (isErrorStatus(row.g2)) entry.errors += calls;
+-			rows.set(key, entry);
++			const entry = rows.get(key) ?? { server, tool, calls: 0, errors: 0, totalDurationMs: 0, slowestDurationMs: 0 };
++			const total = aggregateMilliseconds(row.total_seconds);
++			const slowest = aggregateMilliseconds(row.slowest_seconds);
++			const isTimed = total !== null && slowest !== null && entry.totalDurationMs !== null && entry.slowestDurationMs !== null;
++			rows.set(key, {
++				server,
++				tool,
++				calls: entry.calls + calls,
++				errors: entry.errors + (isErrorStatus(row.g2) ? calls : 0),
++				totalDurationMs: isTimed ? entry.totalDurationMs + total : null,
++				slowestDurationMs: isTimed ? Math.max(entry.slowestDurationMs, slowest) : null,
++			});
+ 		}
+ 		return {
+ 			status: "observed",

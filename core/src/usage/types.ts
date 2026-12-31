@@ -612,6 +612,13 @@ export interface UsageSessionToolCallRow {
     readonly tool: string;
     readonly calls: number;
     readonly errors: number;
+    /**
+    The calls' own durations as the gateway timed them, added up. Calls that
+    ran together each count in full, so this is not elapsed time. Null, with
+    the slowest call, when a call's duration was not recorded.
+    */
+    readonly totalDurationMs: number | null;
+    readonly slowestDurationMs: number | null;
 }
 
 /**

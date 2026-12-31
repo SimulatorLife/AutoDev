@@ -110,7 +110,8 @@ export const OPENLIT_PATCH_NAMES = [
     "91-autodev-git-commit-time-series",
     "92-autodev-share-clickhouse-metric-schema-fragments",
     "93-retire-autodev-provider-hops-usage",
-    "94-autodev-acp-session-tool-activity"
+    "94-autodev-acp-session-tool-activity",
+    "95-autodev-session-tool-call-durations"
 ] as const;
 
 /**

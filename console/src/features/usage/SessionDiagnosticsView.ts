@@ -1696,6 +1696,10 @@ function mcpToolCell(server: string | null, tool: string): React.ReactNode {
     return React.createElement(EntityLink, { href }, tool);
 }
 
+function toolCallDuration(durationMs: number | null): string {
+    return durationMs === null ? NOT_OBSERVED_LABEL : formatDurationMs(durationMs);
+}
+
 function toolCallColumns(): readonly ColumnDef<DataTableFeatures, UsageSessionToolCallRow, unknown>[] {
     return [
         {
@@ -1721,6 +1725,18 @@ function toolCallColumns(): readonly ColumnDef<DataTableFeatures, UsageSessionTo
             header: "Errors",
             cell: ({ row: { original: row } }) => count(row.errors),
             meta: { weight: 90, align: "tokens" }
+        },
+        {
+            id: "average-duration",
+            header: "Average time",
+            cell: ({ row: { original: row } }) => toolCallDuration(row.totalDurationMs === null ? null : row.totalDurationMs / row.calls),
+            meta: { weight: 110, align: "tokens" }
+        },
+        {
+            id: "slowest-duration",
+            header: "Slowest",
+            cell: ({ row: { original: row } }) => toolCallDuration(row.slowestDurationMs),
+            meta: { weight: 100, align: "tokens" }
         }
     ];
 }
