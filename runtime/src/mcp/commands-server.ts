@@ -35,6 +35,7 @@ import { RUN_SCRIPT_COMMAND_ID, runScriptAdvertisedDefinition, workspaceValidati
 import type { SupervisedCommandProgress } from "./command-supervisor.ts";
 import { createLocalHostedRecovery, DurableCommandTaskStore, type HostedRecovery } from "./command-task-store.ts";
 import {
+    advertisedCommandResultSchema,
     COMMAND_NO_PROCESS_LAUNCH_META,
     type CommandCatalogue,
     type CommandDefinition,
@@ -813,7 +814,7 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
             {
                 description: operation.definition.description,
                 inputSchema: operation.definition.options,
-                outputSchema: operation.definition.output,
+                outputSchema: advertisedCommandResultSchema,
                 annotations: operation.definition.mcp.annotations,
                 execution: { taskSupport: "optional" }
             },

@@ -784,6 +784,11 @@ test(
             assert.ok(apiInputSchema);
 
             const { tools } = await client.listTools();
+            for (const { name, outputSchema } of tools) {
+                // Clients put this schema in front of the model, once per tool.
+                assert.ok(outputSchema && JSON.stringify(outputSchema).length < 2048, `${name} advertises the short result schema`);
+                assert.notEqual(outputSchema.additionalProperties, false, "a client that validates results accepts the full one");
+            }
             const taskTool = tools.find((tool) => tool.name === "typecheck");
             assert.ok(taskTool);
             assert.equal(taskTool.description, httpOperation.summary);

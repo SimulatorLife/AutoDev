@@ -1320,6 +1320,35 @@ export const commandResultSchema = z.strictObject({
 export type CommandResult = z.infer<typeof commandResultSchema>;
 
 /**
+The part of a result every Commands tool advertises: what a caller acts on.
+
+Clients show a tool's output schema to the model, once per tool, so the whole
+result type was most of what the Commands server listed. Freshness evidence
+and observation diagnostics still travel in the result, for the gateway that
+reads them with `commandResultSchema`. The schema stays open so a client that
+validates results against it accepts those fields.
+*/
+export const advertisedCommandResultSchema = commandResultSchema
+    .pick({
+        commandId: true,
+        status: true,
+        exitCode: true,
+        durationMs: true,
+        stdout: true,
+        stderr: true,
+        outputTruncated: true,
+        inputFreshness: true,
+        cleanupVerified: true,
+        workspaceMayHaveChanged: true,
+        settledAt: true,
+        executionId: true,
+        progress: true,
+        deadlineMs: true,
+        postSettle: true
+    })
+    .loose();
+
+/**
 Canonical order for independently declared coverage sets. Order in a
 catalogue or persisted check is not part of its filesystem coverage.
 */
