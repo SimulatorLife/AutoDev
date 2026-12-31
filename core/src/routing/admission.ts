@@ -56,8 +56,9 @@ const MAX_OBSERVED_TURNS = 1024;
 What a host reported about a session AutoDev did not start.
 
 `observedAt` orders the host's own events, so a later stop outranks an earlier
-start whichever Router worker received it. `expiresAt` bounds how long the
-report speaks for a session that then goes silent.
+start whichever Router worker received it. At equal host timestamps, a stop
+outranks an indistinguishable start (there is no cross-worker turn ID here).
+`expiresAt` bounds how long each report speaks for a session that goes silent.
 */
 const observedTurnSchema = z.strictObject({
     subject: z.string().min(1).max(512),
@@ -70,25 +71,56 @@ export type ObservedTurn = z.infer<typeof observedTurnSchema>;
 
 export const observedTurnsSchema = z.array(observedTurnSchema).max(MAX_OBSERVED_TURNS);
 
+interface RetainedObservedTurn {
+    readonly turn: ObservedTurn;
+    // Retain ordering evidence as long as any report it supersedes is live,
+    // without extending the winning observation's own liveness.
+    readonly retainUntil: number;
+}
+
+function mergeObservedTurn(known: ObservedTurn, incoming: ObservedTurn): ObservedTurn {
+    if (incoming.observedAt !== known.observedAt) return incoming.observedAt > known.observedAt ? incoming : known;
+    if (incoming.isActive !== known.isActive) return incoming.isActive ? known : incoming;
+    // Heartbeats for one event may extend, but can never shorten, its lifetime.
+    return incoming.expiresAt > known.expiresAt ? incoming : known;
+}
+
 /**
 The turns users started themselves, as their hosts last reported them. They
-occupy provider capacity but never ask for it.
+occupy provider capacity but never ask for it. Ordering evidence is retained
+only through the longest expiry observed for that subject. It cannot establish
+whether a fresh-looking heartbeat from an outdated host is valid after all
+that evidence expires.
 */
 export class ObservedTurns {
-    private readonly turns = new Map<string, ObservedTurn>();
+    private readonly turns = new Map<string, RetainedObservedTurn>();
 
-    report(turns: readonly ObservedTurn[]): void {
-        for (const turn of turns) {
-            const known = this.turns.get(turn.subject);
-            if (!known || turn.observedAt >= known.observedAt) this.turns.set(turn.subject, turn);
+    private prune(at: number): void {
+        for (const [subject, entry] of this.turns) if (entry.retainUntil <= at) this.turns.delete(subject);
+    }
+
+    report(turns: readonly ObservedTurn[], at = Date.now()): void {
+        // A stream of native observations must also reclaim expired entries
+        // even if no managed admission has asked for the active projection.
+        this.prune(at);
+        for (const incoming of turns) {
+            const known = this.turns.get(incoming.subject);
+            this.turns.set(incoming.subject, {
+                turn: known ? mergeObservedTurn(known.turn, incoming) : incoming,
+                retainUntil: Math.max(known?.retainUntil ?? 0, incoming.expiresAt)
+            });
         }
+        // Merge a complete snapshot before discarding any expired entries:
+        // an expired observation can still supersede a live report in it.
+        this.prune(at);
     }
 
     active(at: number): readonly ObservedTurn[] {
-        for (const [subject, turn] of this.turns) if (turn.expiresAt <= at) this.turns.delete(subject);
+        this.prune(at);
         return this.turns
             .values()
-            .filter((turn) => turn.isActive)
+            .map(({ turn }) => turn)
+            .filter((turn) => turn.isActive && turn.expiresAt > at)
             .toArray();
     }
 }

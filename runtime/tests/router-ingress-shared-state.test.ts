@@ -1633,7 +1633,8 @@ test("sessions users start themselves occupy provider capacity for new managed t
         // A stop seen by the next worker outranks the previous worker's still-fresh report.
         for (const root of roots) await report(b, root, false, 20);
         await report(a, roots[0]!, true, 10);
-        assert.deepEqual(await reserve(a, "after-stop"), { reason: null });
+        await report(a, roots[1]!, true, 20, Date.now() + 120_000);
+        assert.deepEqual(await reserve(a, "after-stop"), { reason: null }, "an indistinguishable delayed start cannot reopen a stopped turn");
         assert.deepEqual(await turns.release(a, "after-stop"), { ok: true });
 
         await report(a, roots[0]!, true, 30, Date.now() - 1);
