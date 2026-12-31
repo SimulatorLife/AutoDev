@@ -1,3 +1,5 @@
+import "../../runtime/tests/support/isolate-autodev-state.ts";
+
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";

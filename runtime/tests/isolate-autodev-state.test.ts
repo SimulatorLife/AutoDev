@@ -1,6 +1,19 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import {
+    chmodSync,
+    existsSync,
+    globSync,
+    lstatSync,
+    mkdirSync,
+    mkdtempDisposableSync,
+    mkdtempSync,
+    readdirSync,
+    readFileSync,
+    realpathSync,
+    rmSync,
+    writeFileSync
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -120,4 +133,39 @@ test("the isolation preload removes read-only generation directories without mod
         chmodSync(externalDirectory, 0o755);
         rmSync(externalDirectory, { recursive: true, force: true });
     }
+});
+
+const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
+const readSource = (file: string): string => readFileSync(path.join(repositoryRoot, file), "utf8");
+const STARTS_ROUTER_AUTHORITY = /new (?:RouterIngress|SharedRouterStateServer)\(|startRouterIngressProcess\(/u;
+
+test("a test file that starts a Router authority isolates itself, however it is run", async () => {
+    const files = globSync("{runtime/tests,tests}/**/*.test.ts", { cwd: repositoryRoot, exclude: ["**/node_modules/**"] });
+    const starting = files.filter((file) => STARTS_ROUTER_AUTHORITY.test(readSource(file)));
+    assert.ok(starting.length > 0);
+    for (const file of starting) {
+        const [firstImport = ""] = /^import .*$/mu.exec(readSource(file)) ?? [];
+        assert.match(firstImport, /support\/isolate-autodev-state\.ts"/u, `${file} must import the isolation module before anything else`);
+    }
+
+    // The operator's own state, held by a live owner, while a file runs without the preload.
+    using home = mkdtempDisposableSync(path.join(realpathSync(tmpdir()), "ad-live-"));
+    const recovery = path.join(home.path, ".codex", "codex-router-state.json.specialized-turns");
+    mkdirSync(recovery, { recursive: true, mode: 0o700 });
+    const evidence = path.join(recovery, "owner-evidence");
+    writeFileSync(evidence, String(process.pid));
+    const listed = readdirSync(home.path, { recursive: true });
+    const environment: NodeJS.ProcessEnv = { ...process.env, HOME: home.path };
+    for (const name of ["CODEX_HOME", "AUTODEV_HOME", "CODEX_ROUTER_STATE_FILE", "NODE_TEST_CONTEXT", "NODE_OPTIONS"]) delete environment[name];
+    const output = await new Promise<string>((resolve, reject) => {
+        execFile(
+            process.execPath,
+            ["--test", "--test-name-pattern", "a real drain refuses", path.join(repositoryRoot, "runtime/tests/router-ingress-maintenance.test.ts")],
+            { env: environment, encoding: "utf8" },
+            (error, stdout) => (error ? reject(new Error(stdout, { cause: error })) : resolve(stdout))
+        );
+    });
+    assert.match(output, /pass [1-9]/u);
+    assert.deepEqual(readdirSync(home.path, { recursive: true }), listed, "nothing was created in, or removed from, the operator's home");
+    assert.equal(readFileSync(evidence, "utf8"), String(process.pid));
 });

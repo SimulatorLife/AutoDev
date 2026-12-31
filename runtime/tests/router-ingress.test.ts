@@ -1,3 +1,5 @@
+import "./support/isolate-autodev-state.ts";
+
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";

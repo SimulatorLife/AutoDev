@@ -1,3 +1,5 @@
+import "./support/isolate-autodev-state.ts";
+
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
