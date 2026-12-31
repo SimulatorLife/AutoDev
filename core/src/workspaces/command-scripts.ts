@@ -44,9 +44,22 @@ for a test-name filter.
 export interface WorkspaceScriptScope {
     readonly command: WorkspaceScopableCommand;
     readonly testNamePatternOption: string | null;
+    readonly workers: WorkspaceScriptWorkers | null;
 }
 
-const TEST_NAME_PATTERN_OPTION_PATTERN = /^--[a-z][a-z0-9-]{0,63}=$/u;
+/**
+How many worker processes one run of the command starts: the tool's `--name=`
+option, and the count a call that names none runs with. Without it a test
+runner sizes itself to the whole machine, whatever else is running there.
+*/
+export interface WorkspaceScriptWorkers {
+    readonly option: string;
+    readonly default: number;
+}
+
+export const MAX_WORKSPACE_SCRIPT_WORKERS = 64;
+
+const SCOPE_OPTION_PATTERN = /^--[a-z][a-z0-9-]{0,63}=$/u;
 
 export const MAX_WORKSPACE_SCRIPTS = 16;
 export const MAX_WORKSPACE_SCRIPT_TIMEOUT_MS = 900_000;
@@ -139,9 +152,22 @@ function parseFixedArguments(value: unknown, name: string): readonly string[] {
     return value as readonly string[];
 }
 
-function parseScriptScope(value: unknown, name: string): WorkspaceScriptScope {
+function parseScriptWorkers(value: unknown, name: string): WorkspaceScriptWorkers {
+    if (!isRecord(value)) throw new TypeError(`${name} must be an object.`);
+    assertOnlyKeys(value, ["option", "default"], name);
+    const { option, default: count } = value;
+    if (typeof option !== "string" || !SCOPE_OPTION_PATTERN.test(option)) {
+        throw new TypeError(`${name}.option must be a "--name=" option prefix such as "--test-concurrency=".`);
+    }
+    if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 1 || count > MAX_WORKSPACE_SCRIPT_WORKERS) {
+        throw new TypeError(`${name}.default must be an integer from 1 to ${MAX_WORKSPACE_SCRIPT_WORKERS}.`);
+    }
+    return { option, default: count };
+}
+
+function parseScriptScope(value: unknown, scriptName: string, name: string): WorkspaceScriptScope {
     if (!isRecord(value)) throw new TypeError(`${name}.scope must be an object.`);
-    assertOnlyKeys(value, ["command", "testNamePatternOption"], `${name}.scope`);
+    assertOnlyKeys(value, ["command", "testNamePatternOption", "workers"], `${name}.scope`);
     const command = value.command;
     if (typeof command !== "string" || !(WORKSPACE_SCOPABLE_COMMANDS as readonly string[]).includes(command)) {
         throw new TypeError(`${name}.scope.command must be one of ${WORKSPACE_SCOPABLE_COMMANDS.join(", ")}.`);
@@ -149,17 +175,26 @@ function parseScriptScope(value: unknown, name: string): WorkspaceScriptScope {
     const option = value.testNamePatternOption;
     if (option !== undefined) {
         if (command !== "test") throw new TypeError(`${name}.scope.testNamePatternOption is valid only for the test command.`);
-        if (typeof option !== "string" || !TEST_NAME_PATTERN_OPTION_PATTERN.test(option)) {
+        if (typeof option !== "string" || !SCOPE_OPTION_PATTERN.test(option)) {
             throw new TypeError(`${name}.scope.testNamePatternOption must be a "--name=" option prefix such as "--test-name-pattern=".`);
         }
     }
-    return { command: command as WorkspaceScopableCommand, testNamePatternOption: option ?? null };
+    let workers: WorkspaceScriptWorkers | null = null;
+    if (value.workers !== undefined) {
+        // The budget has to hold for the whole command too, and only the
+        // script of the command's own name is what the whole command runs.
+        if (command !== "test" || scriptName !== command) {
+            throw new TypeError(`${name}.scope.workers is valid only on the "test" script that scopes the test command.`);
+        }
+        workers = parseScriptWorkers(value.workers, `${name}.scope.workers`);
+    }
+    return { command: command as WorkspaceScopableCommand, testNamePatternOption: option ?? null, workers };
 }
 
 /**
 Validate and normalize one declared script entry.
 */
-function parseWorkspaceScriptEntry(value: unknown, name: string): WorkspaceScriptEntry {
+function parseWorkspaceScriptEntry(value: unknown, scriptName: string, name: string): WorkspaceScriptEntry {
     if (!isRecord(value)) throw new TypeError(`${name} must be an object.`);
     assertOnlyKeys(value, ["description", "args", "executionClass", "hostWriteRoots", "postSettle", "timeoutMs", "scope"], name);
     const description = value.description;
@@ -209,7 +244,7 @@ function parseWorkspaceScriptEntry(value: unknown, name: string): WorkspaceScrip
     let scope: WorkspaceScriptScope | null = null;
     if (value.scope !== undefined) {
         if (isHostInstall) throw new TypeError(`${name}.scope is not valid for the host_install class.`);
-        scope = parseScriptScope(value.scope, name);
+        scope = parseScriptScope(value.scope, scriptName, name);
     }
     return {
         description,
@@ -229,7 +264,7 @@ function parseScripts(value: unknown, name: string): Readonly<Record<string, Wor
     const scripts: Record<string, WorkspaceScriptEntry> = {};
     for (const scriptName of names) {
         if (!isWorkspaceScriptName(scriptName)) throw new TypeError(`${name} key "${scriptName}" is not a valid manifest script name.`);
-        scripts[scriptName] = parseWorkspaceScriptEntry(value[scriptName], `${name}.${scriptName}`);
+        scripts[scriptName] = parseWorkspaceScriptEntry(value[scriptName], scriptName, `${name}.${scriptName}`);
     }
     const scoped = Object.values(scripts).flatMap((entry) => (entry.scope ? [entry.scope.command] : []));
     const repeated = scoped.find((command, index) => scoped.indexOf(command) !== index);

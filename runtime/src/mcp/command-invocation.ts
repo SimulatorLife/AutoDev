@@ -252,13 +252,19 @@ export function resolveCommandInvocation(
         workspaces,
         paths: rule?.toWorkspaces ? [] : paths
     });
-    const hasOptions = Object.keys(values.options).length > 0;
+    const selectedOptions = Object.fromEntries(
+        Object.entries(values.options).filter(([name]) => {
+            const parameter = definition.parameters[name];
+            return parameter?.type !== "string" || parameter.resourceBudget !== true;
+        })
+    );
+    const hasOptions = Object.keys(selectedOptions).length > 0;
     const selection: CommandSelection | null =
         hasOptions || workspaces.length > 0 || paths.length > 0
             ? {
                   ...(workspaces.length > 0 && { workspaces }),
                   ...(paths.length > 0 && { paths }),
-                  ...(hasOptions && { options: { ...values.options } })
+                  ...(hasOptions && { options: selectedOptions })
               }
             : null;
     return { argv, selection };

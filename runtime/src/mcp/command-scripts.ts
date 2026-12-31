@@ -18,7 +18,13 @@ profile's command unchanged. The scoped form keeps the canonical command's
 execution class, so the role that holds the command may scope it whether or
 not it holds `run_script`.
 */
-import { compareStrings, type WorkspaceConfig, type WorkspaceScriptEntry, type WorkspaceScriptScope } from "@simulatorlife/autodev-core";
+import {
+    compareStrings,
+    MAX_WORKSPACE_SCRIPT_WORKERS,
+    type WorkspaceConfig,
+    type WorkspaceScriptEntry,
+    type WorkspaceScriptScope
+} from "@simulatorlife/autodev-core";
 import { readWorkspaceConfig } from "@simulatorlife/autodev-data/workspaces";
 
 import { type CommandDefinition, parseCommandDefinition } from "./commands-catalogue.ts";
@@ -26,6 +32,9 @@ import { type CommandDefinition, parseCommandDefinition } from "./commands-catal
 export const RUN_SCRIPT_COMMAND_ID = "run_script";
 const SCRIPT_PARAMETER = "script";
 const TEST_NAME_PATTERN_PARAMETER = "testNamePattern";
+const WORKERS_PARAMETER = "workers";
+// 1 to MAX_WORKSPACE_SCRIPT_WORKERS.
+const WORKER_COUNT_PATTERN = String.raw`^(?:[1-9]|[1-5]\d|6[0-4])$`;
 
 /**
 The runner's `script` option, which every script definition narrows to one
@@ -46,7 +55,7 @@ function workspaceScriptDefinition(runner: CommandDefinition, name: string, entr
     return parseCommandDefinition({
         description: entry.description,
         executable: runner.executable,
-        args: [...runner.args, ...entry.args],
+        args: [...runner.args, ...entry.args, ...(entry.scope?.workers ? [entry.scope.workers.option + entry.scope.workers.default] : [])],
         parameters: { [SCRIPT_PARAMETER]: { ...parameter, enum: [name] } },
         timeoutMs: entry.timeoutMs ?? runner.timeoutMs,
         executionClass: entry.executionClass,
@@ -148,9 +157,12 @@ function scopedCommandDefinition(
     ) {
         return null;
     }
-    const pattern = entry.scope.testNamePatternOption;
+    const { testNamePatternOption: pattern, workers } = entry.scope;
     const runnerArguments = runner.args.map((argument) => (argument === `{${SCRIPT_PARAMETER}}` ? name : argument));
     if (runnerArguments.some((argument) => typeof argument !== "string" || argument.includes("{"))) return null;
+    const workerArguments = workers
+        ? [{ when: [WORKERS_PARAMETER], args: [{ each: WORKERS_PARAMETER, prefix: workers.option }], otherwise: [workers.option + workers.default] }]
+        : [];
     try {
         return parseCommandDefinition({
             ...definition,
@@ -165,12 +177,14 @@ function scopedCommandDefinition(
                     args: [
                         ...runnerArguments,
                         ...entry.args,
+                        ...workerArguments,
                         // Node's test runner stops reading options at its first
                         // positional test file. Keep the filter before every file.
                         ...(pattern === null ? [] : [{ each: TEST_NAME_PATTERN_PARAMETER, prefix: pattern }]),
                         { each: "paths", prefix: "./" }
                     ],
-                    otherwise: definition.args
+                    // A script with a worker budget is the whole command's own script.
+                    otherwise: workers ? [...runnerArguments, ...workerArguments] : definition.args
                 }
             ],
             selectors: {
@@ -180,8 +194,8 @@ function scopedCommandDefinition(
                     mustExist: true
                 }
             },
-            ...(pattern !== null && {
-                parameters: {
+            parameters: {
+                ...(pattern !== null && {
                     [TEST_NAME_PATTERN_PARAMETER]: {
                         type: "string",
                         optional: true,
@@ -191,8 +205,19 @@ function scopedCommandDefinition(
                         pattern: String.raw`^[^\u0000-\u001F\u007F]+$`,
                         forbidLeadingDash: true
                     }
-                }
-            })
+                }),
+                ...(workers && {
+                    [WORKERS_PARAMETER]: {
+                        type: "string",
+                        optional: true,
+                        description: `Worker processes this run may start, from 1 to ${MAX_WORKSPACE_SCRIPT_WORKERS}. Default ${workers.default}. It never changes which tests run.`,
+                        minLength: 1,
+                        maxLength: 2,
+                        pattern: WORKER_COUNT_PATTERN,
+                        resourceBudget: true
+                    }
+                })
+            }
         });
     } catch {
         return null;

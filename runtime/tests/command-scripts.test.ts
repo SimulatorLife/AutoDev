@@ -198,6 +198,36 @@ test("a scoped script gives a generic profile's command paths and a name filter,
     assert.throws(() => resolveCommandInvocation(test_, { paths: ["tests/missing.test.ts"] }, workspace));
 });
 
+test("a declared worker budget bounds whole and scoped test runs, and a call may override it without changing what the run covers", (t) => {
+    const created = mkdtempSync(path.join(tmpdir(), "autodev-worker-budget-"));
+    const workspace = realpathSync(created);
+    t.after(() => rmSync(workspace, { recursive: true, force: true }));
+    writeFileSync(path.join(workspace, "a.test.ts"), "");
+    const declared = {
+        description: "Tests",
+        executionClass: "validation",
+        args: ["--reporter=dot"],
+        scope: { command: "test", testNamePatternOption: "--name=", workers: { option: "--workers=", default: 4 } }
+    };
+    for (const [commandProfile, runner] of [
+        ["pnpm-node", ["run", "test"]],
+        ["npm-node", ["run", "test", "--"]]
+    ] as const) {
+        const grant = { role: "worker", workspaceId: "owner/repo", commandProfile, catalogue: shippedCatalogue };
+        const scoped = workspaceScopedCommands(effectiveCommands(grant), profileScriptRunner(grant), workspace, configReader({ test: declared }));
+        const run = (input: Record<string, unknown>) => resolveCommandInvocation(scoped.get("test")!, input, workspace);
+
+        assert.deepEqual(run({}), { argv: [...runner, "--workers=4"], selection: null });
+        assert.deepEqual(run({ workers: "2" }), { argv: [...runner, "--workers=2"], selection: null }, "a budget never narrows the run");
+        assert.deepEqual(run({ workers: "2", testNamePattern: "x", paths: ["a.test.ts"] }), {
+            argv: [...runner, "--reporter=dot", "--workers=2", "--name=x", "./a.test.ts"],
+            selection: { paths: ["a.test.ts"], options: { testNamePattern: "x" } }
+        });
+        for (const workers of ["0", "65", "4 --watch", 4]) assert.throws(() => run({ workers }), /violates its declared bounds/u);
+    }
+    assert.deepEqual(scriptDefinition(shellRunner, "test", declared)!.args, [...shellRunner.args, "--reporter=dot", "--workers=4"]);
+});
+
 test("workspace validation isolation narrows the command and its freshness boundary without enabling coalescing", (t) => {
     const scope = scopeFixture(t);
     const manifest = path.join(scope.workspace, "autodev.jsonc");

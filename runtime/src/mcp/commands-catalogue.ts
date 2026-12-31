@@ -122,7 +122,12 @@ const commandParameterSchema = z.discriminatedUnion("type", [
         maxLength: z.number().int().min(1).max(4096),
         enum: enumValuesSchema.optional(),
         pattern: z.string().min(1).max(512).optional(),
-        forbidLeadingDash: z.boolean().optional()
+        forbidLeadingDash: z.boolean().optional(),
+        /**
+    The option says how much of the host a run may use, never what it
+    covers, so it is no part of the run's recorded selection.
+    */
+        resourceBudget: z.literal(true).optional()
     }),
     z.strictObject({
         type: z.literal("boolean"),

@@ -58,7 +58,22 @@ test("a script's scope is read from its declaration", () => {
             scope: { command: "test", testNamePatternOption: "--test-name-pattern=" }
         }
     }).commands;
-    assert.deepEqual(declared?.scripts["test:unit"]?.scope, { command: "test", testNamePatternOption: "--test-name-pattern=" });
+    assert.deepEqual(declared?.scripts["test:unit"]?.scope, {
+        command: "test",
+        testNamePatternOption: "--test-name-pattern=",
+        workers: null
+    });
+});
+
+test("a worker budget is declared only on the test command's own script, with a bounded default", () => {
+    const declare = (workers: unknown, script = "test", command = "test") =>
+        config({ [script]: { description: "Tests", executionClass: "validation", scope: { command, workers } } }).commands?.scripts[script]?.scope
+            ?.workers;
+    assert.deepEqual(declare({ option: "--workers=", default: 4 }), { option: "--workers=", default: 4 });
+    for (const count of [0, 65, 1.5, "4", undefined]) assert.throws(() => declare({ option: "--workers=", default: count }), /integer from 1 to 64/u);
+    assert.throws(() => declare({ option: "-j", default: 4 }), /option prefix/u);
+    assert.throws(() => declare({ option: "--workers=", default: 4 }, "test:unit"), /only on the "test" script/u);
+    assert.throws(() => declare({ option: "--workers=", default: 4 }, "lint", "lint"), /only on the "test" script/u);
 });
 
 test("validation isolation declares only literal, distinct workspace-relative paths", () => {
