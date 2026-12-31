@@ -7,7 +7,7 @@ import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PageBody } from "../../components/layout/PageBody.ts";
 import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
-import { DetailGrid, DetailValue, StatGrid } from "../../components/panels/DetailGrid.ts";
+import { StatGrid } from "../../components/panels/DetailGrid.ts";
 import { ControlFailureNotice, type ControlFailureNoticeProperties } from "../../components/status/ControlFailureNotice.ts";
 import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, NOT_OBSERVED_VALUE, StatusBadge } from "../../components/status/StatusBadge.ts";
 import { Chip } from "../../components/tables/Chips.ts";
@@ -16,7 +16,7 @@ import { ENTITY_LINK_CLASS, MONO_VALUE_CLASS, MUTED_META_CLASS } from "../../com
 import { agentDetailHref, AGENTS_PATH, mcpDetailHref, skillDetailHref } from "../../lib/routes.ts";
 import { LiveActiveAgentsStatCard } from "../runtime-live/LiveActiveAgentsStatCard.ts";
 import { LiveAgentCount } from "../runtime-live/LiveAgentCount.ts";
-import { LiveRuntimeCounter, LiveRuntimeLifecycleBadge } from "../runtime-live/LiveRuntimeValue.ts";
+import { LiveInFlightRequests, LiveRuntimeHealthGrid } from "../runtime-live/LiveRuntimeValue.ts";
 import { AgentEnablementControl } from "./AgentEnablementControl.ts";
 import { AgentProviderSummary } from "./AgentProviderSummary.ts";
 import { ConcurrencyLimitControl } from "./ConcurrencyLimitControl.ts";
@@ -54,12 +54,8 @@ export function AgentsView({
     const convergenceObserved = agents.length > 0 && agents.every((agent) => agent.convergence !== NOT_OBSERVED_STATUS);
 
     const emptyMessage = agentEmptyMessage(executionContractObserved);
-    // The runtime was read or it was not: an unread runtime has no in-flight
-    // count to show, and a read one always has a number, so the card's own
-    // not-observed treatment is decided here rather than inside the live
-    // value.
-    const inFlightRequestsValue =
-        runtime === undefined ? NOT_OBSERVED_VALUE : React.createElement(LiveRuntimeCounter, { field: "inFlightRequests", initialRuntime: runtime });
+    const inFlightRequests = React.createElement(LiveInFlightRequests, { initialRuntime: runtime });
+    const limitControl = React.createElement(ConcurrencyLimitControl, { concurrency: runtime?.concurrency, returnTo: AGENTS_PATH });
 
     const columns: ColumnDef<DataTableFeatures, AgentDefinition>[] = [
         {
@@ -310,7 +306,7 @@ export function AgentsView({
             }),
             React.createElement(StatCard, {
                 title: "In-Flight Requests",
-                value: inFlightRequestsValue,
+                value: inFlightRequests,
                 subtitle: runtime === undefined ? NOT_OBSERVED_VALUE : "Active router turns"
             }),
             React.createElement(LiveActiveAgentsStatCard, { initialLiveAgents: runtime?.liveAgents })
@@ -352,107 +348,7 @@ export function AgentsView({
                 },
                 "Runtime Concurrency & Circuit Health"
             ),
-            runtime === undefined
-                ? React.createElement(
-                      "p",
-                      {
-                          className: MUTED_META_CLASS,
-                          "data-status": "not-observed"
-                      },
-                      NOT_OBSERVED_VALUE
-                  )
-                : runtimeHealthGrid(runtime)
-        )
-    );
-}
-
-/**
-The observed runtime-health grid.
-
-It lives in its own function so its rows are built at the top of their own
-call chain instead of stacking on top of the section that hosts them.
-*/
-function runtimeHealthGrid(runtime: ControlApiRuntimeResponse): React.JSX.Element {
-    return React.createElement(
-        DetailGrid,
-        { columns: 4 },
-        React.createElement(
-            DetailValue,
-            {
-                label: "Router Instance ID",
-                // `break-all` would split the UUID mid-segment (`…0b1` / `3`).
-                // A router instance id is a discrete identifier, so it wraps
-                // between its own hyphen groups rather than inside one.
-                valueClassName: "font-mono text-xs text-fg-secondary break-words"
-            },
-            runtime.routerInstanceId
-        ),
-        React.createElement(
-            DetailValue,
-            {
-                label: "Lifecycle State",
-                valueClassName: null
-            },
-            React.createElement(LiveRuntimeLifecycleBadge, {
-                // Draining is a state in its own right, not a flavour of
-                // "not ready", and it is already the badge's own word. Handing
-                // the badge the raw lifecycle state instead made this the one
-                // row on the page that spelled the vocabulary differently from
-                // every other badge on it.
-                variant: "state",
-                initialRuntime: runtime
-            })
-        ),
-        // Draining is an operational state of its own: the router stops
-        // accepting new work while it finishes what is in flight, and
-        // hiding that behind a plain "ready" would read as healthy.
-        React.createElement(
-            DetailValue,
-            { label: "Draining", valueClassName: null },
-            React.createElement(LiveRuntimeLifecycleBadge, { variant: "draining", initialRuntime: runtime })
-        ),
-        React.createElement(
-            DetailValue,
-            { label: "In-Flight Requests" },
-            React.createElement(LiveRuntimeCounter, { field: "inFlightRequests", initialRuntime: runtime })
-        ),
-        React.createElement(
-            DetailValue,
-            {
-                label: "Session Concurrency Limit",
-                rowClassName: "sm:col-span-2",
-                valueClassName: null
-            },
-            React.createElement(ConcurrencyLimitControl, {
-                concurrency: runtime.concurrency,
-                returnTo: AGENTS_PATH
-            })
-        ),
-        React.createElement(
-            DetailValue,
-            { label: "Active Subagent Threads" },
-            React.createElement(LiveRuntimeCounter, { field: "activeSubagentThreads", initialRuntime: runtime })
-        ),
-        React.createElement(
-            DetailValue,
-            { label: "Active Sessions" },
-            React.createElement(LiveRuntimeCounter, { field: "activeSessions", initialRuntime: runtime })
-        ),
-        React.createElement(
-            DetailValue,
-            { label: "Total Denials" },
-            React.createElement(LiveRuntimeCounter, { field: "totalDenials", initialRuntime: runtime })
-        ),
-        React.createElement(
-            DetailValue,
-            {
-                label: "Last Denial Reason",
-                valueClassName: MONO_VALUE_CLASS,
-                rowClassName: "sm:col-span-2"
-            },
-            runtime.concurrency.lastDenial === undefined || runtime.concurrency.lastDenial === null
-                ? "None observed"
-                : (runtime.concurrency.lastDenial.reason ?? NOT_OBSERVED_VALUE)
+            React.createElement(LiveRuntimeHealthGrid, { initialRuntime: runtime }, limitControl)
         )
     );
 }

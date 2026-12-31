@@ -37,6 +37,7 @@ import {
 } from "../src/components/runtime-live/runtime-live-projection.ts";
 import { RuntimeLiveProjectionProvider } from "../src/components/runtime-live/RuntimeLiveProjectionProvider.ts";
 import { LiveAgentCount } from "../src/features/runtime-live/LiveAgentCount.ts";
+import { LiveRuntimeHealthGrid } from "../src/features/runtime-live/LiveRuntimeValue.ts";
 
 const RUNTIME_STATUS: ControlApiRuntimeResponse = {
     schema: "autodev-control-runtime-v3",
@@ -779,6 +780,45 @@ test("a count with no live-agent source says it is unobserved", () => {
     assert.match(markup, /data-live-count-state="unobserved"/u);
     assert.equal(runtimeLiveCountState(null, null), "unobserved");
     assert.equal(runtimeLiveCountState(null, RUNTIME_STATUS.liveAgents), "observed", "the value the server rendered is an observation too");
+});
+
+test("a new router generation replaces every runtime fact on the page together", () => {
+    const previous = {
+        ...RUNTIME_STATUS,
+        routerInstanceId: "generation-old",
+        concurrency: { ...RUNTIME_STATUS.concurrency, denials: 7, lastDenial: { reason: "old_denial", timestamp: "2026-12-14T10:00:00.000Z" } }
+    };
+    const render = (runtime: typeof RUNTIME_STATUS | undefined, initialRuntime: typeof RUNTIME_STATUS | undefined): string =>
+        renderToStaticMarkup(
+            React.createElement(
+                RuntimeLiveProjectionProvider,
+                { initial: runtime && { ...projectionFixture(), runtime } },
+                React.createElement(LiveRuntimeHealthGrid, { initialRuntime }, "limit control")
+            )
+        );
+    const next = {
+        ...RUNTIME_STATUS,
+        routerInstanceId: "generation-new",
+        lifecycle: { ...RUNTIME_STATUS.lifecycle, state: "draining" as const, draining: true, changedAt: "2026-12-14T11:00:00.000Z" },
+        concurrency: { ...RUNTIME_STATUS.concurrency, denials: 0, lastDenial: null }
+    };
+    const rolled = render(next, previous);
+    assert.match(rolled, /generation-new/u);
+    assert.match(rolled, />Draining</u);
+    assert.match(rolled, /dateTime="2026-12-14T11:00:00\.000Z"/u);
+    assert.match(rolled, />None</u);
+    assert.match(rolled, /limit control/u);
+    assert.doesNotMatch(rolled, /generation-old|old_denial/u);
+
+    // Until the poll answers, the server's reading is shown whole.
+    const pending = render(undefined, previous);
+    assert.match(pending, /generation-old/u);
+    assert.match(pending, /old_denial · <time dateTime="2026-12-14T10:00:00\.000Z"/u);
+
+    // A Runtime nobody read is neither ready nor idle.
+    const unread = render(undefined, undefined);
+    assert.doesNotMatch(unread, /Ready|Draining|>None<|>0</u);
+    assert.match(unread, /Not observed/u);
 });
 
 test("startLivePoll supports reading-dependent backoff and terminal stop while preserving manual revalidation", async () => {
