@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { workspaceContextFromRequest } from "@simulatorlife/autodev-runtime/router/http";
 import {
     AmbiguousWorkspaceError,
     parseTurnMetadataJson,
@@ -100,32 +99,15 @@ test("the resolver refuses to let key order pick between real workspaces", async
     });
 });
 
-test("the router labels a turn with the workspace the bridge will actually use", async () => {
+test("the resolver passes over a workspace that does not exist on this host", async () => {
     await withWorkspace(async (real) => {
-        // The router and the bridges read the same `workspaces` map from opposite
-        // ends -- one to label the turn, one to run it. They used different rules:
-        // the router took the first non-empty key, the bridge the first key that
-        // is a directory here. A first key that does not exist on this host
-        // therefore made telemetry name one repository while the agent edited
-        // another, with nothing in the logs showing the split.
         const metadata = JSON.stringify({
             workspaces: {
                 "/does/not/exist/on/this/host": { git: {} },
                 [real]: { git: {} }
             }
         });
-        const label = workspaceContextFromRequest({ headers: {} }, {}, metadata);
-        assert.equal(label.cwd, path.basename(real));
         assert.equal(resolveCwd({}, { "x-codex-turn-metadata": metadata }), real);
-
-        // Where the bridge refuses, the router invents no label either.
-        await withWorkspace(async (other) => {
-            const ambiguous = JSON.stringify({
-                workspaces: { [real]: { git: {} }, [other]: { git: {} } }
-            });
-            assert.equal(workspaceContextFromRequest({ headers: {} }, {}, ambiguous).cwd, null);
-            assert.throws(() => resolveCwd({}, { "x-codex-turn-metadata": ambiguous }), AmbiguousWorkspaceError);
-        });
     });
 });
 

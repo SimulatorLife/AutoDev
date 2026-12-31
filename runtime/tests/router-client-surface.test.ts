@@ -9,7 +9,6 @@ import { ATTR_AUTODEV_CLIENT_SURFACE } from "@simulatorlife/autodev-core";
 import { createAgentActivityTracker } from "../src/agents/agent-activity.ts";
 import { requestClientSurface, requestClientVersion } from "../src/router/client-surface.ts";
 import { RouterEventRecorder } from "../src/router/events.ts";
-import { requestSession } from "../src/router/http.ts";
 import {
     endAttemptSpan,
     endLogicalRequestSpan,
@@ -63,16 +62,6 @@ test("requestClientSurface resolves originator first, then User-Agent, else null
     );
     // Absent evidence stays null.
     assert.equal(requestClientSurface(mockRequest({})), null);
-
-    const session = requestSession(
-        mockRequest({
-            "session-id": "session-surface-1",
-            originator: "codex_exec"
-        }),
-        null
-    );
-    assert.equal(session.sessionId, "session-surface-1");
-    assert.equal(session.clientSurface, "codex_exec");
 });
 
 test("RouterEventRecorder propagates clientSurface and validates on restore", () => {

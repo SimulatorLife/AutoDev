@@ -7,7 +7,7 @@ import test from "node:test";
 import { CONTROL_API_OPERATIONS_PATH, CONTROL_API_PROVIDERS_OPERATION_NAME, type ControlApiProvidersResponse } from "@simulatorlife/autodev-core";
 import { ensureLocalAdmission } from "@simulatorlife/autodev-runtime/mcp/gateway-admission";
 import { COOLDOWNS } from "@simulatorlife/autodev-runtime/router/cooldown";
-import { getRouterStatus, handleRequest, requestSession, workspaceContextFromRequest } from "@simulatorlife/autodev-runtime/router/http";
+import { getRouterStatus, handleRequest } from "@simulatorlife/autodev-runtime/router/http";
 import { RoutingPolicy } from "@simulatorlife/autodev-runtime/router/routing";
 import { ROUTING_POLICY } from "@simulatorlife/autodev-runtime/router/routing-state";
 import { didHandleAcpRoute, SHARED_XACPX_SESSION_MANAGER } from "@simulatorlife/autodev-runtime/xacpx/http";
@@ -82,36 +82,6 @@ class RecordedHttpResponse extends Writable {
 function responseRecorder(): any {
     return new RecordedHttpResponse();
 }
-
-test("workspace and session resolution prefer explicit continuity metadata", () => {
-    const workspace = workspaceContextFromRequest(
-        { headers: {} },
-        {},
-        JSON.stringify({
-            workspaces: {
-                "/Users/henrykirk/AutoDev": {
-                    workspace_id: "workspace-123",
-                    associated_remote_urls: { origin: "git@github.com:Owner/Repo.git" }
-                }
-            }
-        })
-    );
-    assert.deepEqual(workspace, {
-        key: "Owner/Repo",
-        cwd: "AutoDev",
-        workspace_id: "workspace-123"
-    });
-
-    const session = requestSession({ headers: { "x-codex-session-id": " session-7 " } } as any, {});
-    assert.deepEqual(session, {
-        key: "session-7",
-        scope: "identified",
-        thread: null,
-        clientSurface: null,
-        sessionId: "session-7"
-    });
-    assert.equal(requestSession({ headers: {} } as any, {}).scope, "process-fallback");
-});
 
 test("HTTP status serializes the in-process Router snapshot", async (context) => {
     const now = Date.now();

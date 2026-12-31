@@ -1,10 +1,7 @@
-import { createHash } from "node:crypto";
 import { closeSync, existsSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import path from "node:path";
 
 import {
-    type ClientSurface,
     type ControlApiLiveAgentCounts,
     type ControlApiProviderCheck,
     type ControlApiProviderCheckResponse,
@@ -62,7 +59,6 @@ import {
 } from "@simulatorlife/autodev-runtime/router/routing-state";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
-import { isDirectory, parseTurnMetadataJson, WORKSPACE_KEYS } from "@simulatorlife/autodev-runtime/shared/resolve-workspace";
 
 import { didHandleControlApiRequest } from "../control-api/request-handler.ts";
 import { didRestoreProviderModelDiscoveryPersistence, providerModelDiscoveryPersistenceSnapshot } from "../providers/model-discovery.ts";
@@ -71,7 +67,6 @@ import { readHttpRequestBody } from "../shared/http-request-body.ts";
 import { authorizeManagedTurnReceipt, openManagedTurnReceipt, settleManagedTurnReceipt } from "../shared/managed-turn-receipt.ts";
 import type { NativeCodexHookObservation } from "../shared/native-session-observation.ts";
 import { didHandleAcpRoute } from "../xacpx/http.ts";
-import { requestClientSurface } from "./client-surface.ts";
 import { type NativeCodexObservationResult, nativeCodexObservationResultSchema } from "./native-codex-observation.ts";
 import { didHandleObservationRoute } from "./observation-routes.ts";
 import {
@@ -99,12 +94,7 @@ import {
 import { mergeQuotaPollPersistence, QUOTA_POLL } from "./quota-poll.ts";
 import { SharedRouterStateClient, type SharedRouterStateSnapshot, sumCountsExcludingGeneration } from "./shared-state-ipc.ts";
 import { withExtractedTraceContext } from "./telemetry.ts";
-import { getDefaultUsageTracker, type RecordUsageEventParameters, safeWorkspaceId, usageOrigin, type UsageTracker } from "./usage.ts";
-
-const GIT_REMOTE_PATTERN = /^git@([^:]+):/;
-const GIT_EXTENSION_PATTERN = /\.git$/i;
-const REPO_ID_SANITIZE_PATTERN = /[^A-Za-z0-9._-]/g;
-const URL_QUERY_FRAGMENT_SPLIT_PATTERN = /[?#]/;
+import { getDefaultUsageTracker, type RecordUsageEventParameters, usageOrigin, type UsageTracker } from "./usage.ts";
 
 export const HOST: EndpointHost = resolveServiceHost(process.env.CODEX_MODEL_ROUTER_HOST, "127.0.0.1", "CODEX_MODEL_ROUTER_HOST");
 export const PORT: ListenerPort = resolveServicePort(process.env.CODEX_MODEL_ROUTER_PORT, {
@@ -926,246 +916,11 @@ async function readRouterRequestBody(request: IncomingMessage, response: ServerR
     return body.toString("utf8");
 }
 
-export function resolveTurnMetadataHeader(request: IncomingMessage, payload: Record<string, unknown> | null | undefined): string | null {
-    const rawHeader = request.headers["x-codex-turn-metadata"];
-    const headerValue = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
-    if (parseTurnMetadataJson(headerValue)) return headerValue ?? null;
-    const clientMetadata = payload?.client_metadata as Record<string, unknown> | undefined;
-    const embedded = clientMetadata && typeof clientMetadata === "object" ? clientMetadata["x-codex-turn-metadata"] : undefined;
-    if (typeof embedded === "string" && parseTurnMetadataJson(embedded)) return embedded;
-    if (embedded && typeof embedded === "object" && !Array.isArray(embedded)) return JSON.stringify(embedded);
-    return null;
-}
-
 /**
 Resolve the client surface that originated an HTTP request from Codex's
 `originator` header, falling back to the product token of `User-Agent`.
 Returns `null` when neither header carries an observable originator.
 */
-
-/**
-Who is asking: the session (a Codex root thread and its whole agent tree
-share it) and the thread itself. Codex 0.154.0 sends both on every request
--- `session-id`/`thread-id` headers, `client_metadata`, and turn metadata --
-and a subagent's thread differs from its session.
-
-The canonical Codex 0.154.0+ header (`session-id`) is recognized at the top
-of the precedence list so a metadata-less continuation/compaction request
-that supplies only the canonical header is still identified as the same
-session whose workspace metadata was previously remembered, instead of
-falling back to the process-wide anonymous bucket. The legacy
-`x-codex-session-id`/`x-session-id`/`x-conversation-id` aliases remain in
-the precedence list so already-remembered workspace metadata continues to
-resolve for older callers. Thread identity accepts Codex's canonical
-`thread-id` header, `client_metadata.thread_id`, or turn metadata; the former
-`x-codex-thread-id` header is no longer accepted.
-*/
-export function requestSession(
-    request: IncomingMessage,
-    payload: Record<string, unknown> | null | undefined,
-    turnMetadataHeader: string | null = null
-): {
-    key: string;
-    scope: "identified" | "process-fallback";
-    thread: string | null;
-    /**
-  The source session identity; a thread-only fallback is not a session ID.
-  */
-    sessionId?: string;
-    /**
-  The observed client surface from request headers, or null when absent.
-  */
-    clientSurface: ClientSurface | null;
-} {
-    const clientSurface = requestClientSurface(request);
-    // Canonical Codex 0.154.0+ header takes precedence so a request that only
-    // carries `session-id` (e.g. an auto_compact continuation that is
-    // metadata-less) still resolves to the same identified session and the
-    // remembered workspace metadata can be restored.
-    const canonicalHeader = request.headers["session-id"];
-    const header = request.headers["x-codex-session-id"] ?? request.headers["x-session-id"] ?? request.headers["x-conversation-id"];
-    const metadata = payload?.metadata as Record<string, unknown> | undefined;
-    const turnMetadata = parseTurnMetadataJson(turnMetadataHeader);
-    const value =
-        (Array.isArray(canonicalHeader) ? canonicalHeader[0] : canonicalHeader) ??
-        (Array.isArray(header) ? header[0] : header) ??
-        (payload?.session_id as string | undefined) ??
-        (payload?.conversation_id as string | undefined) ??
-        (metadata?.session_id as string | undefined) ??
-        (metadata?.conversation_id as string | undefined) ??
-        (turnMetadata?.session_id as string | undefined) ??
-        (turnMetadata?.conversation_id as string | undefined);
-    const threadHeader = request.headers["thread-id"];
-    const clientMetadata = payload?.client_metadata as Record<string, unknown> | undefined;
-    const threadValue =
-        (Array.isArray(threadHeader) ? threadHeader[0] : threadHeader) ??
-        (clientMetadata && typeof clientMetadata === "object" ? (clientMetadata.thread_id as string | undefined) : undefined) ??
-        (turnMetadata?.thread_id as string | undefined);
-    const thread = typeof threadValue === "string" && threadValue.trim() ? threadValue.trim() : null;
-    const explicitSession = typeof value === "string" && Boolean(value.trim()) ? value.trim() : null;
-    const sessionKey = explicitSession ?? thread;
-    if (sessionKey)
-        return {
-            key: sessionKey,
-            scope: "identified",
-            thread,
-            clientSurface,
-            ...(explicitSession && { sessionId: explicitSession })
-        };
-    return {
-        key: PROCESS_FALLBACK_SESSION_KEY,
-        scope: "process-fallback",
-        thread: null,
-        clientSurface
-    };
-}
-
-export function hasWorkspaceClaim(payload: Record<string, unknown> | null | undefined, turnMetadataHeader: string | null): boolean {
-    const metadata = payload?.metadata as Record<string, unknown> | undefined;
-    const explicitPaths = [
-        ...WORKSPACE_KEYS.map((key) => payload?.[key]),
-        ...(metadata && typeof metadata === "object" ? WORKSPACE_KEYS.map((key) => metadata[key]) : [])
-    ];
-    if (explicitPaths.some((value) => value !== null && value !== undefined && (typeof value !== "string" || value.trim()))) return true;
-    const clientMetadata = payload?.client_metadata as Record<string, unknown> | undefined;
-    const embeddedMeta = clientMetadata && typeof clientMetadata === "object" ? clientMetadata["x-codex-turn-metadata"] : undefined;
-    const effectiveMeta =
-        turnMetadataHeader ??
-        (typeof embeddedMeta === "string" ? embeddedMeta : embeddedMeta && typeof embeddedMeta === "object" ? JSON.stringify(embeddedMeta) : null);
-    const turnMetadata = parseTurnMetadataJson(effectiveMeta);
-    const workspaces = turnMetadata?.workspaces;
-    if (!workspaces || typeof workspaces !== "object" || Array.isArray(workspaces)) return false;
-    return Object.keys(workspaces).some((key) => typeof key === "string" && Boolean(key.trim()));
-}
-
-function workspacePathLabel(value: unknown): string | null {
-    if (typeof value !== "string" || !value.trim()) return null;
-    const label = path.basename(value.trim());
-    return label && label !== "." && label !== "/" ? label : null;
-}
-
-function repositoryIdentity(remote: unknown): string | null {
-    if (typeof remote !== "string" || !remote.trim()) return null;
-    const normalized = remote.trim().replace(GIT_REMOTE_PATTERN, "https://$1/");
-    let pathname: string;
-    try {
-        pathname = new URL(normalized).pathname;
-    } catch {
-        pathname = normalized.split(URL_QUERY_FRAGMENT_SPLIT_PATTERN, 1)[0]!;
-    }
-    const parts = pathname
-        .split("/")
-        .filter(Boolean)
-        .map((part) => part.replace(GIT_EXTENSION_PATTERN, ""));
-    if (parts.length < 2) return null;
-    const owner = parts.at(-2)!.replaceAll(REPO_ID_SANITIZE_PATTERN, "");
-    const repository = parts.at(-1)!.replaceAll(REPO_ID_SANITIZE_PATTERN, "");
-    return owner && repository ? `${owner}/${repository}` : null;
-}
-
-function resolveTurnMetadataWorkspaces(turnMetadataHeader: string | null): Record<string, Record<string, unknown>> {
-    const turnMetadata = parseTurnMetadataJson(turnMetadataHeader);
-    if (!turnMetadata || !turnMetadata.workspaces || typeof turnMetadata.workspaces !== "object" || Array.isArray(turnMetadata.workspaces)) return {};
-    return turnMetadata.workspaces as Record<string, Record<string, unknown>>;
-}
-
-function resolveExplicitWorkspacePaths(payload: Record<string, unknown> | null | undefined): unknown[] {
-    const metadata = payload?.metadata as Record<string, unknown> | undefined;
-    return [
-        ...WORKSPACE_KEYS.map((key) => payload?.[key]),
-        ...(metadata && typeof metadata === "object" ? WORKSPACE_KEYS.map((key) => metadata[key]) : [])
-    ];
-}
-
-function resolveWorkspacePathCandidate(explicitPaths: unknown[], resolvableKeys: string[]): string | null {
-    const explicit = explicitPaths.find((value) => typeof value === "string" && Boolean(value.trim())) as string | undefined;
-    if (explicit) return explicit;
-    if (resolvableKeys.length === 1) return resolvableKeys[0] ?? null;
-    return null;
-}
-
-function resolveWorkspaceMatchEntry(
-    workspaces: Record<string, Record<string, unknown>>,
-    workspacePath: string | null,
-    resolvableKeys: string[],
-    workspaceKeys: string[]
-): Record<string, unknown> | null {
-    if (workspacePath) {
-        const match = workspaces[workspacePath];
-        if (match) return match;
-    }
-    if (resolvableKeys.length === 1) {
-        const key = resolvableKeys[0];
-        return key ? (workspaces[key] ?? null) : null;
-    }
-    if (workspaceKeys.length === 1) {
-        const key = workspaceKeys[0];
-        return key ? (workspaces[key] ?? null) : null;
-    }
-    return null;
-}
-
-function resolveRepositoryFromEntry(entry: Record<string, unknown> | null): string | null {
-    const remotes = entry?.associated_remote_urls;
-    if (!remotes || typeof remotes !== "object") return null;
-    for (const value of Object.values(remotes)) {
-        const id = repositoryIdentity(value);
-        if (id) return id;
-    }
-    return null;
-}
-
-function resolveWorkspaceId(entry: Record<string, unknown> | null, turnMetadata: Record<string, unknown> | undefined, key: string): string | null {
-    const rawId =
-        (entry?.workspace_id as string | undefined) ??
-        (entry?.workspaceId as string | undefined) ??
-        (entry?.id as string | undefined) ??
-        (turnMetadata?.workspace_id as string | undefined) ??
-        (turnMetadata?.workspaceId as string | undefined) ??
-        null;
-    if (typeof rawId === "string" && rawId.trim()) return safeWorkspaceId(rawId);
-    if (key === "unknown") return null;
-    return `ws_${createHash("sha256").update(key).digest("hex").slice(0, 12)}`;
-}
-
-export function workspaceContextFromRequest(
-    request: IncomingMessage | Record<string, unknown>,
-    payload: Record<string, unknown> | null | undefined,
-    turnMetadataHeader: string | null
-): { key: string; cwd: string | null; workspace_id?: string } {
-    const turnMetadata = parseTurnMetadataJson(turnMetadataHeader);
-    const workspaces = resolveTurnMetadataWorkspaces(turnMetadataHeader);
-    const explicitPaths = resolveExplicitWorkspacePaths(payload);
-    const resolvableKeys = Object.keys(workspaces).filter((value) => typeof value === "string" && Boolean(value.trim()) && isDirectory(value));
-    const workspacePath = resolveWorkspacePathCandidate(explicitPaths, resolvableKeys);
-    const workspaceKeys = Object.keys(workspaces);
-    const labelPath = workspacePath ?? (resolvableKeys.length === 0 && workspaceKeys.length === 1 ? workspaceKeys[0] : null);
-    const matchingEntry = resolveWorkspaceMatchEntry(workspaces, workspacePath, resolvableKeys, workspaceKeys);
-    const repository = resolveRepositoryFromEntry(matchingEntry);
-    const key = repository ?? workspacePathLabel(labelPath) ?? "unknown";
-    const cwd = workspacePathLabel(labelPath);
-    const workspaceId = resolveWorkspaceId(matchingEntry, turnMetadata as Record<string, unknown> | undefined, key);
-
-    if (key !== "unknown") {
-        if (workspaceId) getDefaultUsageTracker().registerWorkspaceId(workspaceId, key);
-        if (workspaceId) getDefaultUsageTracker().registerWorkspaceId(`ws_${createHash("sha256").update(key).digest("hex").slice(0, 12)}`, key);
-    }
-
-    const context: { key: string; cwd: string | null; workspace_id?: string } = {
-        key,
-        cwd
-    };
-    if (workspaceId) context.workspace_id = workspaceId;
-    return context;
-}
-
-export function addWorkspaceIdToTurnMetadata(payload: Record<string, unknown> | null | undefined, turnMetadataHeader: string | null): string | null {
-    const parsed = parseTurnMetadataJson(turnMetadataHeader);
-    if (!parsed) return turnMetadataHeader;
-    const context = workspaceContextFromRequest({}, payload, turnMetadataHeader);
-    if (!context.workspace_id || parsed.workspace_id === context.workspace_id) return turnMetadataHeader;
-    return JSON.stringify({ ...parsed, workspace_id: context.workspace_id });
-}
 
 const nativeCodexObserver: { report?: (receipt: NativeCodexHookObservation) => Promise<NativeCodexObservationResult> } = {};
 
