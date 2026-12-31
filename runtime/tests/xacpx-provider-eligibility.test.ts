@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { roleEligibilitySnapshotSchema } from "@simulatorlife/autodev-core";
+import { delegatedRoleEligibilitySchema } from "@simulatorlife/autodev-core";
 
 import { chatgptSupergatewayEnvironment } from "../src/config/render-chatgpt-supergateway.ts";
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
@@ -97,14 +97,15 @@ test(
 
                     const result = await client.callTool({ name: "provider_eligibility", arguments: { role } });
                     assert.notEqual(result.isError, true);
-                    const content = roleEligibilitySnapshotSchema.parse(result.structuredContent);
+                    const content = delegatedRoleEligibilitySchema.parse(result.structuredContent);
                     assert.deepEqual(content.candidates, policy.allocationRoleVerdict(role).candidates);
                     assert.equal(content.role, role);
+                    assert.equal(content.recovery, null, "a coordinator with nothing unresolved has no recovery to report");
                     assert.equal(content.tier, "subagent");
                     assert.equal(content.capacityAvailable, await policy.hasEligibleRoleCapacity(role, coordinatorSession));
                     assert.deepEqual(
                         new Set(Object.keys(content)),
-                        new Set(["candidates", "capacityAvailable", "observedAt", "role", "roleEnabled", "tier"])
+                        new Set(["candidates", "capacityAvailable", "observedAt", "recovery", "role", "roleEnabled", "tier"])
                     );
                     assert.equal(
                         policy.allocationRoleVerdict(role).candidates.find((candidate) => candidate.provider === "claude")?.status,
@@ -121,7 +122,7 @@ test(
                         (nativeUnavailable.structuredContent as { error?: { code?: string } } | undefined)?.error?.code,
                         "ORCHESTRATION_UNAVAILABLE"
                     );
-                    assert.equal(roleEligibilitySnapshotSchema.safeParse(nativeUnavailable.structuredContent).success, false);
+                    assert.equal(delegatedRoleEligibilitySchema.safeParse(nativeUnavailable.structuredContent).success, false);
                     isAuthorityReady = true;
                     const inspectRoleEligibility = policy.inspectRoleEligibility.bind(policy);
                     try {
@@ -147,7 +148,7 @@ test(
                         (invalidRole.structuredContent as { error?: { code?: string } } | undefined)?.error?.code,
                         "ORCHESTRATION_INVALID_REQUEST"
                     );
-                    assert.equal(roleEligibilitySnapshotSchema.safeParse(invalidRole.structuredContent).success, false);
+                    assert.equal(delegatedRoleEligibilitySchema.safeParse(invalidRole.structuredContent).success, false);
                     await assert.rejects(
                         client.callTool({ name: "provider_eligibility", arguments: { role, coordinatorSession: "other" } }),
                         /Unrecognized key/u
@@ -308,7 +309,7 @@ test("hosted XACPX observations preserve typed failure and recover the same task
             });
         const success = await call("explorer");
         assert.notEqual(success.isError, true);
-        const snapshot = roleEligibilitySnapshotSchema.parse(success.structuredContent);
+        const snapshot = delegatedRoleEligibilitySchema.parse(success.structuredContent);
         assert.equal(snapshot.role, "explorer");
         assert.ok(snapshot.candidates.length > 0);
 
@@ -337,7 +338,7 @@ test("hosted XACPX observations preserve typed failure and recover the same task
                     message: "The XACPX eligibility request was refused (invalid delegated role or unauthorized workspace coordinator)."
                 }
             });
-            assert.equal(roleEligibilitySnapshotSchema.safeParse(refused.structuredContent).success, false);
+            assert.equal(delegatedRoleEligibilitySchema.safeParse(refused.structuredContent).success, false);
         });
         await t.test("actual socket loss is transport-unavailable, not argument validation", () => {
             assert.notEqual(disconnected.isError, true);
@@ -348,7 +349,7 @@ test("hosted XACPX observations preserve typed failure and recover the same task
                     message: "XACPX eligibility could not be observed because the orchestration transport is unavailable."
                 }
             });
-            assert.equal(roleEligibilitySnapshotSchema.safeParse(disconnected.structuredContent).success, false);
+            assert.equal(delegatedRoleEligibilitySchema.safeParse(disconnected.structuredContent).success, false);
         });
         assert.equal(eligibilityCalls, 3, "the pool must not replay a disconnected observation or execute anything");
         const taskCall = (name: string, arguments_: Record<string, unknown>) =>
@@ -408,7 +409,7 @@ test("hosted XACPX observations preserve typed failure and recover the same task
         assert.equal(watchCalls, watchesBeforeDeadline + 1);
         const [concurrentGet, concurrentEligibility] = await Promise.all([taskCall("task_get", { taskId }), call("explorer")]);
         assert.equal((concurrentGet.structuredContent as { task: { taskId: string } }).task.taskId, taskId);
-        assert.equal(roleEligibilitySnapshotSchema.parse(concurrentEligibility.structuredContent).role, "explorer");
+        assert.equal(delegatedRoleEligibilitySchema.parse(concurrentEligibility.structuredContent).role, "explorer");
         const nativeDeadline = await watchDeadline;
         assert.notEqual(nativeDeadline.isError, true);
         assert.equal((nativeDeadline.structuredContent as { error: { code: string } }).error.code, "ORCHESTRATION_TRANSPORT_TIMEOUT");

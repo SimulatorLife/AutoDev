@@ -34,7 +34,7 @@ export {
     controlApiProviderModelsResponseSchema,
     type ControlApiProvidersResponse,
     controlApiProvidersResponseSchema,
+    delegatedRoleEligibilitySchema,
     isRecord,
-    LOCAL_CONTROL_API_ACTOR,
-    roleEligibilitySnapshotSchema
+    LOCAL_CONTROL_API_ACTOR
 } from "@simulatorlife/autodev-core";

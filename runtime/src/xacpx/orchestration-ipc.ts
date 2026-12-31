@@ -27,7 +27,7 @@ import { chmodSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import path from "node:path";
 
-import { controlApiRoutingResponseSchema, isRecord, providerRoutingIntentSchema } from "@simulatorlife/autodev-core";
+import { controlApiRoutingResponseSchema, type DelegationRecovery, isRecord, providerRoutingIntentSchema } from "@simulatorlife/autodev-core";
 import { isPathWithin, resolveExistingPhysicalDirectory, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
 import { verifiedOpencliSettlement } from "@simulatorlife/autodev-runtime/providers/opencli-role";
 import { AllocationUnavailableError } from "@simulatorlife/autodev-runtime/router/routing";
@@ -206,6 +206,10 @@ The peer messages one worker reports to its coordinator. The tail is the
 part that explains the worker's current state.
 */
 const MAX_AGENT_MESSAGE_VIEWS = 20;
+/**
+The unresolved executions one eligibility read lists; the count covers the rest.
+*/
+const MAX_RECOVERY_BLOCKER_VIEWS = 20;
 const RECOVERY_RECHECK_INITIAL_MS = 1000;
 const RECOVERY_RECHECK_MAX_INTERVAL_MS = 4000;
 const RECOVERY_RECHECK_BUDGET_MS = 30_000;
@@ -263,6 +267,19 @@ interface RecoveryScopeCheck {
     readonly role?: string;
     readonly cwd?: string;
     readonly readOnly?: boolean;
+}
+
+/**
+Why unresolved recovery refuses a scope of new work.
+*/
+interface RecoveryDenial {
+    readonly state: string;
+    readonly message: string;
+    readonly transport?: "acp" | "opencli";
+}
+
+function recoveryDenial(state: string, message: string, transport?: "acp" | "opencli"): RecoveryDenial {
+    return { state, message, ...(transport !== undefined && { transport }) };
 }
 
 interface RecoveryAttemptState {
@@ -522,27 +539,6 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
     }
 
     /**
-    The denial one unresolved recovery state produces: the blocked phase the
-    refusal is recorded under, and the error the caller refuses with.
-    */
-    function recoveryDenial(
-        scope: RecoveryScopeCheck,
-        session: string,
-        state: string,
-        message: string,
-        transport?: "acp" | "opencli"
-    ): OrchestrationRpcError {
-        recordXacpxRecoveryEvent({
-            phase: "blocked",
-            scope: scope.kind,
-            state,
-            ...(transport !== undefined && { transport }),
-            attempts: recoveryAttempts.get(session)?.attempts ?? 0
-        });
-        return new OrchestrationRpcError("ORCHESTRATION_RECOVERY_REQUIRED", message);
-    }
-
-    /**
     Whether an execution was read-only, as the refusal messages name it.
     */
     function executionKind(meta: ExecutorTicketMetadata): string {
@@ -569,21 +565,17 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
     }
 
     /**
-    The ticket metadata one receipt carries. A coordinator or worker scope is
-    refused here, and the metadata is returned for the delegation scope check
-    that follows.
+    Why one unresolved executor ticket refuses a coordinator or worker scope,
+    or any scope at all when the ticket does not say what it covered.
     */
-    function assertCoordinatorScopeReceiptAllowed(
+    function coordinatorScopeDenial(
         scope: RecoveryScopeCheck,
-        session: string,
         receipt: ExecutorReceiptEvidence,
         meta: ExecutorTicketMetadata | undefined,
         isRechecking: boolean
-    ): ExecutorTicketMetadata {
+    ): RecoveryDenial | null {
         if (receipt.state === "invalid" || receipt.state === "unreadable") {
-            throw recoveryDenial(
-                scope,
-                session,
+            return recoveryDenial(
                 "missing_evidence",
                 `Executor receipt '${receipt.ticketId}' is ${receipt.state}. New work is blocked until operator inspection and reconciliation.`
             );
@@ -591,63 +583,52 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         if (!meta) {
             // Tickets from older checkpoints without scope metadata remain
             // conservatively coordinator-wide blocked.
-            throw recoveryDenial(
-                scope,
-                session,
+            return recoveryDenial(
                 receipt.reason ?? receipt.state,
                 `XACPX coordinator has unresolved prior execution (ticket ${receipt.ticketId}, state=${receipt.state}${ticketStateSuffix(receipt)}).${recoveryNotice(isRechecking, RECOVERY_RECONCILE_HINT)}`
             );
         }
         if (scope.kind === "coordinator") {
-            throw recoveryDenial(
-                scope,
-                session,
+            return recoveryDenial(
                 receipt.reason ?? receipt.state,
                 `Coordinator cannot close or retire while ticket ${receipt.ticketId} (${meta.role}/${meta.provider}, state=${receipt.state}${ticketStateSuffix(receipt)}) is unresolved.`,
                 meta.transport
             );
         }
         if (scope.workerSession && scope.workerSession === meta.workerSession) {
-            throw recoveryDenial(
-                scope,
-                session,
+            return recoveryDenial(
                 receipt.reason ?? receipt.state,
                 `Worker '${meta.workerSession}' has unresolved prior cleanup (ticket ${receipt.ticketId}, state=${receipt.state}${ticketStateSuffix(receipt)}) is unresolved.${recoveryNotice(isRechecking, "")}`,
                 meta.transport
             );
         }
-        return meta;
+        return null;
     }
 
     /**
-    Refuse one unresolved executor ticket that conflicts with the scope's own
-    delegated or peer operation. A disjoint read-only scope stays available.
+    Why one unresolved executor ticket conflicts with the scope's own delegated
+    or peer operation, or null when it does not. A disjoint read-only scope stays available.
     */
-    function assertDelegationScopeReceiptAllowed(
+    function delegationScopeDenial(
         scope: RecoveryScopeCheck,
-        session: string,
         receipt: ExecutorReceiptEvidence,
         meta: ExecutorTicketMetadata,
         isRechecking: boolean
-    ): void {
+    ): RecoveryDenial | null {
         if (scope.kind === "peer") {
             // Peer requests without explicit disjoint paths remain fail-closed when
             // any mutating ticket or matching worker is unresolved.
             if (!meta.readOnly || !scope.cwd || arePathsOverlapping(meta.cwd, scope.cwd)) {
-                throw recoveryDenial(
-                    scope,
-                    session,
+                return recoveryDenial(
                     receipt.reason ?? receipt.state,
                     `Peer delegation conflicts with unresolved ${meta.role} execution (ticket ${receipt.ticketId}, cwd=${meta.cwd}, state=${receipt.state}${ticketStateSuffix(receipt)}).`,
                     meta.transport
                 );
             }
-            return;
+            return null;
         }
         if (!scope.cwd) {
-            throw recoveryDenial(
-                scope,
-                session,
+            return recoveryDenial(
                 receipt.reason ?? receipt.state,
                 `Operation conflicts with unresolved ${meta.role} execution (ticket ${receipt.ticketId}, state=${receipt.state}${ticketStateSuffix(receipt)}).`,
                 meta.transport
@@ -655,36 +636,35 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         }
         if (!arePathsOverlapping(meta.cwd, scope.cwd)) {
             // Disjoint directory subtree: demonstrably independent scope.
-            return;
+            return null;
         }
         if (!meta.readOnly || !scope.readOnly) {
-            throw recoveryDenial(
-                scope,
-                session,
+            return recoveryDenial(
                 receipt.reason ?? receipt.state,
                 `Delegation in '${scope.cwd}' conflicts with unresolved ${executionKind(meta)} ${meta.role} execution in '${meta.cwd}' (ticket ${receipt.ticketId}, provider=${meta.provider}, state=${receipt.state}${ticketStateSuffix(receipt)}).${recoveryNotice(isRechecking, " Disjoint workspaces remain available; inspect with `autodev xacpx inspect`.")}`,
                 meta.transport
             );
         }
         if (scope.kind === "delegate" && scope.role === meta.role) {
-            throw recoveryDenial(
-                scope,
-                session,
+            return recoveryDenial(
                 receipt.reason ?? receipt.state,
                 `Duplicate ${meta.role} delegation in '${scope.cwd}' is blocked while prior execution (ticket ${receipt.ticketId}, provider=${meta.provider}, state=${receipt.state}${ticketStateSuffix(receipt)}) is unresolved.${recoveryNotice(isRechecking, " Inspect with `autodev xacpx inspect`.")}`,
                 meta.transport
             );
         }
+        return null;
     }
 
-    function assertRecoveryScopeAllowed(session: string, scope: RecoveryScopeCheck): void {
+    /**
+    Why unresolved recovery refuses one scope of new work, or null when it does
+    not. The gate and the agent's own inspection both read this one answer.
+    */
+    function recoveryScopeDenial(session: string, scope: RecoveryScopeCheck): RecoveryDenial | null {
         if (isClosing || closingCoordinators.has(session)) {
-            throw recoveryDenial(scope, session, "shutting_down", "XACPX coordinator is shutting down; retry after ownership settles.");
+            return recoveryDenial("shutting_down", "XACPX coordinator is shutting down; retry after ownership settles.");
         }
         if (persistenceFailures.has(session)) {
-            throw recoveryDenial(
-                scope,
-                session,
+            return recoveryDenial(
                 "checkpoint_unavailable",
                 "XACPX coordinator checkpoint persistence failed. New work is blocked until storage is healthy."
             );
@@ -693,14 +673,12 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         const isReceiptRecovery = receiptRecovery.has(session);
         const hasUncertainCleanup = manager.hasUncertainCoordinatorCleanup(session);
         if (!isQuarantined && !isReceiptRecovery && !hasUncertainCleanup) {
-            return;
+            return null;
         }
         // Legacy dirty checkpoints or explicit unverifiable quarantine have no
         // machine ticket scope and must remain coordinator-wide fail-closed.
         if (isQuarantined && !isReceiptRecovery && !hasUncertainCleanup) {
-            throw recoveryDenial(
-                scope,
-                session,
+            return recoveryDenial(
                 "legacy_recovery_state",
                 "XACPX coordinator history was recovered without machine settlement tickets (legacy or unverifiable checkpoint). Run `autodev xacpx inspect` and reconcile before dispatching new work."
             );
@@ -709,9 +687,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         const tickets = recoveryTickets.get(session);
         const receipts = journal && tickets ? journal.inspectTickets(tickets) : null;
         if (!receipts || !journal || !tickets || tickets.length === 0) {
-            throw recoveryDenial(
-                scope,
-                session,
+            return recoveryDenial(
                 "missing_evidence",
                 "XACPX coordinator has unresolved prior execution without verifiable ticket evidence. New work is blocked until reconciliation."
             );
@@ -721,20 +697,68 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
             // Every uncertain receipt is settled, yet manager still holds an uncertain worker
             // (for example, an active worker that has not yet been retired).
             if (scope.kind === "coordinator") {
-                throw recoveryDenial(scope, session, "active_cleanup", "XACPX coordinator cleanup is still settling.");
+                return recoveryDenial("active_cleanup", "XACPX coordinator cleanup is still settling.");
             }
             const uncertainWorkers = new Set(manager.listUncertainWorkers(session));
             if (scope.workerSession && uncertainWorkers.has(scope.workerSession)) {
-                throw recoveryDenial(scope, session, "active_cleanup", `Worker '${scope.workerSession}' is still settling prior cleanup.`);
+                return recoveryDenial("active_cleanup", `Worker '${scope.workerSession}' is still settling prior cleanup.`);
             }
-            return;
+            return null;
         }
         const isRechecking = recoveryRechecks.has(session);
         const metadataMap = ticketMetadata.get(session);
         for (const receipt of unresolved) {
-            const meta = assertCoordinatorScopeReceiptAllowed(scope, session, receipt, metadataMap?.[receipt.ticketId], isRechecking);
-            assertDelegationScopeReceiptAllowed(scope, session, receipt, meta, isRechecking);
+            const meta = metadataMap?.[receipt.ticketId];
+            const denial =
+                coordinatorScopeDenial(scope, receipt, meta, isRechecking) ??
+                (meta ? delegationScopeDenial(scope, receipt, meta, isRechecking) : null);
+            if (denial) return denial;
         }
+        return null;
+    }
+
+    function assertRecoveryScopeAllowed(session: string, scope: RecoveryScopeCheck): void {
+        const denial = recoveryScopeDenial(session, scope);
+        if (!denial) return;
+        recordXacpxRecoveryEvent({
+            phase: "blocked",
+            scope: scope.kind,
+            state: denial.state,
+            ...(denial.transport !== undefined && { transport: denial.transport }),
+            attempts: recoveryAttempts.get(session)?.attempts ?? 0
+        });
+        throw new OrchestrationRpcError("ORCHESTRATION_RECOVERY_REQUIRED", denial.message);
+    }
+
+    /**
+    What unresolved recovery means for a new delegation of `role` in this
+    coordinator's own workspace, or null when nothing is unresolved. It reads
+    the coordinator's own journal only, and changes nothing.
+    */
+    function delegationRecovery(session: string, role: string, workspaceRoot: string): DelegationRecovery | null {
+        if (!hasUnresolvedRecoveryState(session)) return null;
+        const denial = recoveryScopeDenial(session, { kind: "delegate", role, cwd: workspaceRoot, readOnly: isRoleReadOnly(role) });
+        const journal = journals.get(session);
+        const snapshot = journal?.readCurrent();
+        const receipts = journal && snapshot ? journal.inspectTickets(snapshot.recoveryTickets) : null;
+        const unresolved = new Set(unresolvedRecoveryReceipts(session, receipts ?? []).map((receipt) => receipt.ticketId));
+        const report = snapshot ? inspectCoordinatorCheckpoint(snapshot, receipts, true) : null;
+        const blockers = report?.blockingScopes.filter((blocker) => blocker.ticketId === undefined || unresolved.has(blocker.ticketId)) ?? [];
+        if (!denial && blockers.length === 0) return null;
+        const isRetrying = recoveryRechecks.has(session);
+        const isScoped =
+            !persistenceFailures.has(session) &&
+            blockers.length > 0 &&
+            blockers.every((blocker) => blocker.scope === "worker_and_path" && !["invalid", "unreadable"].includes(blocker.settlementState));
+        return {
+            delegation: denial ? "blocked" : "available",
+            disposition: isRetrying ? "retrying" : isScoped ? "independent_work" : "operator_required",
+            reason: denial?.message ?? null,
+            requiredEvidence: report?.recommendedAction ?? null,
+            nextAttemptAt: recoveryAttempts.get(session)?.nextAttemptAt ?? null,
+            blockerCount: blockers.length,
+            blockers: blockers.slice(0, MAX_RECOVERY_BLOCKER_VIEWS)
+        };
     }
 
     /**
@@ -1752,7 +1776,8 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         }
         assertAuthorityReady();
         try {
-            return await manager.delegatedProviderEligibility(requestedRole, coordinatorSession);
+            const eligibility = await manager.delegatedProviderEligibility(requestedRole, coordinatorSession);
+            return { ...eligibility, recovery: delegationRecovery(coordinatorSession, eligibility.role, coordinator.workspaceRoot) };
         } catch (error) {
             // A disconnect during the bounded read is also an unavailable
             // authority, not an invalid request or an invented verdict.

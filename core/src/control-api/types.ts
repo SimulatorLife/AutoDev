@@ -539,6 +539,8 @@ export {
     controlApiRoutingResponseSchema,
     type ControlApiRuntimeResponse,
     controlApiRuntimeResponseSchema,
+    delegatedRoleEligibilitySchema,
+    type DelegationRecovery,
     type RoleEligibilitySnapshot,
     roleEligibilitySnapshotSchema,
     routerLifecycleStateSchema

@@ -18,7 +18,7 @@ import { EXTERNAL_ADMISSION_REFUSAL_CODE, EXTERNAL_CONVERSATION_IDENTITY_REQUIRE
 import { closeToolDiscoverySession, listPaginatedMcpTools } from "../mcp/tool-discovery.ts";
 import { WORKSPACE_CONTROL_SERVER } from "../mcp/workspace-control.ts";
 import { hasCanonicalRoutingConstraint } from "../mcp/xacpx-routing-tool-contract.ts";
-import { isRecord, roleEligibilitySnapshotSchema } from "../shared/core-contract.ts";
+import { delegatedRoleEligibilitySchema, isRecord } from "../shared/core-contract.ts";
 import { roleContract } from "../shared/execution-contract.ts";
 import { writeLine } from "../shared/output.ts";
 import { privateRead } from "../shared/private-service-files.ts";
@@ -455,7 +455,7 @@ export async function checkGatewayXacpx(codexHome: string, home: string): Promis
                 { timeout: 40_000 }
             );
             if (eligibility.isError) return [{ role, status: "eligibility-capability-unavailable" }];
-            const verdict = roleEligibilitySnapshotSchema.safeParse(eligibility.structuredContent);
+            const verdict = delegatedRoleEligibilitySchema.safeParse(eligibility.structuredContent);
             if (!verdict.success || verdict.data.role !== "explorer") return [{ role, status: "invalid-eligibility-verdict" }];
         } catch {
             return [{ role, status: "eligibility-capability-unavailable" }];

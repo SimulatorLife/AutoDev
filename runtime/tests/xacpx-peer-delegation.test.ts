@@ -1125,6 +1125,7 @@ test("checkGatewayXacpx verifies live tool surface, peer listing and message loo
                                   tier: "subagent",
                                   roleEnabled: true,
                                   capacityAvailable: false,
+                                  recovery: null,
                                   candidates: [
                                       {
                                           provider: "codex",

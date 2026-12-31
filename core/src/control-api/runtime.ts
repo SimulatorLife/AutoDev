@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { CLIENT_SURFACES } from "../diagnostics/client-surface.ts";
+import { xacpxBlockingScopeSchema } from "../diagnostics/recovery.ts";
 import type { RoutingPolicyState } from "../routing/types.ts";
 import { observationSignalInventorySchema } from "../usage/observation-signals.ts";
 import { safeAutoDevelopmentSessionId as safeSessionId } from "../usage/session-id.ts";
@@ -242,6 +243,32 @@ export const roleEligibilitySnapshotSchema = z
     .strict();
 
 export type RoleEligibilitySnapshot = z.infer<typeof roleEligibilitySnapshotSchema>;
+
+/**
+What a coordinator's own unresolved executions mean for a new delegation in
+its workspace. `retrying` settles by itself; `independent_work` blocks only
+work that overlaps the listed executions; `operator_required` needs the stated
+evidence from an operator. An agent can read this but never clear it.
+*/
+export const delegationRecoverySchema = z
+    .object({
+        delegation: z.enum(["available", "blocked"]),
+        disposition: z.enum(["retrying", "independent_work", "operator_required"]),
+        reason: z.string().nullable(),
+        requiredEvidence: z.string().nullable(),
+        nextAttemptAt: z.iso.datetime().nullable(),
+        blockerCount: z.number().int().nonnegative(),
+        blockers: z.array(xacpxBlockingScopeSchema).readonly()
+    })
+    .strict();
+
+export type DelegationRecovery = z.infer<typeof delegationRecoverySchema>;
+
+/**
+The verdict a delegating coordinator reads: the policy's eligibility for the
+role, and the recovery that would refuse the delegation before policy applies.
+*/
+export const delegatedRoleEligibilitySchema = roleEligibilitySnapshotSchema.extend({ recovery: delegationRecoverySchema.nullable() });
 
 export const controlApiRoutingResponseSchema = z
     .object({

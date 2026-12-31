@@ -25,7 +25,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { AGENT_METHODS, AgentApp, CLIENT_METHODS, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
-import { compareStrings, CONTROL_API_OPERATIONS_PATH } from "@simulatorlife/autodev-core";
+import { compareStrings, CONTROL_API_OPERATIONS_PATH, delegatedRoleEligibilitySchema } from "@simulatorlife/autodev-core";
 
 import type { AcpProviderLaunchSpec } from "../src/acp/provider-profiles.ts";
 import { createXacpxRecoveryCommandBackend } from "../src/cli/xacpx-recovery.ts";
@@ -766,6 +766,19 @@ test("scoped autonomous recovery isolates unresolved paths, preserves healthy pe
         assert.equal(blockedA.error?.code, "ORCHESTRATION_RECOVERY_REQUIRED");
         assert.match(blockedA.error?.message ?? "", /pkg-a/u);
 
+        // The coordinator can read why, for its own executions only, before it
+        // delegates: work over the whole workspace overlaps pkg-a.
+        const readRecovery = async (coordinatorSession: string) =>
+            delegatedRoleEligibilitySchema.parse(await rpcOk(socketPath, "provider.eligibility", { coordinatorSession, role: "worker" })).recovery;
+        const recovery = await readRecovery(coord);
+        assert.equal(recovery?.delegation, "blocked");
+        assert.match(recovery.reason ?? "", /pkg-a/u);
+        assert.ok(recovery.requiredEvidence);
+        assert.equal(recovery.blockerCount, 1, "the healthy worker in pkg-b is not a blocker");
+        assert.equal(recovery.blockers[0]?.cwd, packageA);
+        assert.equal(recovery.blockers[0]?.taskId, brokenTask.taskId);
+        assert.equal(await readRecovery(otherCoord), null, "another coordinator's executions are never disclosed");
+
         // 4. Disjoint work in pkg-b AND messaging the healthy persistent worker in pkg-b MUST SUCCEED!
         const followUpB = await rpcOk<{ status: string; messageId: string }>(socketPath, "agent.send", {
             coordinatorSession: coord,
@@ -837,6 +850,7 @@ test("scoped autonomous recovery isolates unresolved paths, preserves healthy pe
             timeoutMs: 5000
         });
         assert.equal(unblockedWatch.task.status, "completed");
+        assert.equal(await readRecovery(coord), null, "a settled receipt leaves nothing to report");
         // Healthy persistent worker in pkg-b is STILL pinned!
         assert.ok(
             manager.getPinnedSession(healthyTask.workerSession),
