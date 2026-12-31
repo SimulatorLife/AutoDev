@@ -534,6 +534,26 @@ function usageHref(selection: UsageFilterSelection, spanId?: string): string {
     return `/usage?${parameters.toString()}`;
 }
 
+const RECENT_ATTEMPTS_HEADING_ID = "usage-recent-attempts-heading";
+
+function attemptAnchorId(spanId: string): string {
+    return `usage-attempt-${spanId}`;
+}
+
+/**
+Where closing a trace returns to: the attempt it was opened from, or the list's
+heading when that attempt is no longer among the recent ones.
+
+The trace may be showing another of its spans by then, so the selected span is
+looked for first and then the rest of the trace.
+*/
+function traceReturnHref(selection: UsageFilterSelection, traceList: UsageTraceList | undefined, detail?: UsageTraceDetail): string {
+    const listed = new Set(traceList?.kind === "observed" ? traceList.attempts.map((attempt) => attempt.spanId) : []);
+    const candidates = detail === undefined ? [] : [detail.selectedSpanId, ...detail.spans.map((span) => span.spanId)];
+    const origin = candidates.find((spanId) => listed.has(spanId));
+    return `${usageHref(selection)}#${origin === undefined ? RECENT_ATTEMPTS_HEADING_ID : attemptAnchorId(origin)}`;
+}
+
 function formatTraceDuration(durationNs: number): string {
     return formatSpanDuration(durationNs);
 }
@@ -613,6 +633,7 @@ function traceAttemptColumns(selection: UsageFilterSelection): readonly ColumnDe
                     NavigationLink,
                     {
                         href: usageHref(selection, attempt.spanId),
+                        id: attemptAnchorId(attempt.spanId),
                         className: `font-mono text-xs ${ACTION_LINK_CLASS}`,
                         "aria-label": `Inspect trace for span ${attempt.spanId}`,
                         dataAttributes: { "data-usage-trace-span-id": attempt.spanId }
@@ -762,7 +783,7 @@ function renderRecentAttempts(traceList: UsageTraceList | undefined, selection: 
         "section",
         {
             className: "flex flex-col gap-3",
-            "aria-labelledby": "usage-recent-attempts-heading",
+            "aria-labelledby": RECENT_ATTEMPTS_HEADING_ID,
             "data-feature": "usage-recent-attempts",
             "data-trace-list-state": traceList.kind
         },
@@ -772,7 +793,8 @@ function renderRecentAttempts(traceList: UsageTraceList | undefined, selection: 
             React.createElement(
                 "h2",
                 {
-                    id: "usage-recent-attempts-heading",
+                    id: RECENT_ATTEMPTS_HEADING_ID,
+                    tabIndex: -1,
                     className: SECTION_HEADING_CLASS
                 },
                 RECENT_PROVIDER_ATTEMPTS_LABEL
@@ -783,8 +805,7 @@ function renderRecentAttempts(traceList: UsageTraceList | undefined, selection: 
     );
 }
 
-function renderTraceDetailHeader(selection: UsageFilterSelection): React.JSX.Element {
-    const closeHref = usageHref(selection);
+function renderTraceDetailHeader(closeHref: string): React.JSX.Element {
     return React.createElement(
         "div",
         { className: "flex flex-wrap items-center justify-between gap-3" },
@@ -827,7 +848,7 @@ function renderTraceDetailFacts(detail: UsageTraceDetail): React.JSX.Element {
     );
 }
 
-function renderTraceLookup(traceLookup: UsageTraceLookup, selection: UsageFilterSelection): React.JSX.Element {
+function renderTraceLookup(traceLookup: UsageTraceLookup, selection: UsageFilterSelection, traceList: UsageTraceList | undefined): React.JSX.Element {
     if (traceLookup.kind !== "observed") {
         const message: Record<Exclude<UsageTraceLookup["kind"], "observed" | "http-error">, string> = {
             "invalid-span-id": "The selected value is not a valid OpenTelemetry span id.",
@@ -851,7 +872,7 @@ function renderTraceLookup(traceLookup: UsageTraceLookup, selection: UsageFilter
             React.createElement(
                 NavigationLink,
                 {
-                    href: usageHref(selection),
+                    href: traceReturnHref(selection, traceList),
                     className: `w-fit text-xs ${ACTION_LINK_CLASS}`
                 },
                 "Back to recent attempts"
@@ -869,7 +890,7 @@ function renderTraceLookup(traceLookup: UsageTraceLookup, selection: UsageFilter
             "data-trace-state": "observed",
             "data-trace-partial": detail.partial ? "true" : "false"
         },
-        renderTraceDetailHeader(selection),
+        renderTraceDetailHeader(traceReturnHref(selection, traceList, detail)),
         renderTraceDetailFacts(detail),
         React.createElement<DataTableProperties<UsageTraceSpan>>(DataTable, {
             data: detail.spans,
@@ -2497,7 +2518,7 @@ function renderUsageBody({
 }: UsageBodyProperties & { readonly changeAttribution?: UsageViewProperties["changeAttribution"] }): React.ReactNode {
     if (isDetailScoped) return executionScope ? executionView : sessionView;
 
-    const traceDetail = !isActiveSessions && traceLookup ? renderTraceLookup(traceLookup, selection) : null;
+    const traceDetail = !isActiveSessions && traceLookup ? renderTraceLookup(traceLookup, selection, traceList) : null;
     const activeSessionView = isActiveSessions ? renderActiveSessionsScope(activeSessions, activeMcpRuntime) : null;
     const history =
         isActiveSessions || metrics === undefined

@@ -695,7 +695,32 @@ test("UsageView renders bounded trace detail with an explicit way back to recent
     assert.match(markup, /gen_ai\.client_operation/);
     assert.match(markup, /aria-current="true" data-trace-selected="true"/);
     assert.match(markup, /Close trace detail/);
-    assert.match(markup, /href="\/usage\?range=7D&amp;provider=openai&amp;skill=agent-skill"/);
+    const closesAt = (anchor: string): RegExp =>
+        new RegExp(String.raw`href="/usage\?range=7D&amp;provider=openai&amp;skill=agent-skill#${anchor}"[^>]*>Close trace detail`, "u");
+    // The attempt is no longer among the recent ones, so the list's heading is the way back.
+    assert.match(markup, closesAt("usage-recent-attempts-heading"));
+
+    const attempt = {
+        spanId: "fedcba9876543210",
+        timestamp: "2026-10-07T11:59:59.000Z",
+        durationNs: 2_000_000,
+        statusCode: "OK" as const,
+        provider: "openai",
+        model: null,
+        role: null
+    };
+    // The operator moved to a child span, and the attempt they came from is still listed.
+    const listed = renderToStaticMarkup(
+        React.createElement(UsageView, {
+            metrics: observedMetrics,
+            selection,
+            traceLookup: { kind: "observed", detail },
+            traceList: { kind: "observed", partial: false, attempts: [attempt] }
+        })
+    );
+    assert.match(listed, closesAt("usage-attempt-fedcba9876543210"));
+    assert.match(listed, /<a[^>]*id="usage-attempt-fedcba9876543210"/u);
+    assert.match(listed, /<h2[^>]*id="usage-recent-attempts-heading"[^>]*tabindex="-1"/u);
 });
 
 test("UsageView distinguishes unavailable and inapplicable recent attempts from an empty list", () => {

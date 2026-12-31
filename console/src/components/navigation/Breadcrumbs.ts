@@ -44,7 +44,7 @@ export interface BreadcrumbsProperties {
 Breadcrumb identifiers wrap within the available trail width; the complete label stays visible and selectable.
 */
 const ITEM_LINK_CLASS = `min-w-0 wrap-anywhere rounded-sm ${ACTION_LINK_CLASS}`;
-const ITEM_PLAIN_CLASS = "min-w-0 wrap-anywhere rounded-sm text-fg font-medium";
+const ITEM_PLAIN_CLASS = "min-w-0 wrap-anywhere rounded-sm text-fg";
 const SEPARATOR_CLASS = "mx-2 select-none text-fg-muted";
 
 /**

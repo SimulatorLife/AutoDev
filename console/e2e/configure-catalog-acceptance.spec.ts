@@ -99,7 +99,6 @@ test("the Prompts list shows the canonical commands and the role prompts", async
     await expect(promptStats.getByText("Canonical Prompts", { exact: true })).toBeVisible();
     await expect(promptStats.getByText("RuleSync Commands", { exact: true })).toBeVisible();
     await expect(promptStats.getByText("Agent Role Prompts", { exact: true })).toBeVisible();
-    await expect(promptStats.getByText("Authority", { exact: true })).toBeVisible();
     await expect(page.getByRole("link", { name: "Open prompt review" })).toBeVisible();
     await expect(page.getByText("Review the pending diff.")).toBeVisible();
     expect(await doesDocumentFitViewport(page)).toBe(true);

@@ -1,6 +1,6 @@
 import { type APIRequestContext, expect, type Locator, type Page, test } from "@playwright/test";
 
-import { expectNotObserved } from "./acceptance-helpers.ts";
+import { expectNotObserved, waitForPageContent } from "./acceptance-helpers.ts";
 
 const NOT_OBSERVED = "Not observed";
 const FIXTURE_BASE_URL = `http://127.0.0.1:${process.env.AUTODEV_PLAYTEST_FIXTURE_PORT ?? "4311"}`;
@@ -9,6 +9,8 @@ const SCOPE_LABEL = "Usage scope";
 const TIME_RANGE_LABEL = "Time range";
 const SCOPE_OPTIONS = ["Active sessions", "Last 24 hours", "Last 7 days", "Last 30 days", "Last 90 days", "Custom range"];
 const OBSERVED_WORKSPACE = "fixture/game";
+const LISTED_ATTEMPT_WORKSPACE = "fixture/listed-attempt";
+const LISTED_ATTEMPT_SPAN_ID = "a1a1a1a100000001";
 const LOGICAL_REQUESTS = "12";
 const UNOBSERVED_DIMENSIONS = ["provider", "model", "agent", "skill"];
 const INVALID_RESPONSE_CODE = "autodev_openlit_usage_invalid_response";
@@ -234,6 +236,32 @@ test("the recent-attempt list says it was not observed", async ({ page }) => {
     // No empty table: an empty table reads as a scope with no attempts in it.
     await expect(attempts.locator("table")).toHaveCount(0);
 });
+
+for (const width of [390, 1280]) {
+    test(`closing a trace returns to the attempt it was opened from at ${width}px`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 800 });
+        await page.goto(`/usage?range=24H&workspace=${encodeURIComponent(LISTED_ATTEMPT_WORKSPACE)}`);
+        await waitForPageContent(page);
+
+        const attempt = page.locator(`[data-usage-trace-span-id="${LISTED_ATTEMPT_SPAN_ID}"]`);
+        await attempt.focus();
+        await page.keyboard.press("Enter");
+        const detail = page.locator('[data-feature="usage-trace-detail"]');
+        await expect(detail).toBeVisible();
+
+        // Another span of the same trace, so the selection is no longer the attempt.
+        await detail.getByRole("link", { name: /^Inspect span b2b2b2b2/u }).click();
+        await expect(page).toHaveURL(/spanId=b2b2b2b2/u);
+
+        await page.getByRole("link", { name: "Close trace detail" }).focus();
+        await page.keyboard.press("Enter");
+        await expect(detail).toHaveCount(0);
+        await expect(attempt).toBeFocused();
+        await expect(attempt).toBeInViewport();
+        // The scope the operator had chosen is still the scope.
+        expect(new URL(page.url()).searchParams.get("workspace")).toBe(LISTED_ATTEMPT_WORKSPACE);
+    });
+}
 
 test("a response that does not validate leaves no metric cards behind", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });

@@ -1491,7 +1491,7 @@ test('Breadcrumbs renders ancestor items without an href as non-link elements an
     // optional group nested inside another quantifier is a pattern lint is right
     // to refuse.
     assert.ok(
-        navMarkup.includes('class="min-w-0 wrap-anywhere rounded-sm text-fg font-medium" title="Workspace hub">Workspace hub</span>'),
+        navMarkup.includes('class="min-w-0 wrap-anywhere rounded-sm text-fg" title="Workspace hub">Workspace hub</span>'),
         `href-less ancestor should be a wrapping plain span, got: ${navMarkup}`
     );
     assert.equal(navMarkup.includes("Workspace hub</a>"), false);
@@ -2426,14 +2426,15 @@ test("PromptsView and PromptDetailView render prompt types, linkage, and Git aut
         })
     );
     assert.match(detailMarkup, /data-section="prompt-linkage"/);
-    assert.match(detailMarkup, /Authority &amp; Versioning/);
-    assert.match(detailMarkup, /Role prompt source/);
-    assert.match(detailMarkup, /Related Agent/);
+    assert.match(detailMarkup, /Agent role prompt/);
+    // The exact path and revision each appear once, with a copy control.
+    assert.equal(detailMarkup.split(".rulesync/subagents/orchestrator.md").length - 1, 1);
+    assert.equal(detailMarkup.split("c".repeat(64)).length - 1, 1);
+    assert.match(detailMarkup, /aria-label="Copy exact path"/);
+    assert.match(detailMarkup, /aria-label="Copy exact revision"/);
     assert.match(detailMarkup, /href="\/agents\/orchestrator"/);
-    assert.match(detailMarkup, /Observability Linkage/);
     assert.match(detailMarkup, /href="\/evaluations\?prompt=orchestrator"/);
     assert.match(detailMarkup, /href="\/usage\?agent=orchestrator"/);
-    assert.match(detailMarkup, /Canonical Markdown Source/);
     assert.match(detailMarkup, /2 lines/);
 
     assert.doesNotMatch(detailMarkup, /<nav aria-label="Breadcrumb"/);

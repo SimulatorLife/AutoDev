@@ -13,7 +13,6 @@ import { SourceValidationIssues } from "../../components/status/SourceValidation
 import { NOT_OBSERVED_LABEL, StatusBadge } from "../../components/status/StatusBadge.ts";
 import { Chip } from "../../components/tables/Chips.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
-import { PathText } from "../../components/tables/PathText.ts";
 import { ENTITY_LINK_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
 import { agentDetailHref } from "../../lib/routes.ts";
 import { filterPrompts, PROMPTS_LIST_PATH } from "./prompts-list-url.ts";
@@ -187,21 +186,6 @@ export function PromptsView({
             }
         },
         {
-            id: "path",
-            header: "Canonical Source",
-            cell: ({ row: { original: prompt } }) => React.createElement(PathText, { path: prompt.path }),
-            meta: {
-                align: "path",
-                // Sized for its own header rather than its content. `PathText` declares
-                // break opportunities with `<wbr>`, so the path wraps between segments and
-                // no segment has to fit the column -- which is what makes this the one
-                // column on the page that can be sized from a header alone. `.rulesync/`
-                // is the constant leading segment and `SKILL.md`-style tails are constant
-                // per kind; the varying middle is exactly the part a wrap keeps whole.
-                weight: 170
-            }
-        },
-        {
             id: "description",
             header: "Description",
             cell: ({ row: { original: prompt } }) => {
@@ -217,7 +201,7 @@ export function PromptsView({
             },
             meta: {
                 align: "prose",
-                weight: 290
+                weight: 380
             }
         },
         {
@@ -320,7 +304,7 @@ export function PromptsView({
         ),
         React.createElement(
             StatGrid,
-            { columns: 4 },
+            { columns: 3 },
             React.createElement(StatCard, {
                 title: "Canonical Prompts",
                 value: counts.canonical
@@ -334,11 +318,6 @@ export function PromptsView({
                 title: "Agent Role Prompts",
                 value: counts.rolePrompts,
                 subtitle: ".rulesync/subagents"
-            }),
-            React.createElement(StatCard, {
-                title: "Authority",
-                value: "Canonical files",
-                subtitle: "RuleSync commands + role prompts"
             })
         ),
         React.createElement(

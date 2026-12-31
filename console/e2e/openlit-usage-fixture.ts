@@ -311,7 +311,14 @@ function observedWidgets(): readonly UsageWidget[] {
     ];
 }
 
-function usageResponse(): unknown {
+/**
+The workspace whose read holds one recent attempt, so its trace can be opened
+and closed again.
+*/
+const LISTED_ATTEMPT_WORKSPACE = "fixture/listed-attempt";
+const LISTED_ATTEMPT_SPAN_ID = "a1a1a1a100000001";
+
+function usageResponse(isAttemptListed: boolean): unknown {
     const observed = new Map(observedWidgets().map((widget) => [widget.key, widget]));
     return {
         schema: "autodev-openlit-usage-v7",
@@ -323,7 +330,23 @@ function usageResponse(): unknown {
             agent: { supported: false, values: [] },
             skill: { supported: false, values: [] }
         },
-        traceList: { kind: "unavailable" }
+        traceList: isAttemptListed
+            ? {
+                  kind: "observed",
+                  partial: false,
+                  attempts: [
+                      {
+                          spanId: LISTED_ATTEMPT_SPAN_ID,
+                          timestamp: "2026-02-11T09:29:58.400Z",
+                          durationNs: 3_940_000_000,
+                          statusCode: "OK",
+                          provider: "claude",
+                          model: null,
+                          role: "orchestrator"
+                      }
+                  ]
+              }
+            : { kind: "unavailable" }
     };
 }
 
@@ -349,9 +372,9 @@ function requestedScope(body: string): string | null {
     return typeof range === "string" ? range : null;
 }
 
-function isHeldRead(body: string): boolean {
+function isWorkspaceRequested(body: string, workspaceId: string): boolean {
     const workspace = requestedSelection(body)?.values?.workspace;
-    return Array.isArray(workspace) && workspace.includes(HELD_USAGE_WORKSPACE);
+    return Array.isArray(workspace) && workspace.includes(workspaceId);
 }
 
 /**
@@ -362,7 +385,7 @@ the three are different facts about the source: a body the contract cannot
 validate, an HTTP status the source chose, and a connection that died
 before the source answered at all.
 */
-function respond(scope: string | null, response: ServerResponse): void {
+function respond(scope: string | null, response: ServerResponse, isAttemptListed = false): void {
     if (scope === INVALID_RESPONSE_SCOPE) {
         // A body that is not the Usage contract. The schema is right and the
         // payload is not, so the source answered and the answer is unusable.
@@ -386,7 +409,7 @@ function respond(scope: string | null, response: ServerResponse): void {
         response.socket?.destroy();
         return;
     }
-    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(usageResponse()));
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(usageResponse(isAttemptListed)));
 }
 
 /**
@@ -410,6 +433,8 @@ function respondTrace(spanId: string, response: ServerResponse): void {
     const suffix = spanId.slice(-8).padStart(8, "1");
     const rootSpanId = `b2b2b2b2${suffix}`;
     const childSpanId = `c3c3c3c3${suffix}`;
+    // Asking for the root or the child of a trace answers with that same trace.
+    const middleSpanId = spanId === rootSpanId || spanId === childSpanId ? `a1a1a1a1${suffix}` : spanId;
     response.writeHead(200, { "content-type": "application/json" }).end(
         JSON.stringify({
             schema: "autodev-openlit-trace-detail-v1",
@@ -427,7 +452,7 @@ function respondTrace(spanId: string, response: ServerResponse): void {
                     statusCode: "OK"
                 },
                 {
-                    spanId,
+                    spanId: middleSpanId,
                     parentSpanId: rootSpanId,
                     spanName: "agent.orchestrator",
                     serviceName: "autodev-codex",
@@ -437,7 +462,7 @@ function respondTrace(spanId: string, response: ServerResponse): void {
                 },
                 {
                     spanId: childSpanId,
-                    parentSpanId: spanId,
+                    parentSpanId: middleSpanId,
                     spanName: "mcp.lsp.goto_definition",
                     serviceName: "autodev-codex",
                     timestamp: "2026-02-11T09:29:59.100Z",
@@ -601,11 +626,11 @@ const server = createServer((request, response) => {
     });
     request.on("end", () => {
         const body = Buffer.concat(chunks).toString("utf8");
-        if (isHeldRead(body)) {
+        if (isWorkspaceRequested(body, HELD_USAGE_WORKSPACE)) {
             heldReads.push(response);
             return;
         }
-        respond(requestedScope(body), response);
+        respond(requestedScope(body), response, isWorkspaceRequested(body, LISTED_ATTEMPT_WORKSPACE));
     });
 });
 server.listen(PORT, "127.0.0.1", () => {

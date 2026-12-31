@@ -8,9 +8,8 @@ import { ENTITY_EYEBROW_CLASS, EntityTitle, SECTION_HEADING_CLASS } from "../../
 import { PageBody } from "../../components/layout/PageBody.ts";
 import { DETAIL_PANEL_CLASS, NESTED_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
-import { gridRowClass } from "../../components/panels/DetailGrid.ts";
 import { ReconciliationPanel } from "../../components/status/ConvergenceBadge.ts";
-import { StatusBadge } from "../../components/status/StatusBadge.ts";
+import { CopyTextButton } from "../../components/ui/CopyTextButton.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { ACTION_LINK_CLASS, MONO_META_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
 import { agentDetailHref } from "../../lib/routes.ts";
@@ -301,14 +300,6 @@ function renderPromptHistory(
     );
 }
 
-function renderPromptFooter(prompt: PromptDocument): React.JSX.Element {
-    const message =
-        prompt.kind === "command"
-            ? "Version history is tracked by Git; compare canonical commits in the repository."
-            : "Role prompt edits remain read-only until their configuration owner has a lossless validated apply flow.";
-    return React.createElement("p", { className: MUTED_META_CLASS }, message);
-}
-
 export function PromptDetailView({
     prompt,
     reconciliation,
@@ -319,134 +310,59 @@ export function PromptDetailView({
     const lineCount = prompt.content ? prompt.content.split("\n").length : 0;
     const characterCount = prompt.content ? prompt.content.length : 0;
     const isRole = prompt.kind === "role" || prompt.path.includes("roles");
-    const shortRevision = prompt.revision.slice(0, 12);
-
+    const related = [
+        ...(isRole ? [{ label: "Agent", href: agentDetailHref(prompt.name) }] : []),
+        { label: "Evaluations", href: `/evaluations?prompt=${encodeURIComponent(prompt.name)}` },
+        ...(isRole ? [{ label: "Usage", href: `/usage?agent=${encodeURIComponent(prompt.name)}` }] : [])
+    ];
+    const relatedLinks = React.createElement(
+        "nav",
+        {
+            // The links are shorter than the 24px target floor, so the gap keeps
+            // their centres far enough apart when the row wraps.
+            className: "flex flex-wrap gap-x-4 gap-y-3 text-xs",
+            "aria-label": `Related to ${prompt.name}`,
+            "data-section": "prompt-linkage"
+        },
+        ...related.map(({ label, href }) => React.createElement(NavigationLink, { key: label, href, className: ACTION_LINK_CLASS }, label))
+    );
+    // The exact path and revision are stated once, here, with a way to copy each.
+    const sourceIdentity = React.createElement(
+        "dl",
+        {
+            className: "grid grid-cols-1 items-center gap-x-3 gap-y-2 text-xs sm:grid-cols-[max-content_1fr]",
+            "data-section": "prompt-source-identity"
+        },
+        ...[
+            { term: "Path", value: prompt.path, copyLabel: "path" },
+            { term: "Revision", value: prompt.revision, copyLabel: "revision" }
+        ].flatMap(({ term, value, copyLabel }) => [
+            React.createElement("dt", { key: term, className: MUTED_META_CLASS }, term),
+            React.createElement(
+                "dd",
+                { key: `${term}-value`, className: "flex min-w-0 flex-wrap items-center gap-2" },
+                React.createElement("code", { className: `min-w-0 wrap-anywhere ${MONO_META_CLASS}` }, value),
+                React.createElement(CopyTextButton, { value, label: copyLabel })
+            )
+        ])
+    );
     const header = React.createElement(
         "header",
-        {
-            className: `flex flex-wrap items-start justify-between gap-4 ${DETAIL_PANEL_CLASS}`
-        },
+        { className: `flex flex-col gap-3 ${DETAIL_PANEL_CLASS}` },
         React.createElement(
             "div",
             null,
-            React.createElement(
-                "p",
-                {
-                    className: ENTITY_EYEBROW_CLASS
-                },
-                isRole ? "Agent role prompt" : "RuleSync command"
-            ),
-            React.createElement(EntityTitle, { mono: true }, prompt.name),
-            React.createElement("p", { className: `mt-2 ${MONO_META_CLASS}` }, prompt.path)
+            React.createElement("p", { className: ENTITY_EYEBROW_CLASS }, isRole ? "Agent role prompt" : "RuleSync command"),
+            React.createElement(EntityTitle, { mono: true }, prompt.name)
         ),
-        React.createElement(
-            "div",
-            { className: "flex flex-col items-end gap-2" },
-            React.createElement(StatusBadge, {
-                status: "configured",
-                label: "Canonical source"
-            }),
-            React.createElement("span", { className: MONO_META_CLASS }, `${lineCount} lines | ${characterCount} chars | rev ${shortRevision}`)
-        )
-    );
-    const authorityPanel = React.createElement(
-        "div",
-        { className: NESTED_PANEL_CLASS },
-        React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Authority & Versioning"),
-        React.createElement(StatusBadge, {
-            status: "configured",
-            label: isRole ? "Role prompt source" : "RuleSync command source"
-        }),
-        React.createElement(
-            "p",
-            { className: `mt-2 ${MUTED_META_CLASS}` },
-            "Canonical source lives in the working tree; Git commits provide version history."
-        )
-    );
-    const relatedAgentPanel = React.createElement(
-        "div",
-        { className: NESTED_PANEL_CLASS },
-        React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Related Agent"),
-        isRole
-            ? React.createElement(
-                  NavigationLink,
-                  {
-                      href: agentDetailHref(prompt.name),
-                      className: `text-xs font-semibold ${ACTION_LINK_CLASS} block mb-1`
-                  },
-                  `Agent: ${prompt.name} →`
-              )
-            : React.createElement("span", { className: `block mb-1 ${MUTED_META_CLASS}` }, "RuleSync command (all roles)"),
-        React.createElement(
-            "p",
-            { className: MUTED_META_CLASS },
-            isRole
-                ? "Inspect execution contract, model routes, and tool permissions for this role."
-                : "Commands are exposed across configured agent roles."
-        )
-    );
-    const observabilityLinks = React.createElement(
-        "div",
-        // `gap-3`, not `gap-1`. WCAG 2.5.8 asks for a 24px target, with an
-        // exception for undersized targets whose 24px circles do not intersect
-        // another target's. These two links are the cell's whole content and
-        // are both 16px tall, so the exception is the only thing standing
-        // between them and the floor -- and at `gap-1` their centres were
-        // 20px apart, which fails it. `gap-2` lands exactly on 24, where the
-        // circles merely touch and any line-height rounding turns a pass into
-        // a fail, so the row takes `gap-3` and clears it at 28px.
-        { className: "flex flex-col gap-3 text-xs" },
-        React.createElement(
-            NavigationLink,
-            {
-                href: `/evaluations?prompt=${encodeURIComponent(prompt.name)}`,
-                className: ACTION_LINK_CLASS
-            },
-            "Evaluations results →"
-        ),
-        isRole
-            ? React.createElement(
-                  NavigationLink,
-                  {
-                      href: `/usage?agent=${encodeURIComponent(prompt.name)}`,
-                      className: ACTION_LINK_CLASS
-                  },
-                  "Token & request usage →"
-              )
-            : null
-    );
-    const observabilityPanel = React.createElement(
-        "div",
-        { className: NESTED_PANEL_CLASS },
-        React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Observability Linkage"),
-        observabilityLinks
-    );
-    const metadataSection = React.createElement(
-        "section",
-        {
-            className: gridRowClass(3, "gap-4"),
-            "aria-label": "Prompt metadata and linkage",
-            "data-section": "prompt-linkage"
-        },
-        authorityPanel,
-        relatedAgentPanel,
-        observabilityPanel
+        sourceIdentity,
+        relatedLinks
     );
     const sourceHeader = React.createElement(
         "div",
         { className: "mb-3 flex flex-wrap items-center justify-between gap-3" },
-        React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Canonical Markdown Source"),
-        React.createElement(
-            "span",
-            {
-                className: `wrap-anywhere ${MONO_META_CLASS}`,
-                // The path is what an operator copies to open the file, so an
-                // ellipsized version of it is the one truncation that costs real
-                // work rather than a glance.
-                title: prompt.path
-            },
-            prompt.path
-        )
+        React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Prompt"),
+        React.createElement("span", { className: MONO_META_CLASS }, `${lineCount} lines · ${characterCount} characters`)
     );
     const renderedPrompt =
         prompt.preview.length > 0
@@ -457,20 +373,6 @@ export function PromptDetailView({
         PageBody,
         { feature: "prompt-detail", as: "article" },
         header,
-        metadataSection,
-        React.createElement(
-            "section",
-            {
-                className: DETAIL_PANEL_CLASS,
-                "aria-label": "Reconciliation state",
-                "data-section": "prompt-reconciliation"
-            },
-            React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Reconciliation"),
-            React.createElement(ReconciliationPanel, {
-                status: reconciliation.status,
-                history: reconciliation.history
-            })
-        ),
         React.createElement(
             "section",
             {
@@ -486,6 +388,18 @@ export function PromptDetailView({
             })
         ),
         renderPromptHistory(prompt, history, selectedVersion, versionSelectionError),
-        renderPromptFooter(prompt)
+        React.createElement(
+            "section",
+            {
+                className: DETAIL_PANEL_CLASS,
+                "aria-label": "Reconciliation state",
+                "data-section": "prompt-reconciliation"
+            },
+            React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Reconciliation"),
+            React.createElement(ReconciliationPanel, {
+                status: reconciliation.status,
+                history: reconciliation.history
+            })
+        )
     );
 }
