@@ -113,10 +113,17 @@ test("a repo-scoped skill shows the workspace it belongs to", () => {
     assert.doesNotMatch(markup, /data-skill-assignment-workspace/u);
 });
 
-test("a skill installed outside a repository shows the directory it was found in", () => {
-    const markup = renderSkills([USER_SKILL]);
-    assert.match(markup, /home\/operator\/\.agents\/skills\/code-review/);
-    assert.doesNotMatch(markup, /Roles apply inside/);
+test("a row names the install and leaves its exact paths to the skill's own page", () => {
+    const markup = renderSkills([USER_SKILL, REPO_SKILL]);
+    assert.doesNotMatch(markup, /SKILL\.md<|home\/operator/u);
+    assert.match(markup, /href="\/skills\/code-review"/u);
+});
+
+test("two skills with one name stay two rows", () => {
+    const markup = renderSkills([USER_SKILL, { ...USER_SKILL, path: "packages/tools/skills/code-review/SKILL.md", scope: "admin" }]);
+    assert.equal(markup.match(/href="\/skills\/code-review"/gu)?.length, 2);
+    assert.match(markup, />User</u);
+    assert.match(markup, />Admin</u);
 });
 
 test("the scope is a fact the Console does not offer a control for", () => {

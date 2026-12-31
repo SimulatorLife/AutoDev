@@ -1097,49 +1097,6 @@ test("the Tools cell does not repeat the server name its own Source column state
     assert.equal(native.includes("mcp__"), false);
 });
 
-test("a skill path wraps between its segments and shows every one of them", () => {
-    // The column elided the middle of the path -- `.rulesync/…/<name>/SKILL.md`
-    // -- on the theory that a truncated head hides which skill a row is. It hid
-    // it anyway: eliding the prefix left the skill name itself as the widest
-    // thing in the cell, so at 1440 it needed 362px in a 314px box and was cut
-    // on nine of nine rows. Elision bought nothing and cost the constant tail,
-    // which is 9 characters of `SKILL.md` repeated on every row.
-    const markup = renderToStaticMarkup(
-        React.createElement(SkillsView, {
-            executionContractObserved: true,
-            skills: [
-                {
-                    name: "improve-codebase-architecture",
-                    path: ".rulesync/skills/improve-codebase-architecture/SKILL.md",
-                    description: "Analyze and improve codebase architecture.",
-                    scope: "user",
-                    scopeLocation: "/home/operator/.agents/skills/improve-codebase-architecture",
-                    workspace: null
-                }
-            ],
-            eligibility: [],
-            unresolvedAssignments: [],
-            validationIssues: [],
-            sourceValidity: true,
-            assignmentRoles: [],
-            executionContractRevision: null,
-            telemetry: { observed: false, bySkill: new Map() }
-        })
-    );
-
-    // Every segment is present in full: no `…` standing in for a real directory.
-    assert.equal(markup.includes("rulesync/…/"), false, "the path must not elide a segment it can simply wrap");
-    assert.match(markup, /\.rulesync\/skills\//);
-    assert.match(markup, /improve-codebase-architecture/);
-    assert.match(markup, /SKILL\.md/);
-    // Wrapping is declared, not incidental: the cell carries `<wbr>` at the
-    // separators, which is what lets the browser break between them and nowhere
-    // else. `break-words` would split a segment mid-token, and `truncate` would
-    // cut the row's own path.
-    assert.match(markup, /<wbr/);
-    assert.match(markup, /title="\.rulesync\/skills\/improve-codebase-architecture\/SKILL\.md"/);
-});
-
 test("an unobserved stat reads as an absence, not as a large measurement", () => {
     // Rendering "Not observed" in the value slot at `text-2xl` bold broke two
     // things at once. It is two words where a number is three or four glyphs, so
@@ -2791,7 +2748,6 @@ test("no column is narrower than its own header", () => {
         Edit: 63,
         "Run Time": 97,
         Type: 67,
-        Path: 68,
         Tool: 69,
         MCPs: 71,
         "Skill Name": 71,
@@ -2836,7 +2792,8 @@ test("no column is narrower than its own header", () => {
         Overrides: 108,
         Providers: 109,
         Workflow: 111,
-        "Canonical Source": 112,
+        // The help control beside the label is part of the width: 135.06px together.
+        "Installed In": 136,
         // Measured in Chromium against the Console's own header typography: the
         // label is one word, so the width a column has to hold is that word's own
         // width plus the header cell's padding.

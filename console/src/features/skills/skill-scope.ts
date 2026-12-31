@@ -36,16 +36,8 @@ is nowhere to assign it.
 const UNATTRIBUTED_WORKSPACE_LABEL = "Not attributed to a workspace";
 
 /**
-The place a skill is installed, in the words the Console uses for it.
-
-A repo-scoped skill belongs to a workspace, so that is what the Console
-names; every other scope is a directory on this machine, so that is what it
-names. `null` is a skill that is installed nowhere.
+The workspace a repo-scoped skill belongs to, in the Console's words.
 */
-export function skillScopePlace(skill: ScopedSkillDefinition): string | null {
-    if (skill.scope === null) return null;
-    if (skill.scope === "repo") {
-        return skill.workspace ?? UNATTRIBUTED_WORKSPACE_LABEL;
-    }
-    return skill.scopeLocation;
+export function skillWorkspaceLabel(skill: ScopedSkillDefinition): string {
+    return skill.workspace ?? UNATTRIBUTED_WORKSPACE_LABEL;
 }

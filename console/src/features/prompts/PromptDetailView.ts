@@ -9,10 +9,10 @@ import { PageBody } from "../../components/layout/PageBody.ts";
 import { DETAIL_PANEL_CLASS, NESTED_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { Pager } from "../../components/navigation/Pagination.ts";
+import { ExactValues } from "../../components/panels/ExactValues.ts";
 import { ReconciliationPanel } from "../../components/status/ConvergenceBadge.ts";
-import { CopyTextButton } from "../../components/ui/CopyTextButton.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
-import { ACTION_LINK_CLASS, MONO_META_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
+import { ACTION_LINK_CLASS, MONO_META_CLASS, MUTED_BODY_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
 import { agentDetailHref } from "../../lib/routes.ts";
 import type { PromptHistoryState } from "./history-state.ts";
 import { PromptMarkdown } from "./prompt-markdown.ts";
@@ -295,25 +295,13 @@ export function PromptDetailView({
         ...related.map(({ label, href }) => React.createElement(NavigationLink, { key: label, href, className: ACTION_LINK_CLASS }, label))
     );
     // The exact path and revision are stated once, here, with a way to copy each.
-    const sourceIdentity = React.createElement(
-        "dl",
-        {
-            className: "grid grid-cols-1 items-center gap-x-3 gap-y-2 text-xs sm:grid-cols-[max-content_1fr]",
-            "data-section": "prompt-source-identity"
-        },
-        ...[
+    const sourceIdentity = React.createElement(ExactValues, {
+        values: [
             { term: "Path", value: prompt.path, copyLabel: "path" },
             { term: "Revision", value: prompt.revision, copyLabel: "revision" }
-        ].flatMap(({ term, value, copyLabel }) => [
-            React.createElement("dt", { key: term, className: MUTED_META_CLASS }, term),
-            React.createElement(
-                "dd",
-                { key: `${term}-value`, className: "flex min-w-0 flex-wrap items-center gap-2" },
-                React.createElement("code", { className: `min-w-0 wrap-anywhere ${MONO_META_CLASS}` }, value),
-                React.createElement(CopyTextButton, { value, label: copyLabel })
-            )
-        ])
-    );
+        ],
+        dataAttributes: { "data-section": "prompt-source-identity" }
+    });
     const header = React.createElement(
         "header",
         { className: `flex flex-col gap-3 ${DETAIL_PANEL_CLASS}` },

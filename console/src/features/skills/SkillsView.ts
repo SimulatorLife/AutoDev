@@ -17,8 +17,10 @@ import { DataTable, type DataTableFeatures, type DataTableProperties } from "../
 import { PathText } from "../../components/tables/PathText.ts";
 import { ACTION_LINK_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import { agentDetailHref, skillDetailHref } from "../../lib/routes.ts";
-import { NOT_INSTALLED_LABEL, SKILL_SCOPE_LABEL, skillScopePlace } from "./skill-scope.ts";
+import { NOT_INSTALLED_LABEL, SKILL_SCOPE_LABEL, skillWorkspaceLabel } from "./skill-scope.ts";
 import { filterSkills, SKILLS_LIST_PATH, type SkillsListFilters } from "./skills-list-url.ts";
+
+const WORKSPACE_TEXT_CLASS = "font-mono text-xs text-fg-secondary break-normal";
 
 /**
 What the Runtime observed about one skill.
@@ -328,6 +330,7 @@ export function SkillsView({
     // catalogue and not about the view of it: the "Role-assigned" card counts
     // every eligible skill in the catalogue, and that number must not shrink
     // because the operator narrowed the list.
+    const eligibilityBySkill = new Map(eligibility.map((item) => [item.skill, item] as const));
     const rolesBySkill = new Map<string, readonly string[]>(eligibility.map((item) => [item.skill, item.roles] as const));
 
     const listFilters: SkillsListFilters = { role: role.trim() };
@@ -368,54 +371,10 @@ export function SkillsView({
             }
         },
         {
-            id: "path",
-            header: "Path",
-            cell: ({ row: { original: skill } }) => React.createElement(PathText, { path: skill.path }),
-            meta: {
-                align: "path",
-                weight: 240
-            }
-        },
-        {
-            id: "scope",
-            header: "Scope",
-            cell: ({ row: { original: skill } }) => {
-                const place = skillScopePlace(skill);
-                return React.createElement(
-                    "div",
-                    {
-                        className: "flex min-w-0 flex-col gap-1",
-                        "data-skill-scope": skill.scope ?? "not-installed"
-                    },
-                    // One label, so it is a chip rather than a list of them. A skill that
-                    // is installed nowhere says so in muted text instead: it is not a
-                    // scope like the others, it is the absence of one.
-                    skill.scope === null
-                        ? React.createElement("span", { className: MUTED_META_CLASS }, NOT_INSTALLED_LABEL)
-                        : React.createElement(Chip, null, SKILL_SCOPE_LABEL[skill.scope]),
-                    place === null
-                        ? null
-                        : React.createElement(PathText, {
-                              path: place,
-                              className: "font-mono text-xs text-fg-secondary break-normal"
-                          })
-                );
-            },
-            meta: {
-                // The help says what the column is, because the column has no control in
-                // it and an operator looking for a way to change it has to be told there
-                // is none: the scope is read from the install on this machine.
-                headerHelp:
-                    "Where the skill is installed, read from this machine. It is a fact about the install, not a setting, so the Console cannot change it.",
-                align: "tokens",
-                weight: 150
-            }
-        },
-        {
             id: "eligibleRoles",
             header: "Eligible Roles",
             cell: ({ row: { original: skill } }) => {
-                const item = eligibility.find((skillEligibility) => skillEligibility.skill === skill.name);
+                const item = eligibilityBySkill.get(skill.name);
                 return chipList({
                     items: executionContractObserved && executionContractRevision !== null ? (item?.roles ?? []) : [],
                     emptyLabel:
@@ -443,7 +402,7 @@ export function SkillsView({
             id: "status",
             header: "State",
             cell: ({ row: { original: skill } }) => {
-                const item = eligibility.find((skillEligibility) => skillEligibility.skill === skill.name);
+                const item = eligibilityBySkill.get(skill.name);
                 const badge = skillStateBadge(skill, item, executionContractRevision);
                 const observed = skillObservationLine(telemetry.bySkill.get(skill.name));
                 return React.createElement(
@@ -455,6 +414,35 @@ export function SkillsView({
             },
             meta: {
                 weight: 188
+            }
+        },
+        {
+            id: "scope",
+            header: "Installed In",
+            // The scope and the workspace are what tells two installs apart at a
+            // glance. The exact directory and the source path are on the skill's own
+            // page, where they can be copied.
+            cell: ({ row: { original: skill } }) =>
+                React.createElement(
+                    "div",
+                    { className: "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1", "data-skill-scope": skill.scope ?? "not-installed" },
+                    // A skill that is installed nowhere is not in a scope like the
+                    // others, so it says so in muted text instead of a chip.
+                    skill.scope === null
+                        ? React.createElement("span", { className: MUTED_META_CLASS }, NOT_INSTALLED_LABEL)
+                        : React.createElement(Chip, null, SKILL_SCOPE_LABEL[skill.scope]),
+                    skill.scope === "repo"
+                        ? React.createElement(PathText, { path: skillWorkspaceLabel(skill), className: WORKSPACE_TEXT_CLASS })
+                        : null
+                ),
+            meta: {
+                // The help says what the column is, because the column has no control in
+                // it and an operator looking for a way to change it has to be told there
+                // is none: the scope is read from the install on this machine.
+                headerHelp:
+                    "Where the skill is installed, read from this machine. It is a fact about the install, not a setting, so the Console cannot change it.",
+                align: "tokens",
+                weight: 230
             }
         }
     ];
@@ -555,7 +543,7 @@ export function SkillsView({
             React.createElement<DataTableProperties<ScopedSkillDefinition>>(DataTable, {
                 data: narrowed,
                 columns,
-                keyExtractor: (s: ScopedSkillDefinition) => s.name,
+                keyExtractor: (s: ScopedSkillDefinition) => s.path,
                 emptyMessage
             })
         ),

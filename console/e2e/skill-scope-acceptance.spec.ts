@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { waitForPageContent } from "./acceptance-helpers.ts";
+import { doesDocumentFitViewport, waitForPageContent } from "./acceptance-helpers.ts";
 
 /**
 The skills list says where each skill is installed.
@@ -10,7 +10,7 @@ A catalogue entry is a name, a description and a path; none of those says
 could not reach looked exactly like a row naming one it could. The operator
 had no way to tell the two apart on the page the question is asked on.
 
-The Scope column is the answer, and it is read-only by construction: the
+The Installed In column is the answer, and it is read-only by construction: the
 scope is a fact about the install, read live off the filesystem, so the
 Console offers no control that changes it.
 
@@ -28,8 +28,7 @@ test("the Skills list says where each skill is installed and where its roles app
     await page.goto("/skills");
     await waitForPageContent(page);
 
-    const scopeHeader = page.getByRole("columnheader", { name: "Scope" });
-    await expect(scopeHeader).toBeVisible();
+    await expect(page.getByRole("columnheader", { name: "Installed In" })).toBeVisible();
 
     // The row states the scope, the workspace the skill belongs to, and the
     // read-only eligible roles that can invoke it.
@@ -58,7 +57,7 @@ test("a skill that is installed nowhere says so rather than naming a scope", asy
 
     // Every row states a scope or says the skill is installed nowhere. A row
     // that says neither is a row the operator cannot act on.
-    const scopes = await page.locator("tbody tr td:nth-child(3)").allInnerTexts();
+    const scopes = await page.locator("tbody tr [data-skill-scope]").allInnerTexts();
     expect(scopes.length).toBeGreaterThan(0);
     for (const scope of scopes) {
         expect(scope.trim().length).toBeGreaterThan(0);
@@ -74,3 +73,19 @@ test("the card counts the configured skills against the catalogue it holds", asy
     // and the catalogue is what the sidebar counts.
     await expect(page.getByText("of 2 in the catalog", { exact: false }).first()).toBeVisible();
 });
+
+for (const width of [390, 1280]) {
+    test(`a skill's own page gives its exact path and location at ${width}px`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 800 });
+        await page.goto("/skills");
+        await waitForPageContent(page);
+        const row = page.locator("tbody tr").filter({ hasText: "code-review" });
+        await expect(row.getByText("SKILL.md")).toHaveCount(0);
+        await row.getByRole("link", { name: "code-review", exact: true }).click();
+        await expect(page).toHaveURL(/\/skills\/code-review$/u);
+        const identity = page.locator('[data-section="skill-source-identity"]');
+        await expect(identity.getByText(".rulesync/skills/code-review/SKILL.md", { exact: true })).toBeVisible();
+        await expect(identity.getByRole("button", { name: "Copy exact path" })).toBeVisible();
+        expect(await doesDocumentFitViewport(page)).toBe(true);
+    });
+}

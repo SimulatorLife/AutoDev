@@ -7,11 +7,12 @@ import { EntityTitle, SECTION_HEADING_CLASS } from "../../components/layout/Head
 import { PageBody } from "../../components/layout/PageBody.ts";
 import { DETAIL_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
+import { ExactValues } from "../../components/panels/ExactValues.ts";
 import { ReconciliationPanel } from "../../components/status/ConvergenceBadge.ts";
 import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
-import { MONO_META_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
+import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import { PromptMarkdown } from "../prompts/prompt-markdown.ts";
-import { NOT_INSTALLED_LABEL, SKILL_SCOPE_LABEL, skillScopePlace } from "./skill-scope.ts";
+import { NOT_INSTALLED_LABEL, SKILL_SCOPE_LABEL, skillWorkspaceLabel } from "./skill-scope.ts";
 
 export interface SkillDetailViewProperties {
     readonly source: ControlApiSkillContentResponse;
@@ -56,7 +57,7 @@ function skillInstallation(scopedSkill: ScopedSkillDefinition | null): {
         scope: SKILL_SCOPE_LABEL[scopedSkill.scope],
         place: {
             label: scopedSkill.scope === "repo" ? "Workspace" : "Location",
-            value: skillScopePlace(scopedSkill) ?? ""
+            value: scopedSkill.scope === "repo" ? skillWorkspaceLabel(scopedSkill) : (scopedSkill.scopeLocation ?? NOT_OBSERVED_LABEL)
         },
         note: null
     };
@@ -86,7 +87,13 @@ export function SkillDetailView({ source, scopedSkill = null }: SkillDetailViewP
             }
         },
         React.createElement(EntityTitle, { mono: true }, source.name),
-        React.createElement("p", { className: `${MONO_META_CLASS} -mt-2` }, source.path),
+        React.createElement(ExactValues, {
+            values: [
+                { term: "Path", value: source.path, copyLabel: "path" },
+                { term: "Revision", value: source.revision, copyLabel: "revision" }
+            ],
+            dataAttributes: { "data-section": "skill-source-identity" }
+        }),
         React.createElement(
             "section",
             {

@@ -123,7 +123,7 @@ test("a role matrix nobody read is not an empty matrix", async ({ page }) => {
     await page.goto("/permissions");
 
     await expect(page.getByText("The execution contract was not read, so no role capability matrix is known.")).toBeVisible();
-    await expect(page.getByText("The execution contract was not read, so no MCP tool grants are known.")).toBeVisible();
+    await expect(page.getByText("The execution contract was not read, so no role grants are known.")).toBeVisible();
     await expect(page.locator('[data-nav-item="permissions"]')).toHaveAttribute("aria-label", "Permissions");
 });
 
