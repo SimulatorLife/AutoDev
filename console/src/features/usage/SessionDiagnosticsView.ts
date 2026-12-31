@@ -1954,10 +1954,22 @@ function renderProviderToolActivityPanel(spans: UsageSessionEvidence | null, sco
         ["Unknown outcome", activity.unknownOutcomes],
         ["Unmatched updates", activity.unmatchedCalls]
     ] as const;
-    const stats = cards.map(([title, value]) => React.createElement(StatCard, { key: title, title, value: `${prefix}${count(value)}` }));
+    // Provider tools run inside an attempt; what is left of it is the model and waiting.
+    const { runningMs, attemptMs } = activity;
+    const outsideMs = runningMs === null || attemptMs === null ? null : Math.max(0, attemptMs - runningMs);
+    const times = [
+        ["Time in tools", runningMs],
+        ["Model and waiting", outsideMs]
+    ] as const;
+    const stats = [
+        ...cards.map(([title, value]) => React.createElement(StatCard, { key: title, title, value: `${prefix}${count(value)}` })),
+        ...times.map(([title, value]) =>
+            React.createElement(StatCard, { key: title, title, value: value === null ? NOT_OBSERVED_VALUE : formatDurationMs(value) })
+        )
+    ];
     const note =
         `${activity.partial ? "Partial lower bound" : "Reported activity"} across ${count(activity.reportingAttempts)} reporting attempt(s). ` +
-        "Provider notifications may include native tools and MCP calls; they are not added to the gateway MCP total. Unreported attempts are not measured." +
+        "Provider notifications may include native tools and MCP calls; they are not added to the gateway MCP total. Unreported attempts are not measured. Overlapping calls count once in the time." +
         (scope.kind === "task" ? " Counts cover the entire worker session, including other tasks." : "");
     return panel(
         "Provider tool activity",

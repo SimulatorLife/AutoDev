@@ -1127,6 +1127,11 @@ export interface ProviderToolActivityEvidence {
     readonly cancelledCalls: number;
     readonly unknownOutcomes: number;
     readonly unmatchedCalls: number;
+    /**
+    How long at least one call was running, from when its notifications
+    arrived. Null unless every call reported both a start and an outcome.
+    */
+    readonly runningMs: number | null;
 }
 
 export function recordProviderToolActivity(span: Span, evidence: ProviderToolActivityEvidence): void {
@@ -1137,7 +1142,8 @@ export function recordProviderToolActivity(span: Span, evidence: ProviderToolAct
         "autodev.acp.tool_activity.failed_calls": evidence.failedCalls,
         "autodev.acp.tool_activity.cancelled_calls": evidence.cancelledCalls,
         "autodev.acp.tool_activity.unknown_outcomes": evidence.unknownOutcomes,
-        "autodev.acp.tool_activity.unmatched_calls": evidence.unmatchedCalls
+        "autodev.acp.tool_activity.unmatched_calls": evidence.unmatchedCalls,
+        ...(evidence.runningMs !== null && { "autodev.acp.tool_activity.running_ms": evidence.runningMs })
     });
 }
 

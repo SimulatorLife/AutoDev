@@ -54,6 +54,10 @@ export class AcpToolActivityCollector {
         let isObserved = false;
         let isPartial = false;
         let progress: TurnToolProgress | null = null;
+        let openSinceMs = 0;
+        let runningMs = 0;
+        // A call first reported with its outcome says nothing about its length.
+        let hasUntimedCall = false;
         return {
             observe: (update: ToolUpdate): void => {
                 isObserved = true;
@@ -78,10 +82,16 @@ export class AcpToolActivityCollector {
                 const terminal = terminalStatus(update.status);
                 const wasOpen = !isNewCall && entry.created && entry.terminal === null;
                 const isOpen = entry.created && entry.terminal === null && terminal === null;
+                const nowMs = Date.now();
+                const openBefore = progress?.openToolCalls ?? 0;
+                const openToolCalls = openBefore + Number(isOpen) - Number(wasOpen);
+                if (openBefore === 0 && openToolCalls > 0) openSinceMs = nowMs;
+                if (openToolCalls === 0 && openBefore > 0) runningMs += Math.max(0, nowMs - openSinceMs);
+                if (isNewCall && !isOpen) hasUntimedCall = true;
                 progress = {
                     toolCalls: (progress?.toolCalls ?? 0) + (isNewCall ? 1 : 0),
-                    lastToolActivityAt: new Date().toISOString(),
-                    openToolCalls: (progress?.openToolCalls ?? 0) + Number(isOpen) - Number(wasOpen)
+                    lastToolActivityAt: new Date(nowMs).toISOString(),
+                    openToolCalls
                 };
                 if (terminal === null) return;
                 if (entry.terminal !== null && entry.terminal !== terminal) {
@@ -112,14 +122,17 @@ export class AcpToolActivityCollector {
                     else if (entry.terminal === "failed") failedCalls += 1;
                     else if (entry.terminal === "cancelled") cancelledCalls += 1;
                 }
+                const coverage = !isTurnComplete || isPartial || unmatchedCalls > 0 ? "partial" : "reported";
+                const isTimed = coverage === "reported" && !hasUntimedCall && progress?.openToolCalls === 0;
                 return {
-                    coverage: !isTurnComplete || isPartial || unmatchedCalls > 0 ? "partial" : "reported",
+                    coverage,
                     observedCalls,
                     completedCalls,
                     failedCalls,
                     cancelledCalls,
                     unknownOutcomes: observedCalls - completedCalls - failedCalls - cancelledCalls,
-                    unmatchedCalls
+                    unmatchedCalls,
+                    runningMs: isTimed ? runningMs : null
                 };
             }
         };

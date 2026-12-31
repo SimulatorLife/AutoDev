@@ -447,7 +447,9 @@ export const usageProviderToolActivitySchema = z.union([
             failedCalls: z.number().int().nonnegative(),
             cancelledCalls: z.number().int().nonnegative(),
             unknownOutcomes: z.number().int().nonnegative(),
-            unmatchedCalls: z.number().int().nonnegative()
+            unmatchedCalls: z.number().int().nonnegative(),
+            runningMs: z.number().int().nonnegative().nullable(),
+            attemptMs: z.number().int().nonnegative().nullable()
         })
         .refine(
             (activity) =>

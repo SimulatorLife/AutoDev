@@ -263,6 +263,12 @@ test("ACP tool notifications publish bounded provider tool activity without clai
     assert.equal(published.attributes["autodev.acp.tool_activity.unknown_outcomes"], 1);
     assert.equal(published.attributes["autodev.acp.tool_activity.unmatched_calls"], 1);
     assert.doesNotMatch(JSON.stringify(published.attributes), /PRIVATE|private-tool|unmatched"/u);
+    assert.equal("autodev.acp.tool_activity.running_ms" in published.attributes, false, "untimed calls publish no time rather than zero");
+    const timed = await attemptSpanOf(null, REPO_ROOT, [
+        { sessionUpdate: "tool_call", toolCallId: "timed", title: "PRIVATE", status: "pending" },
+        { sessionUpdate: "tool_call_update", toolCallId: "timed", status: "completed" }
+    ]);
+    assert.equal(typeof timed.attributes["autodev.acp.tool_activity.running_ms"], "number");
     const withoutUpdates = await attemptSpanOf(null);
     assert.equal(withoutUpdates.attributes["autodev.acp.tool_activity.observed_calls"], undefined);
 });

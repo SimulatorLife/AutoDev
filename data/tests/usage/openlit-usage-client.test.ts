@@ -1551,7 +1551,9 @@ test("OpenLITUsageClient rejects malformed or contradictory v7 session pages", a
                 failedCalls: 0,
                 cancelledCalls: 0,
                 unknownOutcomes: 0,
-                unmatchedCalls: 0
+                unmatchedCalls: 0,
+                runningMs: 3000,
+                attemptMs: 24_500
             }
         },
         { ...valid, providerToolActivity: { status: "not-reported", observedCalls: 0 } },
@@ -1672,7 +1674,9 @@ test("OpenLITUsageClient reads the separate session-wide MCP, skill, and provide
             failedCalls: 2,
             cancelledCalls: 1,
             unknownOutcomes: 3,
-            unmatchedCalls: 1
+            unmatchedCalls: 1,
+            runningMs: null,
+            attemptMs: 24_500
         },
         toolElapsedMs: 5900,
         skillReads: { status: "observed", partial: false, rows: [{ skill: "bug-fix", reads: 2, errors: 1 }] }

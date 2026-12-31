@@ -307,7 +307,9 @@ test("session activity links attributed MCP and skill names to their detail page
             failedCalls: 2,
             cancelledCalls: 1,
             unknownOutcomes: 3,
-            unmatchedCalls: 1
+            unmatchedCalls: 1,
+            runningMs: null,
+            attemptMs: 24_500
         },
         toolElapsedMs: 5900,
         skillReads: {

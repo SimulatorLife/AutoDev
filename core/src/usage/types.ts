@@ -658,6 +658,15 @@ export type UsageProviderToolActivity =
           readonly cancelledCalls: number;
           readonly unknownOutcomes: number;
           readonly unmatchedCalls: number;
+          /**
+          How long at least one of the provider's tool calls was running, MCP
+          calls included. Null unless every reporting attempt timed its calls.
+          */
+          readonly runningMs: number | null;
+          /**
+          The reporting attempts' own durations, added up.
+          */
+          readonly attemptMs: number | null;
       };
 
 export interface UsageSessionEvidence {

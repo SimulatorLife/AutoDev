@@ -16,7 +16,8 @@ test("tool observations distinguish missing, unmatched, replayed and contradicto
         failedCalls: 0,
         cancelledCalls: 0,
         unknownOutcomes: 0,
-        unmatchedCalls: 0
+        unmatchedCalls: 0,
+        runningMs: null
     });
     const second = collector.startTurn();
     second.observe({ sessionUpdate: "tool_call", toolCallId: "later", title: "replayed", status: "completed" });
@@ -29,7 +30,8 @@ test("tool observations distinguish missing, unmatched, replayed and contradicto
         failedCalls: 0,
         cancelledCalls: 0,
         unknownOutcomes: 1,
-        unmatchedCalls: 0
+        unmatchedCalls: 0,
+        runningMs: null
     });
     const third = collector.startTurn();
     third.observe({ sessionUpdate: "tool_call", toolCallId: "third", title: "private", status: "completed" });
@@ -57,6 +59,30 @@ test("running tool progress counts distinct calls and ignores replays from an ea
     const second = collector.startTurn();
     second.observe({ sessionUpdate: "tool_call_update", toolCallId: "two", status: "completed" });
     assert.equal(second.progress(), null);
+});
+
+test("time with a tool running counts overlapping calls once and is unknown when a call was not timed", (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: 0 });
+    const collector = new AcpToolActivityCollector();
+    const report = (turn: ReturnType<typeof collector.startTurn>, at: number, toolCallId: string, status: "pending" | "completed", isNew = false) => {
+        t.mock.timers.setTime(at);
+        turn.observe(
+            isNew ? { sessionUpdate: "tool_call", toolCallId, title: "private", status } : { sessionUpdate: "tool_call_update", toolCallId, status }
+        );
+    };
+    const timed = collector.startTurn();
+    report(timed, 1000, "a", "pending", true);
+    report(timed, 2000, "b", "pending", true);
+    report(timed, 4000, "a", "completed");
+    report(timed, 5000, "b", "completed");
+    report(timed, 9000, "c", "pending", true);
+    assert.equal(timed.evidence(true)?.runningMs, null, "a call without an outcome");
+    report(timed, 9500, "c", "completed");
+    assert.equal(timed.evidence(true)?.runningMs, 4500);
+    assert.equal(timed.evidence(false)?.runningMs, null, "a turn that did not finish");
+    const instant = collector.startTurn();
+    report(instant, 10_000, "d", "completed", true);
+    assert.equal(instant.evidence(true)?.runningMs, null, "a call first reported with its outcome");
 });
 
 test("tool observation capacity is bounded without counting overflow as zero or a completed call", () => {

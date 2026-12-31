@@ -19889,6 +19889,8 @@ export interface operations {
                                                           cancelledCalls: number;
                                                           unknownOutcomes: number;
                                                           unmatchedCalls: number;
+                                                          runningMs: number | null;
+                                                          attemptMs: number | null;
                                                       };
                                             };
                                         };
