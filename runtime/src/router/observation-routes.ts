@@ -23,7 +23,8 @@ import {
     nativeCodexHookObservationSchema,
     nativeSessionIdentity,
     type NativeSessionObservation,
-    nativeSessionObservationSchema
+    nativeSessionObservationSchema,
+    nativeSessionRole
 } from "../shared/native-session-observation.ts";
 import {
     SKILL_READ_EVENT_LIMIT,
@@ -123,21 +124,30 @@ async function handleSkillReadObservation(
 }
 
 /**
-The managed session a ChatGPT conversation is executing for, or null for a
-conversation the user opened. A managed conversation reaches the gateway like
-any other, and only its confirmed role binding tells them apart.
+The role of an observed session, and the managed session a ChatGPT conversation
+is executing for (null for one the user opened). A managed conversation reaches
+the gateway like any other, and only its confirmed role binding tells them apart.
 */
-function managedSubjectOf(observed: NativeSessionObservation, codexHome: string): string | null {
-    if (observed.client !== "chatgpt") return null;
+function assignmentOf(
+    observed: NativeSessionObservation,
+    codexHome: string
+): { readonly role: string | null; readonly managedSubject: string | null } {
+    if (observed.client !== "chatgpt") return { role: nativeSessionRole(observed), managedSubject: null };
     try {
-        return createChatgptConversationRoleStore(codexHome).bindingFor(observed.sessionId)?.delegation?.workerSession ?? null;
+        const binding = createChatgptConversationRoleStore(codexHome).bindingFor(observed.sessionId);
+        return { role: binding?.role ?? nativeSessionRole(observed), managedSubject: binding?.delegation?.workerSession ?? null };
     } catch {
         // Unreadable bindings are missing evidence; the conversation still counts once.
-        return null;
+        return { role: observed.workspaceBinding?.role ?? null, managedSubject: null };
     }
 }
 
-function observeOtherNativeSession(raw: unknown, codexHome: string): NativeCodexObservationResult | { outcome: "binding_changed" } {
+type NativeSessionResult =
+    | NativeCodexObservationResult
+    | { readonly outcome: "accepted"; readonly observed: NativeSessionObservation; readonly role: string | null }
+    | { readonly outcome: "binding_changed" };
+
+function observeOtherNativeSession(raw: unknown, codexHome: string): NativeSessionResult {
     const parsed = nativeSessionObservationSchema.safeParse(raw);
     // The local credential cannot assert a Codex provider or surface.
     if (!parsed.success || isCodexNativeSessionClient(parsed.data.client)) return { outcome: "invalid" };
@@ -157,9 +167,8 @@ function observeOtherNativeSession(raw: unknown, codexHome: string): NativeCodex
         )
             return { outcome: "binding_changed" };
     }
-    return agentActivity.observeNativeSession(observed, managedSubjectOf(observed, codexHome))
-        ? { outcome: "accepted", observed }
-        : { outcome: "rejected" };
+    const { role, managedSubject } = assignmentOf(observed, codexHome);
+    return agentActivity.observeNativeSession(observed, managedSubject, role) ? { outcome: "accepted", observed, role } : { outcome: "rejected" };
 }
 
 async function handleNativeSessionObservation(
@@ -198,13 +207,14 @@ async function handleNativeSessionObservation(
             return;
         }
         const { observed } = result;
+        const role = "role" in result ? result.role : nativeSessionRole(observed);
         const sessionId = nativeSessionIdentity(observed)!;
         recordRouterEvent({
             phase: "native_session",
             thread: sessionId,
             clientSurface: observed.client,
             origin: "native_session",
-            ...(isCodexNativeSessionClient(observed.client) && { role: "orchestrator" }),
+            ...(role && { role }),
             provider: observed.client === "chatgpt" ? CHATGPT_OBSERVED_PROVIDER : observed.provider,
             model: observed.model,
             workspace: observed.workspace,

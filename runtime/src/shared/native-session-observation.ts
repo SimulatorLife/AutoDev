@@ -72,6 +72,7 @@ interface ClientObservationCombination {
     readonly workspaceBinding?: ObservedWorkspaceBinding | undefined;
     readonly turnBoundary?: NativeInvocationMarker | undefined;
     readonly operationCategory?: NativeOperationCategory | undefined;
+    readonly hasHostAgent?: true | undefined;
     readonly observedAt?: number | undefined;
     readonly turnId?: string | undefined;
 }
@@ -129,6 +130,9 @@ function isValidCodexObservation(event: ClientObservationCombination): boolean {
 }
 
 function isValidClientObservationCombination(event: ClientObservationCombination): boolean {
+    // Only a host's own hook reports an agent; Codex roots and the gateway's
+    // ChatGPT observations are never one.
+    if (event.hasHostAgent && (event.client === "chatgpt" || isCodexNativeSessionClient(event.client))) return false;
     if (isCodexNativeSessionClient(event.client)) return isValidCodexObservation(event);
     if (event.observedAt !== undefined || event.turnId !== undefined) return false;
     if (event.client === "chatgpt") {
@@ -170,6 +174,8 @@ export const nativeSessionObservationSchema = z
         // Bounded content-free Antigravity invocation boundary and tool category metadata.
         turnBoundary: nativeInvocationMarkerSchema.optional(),
         operationCategory: nativeOperationCategorySchema.optional(),
+        // The host ran this event for an agent it names, not for the user's own session.
+        hasHostAgent: z.literal(true).optional(),
         observedAt: observedAtSchema.optional(),
         turnId: codexTurnIdSchema.optional()
     })
@@ -178,6 +184,16 @@ export const nativeSessionObservationSchema = z
     .refine(isValidClientObservationCombination);
 
 export type NativeSessionObservation = z.infer<typeof nativeSessionObservationSchema>;
+
+/**
+The AutoDev role of a session the user opened in a host: the role its
+workspace binding was admitted under, or else Orchestrator. An event of an
+agent the host names says nothing about the session's role. This labels a
+session in reports; it grants no tool, workspace or model.
+*/
+export function nativeSessionRole(event: Pick<NativeSessionObservation, "workspaceBinding" | "hasHostAgent">): string | null {
+    return event.workspaceBinding?.role ?? (event.hasHostAgent ? null : "orchestrator");
+}
 
 /**
 Distinguish independent host-native identities from Runtime session IDs.

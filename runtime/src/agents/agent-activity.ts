@@ -13,7 +13,7 @@ import {
 } from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
-import { nativeSessionIdentity, type NativeSessionObservation, OBSERVED_WORKSPACE } from "../shared/native-session-observation.ts";
+import { nativeSessionIdentity, type NativeSessionObservation, nativeSessionRole, OBSERVED_WORKSPACE } from "../shared/native-session-observation.ts";
 import { compareStrings } from "../shared/sorting.ts";
 
 /**
@@ -791,12 +791,17 @@ export function createAgentActivityTracker({
         return (rec.nativeTurnReceipts?.size ?? 0) === 0 && (rec.nativeObservedAt ?? 0) + effectiveTtlMs < at;
     }
 
-    function applyNativeObservationMetadata(rec: ActivityRecord, observation: NativeSessionObservation, observedAt: number): void {
+    function applyNativeObservationMetadata(
+        rec: ActivityRecord,
+        observation: NativeSessionObservation,
+        observedAt: number,
+        role: string | null
+    ): void {
         rec.nativeObservedAt = observedAt;
         rec.origin = "native_session";
         rec.clientSurface = observation.client;
+        rec.role = role ?? rec.role;
         if (isCodexNativeSessionClient(observation.client)) {
-            rec.role = "orchestrator";
             rec.provider = observation.provider;
             if (observation.turnId === undefined) {
                 delete rec.nativeTurnId;
@@ -819,7 +824,11 @@ export function createAgentActivityTracker({
         if (workspace.workspaceBindingObserved) rec.workspaceBindingObserved = true;
     }
 
-    function observeNativeSession(observation: NativeSessionObservation, managedSubject: string | null = null): AgentActivitySnapshot | null {
+    function observeNativeSession(
+        observation: NativeSessionObservation,
+        managedSubject: string | null = null,
+        role: string | null = nativeSessionRole(observation)
+    ): AgentActivitySnapshot | null {
         const sessionId = nativeSessionIdentity(observation);
         if (!sessionId) return null;
         const at = now();
@@ -849,7 +858,7 @@ export function createAgentActivityTracker({
         }
         const observedAt = isCodex ? observation.observedAt! : at;
         const orderedAt = Math.max(isCodex ? (rec.nativeObservedAt ?? 0) : 0, observedAt);
-        applyNativeObservationMetadata(rec, observation, orderedAt);
+        applyNativeObservationMetadata(rec, observation, orderedAt, role);
         if (managedSubject !== null) rec.managedSubject = managedSubject;
         transition(rec, nativeActivityState(observation), orderedAt);
         notifyObservedTurns(at);

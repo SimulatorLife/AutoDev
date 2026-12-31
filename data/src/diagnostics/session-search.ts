@@ -67,7 +67,7 @@ function nativeSessionNamed(id: string, sessions: SessionEvidence["nativeSession
 
 function exactNativeHit(id: string, evidence: SessionEvidence): ObservedSessionSearchHit | null {
     const native = nativeSessionNamed(id, evidence.nativeSessions);
-    return native ? exactHit(native.id, native.clientSurface, workspaceDisplay(native.workspace), null) : null;
+    return native ? exactHit(native.id, native.clientSurface, workspaceDisplay(native.workspace), native.role ?? null) : null;
 }
 
 function exactChatgptBindingHit(id: string, evidence: SessionEvidence): ObservedSessionSearchHit | null {

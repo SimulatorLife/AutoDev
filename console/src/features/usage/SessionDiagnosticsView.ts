@@ -1152,6 +1152,7 @@ function renderNativeSummaryGrid(
             { label: "Model" },
             native.model ?? (clientSurface === "chatgpt" ? "Not reported by ChatGPT" : NOT_OBSERVED_VALUE)
         ),
+        React.createElement(DetailValue, { label: "Role" }, native.role ? roleCell(native.role) : NOT_OBSERVED_VALUE),
         React.createElement(DetailValue, { label: "Workspace" }, workspaceValue),
         React.createElement(DetailValue, { label: FIRST_OBSERVED_LABEL }, firstObservedValue),
         React.createElement(DetailValue, { label: LAST_OBSERVED_LABEL }, lastObservedValue)

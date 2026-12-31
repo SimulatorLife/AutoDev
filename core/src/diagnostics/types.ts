@@ -679,6 +679,10 @@ export interface NativeSessionEvidence {
     */
     readonly provider?: string | null;
     readonly model: string | null;
+    /**
+    The role recorded when the session was observed; absent when none was.
+    */
+    readonly role?: string;
     readonly workspace: string | null;
     /**
     A current verified hosted binding was observed, including a null project identity.
@@ -1538,6 +1542,7 @@ const nativeSessionEvidenceSchema = z.object({
     lastEvent: nullableStringSchema.optional(),
     provider: nullableStringSchema.optional(),
     model: nullableStringSchema,
+    role: z.string().optional(),
     workspace: nullableStringSchema,
     workspaceBindingObserved: z.literal(true).optional(),
     workspaceHistory: stringListSchema.optional(),

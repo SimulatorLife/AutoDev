@@ -10,6 +10,7 @@ import { scanRecentSessions } from "../src/diagnostics/fleet-scan.ts";
 import { readNativeSessionEvidence } from "../src/diagnostics/native-session-evidence.ts";
 import { listRecentSessionsResponse, rolloutRoots } from "../src/diagnostics/rollout-discovery.ts";
 import { buildSessionDiagnosticsReport } from "../src/diagnostics/session-report.ts";
+import { searchObservedSessions } from "../src/diagnostics/session-search.ts";
 import { OpenLITUsageClient } from "../src/usage/openlit-usage-client.ts";
 
 test("native history joins existing diagnostics without pretending there are rollout metrics", async () => {
@@ -93,6 +94,44 @@ test("native history joins existing diagnostics without pretending there are rol
     assert.equal(report.nativeSession?.endedAt, "2026-11-26T12:02:00.000Z");
     assert.equal(report.nativeSession?.provider, "anthropic");
     assert.equal(report.threads.length, 0);
+});
+
+test("a session keeps the role it was recorded with, and an older record gains none", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "native-session-role-"));
+    const log = path.join(root.path, "router.log");
+    const event = (minute: number, id: string, role?: string) =>
+        JSON.stringify({
+            schema: "autodev-router-event-v1",
+            phase: "native_session",
+            origin: "native_session",
+            timestamp: `2026-12-31T12:0${String(minute)}:00.000Z`,
+            thread: `native:claude_code:${id}`,
+            outcome: "prompt",
+            clientSurface: "claude_code",
+            provider: null,
+            model: null,
+            role,
+            workspace: null
+        });
+    writeFileSync(log, [event(0, "own", "orchestrator"), event(1, "own"), event(2, "older"), event(3, "bad", "Not A Role")].join("\n") + "\n");
+    const roles = readNativeSessionEvidence(log).map(({ id, role }) => [id.split(":").at(-1), role]);
+    assert.deepEqual(Object.fromEntries(roles), { own: "orchestrator", older: undefined, bad: undefined });
+    const search = (query: string) => searchObservedSessions({ codexHome: root.path, routerLog: log, query, limit: 10 })[0]?.role;
+    assert.deepEqual([search("native:claude_code:own"), search("native:claude_code:older")], ["orchestrator", null]);
+    const report = await buildSessionDiagnosticsReport({
+        id: "native:claude_code:own",
+        codexHome: root.path,
+        routerLog: log,
+        offline: true,
+        includeEfficiency: false,
+        includeEvents: false,
+        includeItems: false,
+        eventsLimit: 50,
+        eventsOffset: 0,
+        itemsLimit: 50,
+        itemsOffset: 0
+    });
+    assert.equal(report.nativeSession?.role, "orchestrator");
 });
 
 test("ChatGPT tool observations remain discoverable without fabricated start or end time", () => {

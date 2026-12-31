@@ -30,6 +30,7 @@ import { routerLogFiles } from "./router-events.ts";
 const MAX_LOG_FILES = 4;
 const NATIVE_LOG_SERIES_LIMIT = 8;
 const OBSERVED_LABEL_PATTERN = /^[A-Za-z0-9_.:/-]{1,128}$/u;
+const ROLE_PATTERN = /^[a-z0-9-]{1,64}$/u;
 const WORKSPACE_NAME_PATTERN = /^[A-Za-z0-9_. -]{1,128}$/u;
 const NATIVE_EVENT_KEY_SEPARATOR = "\0";
 
@@ -45,6 +46,7 @@ interface ParsedNativeEvent {
     readonly at: string;
     readonly provider: string | null;
     readonly model: string | null;
+    readonly role?: string;
     readonly workspace: string | null;
     readonly workspaceBindingObserved?: true;
     readonly turnBoundary?: NativeInvocationMarker;
@@ -152,6 +154,7 @@ function nativeEvent(line: string): ParsedNativeEvent | null {
             at,
             provider,
             model,
+            ...(typeof raw.role === "string" && ROLE_PATTERN.test(raw.role) && { role: raw.role }),
             workspace,
             ...invocationMetadata,
             ...(hasChatgptWorkspaceBinding(raw, client, event, workspace) && {
@@ -202,6 +205,7 @@ interface MutableObservedNativeSession {
     lastEvent: string;
     provider: string | null;
     model: string | null;
+    role?: string;
     workspace: string | null;
     workspaceBindingObserved?: true;
     workspaceHistory: string[];
@@ -387,6 +391,7 @@ function applyObservedNativeEvent(sessions: Map<string, MutableObservedNativeSes
     const isOpening = observed.event === "start";
     const isResumed = observed.event === "prompt";
     const endedAt = observed.event === "end" ? observed.at : isOpening || isResumed ? null : (previousSession?.endedAt ?? null);
+    const role = observed.role ?? previousSession?.role;
     const nextSession: MutableObservedNativeSession = {
         id: observed.id,
         clientSurface: observed.client,
@@ -397,6 +402,7 @@ function applyObservedNativeEvent(sessions: Map<string, MutableObservedNativeSes
         lastEvent: observed.event,
         provider: isCodexNativeSessionClient(observed.client) ? observed.provider : (observed.provider ?? previousSession?.provider ?? null),
         model: observed.model ?? previousSession?.model ?? null,
+        ...(role && { role }),
         ...mergeNativeWorkspaceObservation(previousSession, observed),
         workspaceHistory,
         invocationEvidence: previousSession?.invocationEvidence ?? null
@@ -483,6 +489,7 @@ function serializeObservedNativeSession(entry: MutableObservedNativeSession): Ob
         lastEvent: entry.lastEvent,
         ...((entry.provider !== null || isCodexNativeSessionClient(entry.clientSurface)) && { provider: entry.provider }),
         model: entry.model,
+        ...(entry.role && { role: entry.role }),
         workspace: entry.workspace,
         ...(entry.workspaceBindingObserved && { workspaceBindingObserved: true as const }),
         ...(entry.workspaceHistory.length > 0 && { workspaceHistory: entry.workspaceHistory }),

@@ -7776,6 +7776,7 @@ export interface operations {
                                 lastEvent?: string | null;
                                 provider?: string | null;
                                 model: string | null;
+                                role?: string;
                                 workspace: string | null;
                                 /**
                                 @constant

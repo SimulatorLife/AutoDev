@@ -1015,6 +1015,7 @@ function serializeNativeSession(
         ...(native.lastEvent !== undefined && { lastEvent: native.lastEvent }),
         ...(native.provider !== undefined && { provider: native.provider }),
         model: native.model,
+        ...(native.role !== undefined && { role: native.role }),
         workspace: native.workspace,
         ...(native.workspaceBindingObserved && { workspaceBindingObserved: true }),
         ...(native.workspaceHistory && native.workspaceHistory.length > 0 && { workspaceHistory: native.workspaceHistory }),

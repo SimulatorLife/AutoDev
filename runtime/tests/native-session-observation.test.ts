@@ -13,6 +13,7 @@ import { createChatgptSessionObserver } from "../src/mcp/chatgpt-session-observa
 import { RouterEventRecorder, setDefaultRouterEventRecorder } from "../src/router/events.ts";
 import { didHandleObservationRoute } from "../src/router/observation-routes.ts";
 import { UsageTracker } from "../src/router/usage.ts";
+import { createChatgptConversationRoleStore } from "../src/shared/chatgpt-conversation-roles.ts";
 import { localAdmissionPaths, mcpGatewayDirectory } from "../src/shared/local-admission.ts";
 import {
     NATIVE_SESSION_EVENTS_PATH,
@@ -42,7 +43,9 @@ test("native lifecycle hook projects only bounded observation fields and exclude
         model: "fixture-model",
         // The payload names no transcript, so no provider is reported.
         provider: null,
-        workspace: nativeProjectId
+        workspace: nativeProjectId,
+        // Only that the host named an agent, never which.
+        hasHostAgent: true
     });
     assert.equal(nativeSessionIdentity(claude!), "native:claude_code:session-123");
     assert.equal(nativeHookObservation(input, "start", {}, []), null);
@@ -599,6 +602,19 @@ test("standalone sessions share the live projection without becoming managed req
     assert.equal(usage.listLiveSessions(now)?.identifiedSessionCount, 1);
 });
 
+test("a session the user opened is the orchestrator's, and a host's named agent never is", () => {
+    const observe = (fields: Record<string, unknown>) =>
+        nativeHookObservation(JSON.stringify({ session_id: "own", cwd: nativeWorkspace, ...fields }), "prompt", { CLAUDECODE: "1" }, [])!;
+    const tracker = createAgentActivityTracker();
+    const role = (fields: Record<string, unknown>) => tracker.observeNativeSession(observe(fields))?.role;
+    assert.equal(role({ session_id: "agent", agent_type: "orchestrator" }), null, "a name the host reports assigns nothing");
+    assert.equal(role({}), "orchestrator");
+    assert.equal(role({ agent_type: "Explore", agent_id: "1" }), "orchestrator", "its subagent's event leaves the session's role alone");
+    const chatgpt = { client: "chatgpt", sessionId: "a".repeat(24), event: "tool_start", model: null, provider: null, workspace: null };
+    assert.equal(nativeSessionObservationSchema.safeParse(chatgpt).success, true);
+    assert.equal(nativeSessionObservationSchema.safeParse({ ...chatgpt, hasHostAgent: true }).success, false);
+});
+
 test("external ChatGPT tool activity is correlated across overlapping calls, isolated and TTL-bound", async () => {
     let now = 100;
     const tracker = createAgentActivityTracker({ now: () => now, ttlMs: 50 });
@@ -775,20 +791,35 @@ test("authenticated native observations persist the same observed provider as th
         assert.equal(await observe("provider-observed", null, "stop"), 200);
         assert.equal(await observe("provider-unknown", null, "prompt"), 200);
         assert.equal(await observe("provider-forged", "fixture-provider", "prompt", "0".repeat(64)), 401);
+        // A conversation the user opened, and one bound to a delegated role.
+        const roles = createChatgptConversationRoleStore(root.path);
+        const [own, bound] = ["a".repeat(24), "b".repeat(24)];
+        assert.ok(roles.confirm(roles.issueChallenge("worker").challenge, bound));
+        const observeChatgpt = async (sessionId: string) => {
+            const body = JSON.stringify({ client: "chatgpt", sessionId, event: "tool_start", model: null, provider: null, workspace: null });
+            const headers = { authorization: `Bearer ${key}`, "content-type": "application/json" };
+            assert.equal((await fetch(url, { method: "POST", headers, body })).status, 200);
+        };
+        await observeChatgpt(own);
+        await observeChatgpt(bound);
         const live = agentActivity.listLiveSessions().identitiesObserved;
+        assert.equal(live.find((row) => row.sessionId === `native:chatgpt:${own}`)?.role, "orchestrator");
+        assert.equal(live.find((row) => row.sessionId === `native:chatgpt:${bound}`)?.role, "worker");
         assert.equal(live.find((row) => row.sessionId === "native:claude_code:provider-observed")?.provider, "anthropic");
         assert.equal(live.find((row) => row.sessionId === "native:claude_code:provider-unknown")?.provider, null);
         const events = readFileSync(log, "utf8")
             .trim()
             .split("\n")
-            .map((line) => JSON.parse(line) as { phase: string; thread: string; provider?: string | null });
+            .map((line) => JSON.parse(line) as { phase: string; thread: string; provider?: string | null; role?: string });
         assert.ok(events.every((row) => row.phase === "native_session"));
         assert.deepEqual(
-            events.map((row) => [row.thread, row.provider]),
+            events.map((row) => [row.thread, row.provider, row.role]),
             [
-                ["native:claude_code:provider-observed", "anthropic"],
-                ["native:claude_code:provider-observed", null],
-                ["native:claude_code:provider-unknown", null]
+                ["native:claude_code:provider-observed", "anthropic", "orchestrator"],
+                ["native:claude_code:provider-observed", null, "orchestrator"],
+                ["native:claude_code:provider-unknown", null, "orchestrator"],
+                [`native:chatgpt:${own}`, "opencli-chatgpt", "orchestrator"],
+                [`native:chatgpt:${bound}`, "opencli-chatgpt", "worker"]
             ]
         );
     } finally {

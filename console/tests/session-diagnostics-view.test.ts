@@ -1030,11 +1030,12 @@ test("an OpenCLI worker reports its conversation and names the fields its browse
         requestedId: child.sessionId,
         clientSurface: "chatgpt" as const,
         acpPins: [child],
-        nativeSession: { startedAt: null, lastObservedAt: child.updatedAt, endedAt: null, model: null, workspace: "repo" }
+        nativeSession: { startedAt: null, lastObservedAt: child.updatedAt, endedAt: null, model: null, role: "orchestrator", workspace: "repo" }
     };
     const overview = render("overview", undefined, report);
     assert.match(overview, />Provider-confirmed model<\/dt><dd[^>]*>Not reported \(browser transport\)</u);
     assert.match(overview, />Model<\/dt><dd[^>]*>Not reported by ChatGPT</u);
+    assert.match(overview, />Role<\/dt><dd[^>]*>.*?Orchestrator/u);
     const markup = ["overview", "children", "threads", "router"].map((tab) => render(tab, undefined, report)).join("");
     assert.match(markup, /Transport session/u);
     assert.match(markup, /6938f1a2-0000-8000-8000-000000000001/u);

@@ -263,6 +263,7 @@ export function nativeHookObservation(
     if (context.origin !== "unmanaged" || environment.AUTODEV_SESSION_ID?.trim() || environment.AUTODEV_AGENT_ROLE?.trim() || !context.sessionId) {
         return null;
     }
+    const hostAgent = context.reportedRole !== null && { hasHostAgent: true };
     const declared = declaredClient(arguments_);
     if (declared === null) {
         const antigravity = parseAntigravityHook(payload, event);
@@ -274,6 +275,7 @@ export function nativeHookObservation(
                 model: observedLabel(context.model),
                 provider: null,
                 workspace: observedProjectId(context.cwd),
+                ...hostAgent,
                 ...(antigravity.turnBoundary && { turnBoundary: antigravity.turnBoundary }),
                 ...(antigravity.operationCategory && { operationCategory: antigravity.operationCategory })
             });
@@ -292,7 +294,8 @@ export function nativeHookObservation(
         event,
         model: observedLabel(context.model) ?? served.model,
         provider: served.provider,
-        workspace: observedProjectId(context.cwd)
+        workspace: observedProjectId(context.cwd),
+        ...hostAgent
     });
     return parsed.success ? parsed.data : null;
 }
