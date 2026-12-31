@@ -11,7 +11,6 @@ AutoDev's ACP `session/request_permission` boundary enforces the canonical role
 contract uniformly across all providers.
 */
 
-import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -37,6 +36,7 @@ import { resolveManagedSecret } from "@simulatorlife/autodev-runtime/shared/runt
 import { issueLaunchGrant } from "../mcp/gateway-admission.ts";
 import { MCP_ATTRIBUTION_CONTEXT_ENV, MCP_GRANT_ENV } from "../mcp/gateway-client.ts";
 import { claudeAcpAuthEnvironment } from "../providers/claude-credential.ts";
+import { antigravitySessionDirectoryName } from "./antigravity-session-data.ts";
 
 export type AcpIsolationEnforcement = "enforced" | "runtime_permission_guard" | "unverified_gap";
 
@@ -337,13 +337,7 @@ export function buildAcpProviderLaunchSpec(options: AcpProfileOptions): AcpProvi
         }
         case "antigravity": {
             const agyAgent = `autodev-${options.role}`;
-            // agy interprets --app-data-dir as a name relative to its own app
-            // data root, not an absolute filesystem path. Use a stable opaque
-            // component so even an externally supplied session ID cannot traverse
-            // that root or select another provider profile.
-            const isolatedAppDirectory = `autodev-acp-${createHash("sha256")
-                .update(JSON.stringify([baseEnvironment.AUTODEV_HOME, options.sessionId]))
-                .digest("hex")}`;
+            const isolatedAppDirectory = antigravitySessionDirectoryName(baseEnvironment.AUTODEV_HOME, options.sessionId);
             return {
                 ...sharedFields,
                 provider: "antigravity",

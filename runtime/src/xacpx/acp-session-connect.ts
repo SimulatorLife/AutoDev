@@ -25,7 +25,9 @@ import { mcodeVariantEffort, parseMcodeModelValue, selectMcodeModelValue } from 
 import { COPILOT_DEFAULT_MODEL } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 
 import { didSettleWithin, rejectAfter } from "../shared/bounded-wait.ts";
+import { errorMessage } from "../shared/error-message.ts";
 import { openManagedTurnReceipt } from "../shared/managed-turn-receipt.ts";
+import { writeErrorLine } from "../shared/output.ts";
 import { writeAndSyncPrivateRecord } from "../shared/private-record.ts";
 import {
     ACP_CANCEL_GRACE_MS,
@@ -45,6 +47,7 @@ import {
     type PlanSessionRequest
 } from "./acp-errors.ts";
 import { createAcpRoleClient } from "./acp-permissions.ts";
+import { sweepAntigravitySessionData } from "./antigravity-session-sweep.ts";
 import { AcpCompactionCollector } from "./compaction.ts";
 import {
     ACP_EXECUTOR_FAILURE_REASONS,
@@ -112,7 +115,19 @@ Start the executor and wait until it is running. A child that cannot start
 `error` event rather than a throw; waiting for `spawn` turns it into a failed
 turn instead of an unhandled event that would take the Runtime down.
 */
-export async function defaultAcpTransportFactory(
+export async function defaultAcpTransportFactory(...options: Parameters<typeof startAcpTransport>): Promise<AcpTransportConnection> {
+    const connection = await startAcpTransport(...options);
+    const [{ provider, env }] = options;
+    if (provider === "antigravity" && env.HOME) {
+        // After the start, so the executor that is running now is seen as in use.
+        void sweepAntigravitySessionData(env.HOME, (error) =>
+            writeErrorLine(`Expired Antigravity session data was not removed: ${errorMessage(error)}`)
+        );
+    }
+    return connection;
+}
+
+async function startAcpTransport(
     launch: AcpProviderLaunchSpec,
     receipt?: number,
     diagnostics?: number,
