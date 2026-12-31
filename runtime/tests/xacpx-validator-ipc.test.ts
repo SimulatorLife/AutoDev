@@ -5,6 +5,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
+import { xacpxTaskOutcomeSchema } from "../src/xacpx/orchestration-contracts.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
 import { createScriptedAcpManager, issueTestDelegationContext, rpcOk } from "./support/xacpx-ipc.ts";
 
@@ -51,7 +52,66 @@ test("completed validator tasks persist only their exact structured verdict and 
         );
         assert.equal(watched.task.resultText, resultText);
         assert.equal(watched.task.verdict, "passed");
+        assert.equal(xacpxTaskOutcomeSchema.parse(watched.task).verdict, "passed", "goal evidence reads the verdict from a watch reply");
     } finally {
+        await ipc.close();
+        await manager.closeAllSessions();
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("a watch reports the task without its prompt and lists only the events the caller has not seen", async () => {
+    const root = realpathSync(createShortTemporaryDirectory("adwt-", DAEMON_SOCKET_RESERVED_BYTES));
+    const socketPath = path.join(root, "ipc.sock");
+    const prompt = "A long delegated prompt that the caller already has.";
+    const release = Promise.withResolvers<string>();
+    const manager = createScriptedAcpManager(() => release.promise);
+    const ipc = await startXacpxOrchestrationIpcServer({
+        socketPath,
+        manager,
+        authorizedWorkspaceRoot: root,
+        coordinatorJournalDirectory: path.join(root, "journal"),
+        repositoryRoot: REPO_ROOT
+    });
+    interface Watched {
+        readonly status: string;
+        readonly task: Record<string, unknown>;
+        readonly events: ReadonlyArray<{ readonly seq: number }>;
+        readonly nextAfterSeq: number;
+        readonly timeoutMs: number;
+    }
+
+    try {
+        const coordinatorSession = "watch-payload-coordinator";
+        await rpcOk(socketPath, "coordinator.register_external", { coordinatorSession, workspace: root });
+        const { taskId } = await rpcOk<{ taskId: string }>(socketPath, "delegate.request", {
+            sourceHandle: coordinatorSession,
+            targetAgent: "explorer",
+            cwd: root,
+            task: prompt,
+            executionContext: issueTestDelegationContext(coordinatorSession, root)
+        });
+        const watch = (options: Record<string, unknown>) => rpcOk<Watched>(socketPath, "task.watch", { coordinatorSession, taskId, ...options });
+
+        const running = await watch({ timeoutMs: 0 });
+        assert.equal(running.status, "timeout");
+        assert.equal(running.events[0]?.seq, 1, "a watch that does not wait still reports what the caller has not seen");
+        assert.equal(running.events.at(-1)?.seq, running.nextAfterSeq);
+        assert.equal(JSON.stringify(running).includes(prompt), false);
+        assert.equal("events" in running.task, false);
+
+        release.resolve("done");
+        const terminal = await watch({ afterSeq: running.nextAfterSeq, timeoutMs: 20 * 60_000 });
+        assert.equal(terminal.status, "terminal");
+        assert.equal(terminal.task.resultText, "done");
+        assert.equal(terminal.timeoutMs, 45_000, "the reply names the wait that was applied, not the longer one asked for");
+        assert.ok(terminal.events.length > 0);
+        assert.ok(terminal.events.every((event) => event.seq > running.nextAfterSeq));
+
+        const recovered = await rpcOk<{ task: string }>(socketPath, "task.get", { coordinatorSession, taskId });
+        assert.equal(recovered.task, prompt, "task_get still returns the full record");
+    } finally {
+        release.resolve("done");
         await ipc.close();
         await manager.closeAllSessions();
         rmSync(root, { recursive: true, force: true });

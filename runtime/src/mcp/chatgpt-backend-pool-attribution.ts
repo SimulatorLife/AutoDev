@@ -27,7 +27,7 @@ import {
     snapshotFilesystemMutation,
     snapshotGitCommitCommand
 } from "../telemetry/change-attribution-ledger.ts";
-import { TERMINAL_XACPX_TASK_STATES, type XacpxTaskRecord, xacpxTaskRecordSchema } from "../xacpx/orchestration-contracts.ts";
+import { TERMINAL_XACPX_TASK_STATES, type XacpxTaskOutcome, xacpxTaskOutcomeSchema } from "../xacpx/orchestration-contracts.ts";
 import { observeGoalFilesystemPaths } from "./chatgpt-filesystem-sandbox.ts";
 import { appendGoalMutationReceipt } from "./chatgpt-goal-progress.ts";
 import { GOAL_CONTINUE_BRIDGE_TOOL } from "./chatgpt-goal-ui.ts";
@@ -449,9 +449,9 @@ export function recordGoalCommandResult(
 /**
 The well-formed task records of one workspace admitted under one goal incarnation.
 */
-export function goalTasks(entries: readonly unknown[], workspace: string, goalId: string): XacpxTaskRecord[] {
+export function goalTasks(entries: readonly unknown[], workspace: string, goalId: string): XacpxTaskOutcome[] {
     return entries.flatMap((entry) => {
-        const parsed = xacpxTaskRecordSchema.safeParse(entry);
+        const parsed = xacpxTaskOutcomeSchema.safeParse(entry);
         if (!parsed.success) return [];
         const task = parsed.data;
         return task.workspace === workspace &&
@@ -467,14 +467,14 @@ export function goalTasks(entries: readonly unknown[], workspace: string, goalId
 Find the newest provider-allocation failure attributed to one workspace goal incarnation.
 */
 export function latestTaskAllocationBlocker(tasks: readonly unknown[], workspace: string, goalId: string): ChatgptGoalProviderBlocker | null {
-    const latestByRole = new Map<string, XacpxTaskRecord>();
+    const latestByRole = new Map<string, XacpxTaskOutcome>();
     for (const task of goalTasks(tasks, workspace, goalId)) {
         const prior = latestByRole.get(task.role);
         if (!prior || Date.parse(task.updatedAt) > Date.parse(prior.updatedAt)) {
             latestByRole.set(task.role, task);
         }
     }
-    let latestBlocker: XacpxTaskRecord | null = null;
+    let latestBlocker: XacpxTaskOutcome | null = null;
     for (const task of latestByRole.values()) {
         if (task.status !== "failed" || !task.allocationUnavailable) continue;
         if (!latestBlocker || Date.parse(task.updatedAt) > Date.parse(latestBlocker.updatedAt)) {
@@ -501,7 +501,7 @@ started, was cancelled, or failed delivered no verdict at all and is recorded
 only as its execution outcome (`unavailable`, `interrupted`, or `unknown`),
 never as a failed validation.
 */
-function validatorSettlementOutcome(task: XacpxTaskRecord): "passed" | "failed" | "interrupted" | "unavailable" | "unknown" | null {
+function validatorSettlementOutcome(task: XacpxTaskOutcome): "passed" | "failed" | "interrupted" | "unavailable" | "unknown" | null {
     if (!TERMINAL_XACPX_TASK_STATES.has(task.status)) return null;
     if (task.status === "completed") {
         if (task.role !== "validator") return null;
@@ -516,7 +516,7 @@ function validatorSettlementOutcome(task: XacpxTaskRecord): "passed" | "failed" 
     return "unknown";
 }
 
-function validatorSettlementDetail(task: XacpxTaskRecord, outcome: "passed" | "failed" | "interrupted" | "unavailable" | "unknown"): string {
+function validatorSettlementDetail(task: XacpxTaskOutcome, outcome: "passed" | "failed" | "interrupted" | "unavailable" | "unknown"): string {
     if (task.status === "completed") {
         if (task.verdict !== undefined) return `XACPX validator task ${task.taskId} reported ${task.verdict}.`;
         return `XACPX validator task ${task.taskId} completed without a structured verdict.`;
@@ -559,9 +559,9 @@ export function didRecordGoalValidatorSettlements(
 Summarize the most recent terminal XACPX task settlement in a goal's task list.
 */
 export function latestGoalTaskSettlement(
-    tasks: readonly XacpxTaskRecord[]
+    tasks: readonly XacpxTaskOutcome[]
 ): { readonly lastSettlementAt: string; readonly lastSettlementSummary: string } | null {
-    let latest: XacpxTaskRecord | null = null;
+    let latest: XacpxTaskOutcome | null = null;
     for (const task of tasks) {
         if (!TERMINAL_XACPX_TASK_STATES.has(task.status)) continue;
         if (!latest || Date.parse(task.updatedAt) > Date.parse(latest.updatedAt)) {
@@ -774,10 +774,7 @@ export async function didObserveGoalToolChange(
             return false;
         }
         if (!isFailed && structured && server === MCP_SERVER_XACPX) {
-            const task = xacpxTaskRecordSchema.safeParse(structured.task ?? structured);
-            if (task.success) {
-                didRecordGoalValidatorSettlements(workspaceControl.goals, goalScope, attempt.expectedGoalId, [task.data]);
-            }
+            didRecordGoalValidatorSettlements(workspaceControl.goals, goalScope, attempt.expectedGoalId, [structured.task ?? structured]);
         }
     } catch {
         // Observational evidence updates must never disrupt the primary tool reply.

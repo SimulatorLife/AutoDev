@@ -95,6 +95,7 @@ import {
     xacpxRpcRequestSchema,
     type XacpxRpcResponse,
     type XacpxTaskEventRecord,
+    type XacpxTaskOutcome,
     type XacpxTaskRecord,
     type XacpxTaskStatus
 } from "./orchestration-contracts.ts";
@@ -2193,37 +2194,25 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                 : DEFAULT_WATCH_TIMEOUT_MS;
         const timeoutMs = Math.min(Math.max(rawTimeout, 0), MAX_WATCH_TIMEOUT_MS);
 
+        const report = (status: "terminal" | "event" | "timeout") => {
+            const { task: _prompt, events, ...outcome } = task;
+            return {
+                status,
+                task: outcome satisfies XacpxTaskOutcome,
+                events: events.filter((event) => event.seq > afterSeq),
+                nextAfterSeq: task.eventSeq,
+                // The wait this server applied, which can be shorter than the one asked for.
+                timeoutMs
+            };
+        };
         const evaluate = () => {
-            const unseen = task.events.filter((event) => event.seq > afterSeq);
-            if (isTerminal(task.status)) {
-                return {
-                    status: "terminal" as const,
-                    task,
-                    events: unseen,
-                    nextAfterSeq: task.eventSeq
-                };
-            }
-            if (mode === "next_event" && unseen.length > 0) {
-                return {
-                    status: "event" as const,
-                    task,
-                    events: unseen,
-                    nextAfterSeq: task.eventSeq
-                };
-            }
-            return null;
+            if (isTerminal(task.status)) return report("terminal");
+            return mode === "next_event" && task.eventSeq > afterSeq ? report("event") : null;
         };
 
         const immediate = evaluate();
         if (immediate) return immediate;
-        if (timeoutMs === 0) {
-            return {
-                status: "timeout",
-                task,
-                events: [],
-                nextAfterSeq: task.eventSeq
-            };
-        }
+        if (timeoutMs === 0) return report("timeout");
 
         const deadline = Date.now() + timeoutMs;
         /**
@@ -2250,16 +2239,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
             });
             return waitForWatchResult();
         };
-        const watched = await waitForWatchResult();
-        return (
-            watched ??
-            evaluate() ?? {
-                status: "timeout",
-                task,
-                events: task.events.filter((event) => event.seq > afterSeq),
-                nextAfterSeq: task.eventSeq
-            }
-        );
+        return (await waitForWatchResult()) ?? evaluate() ?? report("timeout");
     }
 
     /**

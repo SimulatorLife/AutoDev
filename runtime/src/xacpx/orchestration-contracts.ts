@@ -90,59 +90,66 @@ const xacpxTaskEventSchema = z
     .strict();
 export type XacpxTaskEventRecord = Readonly<z.infer<typeof xacpxTaskEventSchema>>;
 
-export const xacpxTaskRecordSchema = z
-    .object({
-        taskId: z.string().min(1),
-        sourceHandle: z.string(),
-        sourceKind: z.literal("coordinator"),
-        coordinatorSession: z.string(),
-        workerSession: z.string(),
-        workspace: z.string(),
-        cwd: z.string(),
-        targetAgent: z.string(),
-        role: z.string(),
-        task: z.string(),
-        routingConstraint: providerRoutingIntentSchema.optional(),
-        status: xacpxTaskStatusSchema,
-        /**
+const taskOutcomeFields = {
+    taskId: z.string().min(1),
+    sourceHandle: z.string(),
+    sourceKind: z.literal("coordinator"),
+    coordinatorSession: z.string(),
+    workerSession: z.string(),
+    workspace: z.string(),
+    cwd: z.string(),
+    targetAgent: z.string(),
+    role: z.string(),
+    routingConstraint: providerRoutingIntentSchema.optional(),
+    status: xacpxTaskStatusSchema,
+    /**
     The execution reason a failed or cancelled task ended. Absent: the
     task did not fail, or the record predates this field.
     */
-        failureKind: xacpxTaskFailureKindSchema.optional(),
-        /**
+    failureKind: xacpxTaskFailureKindSchema.optional(),
+    /**
     The structured verdict reported by a completed validator task on its final
     non-empty line. Never attached to a non-validator or non-completed task.
     */
-        verdict: xacpxValidatorVerdictSchema.optional(),
-        allocationUnavailable: z.literal(true).optional(),
-        allocationLimited: z.literal(true).optional(),
-        summary: z.string(),
-        resultText: z.string(),
-        createdAt: z.string(),
-        updatedAt: z.string(),
-        lastProgressAt: z.string().optional(),
-        lastProgressSummary: z.string().optional(),
-        cancelRequestedAt: z.string().optional(),
-        cancelCompletedAt: z.string().optional(),
-        groupId: z.string().optional(),
-        // Gateway-attested admission context (`shared/execution-context.ts`).
-        // Absent: never attested -- a legacy record or a caller without a
-        // gateway context -- and reported as unattributed, never inferred.
-        provenance: xacpxTaskProvenanceSchema.optional(),
-        ephemeralWorkerSession: z.boolean().optional(),
-        eventSeq: z.number().int().positive(),
-        events: z.array(xacpxTaskEventSchema)
-    })
-    .strict()
-    .superRefine((record, context) => {
-        if (record.verdict !== undefined && (record.role !== "validator" || record.status !== "completed")) {
-            context.addIssue({
-                code: "custom",
-                path: ["verdict"],
-                message: "A validator verdict may only be recorded on a completed validator task."
-            });
-        }
-    });
+    verdict: xacpxValidatorVerdictSchema.optional(),
+    allocationUnavailable: z.literal(true).optional(),
+    allocationLimited: z.literal(true).optional(),
+    summary: z.string(),
+    resultText: z.string(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+    lastProgressAt: z.string().optional(),
+    lastProgressSummary: z.string().optional(),
+    cancelRequestedAt: z.string().optional(),
+    cancelCompletedAt: z.string().optional(),
+    groupId: z.string().optional(),
+    // Gateway-attested admission context (`shared/execution-context.ts`).
+    // Absent: never attested -- a legacy record or a caller without a
+    // gateway context -- and reported as unattributed, never inferred.
+    provenance: xacpxTaskProvenanceSchema.optional(),
+    ephemeralWorkerSession: z.boolean().optional(),
+    eventSeq: z.number().int().positive()
+};
+
+/**
+Only a completed validator task can carry a verdict.
+*/
+function hasPermittedVerdict(record: { readonly verdict?: unknown; readonly role: string; readonly status: string }): boolean {
+    return record.verdict === undefined || (record.role === "validator" && record.status === "completed");
+}
+const VERDICT_ISSUE = { path: ["verdict"], message: "A validator verdict may only be recorded on a completed validator task." };
+
+export const xacpxTaskRecordSchema = z
+    .strictObject({ ...taskOutcomeFields, task: z.string(), events: z.array(xacpxTaskEventSchema) })
+    .refine(hasPermittedVerdict, VERDICT_ISSUE);
+
+/**
+A task without its prompt and event history. A watch reports this on every
+round: the caller wrote the prompt, and the reply lists the new events itself.
+A full record reads as one too.
+*/
+export const xacpxTaskOutcomeSchema = z.object(taskOutcomeFields).refine(hasPermittedVerdict, VERDICT_ISSUE);
+export type XacpxTaskOutcome = z.infer<typeof xacpxTaskOutcomeSchema>;
 export type XacpxTaskRecord = z.infer<typeof xacpxTaskRecordSchema>;
 
 export const xacpxGroupRecordSchema = z
