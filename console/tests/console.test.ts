@@ -5925,7 +5925,9 @@ test("WorkspacesView keeps availability and unconfigured role scope explicit", (
     assert.equal(markup.includes("All roles"), false);
     assert.match(markup, /data-workspace-availability-observed="false"/);
     assert.match(markup, /Configuration, not runtime availability/);
-    assert.match(markup, /Enablement/);
+    assert.match(markup, /data-enablement="workspace"/u);
+    assert.match(markup, />Any role<\/dd>/u);
+    assert.match(markup, />No roles<\/dd>/u);
     assert.equal((markup.match(/data-status="not-observed"/gu) ?? []).length, 2);
     // A healthy configuration is not badged: the control on the row is the
     // statement that the configuration is readable, and a badge that says

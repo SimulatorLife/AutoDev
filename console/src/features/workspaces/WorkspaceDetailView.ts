@@ -10,13 +10,13 @@ import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import { ControlFailureNotice } from "../../components/status/ControlFailureNotice.ts";
 import { ReconciliationPanel } from "../../components/status/ConvergenceBadge.ts";
-import { StatusBadge } from "../../components/status/StatusBadge.ts";
 import { ACTION_LINK_CLASS } from "../../components/ui/text-classes.ts";
 import { type ObservedProjectCatalog, observedProjectIdForLocalPath, unavailableObservedProjectCatalog } from "../../lib/observed-project-context.ts";
 import { workspacePath } from "../../lib/routes.ts";
 import { workspaceConfigSaveNotice, type WorkspaceConfigSaveOutcome } from "./config.ts";
 import { LiveWorkspaceAvailabilityBadge } from "./LiveWorkspaceAvailabilityBadge.ts";
 import { WorkspaceConfigForm } from "./WorkspaceConfigForm.ts";
+import { WorkspaceEnablementControl } from "./WorkspaceEnablementControl.ts";
 import { WorkspacePlaytestingGrantManager, type WorkspacePlaytestingGrantUnavailable } from "./WorkspacePlaytestingGrantManager.ts";
 import { WorkspaceRequestCell, WorkspaceRequestTelemetryProvider } from "./WorkspaceRequestTelemetry.ts";
 
@@ -138,9 +138,11 @@ export function WorkspaceDetailView({
         React.createElement(EntityTitle, undefined, workspace.id),
         React.createElement("div", { className: "mt-1" }, usageLink)
     );
-    const workspaceStatusBadge = React.createElement(StatusBadge, {
-        status: "configured",
-        label: workspace.enabled ? "Enabled" : "Disabled"
+    const enablement = React.createElement(WorkspaceEnablementControl, {
+        workspace,
+        revision,
+        catalogStatus,
+        returnTo: workspacePath(workspace.id)
     });
     const workspaceConfigBody = React.createElement(
         "div",
@@ -159,7 +161,7 @@ export function WorkspaceDetailView({
         React.createElement(
             "section",
             { className: DETAIL_PANEL_CLASS },
-            React.createElement("div", { className: "flex flex-wrap items-start justify-between gap-4" }, identityHeader, workspaceStatusBadge)
+            React.createElement("div", { className: "flex flex-wrap items-start justify-between gap-4" }, identityHeader, enablement)
         ),
         controlFailed === true ? React.createElement(ControlFailureNotice, { refusal }) : null,
         React.createElement(

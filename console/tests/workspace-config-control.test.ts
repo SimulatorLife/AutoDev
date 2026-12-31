@@ -112,6 +112,33 @@ test("a catalog that could not be read leaves the control in place, disabled, wi
 test("the control writes the configuration it was filled from", () => {
     const markup = listMarkup();
     assert.match(markup, /name="baseBranch"[^>]*value="main"/u);
-    assert.match(markup, /name="enabled"/u);
     assert.match(markup, /Any role may work here/u);
+});
+
+test("the row states its settings before the form that edits them", () => {
+    const markup = listMarkup();
+    const summary = markup.indexOf("data-workspace-configuration-summary");
+    const edit = markup.indexOf("Edit configuration for");
+    assert.ok(summary !== -1 && summary < edit);
+    assert.match(markup, /<dt[^>]*>Base branch<\/dt><dd[^>]*>main<\/dd><dt[^>]*>Roles<\/dt><dd[^>]*>Any role<\/dd>/u);
+    assert.match(markup, /<label[^>]*>Base branch/u, "an opened form names its fields");
+    assert.doesNotMatch(markup, /placeholder=/u);
+});
+
+test("the enablement switch writes the opposite state and keeps the rest of the configuration", () => {
+    for (const markup of [listMarkup(), detailMarkup()]) {
+        const form = /<form[^>]*data-enablement-form="workspace"[^>]*>[\s\S]*?<\/form>/u.exec(markup)?.[0] ?? "";
+        assert.match(form, new RegExp(`action="${CONFIGURATION_ACTION}"`, "u"));
+        const fields = Array.from(form.matchAll(/name="([^"]+)" value="([^"]*)"/gu), (match) => [match[1], match[2]]);
+        assert.deepEqual(Object.fromEntries(fields), {
+            expectedRevision: REVISION,
+            returnTo: markup === listMarkup() ? "/workspaces" : "/workspaces/SimulatorLife/AutoDev",
+            enabled: "false",
+            baseBranch: "main",
+            agentRolesMode: "unscoped",
+            agentRoles: ""
+        });
+        assert.match(form, /data-status="enabled"/u);
+    }
+    assert.match(listMarkup(null), /<button[^>]*disabled=""[^>]*data-enablement="workspace"/u);
 });

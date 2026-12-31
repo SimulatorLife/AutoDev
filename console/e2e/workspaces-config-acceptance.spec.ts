@@ -1,5 +1,7 @@
 import { type APIRequestContext, expect, type Locator, type Page, test } from "@playwright/test";
 
+import { waitForPageContent } from "./acceptance-helpers.ts";
+
 const FIXTURE_BASE_URL = `http://127.0.0.1:${process.env.AUTODEV_PLAYTEST_FIXTURE_PORT ?? "4311"}`;
 const WORKSPACES_URL = "/workspaces";
 const WORKSPACE_DETAIL_URL = "/workspaces/fixture/game";
@@ -21,7 +23,7 @@ function configControl(page: Page): Locator {
 The enablement the control writes.
 */
 function enablementControl(page: Page): Locator {
-    return page.locator(`[data-workspace-configuration-enabled="${WORKSPACE_ID}"]`);
+    return page.locator(`[data-enablement="workspace"][data-enablement-target="${WORKSPACE_ID}"]`);
 }
 
 /**
@@ -80,18 +82,36 @@ test.afterEach(async ({ request }) => {
     await resetWorkspaceConfig(request);
 });
 
-test("the workspace row names the fields it cannot label", async ({ page }) => {
-    await page.setViewportSize({ width: 1280, height: 800 });
-    await page.goto(WORKSPACES_URL);
+test("the workspace row states its settings and names the fields behind Edit", async ({ page }) => {
+    for (const width of [390, 1280]) {
+        await page.setViewportSize({ width, height: 800 });
+        await page.goto(WORKSPACES_URL);
+        // The streamed copy of the page is replaced once, and focus on it is lost.
+        await waitForPageContent(page);
 
-    // The row's configuration is edited in the cell, so the cell's controls have
-    // to say what they are. A table row cannot carry four labels, so the two
-    // text fields name themselves with a placeholder instead -- and the roles
-    // field is empty whenever the scope admits any role, which is the common
-    // case, so without one it was an unnamed empty box.
-    const roles = page.locator("[data-workspace-configuration-roles]");
-    await expect(roles).toHaveAttribute("placeholder", /roles|worker/i);
-    await expect(page.locator("[data-workspace-configuration-base-branch]")).toHaveAttribute("placeholder", /\S/);
+        await expect(page.locator(`[data-workspace-configuration-summary="${WORKSPACE_ID}"]`)).toContainText("Base branch");
+        const control = configControl(page);
+        await expect(control).toBeHidden();
+        await page.getByLabel(`Edit configuration for ${WORKSPACE_ID}`).focus();
+        await page.keyboard.press("Enter");
+        await expect(control.getByLabel("Base branch")).toBeVisible();
+        await expect(control.getByLabel("Role scope")).toBeVisible();
+        await expect(control.getByLabel("Roles (comma-separated)")).toBeVisible();
+    }
+});
+
+test("an edit from the row writes the new base branch and keeps the enablement", async ({ page, request }) => {
+    await resetWorkspaceConfig(request);
+    await page.goto(WORKSPACES_URL);
+    await waitForPageContent(page);
+    await page.getByLabel(`Edit configuration for ${WORKSPACE_ID}`).click();
+    const branch = configControl(page).getByLabel("Base branch");
+    await branch.fill("develop");
+    await branch.press("Enter");
+
+    await expect.poll(async () => (await readWorkspaceConfig(request)).baseBranch).toBe("develop");
+    expect((await readWorkspaceConfig(request)).enabled).toBe(true);
+    await expect(page.locator(`[data-workspace-configuration-summary="${WORKSPACE_ID}"]`)).toContainText("develop");
 });
 
 test("the workspace row writes its configuration against the revision it loaded", async ({ page, request }) => {
@@ -100,19 +120,19 @@ test("the workspace row writes its configuration against the revision it loaded"
     await page.goto(WORKSPACES_URL);
 
     const enablement = enablementControl(page);
-    await expect(enablement).toHaveValue("true");
+    await expect(enablement).toHaveText("Enabled");
 
     // The write is a form submission, so the page that comes back is the
     // Runtime-confirmed value rather than an optimistic one.
-    await enablement.selectOption("false");
+    await enablement.click();
 
-    // The write is the Runtime's, and it lands after the browser has already
-    // changed the select, so the state is polled rather than read once.
+    // The write is the Runtime's, so the state is polled rather than read once.
     await expect.poll(async () => (await readWorkspaceConfig(request)).enabled).toBe(false);
     const held = await readWorkspaceConfig(request);
     // The revision moved with the configuration, so the next write has to carry
     // the new one.
     expect(held.revision).not.toBe("e".repeat(64));
+    await expect(enablement).toHaveText("Disabled");
 
     // The page says what the Runtime observed about the canonical catalog, not
     // only that the write succeeded: the shared desired-vs-actual view every
@@ -133,7 +153,7 @@ test("a stale configuration write is refused rather than overwriting somebody el
     const moved = await request.post(`${FIXTURE_BASE_URL}/fixture/workspaces/state?state=revision-moved`);
     expect(moved.ok()).toBe(true);
 
-    await enablementControl(page).selectOption("false");
+    await enablementControl(page).click();
 
     // The refusal says what happened: the canonical catalog moved under the
     // edit, so the edit was not saved and it is still here.
@@ -155,9 +175,9 @@ test("the workspace detail writes through the same control as the row", async ({
     const control = configControl(page);
     await expect(control).toHaveCount(1);
     const enablement = enablementControl(page);
-    await expect(enablement).toHaveValue("true");
+    await expect(enablement).toHaveText("Enabled");
 
-    await enablement.selectOption("false");
+    await enablement.click();
 
     await expect.poll(async () => (await readWorkspaceConfig(request)).enabled).toBe(false);
 });

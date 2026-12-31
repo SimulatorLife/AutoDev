@@ -69,6 +69,20 @@ export function workspaceConfigSaveNotice(
 }
 
 /**
+The role scope as the write's form fields.
+
+A scope that is not configured admits every role and a scope that names no role
+admits none, so the mode travels beside the list rather than being read from an
+empty one.
+*/
+export function workspaceRoleScopeFields(agentRoles: readonly string[] | null): {
+    readonly agentRolesMode: "unscoped" | "scoped";
+    readonly agentRoles: string;
+} {
+    return agentRoles === null ? { agentRolesMode: "unscoped", agentRoles: "" } : { agentRolesMode: "scoped", agentRoles: agentRoles.join(", ") };
+}
+
+/**
 Why the configuration control cannot be used, when it cannot.
 
 A catalog that could not be read has no revision to compare a write

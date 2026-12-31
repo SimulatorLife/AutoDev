@@ -14,7 +14,7 @@ import { StatusBadge } from "../../components/status/StatusBadge.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { PathText } from "../../components/tables/PathText.ts";
 import { namedAfterVisible } from "../../components/ui/accessible-name.ts";
-import { ENTITY_LINK_CLASS, MONO_ID_CLASS } from "../../components/ui/text-classes.ts";
+import { ACTION_LINK_CLASS, ENTITY_LINK_CLASS, MONO_ID_CLASS, MONO_VALUE_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import { workspacePath, WORKSPACES_PATH } from "../../lib/routes.ts";
 import {
     workspaceApprovalBadgeLabel,
@@ -25,7 +25,9 @@ import {
 import { workspaceConfigSaveNotice, type WorkspaceConfigSaveOutcome } from "./config.ts";
 import { LiveWorkspaceAvailabilityBadge } from "./LiveWorkspaceAvailabilityBadge.ts";
 import { type ObservedProjectCatalog, ObservedProjectsSection } from "./ObservedProjectsSection.ts";
+import { workspaceConfigBadgeLabel, workspaceConfigBadgeVariant } from "./workspace-health.ts";
 import { WorkspaceConfigForm } from "./WorkspaceConfigForm.ts";
+import { WorkspaceEnablementControl } from "./WorkspaceEnablementControl.ts";
 import { WorkspaceRequestCell, WorkspaceRequestTelemetryProvider } from "./WorkspaceRequestTelemetry.ts";
 
 /**
@@ -159,6 +161,49 @@ export interface WorkspacesViewProperties {
     readonly savedWorkspace?: string | undefined;
 }
 
+/**
+One row's configuration: the settings in words, and the same form the
+workspace's own page carries behind Edit.
+*/
+function WorkspaceConfigCell({
+    workspace,
+    revision,
+    catalogStatus
+}: Pick<WorkspacesViewProperties, "revision" | "catalogStatus"> & { readonly workspace: ControlApiWorkspaceRecord }): React.JSX.Element {
+    const write = { workspace, revision, catalogStatus, returnTo: WORKSPACES_PATH };
+    const editForm = React.createElement(WorkspaceConfigForm, write);
+    const roles = workspace.agentRoles === null ? "Any role" : workspace.agentRoles.length === 0 ? "No roles" : workspace.agentRoles.join(", ");
+    return React.createElement(
+        "div",
+        { className: "flex min-w-0 flex-col items-start gap-2" },
+        React.createElement(WorkspaceEnablementControl, write),
+        React.createElement(
+            "dl",
+            { className: "grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs", "data-workspace-configuration-summary": workspace.id },
+            React.createElement("dt", { className: MUTED_META_CLASS }, "Base branch"),
+            React.createElement("dd", { className: `${MONO_VALUE_CLASS} break-words` }, workspace.baseBranch),
+            React.createElement("dt", { className: MUTED_META_CLASS }, "Roles"),
+            React.createElement("dd", { className: "break-words" }, roles)
+        ),
+        workspace.configuration.status === "configured"
+            ? null
+            : React.createElement(StatusBadge, {
+                  status: workspaceConfigBadgeVariant(workspace.configuration),
+                  label: workspaceConfigBadgeLabel(workspace.configuration)
+              }),
+        React.createElement(
+            "details",
+            { className: "w-full" },
+            React.createElement(
+                "summary",
+                { className: `w-fit cursor-pointer text-xs ${ACTION_LINK_CLASS}`, "aria-label": `Edit configuration for ${workspace.id}` },
+                "Edit"
+            ),
+            React.createElement("div", { className: "mt-2" }, editForm)
+        )
+    );
+}
+
 export function WorkspacesView({
     workspaces,
     approvals,
@@ -212,19 +257,9 @@ export function WorkspacesView({
             }
         },
         {
-            // The canonical configuration is edited on the row, not summarised on
-            // it: this is the surface that writes it, and the row's control is the
-            // same control the workspace's own page carries.
             id: "configuration",
             header: "Configuration",
-            cell: ({ row: { original: ws } }) =>
-                React.createElement(WorkspaceConfigForm, {
-                    workspace: ws,
-                    revision,
-                    catalogStatus,
-                    returnTo: WORKSPACES_PATH,
-                    compact: true
-                }),
+            cell: ({ row: { original: ws } }) => React.createElement(WorkspaceConfigCell, { workspace: ws, revision, catalogStatus }),
             meta: {
                 weight: 392
             }
