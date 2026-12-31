@@ -23,14 +23,19 @@ async function closeServer(server: Server): Promise<void> {
 
 test("only actual ACP creation and unresolved dispatch own affinity; definitive validation receipts and unknown items own nothing", async () => {
     using directory = mkdtempDisposableSync(path.join(tmpdir(), "ad-acp-receipt-"));
-    const entered = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
     const deleteEntered = Promise.withResolvers<void>();
     const deleteRelease = Promise.withResolvers<void>();
     const closing = Promise.withResolvers<void>();
     const closed = Promise.withResolvers<void>();
     const pins = new Set<string>();
     const executions: string[] = [];
+    // Each held request waits for its own gate, named by its header.
+    const gates = new Map<string, { readonly entered: PromiseWithResolvers<void>; readonly release: PromiseWithResolvers<void> }>();
+    const gate = (name: string) => {
+        const created = gates.get(name) ?? { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
+        gates.set(name, created);
+        return created;
+    };
     const manager = {
         getPinnedSession: (id: string) => (pins.has(id) ? { sessionId: id } : null),
         listPinnedSessions: () => Array.from(pins, (sessionId) => ({ sessionId })),
@@ -62,9 +67,10 @@ test("only actual ACP creation and unresolved dispatch own affinity; definitive 
             closing.resolve();
             await closed.promise;
         }
-        if (request.headers["x-fixture-hold"] === "yes") {
-            entered.resolve();
-            await release.promise;
+        const held = request.headers["x-fixture-hold"];
+        if (typeof held === "string") {
+            gate(held).entered.resolve();
+            await gate(held).release.promise;
         }
         if (request.method === "DELETE" && pathname === collection + "/late-close") {
             // Same bytes as the real worker's unknown DELETE outcome, delivered
@@ -145,10 +151,10 @@ test("only actual ACP creation and unresolved dispatch own affinity; definitive 
         assert.equal((await create("wrong-receipt")).status, 503);
         assert.equal(owners(), 2);
 
-        const delayed = create("overlap", { body: "{}", headers: { "x-fixture-hold": "yes" } });
-        await entered.promise;
+        const delayed = create("overlap", { body: "{}", headers: { "x-fixture-hold": "overlap" } });
+        await gate("overlap").entered.promise;
         assert.equal((await create("overlap")).status, 200);
-        release.resolve();
+        gate("overlap").release.resolve();
         assert.equal((await delayed).status, 400);
         assert.equal(owners(), 3, "a delayed first rejection cannot forget an overlapping create");
         assert.ok(pins.has("overlap"));
@@ -168,8 +174,58 @@ test("only actual ACP creation and unresolved dispatch own affinity; definitive 
         closed.resolve();
         assert.equal((await close).status, 200);
         assert.equal(owners(), 4, "a read during a close does not keep the closed session's owner");
+
+        // Creates overlapping on one ID, answered in the order given: the claim
+        // goes only when every one of them was refused before admission.
+        for (const [id, bodies, expected] of [
+            ["both-refused", ["{}", ineligible], 0],
+            ["refused-then-created", ["{}", validBody], 1],
+            ["created-then-refused", [validBody, "{}"], 1],
+            ["all-three-refused", ["{}", "{}", ineligible], 0]
+        ] as const) {
+            const before = owners();
+            const answers = [];
+            for (const [index, body] of bodies.entries()) {
+                answers.push(create(id, { body, headers: { "x-fixture-hold": `${id}-${index}` } }));
+                await gate(`${id}-${index}`).entered.promise;
+            }
+            for (const [index, answer] of answers.entries()) {
+                assert.equal(owners(), before + 1, `${id}: an unanswered create keeps the claim`);
+                gate(`${id}-${index}`).release.resolve();
+                assert.equal((await answer).status, bodies[index] === validBody ? 200 : 400);
+            }
+            assert.equal(owners(), before + expected, id);
+        }
+
+        // A create whose caller left may still have been admitted.
+        const beforeLost = owners();
+        const caller = new AbortController();
+        const lost = fetch(base + collection, {
+            method: "POST",
+            headers: { "content-type": "application/json", [ACP_SESSION_ID_HEADER]: "lost", "x-fixture-hold": "lost" },
+            body: "{}",
+            signal: caller.signal
+        });
+        await gate("lost").entered.promise;
+        const beside = create("lost", { body: "{}", headers: { "x-fixture-hold": "beside" } });
+        await gate("beside").entered.promise;
+        caller.abort();
+        await assert.rejects(lost);
+        gate("beside").release.resolve();
+        assert.equal((await beside).status, 400);
+        assert.equal(owners(), beforeLost + 1, "an unknown create outcome keeps the claim");
+        gate("lost").release.resolve();
+        assert.equal((await closeSession("lost")).status, 404);
+        assert.equal(owners(), beforeLost, "closing the session settles the unknown outcome");
+
+        const pending = create("closed-early", { headers: { "x-fixture-hold": "closed-early" } });
+        await gate("closed-early").entered.promise;
+        assert.equal((await closeSession("closed-early")).status, 404);
+        gate("closed-early").release.resolve();
+        assert.equal((await pending).status, 200);
+        assert.equal(owners(), beforeLost + 1, "a close that found nothing cannot forget a create still in flight");
     } finally {
-        release.resolve();
+        for (const { release } of gates.values()) release.resolve();
         deleteRelease.resolve();
         closed.resolve();
         await Promise.all([closeServer(ingress.server), closeServer(worker)]);

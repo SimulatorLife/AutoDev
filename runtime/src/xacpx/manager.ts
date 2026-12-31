@@ -608,7 +608,7 @@ export class XacpxSessionManager {
         // provider served the turn, and which one refused it and why.
         this.reportTurnProgress(request.sessionId, `Provider attempt: ${plan.session.provider}/${plan.session.model}`);
         let lease: ManagedTurnLease;
-        this.activeTurns.get(request.sessionId)?.onAdmission?.();
+        const markAdmitted = () => this.activeTurns.get(request.sessionId)?.onAdmission?.();
         try {
             lease = await this.policy.reserveManagedTurn(
                 plan.session,
@@ -617,7 +617,11 @@ export class XacpxSessionManager {
                 plan.session.parentSessionId ?? plan.session.sessionId,
                 plan.kind
             );
+            markAdmitted();
         } catch (error) {
+            // The capacity owner's own refusal reserved nothing. Any other
+            // failure, such as a lost reply, may have left a reservation.
+            if (!(error instanceof ManagedTurnAdmissionDenied) && !(error instanceof AllocationAttemptRejected)) markAdmitted();
             if (isProvisional) this.clearPinnedSession(request.sessionId);
             recordLaunch("rejected", plan.session);
             // The turn never reached the site, so no conversation can present
@@ -1461,8 +1465,8 @@ export class XacpxSessionManager {
     /**
   Dispatch and execute one turn for a session via native ACP or an opencli
   site, reusing pinned live sessions across follow-up turns. `onAdmission` runs
-  before the first step that can hold capacity or reach a provider, so a turn
-  that fails without it left nothing behind.
+  once a provider attempt holds capacity, or may hold it, and before anything
+  reaches a provider, so a turn that fails without it left nothing behind.
   */
     async executeTurn(
         request: PlanSessionRequest,

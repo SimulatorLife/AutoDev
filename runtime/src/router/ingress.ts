@@ -158,9 +158,10 @@ const ACP_SESSION_PATH_PATTERN = /^\/v1\/acp\/sessions\/([^/]+)(?:\/(?:prompt|ca
 interface SessionClaim {
     readonly generationId: string;
     revision: number;
-    // Only the initiating create can forget this claim on a definite
-    // pre-admission rejection. Another create invalidates it.
-    isProvisionalAcpCreate?: true;
+    // Creates that may still prove they made nothing. The claim is forgotten
+    // when the last of them does; one create without that proof ends the count,
+    // and the claim then stays until the session closes.
+    unprovenCreates?: number;
 }
 
 interface SessionAffinity {
@@ -557,11 +558,10 @@ export class RouterIngress {
             // flight. Refuse before forwarding, retaining its exact affinity
             // and making a busy probe retryable rather than losing the owner.
             if (pinned.isRetirementProbePending || pinned.retirementProof === "worker_fenced") return SESSION_RETIREMENT_PENDING;
-            // Another create can have used the same provisional owner even if
-            // its result is unknown, so the first may no longer forget it. No
-            // other request can create a session, so none disturbs the claim.
+            // Only a create can give the claim a session, so only a create
+            // disturbs it.
             if (affinity.isAcpCreation) {
-                delete claim.isProvisionalAcpCreate;
+                if (claim.unprovenCreates) claim.unprovenCreates++;
                 claim.revision++;
             }
             affinity.claim = claim;
@@ -580,7 +580,7 @@ export class RouterIngress {
                 const created = this.sessionGenerations.get(affinity.key)!;
                 affinity.claim = created;
                 affinity.claimRevision = created.revision;
-                if (affinity.isAcpCreation) created.isProvisionalAcpCreate = true;
+                if (affinity.isAcpCreation) created.unprovenCreates = 1;
                 return target;
             }
             return this.sessionHistory?.has(affinity.key) ? SESSION_GENERATION_LOST : target;
@@ -609,11 +609,21 @@ export class RouterIngress {
             isExactId && statusCode >= 400 && statusCode < 500 && headerValue(upstreamHeaders, ACP_CREATE_OUTCOME_HEADER) === ACP_CREATE_NOT_ADMITTED;
         // Never import a different response ID or treat an ordinary 400,
         // disconnect, legacy worker or uncertain execution as non-admission.
-        if (this.hasExactClaim(affinity) && affinity.claim?.isProvisionalAcpCreate) {
-            if (isPreAdmissionRejection) this.unpinSession(generation, affinity.key);
-            else delete affinity.claim.isProvisionalAcpCreate;
-        }
+        this.settleAcpCreationClaim(generation, affinity, isPreAdmissionRejection);
         return responseId === null || isExactId ? null : SESSION_AFFINITY_UNAVAILABLE;
+    }
+
+    /**
+  Count one create's outcome against the claim it used, once: a create that
+  ends without an answer settles as one that may have made the session.
+  */
+    private settleAcpCreationClaim(generation: Generation, affinity: SessionAffinity, hasMadeNothing: boolean): void {
+        const { claim } = affinity;
+        delete affinity.claim;
+        if (!claim?.unprovenCreates || this.sessionGenerations.get(affinity.key) !== claim) return;
+        if (!hasMadeNothing) delete claim.unprovenCreates;
+        else if (claim.unprovenCreates > 1) claim.unprovenCreates--;
+        else this.unpinSession(generation, affinity.key);
     }
 
     private captureResponseSessionAffinity(
@@ -633,9 +643,10 @@ export class RouterIngress {
                     headerValue(upstreamHeaders, ACP_SESSION_ID_HEADER) === requestAffinity.key.slice(4) &&
                     headerValue(upstreamHeaders, "x-autodev-session-ended") === "1");
             if (ended) {
-                // A late DELETE of an unknown session cannot forget another
-                // request's newly acquired owner for the same caller ID.
-                if (requestAffinity && this.hasExactClaim(requestAffinity)) this.unpinSession(generation, requestAffinity.key);
+                // A DELETE cannot forget an owner acquired after it was sent,
+                // nor, having found no session, one a create may still need.
+                const hasPendingCreate = statusCode === 404 && requestAffinity?.claim?.unprovenCreates !== undefined;
+                if (requestAffinity && !hasPendingCreate && this.hasExactClaim(requestAffinity)) this.unpinSession(generation, requestAffinity.key);
                 return null;
             }
             const mcpId = headerValue(upstreamHeaders, "mcp-session-id");
@@ -813,6 +824,7 @@ export class RouterIngress {
                     requestId
                 });
             backend.destroy();
+            if (requestAffinity?.isAcpCreation) this.settleAcpCreationClaim(generation, requestAffinity, false);
             finish();
         });
         backend.once("error", () => {

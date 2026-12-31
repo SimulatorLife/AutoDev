@@ -132,9 +132,9 @@ async function handleSessionsCollection(request: IncomingMessage, response: Serv
     try {
         const rawSessionId = request.headers[ACP_SESSION_ID_HEADER];
         const sessionId = (Array.isArray(rawSessionId) ? rawSessionId[0] : rawSessionId)?.trim();
-        // The receipt says this request created nothing. It is withdrawn before
-        // the first step that can hold capacity or reach a provider, and never
-        // offered for a session this worker already owns.
+        // The receipt says this request created nothing. It is withdrawn once
+        // an attempt holds or may hold capacity, before a provider is reached,
+        // and never offered for a session this worker already owns.
         if (sessionId && !manager.getPinnedSession(sessionId)) {
             response.setHeader(ACP_SESSION_ID_HEADER, sessionId);
             response.setHeader(ACP_CREATE_OUTCOME_HEADER, ACP_CREATE_NOT_ADMITTED);

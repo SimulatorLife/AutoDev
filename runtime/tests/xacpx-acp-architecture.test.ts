@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { AGENT_METHODS, AgentApp, type AnyMessage, CLIENT_METHODS, PROTOCOL_VERSION, RequestError } from "@agentclientprotocol/sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { PLAYTESTS_ANALYST_ROLE } from "@simulatorlife/autodev-core";
+import { type ManagedTurnDenial, PLAYTESTS_ANALYST_ROLE } from "@simulatorlife/autodev-core";
 
 import { type AcpProviderLaunchSpec, buildAcpProviderLaunchSpec } from "../src/acp/provider-profiles.ts";
 import { renderBridgeMcpCatalogue } from "../src/config/render-bridge-mcp-catalogue.ts";
@@ -29,7 +29,7 @@ import { OpencliCommandError } from "../src/providers/opencli-turn.ts";
 import { COOLDOWNS } from "../src/router/cooldown/index.ts";
 import { getRouterStatus, providerState } from "../src/router/http.ts";
 import { QuotaPoll } from "../src/router/quota-poll.ts";
-import { AllocationUnavailableError, RoutingPolicy } from "../src/router/routing.ts";
+import { AllocationUnavailableError, type ManagedTurnAdmission, RoutingPolicy } from "../src/router/routing.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { ACP_PROVIDER_IDS } from "../src/shared/acp-executors.ts";
 import { autodevHome, autodevStateHome } from "../src/shared/autodev-home.ts";
@@ -4138,14 +4138,22 @@ test("XACPX ACP turns update providerTelemetry, reset failure streaks, and prese
     }
 });
 
-test("a managed executor bind that fails is a startup failure: no executor launches and the admission settles", async () => {
+/**
+A policy that offers only the named providers' models, whose capacity is
+granted by the given owner instead of a Router.
+*/
+function managedPolicy(
+    models: Readonly<Record<string, string>>,
+    owner: Pick<ManagedTurnAdmission, "acquire" | "bindExecutor" | "release">
+): RoutingPolicy {
     const policy = seedTestDiscoveredModels(
         new RoutingPolicy(structuredClone(ROUTING_POLICY.config), ROUTING_POLICY.configFile, { environment: {} })
     );
-    for (const provider of policy.providerIds()) policy.setProviderEnabled(provider, provider === "claude");
-    policy.setProviderAssignment("claude", "subagent", { priority: 1, model: "claude-opus-5-5" });
-    COOLDOWNS.clear("claude");
-    const released: boolean[] = [];
+    for (const provider of policy.providerIds()) policy.setProviderEnabled(provider, Object.hasOwn(models, provider));
+    for (const [index, [provider, model]] of Object.entries(models).entries()) {
+        policy.setProviderAssignment(provider, "subagent", { priority: index === 0 ? 1 : 2, model });
+        COOLDOWNS.clear(provider);
+    }
     policy.setManagedTurnAdmission({
         hasEligibleRoleCapacity: async () => true,
         inspectRoleEligibility: async (role) => ({
@@ -4154,14 +4162,77 @@ test("a managed executor bind that fails is a startup failure: no executor launc
             roleEnabled: true,
             capacityAvailable: true
         }),
-        acquire: async () => null,
-        bindExecutor: async () => {
-            throw new Error('Shared state RPC "bind_managed_executor" timed out');
-        },
-        release: async (_id, isSettled) => {
-            released.push(isSettled);
-        }
+        ...owner
     });
+    return policy;
+}
+
+test("a turn is admitted once an attempt holds or may hold capacity, never when every attempt was denied it", async () => {
+    const denied = (): Promise<ManagedTurnDenial> => Promise.resolve("agent_limit_across_sessions");
+    const granted = (): Promise<null> => Promise.resolve(null);
+    const lostReply = (): Promise<never> => Promise.reject(new Error('Shared state RPC "reserve_managed_turn" timed out'));
+    for (const [label, replies, expected] of [
+        ["every provider denied", [denied, denied], 0],
+        ["reply lost", [lostReply], 1],
+        ["denied, then reply lost", [denied, lostReply], 1],
+        ["denied, then granted", [denied, granted], 1]
+    ] as const) {
+        const remaining = [...replies];
+        const policy = managedPolicy(
+            { claude: "claude-opus-5-5", codex: "gpt-6-luna" },
+            {
+                acquire: () => {
+                    const reply = remaining.shift();
+                    assert.ok(reply, `${label}: no further attempt is expected`);
+                    return reply();
+                },
+                bindExecutor: () => Promise.reject(new Error("no executor starts in this test")),
+                release: () => Promise.resolve()
+            }
+        );
+        const manager = new XacpxSessionManager({
+            policy,
+            acpTransportFactory: () => Promise.reject(new Error("an unbound executor must never launch"))
+        });
+        let admissions = 0;
+        await assert.rejects(
+            manager.executeTurn(
+                {
+                    sessionId: `sess-admission-${label.replaceAll(/\W+/gu, "-")}`,
+                    role: "explorer",
+                    cwd: REPO_ROOT,
+                    systemPrompt: "Explorer prompt",
+                    promptOrTask: "work"
+                },
+                undefined,
+                undefined,
+                undefined,
+                () => {
+                    admissions += 1;
+                }
+            ),
+            label
+        );
+        assert.equal(remaining.length, 0, `${label}: every reply was used`);
+        assert.equal(admissions, expected, label);
+        await manager.closeAllSessions();
+    }
+});
+
+test("a managed executor bind that fails is a startup failure: no executor launches and the admission settles", async () => {
+    const released: boolean[] = [];
+    const policy = managedPolicy(
+        { claude: "claude-opus-5-5" },
+        {
+            acquire: async () => null,
+            bindExecutor: async () => {
+                throw new Error('Shared state RPC "bind_managed_executor" timed out');
+            },
+            release: async (_id, isSettled) => {
+                released.push(isSettled);
+            }
+        }
+    );
     let launches = 0;
     const manager = new XacpxSessionManager({
         policy,
