@@ -171,7 +171,7 @@ test("routing response validates schema and policy state", () => {
                         {
                             provider: "codex",
                             model: "gpt-5",
-                            status: "selected",
+                            status: "preferred",
                             reason: null,
                             detail: null
                         },

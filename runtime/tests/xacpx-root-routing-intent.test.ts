@@ -227,7 +227,10 @@ test(
             assert.equal(unavailable.status, 400);
             assert.match(JSON.stringify(unavailable.body), /Browser Bridge no-extension/u);
             const inventory = await manager.providerInventory("orchestrator");
-            assert.equal(inventory.selection?.provider, "claude");
+            assert.deepEqual(
+                inventory.providers.filter(({ eligibility }) => eligibility.status === "preferred").map(({ id }) => id),
+                ["claude"]
+            );
             assert.equal(opencliTasks.length, 5, "unavailable browser transport was not launched");
             assert.equal(acpPrompts.length, 1, "exact intent did not fall back");
             assert.equal(healthChecks, 1, "the advisory read shares the bounded transport observation");

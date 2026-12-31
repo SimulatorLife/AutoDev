@@ -141,13 +141,15 @@ export function isSafeRejectionFailureClass(value: string | null | undefined): v
 export type RouterAllocationOutcome = "selected" | "excluded";
 
 /**
-Whether one candidate can serve a role right now.
+How one candidate stands for a role.
 
-`selected` is the candidate the policy would choose; `available` is one it
-could choose but did not, because a higher-ranked candidate was chosen
-first; `excluded` is one it refused, with a reason.
+`preferred` is a usable candidate in the best priority band that has one: the
+policy balances load between them, so any of them may serve next. `available`
+is a usable candidate in a lower band, reached only when no preferred one is
+left. `excluded` is one the policy refuses, with a reason. `selected` appears
+only in a request's own record and names the candidate that request used.
 */
-export const ROUTER_ALLOCATION_VERDICT_STATUSES = ["selected", "available", "excluded"] as const;
+export const ROUTER_ALLOCATION_VERDICT_STATUSES = ["selected", "preferred", "available", "excluded"] as const;
 
 export type AllocationVerdictStatus = (typeof ROUTER_ALLOCATION_VERDICT_STATUSES)[number];
 
@@ -169,17 +171,22 @@ the prose the policy would put in its refusal message; `reason` is the
 stable category a consumer groups by, and is absent for a candidate the
 policy did not refuse.
 */
-export interface AllocationCandidateVerdict {
+export interface AllocationCandidateVerdict<Status extends AllocationVerdictStatus = AllocationVerdictStatus> {
     readonly provider: string;
     /**
   The model the policy would use for this provider in this role, or `null`
   when the provider never reaches this role and therefore has no model.
   */
     readonly model: string | null;
-    readonly status: AllocationVerdictStatus;
+    readonly status: Status;
     readonly reason: Exclude<RouterAllocationReason, "selected"> | null;
     readonly detail: string | null;
 }
+
+/**
+A candidate's standing before any request is made, when nothing is `selected`.
+*/
+export type AllocationCandidateStanding = AllocationCandidateVerdict<Exclude<AllocationVerdictStatus, "selected">>;
 
 /**
 One role's effective allocation verdict.
@@ -190,7 +197,7 @@ export interface AllocationRoleVerdict {
   The tier the role resolves to, or `null` when the role names no tier.
   */
     readonly tier: string | null;
-    readonly candidates: readonly AllocationCandidateVerdict[];
+    readonly candidates: readonly AllocationCandidateStanding[];
 }
 
 /**

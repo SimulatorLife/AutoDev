@@ -192,11 +192,11 @@ test("an exact model uses its own Router verdict and never falls back after a sa
     assert.equal(chosen.model, "opus");
     const verdict = policy.allocationRoleVerdict("explorer", constraints).candidates;
     assert.deepEqual(
-        verdict.find((candidate) => candidate.status === "selected"),
+        verdict.find((candidate) => candidate.status === "preferred"),
         {
             provider: "claude",
             model: "opus",
-            status: "selected",
+            status: "preferred",
             reason: null,
             detail: null
         }

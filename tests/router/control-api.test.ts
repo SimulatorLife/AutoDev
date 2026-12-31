@@ -3249,10 +3249,6 @@ test("Control API surfaces all 13 typed resource families", async () => {
         assert.ok(roles.has("smart"));
         for (const entry of routingResponse.allocation) {
             controlApiAllocationSchema.parse(entry);
-            assert.ok(
-                entry.candidates.filter((candidate) => candidate.status === "selected").length <= 1,
-                `${entry.role} names at most one candidate it would take`
-            );
             for (const candidate of entry.candidates) {
                 if (candidate.status !== "excluded") continue;
                 assert.ok(candidate.reason, `${entry.role}/${candidate.provider} is excluded without a reason`);

@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { CLIENT_SURFACES } from "../diagnostics/client-surface.ts";
 import { xacpxBlockingScopeSchema } from "../diagnostics/recovery.ts";
-import type { RoutingPolicyState } from "../routing/types.ts";
+import { ROUTER_ALLOCATION_VERDICT_STATUSES, type RoutingPolicyState } from "../routing/types.ts";
 import { observationSignalInventorySchema } from "../usage/observation-signals.ts";
 import { safeAutoDevelopmentSessionId as safeSessionId } from "../usage/session-id.ts";
 import { controlApiProviderAgentLimitsSchema, providerRoleAssignmentSchema } from "./providers.ts";
@@ -210,7 +210,7 @@ export const controlApiAllocationVerdictSchema = z
     .object({
         provider: z.string(),
         model: z.string().nullable(),
-        status: z.enum(["selected", "available", "excluded"]),
+        status: z.enum(ROUTER_ALLOCATION_VERDICT_STATUSES).exclude(["selected"]),
         reason: z.string().nullable(),
         detail: z.string().nullable()
     })

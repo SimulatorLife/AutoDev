@@ -1290,8 +1290,6 @@ export class XacpxSessionManager {
             scope === "orchestrator" ? this.policy.orchestratorCandidates(() => 0) : this.policy.roleCandidates(normalizedRole, () => 0);
         const candidateFor = (provider: string, model: string | null) =>
             candidates.find((candidate) => candidate.provider === provider && candidate.model === model);
-        const selected = allocation.candidates.find((candidate) => candidate.status === "selected");
-        const selectedCandidate = selected ? candidateFor(selected.provider, selected.model) : undefined;
         const allDiscoveredModels = this.policy.discoveredModels();
 
         return {
@@ -1299,13 +1297,6 @@ export class XacpxSessionManager {
             role: normalizedRole,
             scope,
             roleEnabled: this.policy.isAgentEnabled(normalizedRole) !== false,
-            selection: selected
-                ? {
-                      provider: selected.provider,
-                      model: selected.model,
-                      reasoningEffort: selectedCandidate?.reasoningEffort ?? null
-                  }
-                : null,
             providers: this.policy.providerIds().map((provider) => {
                 const priorityGroups = this.policy.providerScopePriorities(provider);
                 const priority = (tier: "orchestrator" | "subagent") => ({
@@ -1339,8 +1330,7 @@ export class XacpxSessionManager {
                     effective: effectiveCandidate
                         ? {
                               model: effectiveCandidate.model,
-                              reasoningEffort: effectiveCandidate.reasoningEffort ?? null,
-                              selected: decision?.status === "selected"
+                              reasoningEffort: effectiveCandidate.reasoningEffort ?? null
                           }
                         : null,
                     eligibility: decision

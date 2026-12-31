@@ -2254,7 +2254,7 @@ test("root and delegated selection share Router quota eligibility and never laun
     assert.ok(policy.routingQuota("claude", afterReset).models.every(({ exclusion }) => exclusion === null));
     assert.equal(
         policy.allocationRoleVerdict("worker", {}, undefined, afterReset).candidates.find((candidate) => candidate.provider === "claude")?.status,
-        "selected"
+        "preferred"
     );
     const manager = new XacpxSessionManager({ policy });
     try {

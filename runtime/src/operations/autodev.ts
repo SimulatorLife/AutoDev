@@ -171,13 +171,6 @@ export interface AutoDevelopmentOperationsOptions {
 
 const nullableString = z.string().nullable();
 const providerPrioritySchema = providerRolePrioritySchema.nullable();
-const providerSelectionSchema = z
-    .object({
-        provider: z.string(),
-        model: nullableString,
-        reasoningEffort: nullableString
-    })
-    .nullable();
 const rolePrioritySchema = z
     .object({
         configured: providerPrioritySchema,
@@ -195,8 +188,7 @@ const assignedProviderModelSchema = z
 const effectiveProviderModelSchema = z
     .object({
         model: z.string(),
-        reasoningEffort: nullableString,
-        selected: z.boolean()
+        reasoningEffort: nullableString
     })
     .nullable();
 const providerEligibilitySchema = z
@@ -235,7 +227,6 @@ const providerInventorySchema = z
         role: z.string(),
         scope: providerRoleSchema,
         roleEnabled: z.boolean(),
-        selection: providerSelectionSchema,
         providers: z.array(providerInventoryItemSchema)
     })
     .strict();

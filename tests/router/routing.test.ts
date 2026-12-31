@@ -772,12 +772,10 @@ test("the effective allocation verdict names every candidate and why each was re
     );
     const verdict = policy.allocationVerdict("explorer");
     assert.ok(verdict.length > 0, "the explorer role has candidates to judge");
-    // Exactly one candidate is the one the policy would take.
-    assert.equal(verdict.filter((candidate) => candidate.status === "selected").length, 1);
-    const selected = verdict.find((candidate) => candidate.status === "selected");
-    assert.ok(selected);
-    assert.equal(selected?.reason, null);
-    assert.equal(selected?.detail, null);
+    // With no priorities configured every usable provider shares one band.
+    const usable = verdict.filter((candidate) => candidate.status !== "excluded");
+    assert.ok(usable.length > 1);
+    for (const candidate of usable) assert.deepEqual([candidate.status, candidate.reason, candidate.detail], ["preferred", null, null]);
 
     // A cooling provider is refused, and the refusal says so.
     const claude = verdict.find((candidate) => candidate.provider === "claude");
@@ -829,17 +827,10 @@ test("the verdict and the selection agree on the candidate the policy would take
         })
     );
     const verdict = policy.allocationVerdict("explorer");
-    const selected = verdict.find((candidate) => candidate.status === "selected");
-    assert.ok(selected);
-    // The selection path never takes a candidate the verdict excludes. Within
-    // one priority band the policy shuffles its candidates, so it may take
-    // any of the usable ones rather than the one the verdict names.
+    // The selection path takes one of the peers the verdict prefers.
     const chosen = policy.selectSessionCandidate("explorer");
     const chosenStatus = verdict.find((candidate) => candidate.provider === chosen.provider && candidate.model === chosen.model)?.status;
-    assert.ok(
-        chosenStatus === "selected" || chosenStatus === "available",
-        `the selection took ${chosen.provider}/${chosen.model}, which the verdict calls ${chosenStatus}`
-    );
+    assert.equal(chosenStatus, "preferred", `the selection took ${chosen.provider}/${chosen.model}`);
     // Excluding every candidate the verdict names leaves the policy with
     // nothing to serve, which is what the verdict said would happen.
     assert.throws(
@@ -925,6 +916,42 @@ test("the allocation trail names every candidate and the one the request used", 
         if (candidate.status !== "excluded") continue;
         assert.ok(candidate.reason, `${candidate.provider} is excluded without a reason`);
     }
+});
+
+test("equal-priority peers are all preferred, and the request's record says which one was used", () => {
+    const exhausted = new Set<string>();
+    const policy = seedDiscoveredModels(
+        new RoutingPolicy(structuredClone(ROUTING_POLICY.config), ROUTING_POLICY.configFile, {
+            environment: {},
+            runtime: { cooldown: (provider) => (exhausted.has(provider) ? GENERIC_COOLDOWN : null), quotaExclusion: () => null }
+        })
+    );
+    for (const provider of policy.providerIds()) policy.setProviderAssignment(provider, "subagent", { priority: "disabled", model: null });
+    policy.setProviderAssignment("minimax", "subagent", { priority: 1, model: null });
+    policy.setProviderAssignment("codex", "subagent", { priority: 1, model: null });
+    policy.setProviderAssignment("claude", "subagent", { priority: 2, model: null });
+    const statuses = (candidates: readonly { provider: string; status: string }[]) =>
+        Object.fromEntries(candidates.filter(({ status }) => status !== "excluded").map(({ provider, status }) => [provider, status]));
+    assert.deepEqual(statuses(policy.allocationVerdict("worker")), { minimax: "preferred", codex: "preferred", claude: "available" });
+
+    // Either draw is a legitimate choice, and neither changes the verdict.
+    const drawn = [0, 0.99].map((draw) => policy.roleCandidates("worker", () => draw)[0]!);
+    assert.deepEqual(new Set(drawn.map(({ provider }) => provider)), new Set(["minimax", "codex"]));
+    for (const chosen of drawn) {
+        const peer = chosen.provider === "codex" ? "minimax" : "codex";
+        assert.deepEqual(statuses(policy.allocationTrail("worker", chosen)), {
+            [chosen.provider]: "selected",
+            [peer]: "preferred",
+            claude: "available"
+        });
+    }
+
+    // The next band is preferred only once no peer of the first can serve.
+    exhausted.add("codex");
+    assert.deepEqual(statuses(policy.allocationVerdict("worker")), { minimax: "preferred", claude: "available" });
+    exhausted.add("minimax");
+    assert.deepEqual(statuses(policy.allocationVerdict("worker")), { claude: "preferred" });
+    assert.equal(policy.selectSessionCandidate("worker").provider, "claude");
 });
 
 test("an exclusion carries the reason the attempt was refused", async () => {

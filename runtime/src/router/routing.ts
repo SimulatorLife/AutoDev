@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import {
+    type AllocationCandidateStanding,
     type AllocationCandidateVerdict,
     type AllocationRoleVerdict,
     type ControlApiDiscoveredProviderModel,
@@ -939,8 +940,8 @@ export class RoutingPolicy {
   The order is deterministic rather than shuffled, because a verdict an
   operator reads must not change from one read to the next. Within one
   priority band the policy shuffles its candidates to spread the load, so
-  `selected` names the highest-priority candidate that can serve the role,
-  not the one the next draw would happen to pick.
+  the verdict marks every usable candidate of the best band `preferred`
+  instead of naming one the next draw may not pick.
   */
     private evaluateAllocationVerdictCandidates(
         role: string,
@@ -952,15 +953,15 @@ export class RoutingPolicy {
         },
         excluded: ExcludedCandidates,
         now: number
-    ): Map<string, AllocationCandidateVerdict> {
-        const evaluated = new Map<string, AllocationCandidateVerdict>();
+    ): Map<string, AllocationCandidateStanding> {
+        const evaluated = new Map<string, AllocationCandidateStanding>();
         for (const candidate of candidates) {
             const existing = evaluated.get(candidate.provider);
             // If this provider already has an available candidate, keep it;
             // otherwise let a later discovered model on the same provider succeed.
             if (existing && existing.status === "available") continue;
             const decision = this.evaluateAllocationCandidate(candidate, role, this.isCandidateIntentMatched(candidate, constraints), excluded, now);
-            const verdict: AllocationCandidateVerdict = {
+            const verdict: AllocationCandidateStanding = {
                 provider: candidate.provider,
                 model: candidate.model,
                 status: decision.blocker === null ? "available" : "excluded",
@@ -977,10 +978,10 @@ export class RoutingPolicy {
     private completeAllocationVerdicts(
         scope: ProviderRole,
         role: string,
-        evaluated: ReadonlyMap<string, AllocationCandidateVerdict>,
+        evaluated: ReadonlyMap<string, AllocationCandidateStanding>,
         constraints: { readonly provider?: string; readonly model?: string; readonly capability?: ProviderCapability },
         now: number
-    ): AllocationCandidateVerdict[] {
+    ): AllocationCandidateStanding[] {
         // The verdict includes providers that never reached the candidate chain,
         // so disabled and otherwise ineligible providers have an explanation.
         const universe = this.providerIds();
@@ -2163,7 +2164,7 @@ export class RoutingPolicy {
         } = {},
         excluded: ExcludedCandidates = NO_EXCLUDED_CANDIDATES,
         now = Date.now()
-    ): readonly AllocationCandidateVerdict[] {
+    ): readonly AllocationCandidateStanding[] {
         const scope = this.scopeForRole(role);
         if (!scope || this.isAgentEnabled(role) === false) return [];
         const candidates =
@@ -2171,9 +2172,11 @@ export class RoutingPolicy {
             (scope === "orchestrator" ? this.orchestratorCandidates(() => 0) : this.roleCandidates(role, () => 0));
         const evaluated = this.evaluateAllocationVerdictCandidates(role, candidates, constraints, excluded, now);
         const verdicts = this.completeAllocationVerdicts(scope, role, evaluated, constraints, now);
-        const preferred = verdicts.findIndex((verdict) => verdict.status === "available");
-        if (preferred !== -1) verdicts[preferred] = { ...verdicts[preferred]!, status: "selected" };
-        return verdicts;
+        const usable = new Set(verdicts.filter((verdict) => verdict.status === "available").map((verdict) => verdict.provider));
+        const preferredBand = this.effectiveProviderGroups(scope).find((group) => group.some((provider) => usable.has(provider))) ?? [];
+        return verdicts.map((verdict) =>
+            usable.has(verdict.provider) && preferredBand.includes(verdict.provider) ? { ...verdict, status: "preferred" } : verdict
+        );
     }
 
     /**
@@ -2200,7 +2203,8 @@ export class RoutingPolicy {
     /**
   The request's own record of the decision: every candidate the scope names,
   each with the reason it was refused, and the candidate this request used
-  marked as the one that was chosen.
+  marked as the one that was chosen. The other `preferred` candidates are the
+  peers this request was balanced against.
   */
     allocationTrail(
         role: string,
@@ -2213,8 +2217,7 @@ export class RoutingPolicy {
         excluded: ExcludedCandidates = NO_EXCLUDED_CANDIDATES,
         now = Date.now()
     ): readonly AllocationCandidateVerdict[] {
-        const verdict = this.allocationVerdict(role, constraints, excluded, now);
-        const trail = verdict.map((candidate) => (candidate.status === "selected" ? { ...candidate, status: "available" as const } : candidate));
+        const trail: readonly AllocationCandidateVerdict[] = this.allocationVerdict(role, constraints, excluded, now);
         if (!chosen) return trail;
         const index = trail.findIndex((candidate) => candidate.provider === chosen.provider && candidate.model === chosen.model);
         if (index === -1)

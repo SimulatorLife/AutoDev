@@ -1541,7 +1541,7 @@ test("read-only role readiness observes quota cooldown and managed capacity acro
         assert.deepEqual(await readiness("parent"), { ready: true }, "a read cannot consume capacity");
         const before = await inspect("parent");
         assert.equal(before.capacityAvailable, true);
-        assert.equal(before.candidates.find((candidate) => candidate.status === "selected")?.provider, "codex");
+        assert.equal(before.candidates.find((candidate) => candidate.status === "preferred")?.provider, "codex");
         assert.equal((await inspect("parent")).capacityAvailable, true, "an eligibility verdict never reserves capacity");
         assert.deepEqual(await reserve("one", "parent"), { reason: null });
         assert.deepEqual(await readiness("parent"), { ready: false });
@@ -1575,7 +1575,7 @@ test("read-only role readiness observes quota cooldown and managed capacity acro
         assert.equal(exhausted.capacityAvailable, false);
         assert.equal(exhausted.candidates.find((candidate) => candidate.provider === "codex")?.reason, "quota_exhausted");
         assert.equal(
-            exhausted.candidates.some((candidate) => candidate.status === "selected"),
+            exhausted.candidates.some((candidate) => candidate.status === "preferred"),
             false
         );
         await a.applyCooldownDelta(cooldownDelta(now - 1000));
@@ -1725,12 +1725,12 @@ test("shared ingress uses one fresh local transport observation for advisory and
                 detail: "Browser Bridge no-extension."
             }
         );
-        assert.equal(offline.candidates.find((candidate) => candidate.status === "selected")?.provider, "codex");
+        assert.equal(offline.candidates.find((candidate) => candidate.status === "preferred")?.provider, "codex");
         assert.deepEqual(await reserve("offline"), { reason: "candidate_unavailable" });
         assert.equal(probes, 1, "read and admission use the same bounded observation");
         status = 200;
         now += 5000;
-        assert.equal((await inspect()).candidates.find((candidate) => candidate.status === "selected")?.provider, provider);
+        assert.equal((await inspect()).candidates.find((candidate) => candidate.status === "preferred")?.provider, provider);
         assert.deepEqual(await reserve("healthy"), { reason: null });
         assert.deepEqual(await turns.release(client, "healthy"), { ok: true });
 

@@ -4998,7 +4998,7 @@ export interface operations {
                                     /**
                                     @enum {string}
                                     */
-                                    status: "selected" | "available" | "excluded";
+                                    status: "preferred" | "available" | "excluded";
                                     reason: string | null;
                                     detail: string | null;
                                 }[];
@@ -5097,11 +5097,6 @@ export interface operations {
                             */
                             scope: "orchestrator" | "subagent";
                             roleEnabled: boolean;
-                            selection: {
-                                provider: string;
-                                model: string | null;
-                                reasoningEffort: string | null;
-                            } | null;
                             providers: {
                                 id: string;
                                 enabled: boolean;
@@ -5124,7 +5119,6 @@ export interface operations {
                                 effective: {
                                     model: string;
                                     reasoningEffort: string | null;
-                                    selected: boolean;
                                 } | null;
                                 eligibility: {
                                     status: string;
@@ -6104,11 +6098,6 @@ export interface operations {
                             */
                                   scope: "orchestrator" | "subagent";
                                   roleEnabled: boolean;
-                                  selection: {
-                                      provider: string;
-                                      model: string | null;
-                                      reasoningEffort: string | null;
-                                  } | null;
                                   providers: {
                                       id: string;
                                       enabled: boolean;
@@ -6131,7 +6120,6 @@ export interface operations {
                                       effective: {
                                           model: string;
                                           reasoningEffort: string | null;
-                                          selected: boolean;
                                       } | null;
                                       eligibility: {
                                           status: string;
