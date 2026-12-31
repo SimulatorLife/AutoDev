@@ -35,7 +35,12 @@ import {
     rewriteRegistryUrls
 } from "./commands-registry-paths.ts";
 
-const MAX_METADATA_BYTES = 16 * 1024 * 1024;
+/**
+A package's metadata lists every version it ever published, so it only grows:
+`next` alone is about 26 MB (2026-12-31). The limit bounds what one response
+may hold in memory while leaving published packages room to grow.
+*/
+const MAX_METADATA_BYTES = 64 * 1024 * 1024;
 const MAX_TARBALL_BYTES = 256 * 1024 * 1024;
 /**
 How many requests the proxy relays at once; more are refused as busy. A
