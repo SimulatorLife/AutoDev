@@ -1025,7 +1025,7 @@ test("a refusal with no candidate left names each provider's own reason once", a
     await assert.rejects(
         policy.executeWithAllocationFallback("explorer", async (excluded) => {
             const candidate = policy.selectSessionCandidate("explorer", { excluded });
-            throw new AllocationAttemptRejected(candidate, new Error("agent_limit_across_sessions"), "candidate_unavailable");
+            throw new AllocationAttemptRejected(candidate, new Error("agent_limit_across_sessions"), "agent_limit_across_sessions");
         }),
         (error: Error) => {
             assert.match(error.message, /codex\/gpt-6-luna: agent_limit_across_sessions/u);

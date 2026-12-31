@@ -86,6 +86,8 @@ export const ROUTER_ALLOCATION_REASONS = [
     "quota_exhausted",
     "rate_limited",
     "cooling_down",
+    "agent_limit_per_session",
+    "agent_limit_across_sessions",
     "provider_ineligible",
     "pinned_session_conflict",
     "safe_rejection",

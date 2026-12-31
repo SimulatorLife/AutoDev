@@ -2,7 +2,6 @@ import { type ActiveSession, type AgentApp, type ClientConnection, RequestError,
 import {
     type AllocationCandidateVerdict,
     type ClientSurface,
-    isAllocationRefusalReason,
     isRecord,
     type ProviderRoutingIntent,
     SIGN_IN_REQUIRED_FAILURE_CLASS
@@ -46,8 +45,7 @@ export interface PinnedSessionRecord {
 
 export function managedTurnAllocationFailure(session: PinnedSessionRecord, error: unknown, isProvisional: boolean): unknown {
     if (isProvisional && error instanceof ManagedTurnAdmissionDenied && error.reason !== "session_turn_in_progress") {
-        const reason = isAllocationRefusalReason(error.reason) ? error.reason : "candidate_unavailable";
-        return new AllocationAttemptRejected(session, error, reason);
+        return new AllocationAttemptRejected(session, error, error.reason);
     }
     if (isProvisional) return error;
     if (

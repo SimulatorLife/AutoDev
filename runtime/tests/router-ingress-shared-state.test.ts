@@ -1560,7 +1560,8 @@ test("read-only role readiness observes quota cooldown and managed capacity acro
         assert.deepEqual(await readiness("parent"), { ready: false });
         const during = await inspect("parent");
         assert.equal(during.capacityAvailable, false);
-        assert.deepEqual(during.candidates, before.candidates, "policy eligibility does not claim immediate capacity");
+        const full = during.candidates.find((candidate) => candidate.provider === "codex");
+        assert.deepEqual([full?.status, full?.reason], ["excluded", "agent_limit_per_session"], "a full provider is not offered as preferred");
         assert.equal((await inspect("other")).capacityAvailable, true);
         assert.deepEqual(await readiness("other"), { ready: true });
         assert.deepEqual(await reserve("two", "other"), { reason: null });
@@ -1862,6 +1863,10 @@ test("shared ingress uses one fresh local transport observation for advisory and
         now += 5000;
         assert.equal((await inspect()).candidates.find((candidate) => candidate.status === "preferred")?.provider, provider);
         assert.deepEqual(await reserve("healthy"), { reason: null });
+        const full = await inspect();
+        assert.equal(full.capacityAvailable, true);
+        assert.equal(full.candidates.find((candidate) => candidate.provider === provider)?.reason, "agent_limit_across_sessions");
+        assert.equal(full.candidates.find((candidate) => candidate.status === "preferred")?.provider, "codex", "the next band serves the turn");
         assert.deepEqual(await turns.release(client, "healthy"), { ok: true });
 
         // A healthy transport does not clear a separately observed model refusal.

@@ -1207,18 +1207,21 @@ export class RoutingPolicy {
 
     inspectLocalRoleEligibility(role: string, sessionId: string, reservations: ManagedTurnReservations): RoleEligibilitySnapshot {
         const now = Date.now();
-        const allocation = this.allocationRoleVerdict(role, {}, NO_EXCLUDED_CANDIDATES, now);
         const subject = randomUUID();
-        const capacityAvailable = allocation.candidates.some(
-            (candidate) =>
-                candidate.status !== "excluded" &&
-                candidate.model !== null &&
-                !this.roleAdmissionBlocker(role, { provider: candidate.provider, model: candidate.model }) &&
-                reservations.denial(
-                    { id: subject, owner: "readiness", provider: candidate.provider, model: candidate.model, subject, sessionId },
-                    this.limitsFor(candidate.provider)
-                ) === null
-        );
+        // A provider without a free slot refuses the turn, and allocation moves
+        // on as it would from any other refusal; the verdict says the same.
+        const refused = new Map<string, CandidateExclusion>();
+        const { candidates } = this.allocationRoleVerdict(role, {}, NO_EXCLUDED_CANDIDATES, now);
+        for (const { provider, model, status } of candidates) {
+            if (status === "excluded" || model === null) continue;
+            const blocker = this.roleAdmissionBlocker(role, { provider, model });
+            const denial = reservations.denial({ id: subject, owner: "readiness", provider, model, subject, sessionId }, this.limitsFor(provider));
+            if (blocker) refused.set(providerModelKey(provider, model), blocker);
+            else if (denial && denial !== "session_turn_in_progress")
+                refused.set(providerModelKey(provider, model), { reason: denial, detail: "every agent slot the provider allows is in use" });
+        }
+        const allocation = this.allocationRoleVerdict(role, {}, refused, now);
+        const capacityAvailable = allocation.candidates.some((candidate) => candidate.status !== "excluded" && candidate.model !== null);
         return {
             observedAt: new Date(now).toISOString(),
             ...allocation,
