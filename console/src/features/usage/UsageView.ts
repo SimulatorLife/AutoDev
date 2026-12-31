@@ -44,7 +44,12 @@ import {
 } from "../../components/status/StatusBadge.ts";
 import { Chip, chipList } from "../../components/tables/Chips.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
-import { liveSessionColumns, redactedSessionLabel, type UsageActiveSessionIdentity } from "../../components/tables/live-session-columns.ts";
+import {
+    liveSessionColumns,
+    liveSessionCountLabel,
+    redactedSessionLabel,
+    type UsageActiveSessionIdentity
+} from "../../components/tables/live-session-columns.ts";
 import { DiffCounts, type DiffTone } from "../../components/ui/DiffCounts.ts";
 import { formatSpanDuration } from "../../components/ui/duration.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
@@ -206,28 +211,23 @@ function renderActiveSessionStats(active: UsageActiveSessions): React.JSX.Elemen
         { columns: 3 },
         React.createElement(StatCard, {
             title: "Active Sessions",
-            value: formatCount(active.activeSessions),
-            subtitle: "Runtime concurrency count; identity list is separate"
-        }),
-        React.createElement(StatCard, {
-            title: "Identified Sessions",
-            value: formatCount(active.identifiedSessionCount),
-            subtitle: "Distinct source-confirmed IDs on live agent activity"
+            value: liveSessionCountLabel(active),
+            subtitle: "In any app, IDE, terminal or browser, or started by AutoDev"
         }),
         React.createElement(StatCard, {
             title: "Active Subagent Threads",
             value: formatCount(active.activeSubagentThreads),
-            subtitle: "Runtime-reported live threads"
+            subtitle: "Started by AutoDev for a session"
         }),
         React.createElement(StatCard, {
             title: "In-flight Requests",
             value: formatCount(active.inFlightRequests),
-            subtitle: "Runtime-reported provider requests"
+            subtitle: "Waiting for a provider's answer"
         }),
         React.createElement(StatCard, {
             title: "Router Lifecycle",
             value: formatLifecycle(active.lifecycle, active.lifecycleChangedAt),
-            subtitle: "Runtime lifecycle state"
+            subtitle: "Whether new requests are accepted"
         })
     );
 }
@@ -239,7 +239,7 @@ function renderActiveSessionNotices(active: UsageActiveSessions): React.ReactNod
             React.createElement(
                 "p",
                 { className: CALLOUT_WARNING_CLASS, role: "status" },
-                `The live session list reached its ${CONTROL_API_LIVE_SESSION_IDENTITY_LIMIT}-session limit; the identified-session count remains exact.`
+                `The live session list reached its ${CONTROL_API_LIVE_SESSION_IDENTITY_LIMIT}-session limit. The count above is still exact.`
             )
         );
     }
@@ -248,7 +248,7 @@ function renderActiveSessionNotices(active: UsageActiveSessions): React.ReactNod
             React.createElement(
                 "p",
                 { className: CALLOUT_WARNING_CLASS, role: "status" },
-                `${formatCount(active.unattributedLiveActivityCount)} live activity record${active.unattributedLiveActivityCount === 1 ? "" : "s"} had no source-confirmed session ID. These records are omitted from the identified list, not guessed into a session.`
+                `${formatCount(active.unattributedLiveActivityCount)} live activity record${active.unattributedLiveActivityCount === 1 ? "" : "s"} had no session ID, so the list below leaves them out.`
             )
         );
     }
@@ -257,27 +257,21 @@ function renderActiveSessionNotices(active: UsageActiveSessions): React.ReactNod
 
 function renderActiveSessionIdentities(active: UsageActiveSessions, activeMcpRuntime: ControlApiMcpRuntimeResponse | null): React.ReactNode {
     if (active.sessionIdentities === null) {
-        return React.createElement(
-            "p",
-            { className: MUTED_BODY_CLASS, role: "status" },
-            "The Runtime did not report per-session identity; no session list is shown."
-        );
+        return React.createElement("p", { className: MUTED_BODY_CLASS, role: "status" }, "The Runtime did not report which sessions are running.");
     }
     if (active.sessionIdentities.length === 0) {
         return React.createElement(
             "p",
             { className: MUTED_BODY_CLASS, role: "status" },
-            active.unattributedLiveActivityCount === 0
-                ? "No identified live sessions were recorded."
-                : "No live session IDs were identified; see the unattributed activity count above."
+            active.unattributedLiveActivityCount === 0 ? "No active sessions." : "None of the running activity has a session ID."
         );
     }
     return React.createElement(DataTable<UsageActiveSessionIdentity>, {
         data: active.sessionIdentities,
         columns: liveSessionColumns((sessionId) => mcpNativeTasksSummaryLabel(activeMcpRuntime, (scope) => scope.sessionId === sessionId)),
         keyExtractor: (session) => session.sessionId,
-        emptyMessage: "No identified live sessions were recorded.",
-        label: "Live Runtime sessions"
+        emptyMessage: "No active sessions.",
+        label: "Active sessions"
     });
 }
 

@@ -323,7 +323,7 @@ test("the Active Sessions scope is its own scope, not a time range", async ({ pa
     // The live scope has its own heading and its own counters, taken from the
     // Runtime rather than from a telemetry window.
     await expect(page.getByRole("heading", { name: "Active Sessions" })).toBeVisible();
-    await expect(statValue(page, "Active Sessions")).toHaveText("3");
+    await assertStatIsUnobserved(page, "Active Sessions");
     await expect(statValue(page, "Active Subagent Threads")).toHaveText("2");
     await expect(statValue(page, "In-flight Requests")).toHaveText("4");
     await expect(statValue(page, "Router Lifecycle")).toHaveText("Ready");
@@ -334,9 +334,9 @@ test("the Active Sessions scope is its own scope, not a time range", async ({ pa
     await expect(page.getByText("Logical Routed Requests")).toHaveCount(0);
     await expect(page.getByText("Recent provider attempts")).toHaveCount(0);
 
-    // The Runtime publishes a count but no per-session identity, so the page
-    // says why there is no list instead of drawing an empty one.
-    await expect(page.getByText("The Runtime did not report per-session identity; no session list is shown.", { exact: false })).toBeVisible();
+    // The Runtime did not say which sessions run, so there is no count and no
+    // list, and the page says so instead of drawing an empty one.
+    await expect(page.getByText("The Runtime did not report which sessions are running.", { exact: false })).toBeVisible();
 });
 
 test("a Runtime that does not answer is not an idle Runtime", async ({ page, request }) => {

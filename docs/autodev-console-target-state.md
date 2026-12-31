@@ -1661,7 +1661,7 @@ That is a presentation requirement, not a semantic one. Behind the control, Acti
 
 Every writer of live-session state writes into the one tracker: the Router's native-session intake records the sessions a host runs on its own, and the XACPX session manager records the sessions AutoDev runs through ACP or an opencli site -- the chatgpt.com conversation the opencli site serves and the children a ChatGPT conversation delegates among them. A session AutoDev runs is `active` while its turn runs, waits for the next turn of the client that started it between turns, and leaves the live set when the turn fails or the session closes. For a ChatGPT plugin-observed session, label its tool-active and tool-idle states distinctly from native turn lifecycle and expose its provider as `opencli-chatgpt`. GitHub Copilot CLI's user-level `sessionStart`, `userPromptSubmitted`, `agentStop` and `sessionEnd` hooks report through the same content-free native-session ingress with a declared `copilot_cli` identity. Antigravity CLI remains unqualified while its global hooks file is shared with IDE and App sessions; it needs source evidence that distinguishes those hosts. A host chat that no supported reporting integration covers stays unobserved rather than being reported as an unrecognised client.
 
-The Usage active-session projection is schema v3 to carry these attribution fields without changing the meaning of the existing counters or identity evidence.
+The Usage active-session projection is schema v4: the attribution fields, and one session count.
 
 Because this scope reaches from the observability plane into the control plane:
 
@@ -1671,7 +1671,7 @@ Because this scope reaches from the observability plane into the control plane:
 
 State semantics follow the shared rule that missing evidence stays explicit:
 
-- when the Runtime is unreachable or a particular signal is unobserved, that signal renders `unavailable` / `not observed`; it must never render a synthesized `0` active sessions, because no evidence and an idle Runtime are different facts. A reported concurrency count remains distinct from the identified-session list, which can be unavailable or partial;
+- when the Runtime is unreachable or a particular signal is unobserved, that signal renders `unavailable` / `not observed`; it must never render a synthesized `0` active sessions, because no evidence and an idle Runtime are different facts. The page states one session count, of the sessions it lists. How many sessions run AutoDev subagents is a different number and belongs to the concurrency limit on Agents;
 - a measured zero — runtime reachable and reporting no live sessions — is a valid reading and renders as `0`;
 - sessions that end, or that the runtime never registered, simply leave the scope. That is normal, not an error, and it must not be backfilled into the scope from history.
 

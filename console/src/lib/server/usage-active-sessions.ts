@@ -44,12 +44,9 @@ export function activeSessionsFromRuntime(runtime: ControlApiRuntimeResponse): U
     const identifiedSessionCount = sessions?.identifiedSessionCount ?? null;
     const unattributedLiveActivityCount = sessions?.unattributedLiveActivityCount ?? null;
     return {
-        schema: "autodev-usage-active-sessions-v3",
+        schema: "autodev-usage-active-sessions-v4",
         lifecycle: runtime.lifecycle?.state ?? null,
         lifecycleChangedAt: runtime.lifecycle?.changedAt ?? null,
-        // Preserve the Runtime's concurrency scalar; the identified activity
-        // projection answers a separate question and must not replace it.
-        activeSessions: observedCount(concurrency?.activeSessions),
         identifiedSessionCount,
         activeSubagentThreads: observedCount(concurrency?.activeSubagentThreads),
         inFlightRequests: observedCount(runtime.inFlightRequestCount),

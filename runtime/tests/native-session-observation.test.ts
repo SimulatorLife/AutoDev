@@ -469,6 +469,18 @@ test("a hook reads the host's own transcript for the served model and provider",
     assert.deepEqual(transcriptServing(path.join(directory.path, "missing.jsonl")), { model: null, provider: null });
 });
 
+test("compacting a conversation does not restart its session", () => {
+    const start = (source: string) =>
+        nativeHookObservation(
+            JSON.stringify({ session_id: "session-789", hook_event_name: "SessionStart", source }),
+            "start",
+            { CLAUDECODE: "1" },
+            []
+        );
+    for (const source of ["startup", "resume", "clear"]) assert.equal(start(source)?.event, "start", source);
+    assert.equal(start("compact"), null);
+});
+
 test("only a request under the user's own Claude login occupies the claude provider", () => {
     using directory = mkdtempDisposableSync(path.join(tmpdir(), "autodev-native-route-"));
     const transcript = path.join(directory.path, "session.jsonl");

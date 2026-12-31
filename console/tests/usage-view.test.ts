@@ -442,10 +442,9 @@ test("Usage active-session stats and detail use the shared section spacing", () 
         React.createElement(UsageView, {
             selection: { range: "ACTIVE_SESSIONS", values: {} },
             activeSessions: {
-                schema: "autodev-usage-active-sessions-v3",
+                schema: "autodev-usage-active-sessions-v4",
                 lifecycle: "ready",
                 lifecycleChangedAt: "2026-10-01T12:00:00.000Z",
-                activeSessions: 4,
                 identifiedSessionCount: 4,
                 activeSubagentThreads: 1,
                 inFlightRequests: 0,
@@ -502,9 +501,11 @@ test("Usage active-session stats and detail use the shared section spacing", () 
     assert.doesNotMatch(markup, />session-fixture-a</u);
     assert.doesNotMatch(markup, />abc</u);
     assert.match(markup, /sessionId=session-fixture-a/u);
-    assert.match(markup, /Live Runtime sessions/u);
+    assert.match(markup, /aria-label="Active sessions"/u);
     assert.match(markup, /ChatGPT \(plugin\)/u);
-    assert.match(markup, /tool idle/u);
+    // One count, of the sessions the list shows.
+    assert.match(markup, /Active Sessions<\/dt><\/div><dd[^>]*><div[^>]*><span[^>]*>4</u);
+    for (const activity of ["Working", "Running a tool", "Resumed", "No tool running"]) assert.ok(markup.includes(`>${activity}<`), activity);
     assert.match(markup, /opencli-chatgpt/u);
     for (const value of ["Client", "Provider", "Model", "Role", "Codex app", "codex exec", "claude", "opus", "orchestrator"]) {
         assert.match(markup, new RegExp(value, "u"));
@@ -1165,10 +1166,9 @@ test("UsageView separates root launches from child delegations and marks pre-sel
 
 test("UsageView Active Sessions consumes nativeTaskScopes per session with masked IDs and fails closed on partial or unavailable evidence", () => {
     const activeSessions = {
-        schema: "autodev-usage-active-sessions-v3" as const,
+        schema: "autodev-usage-active-sessions-v4" as const,
         lifecycle: "ready" as const,
         lifecycleChangedAt: "2026-11-29T12:00:00.000Z",
-        activeSessions: 2,
         identifiedSessionCount: 2,
         activeSubagentThreads: 1,
         inFlightRequests: 1,

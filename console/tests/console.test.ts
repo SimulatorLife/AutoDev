@@ -4150,10 +4150,9 @@ test("a measured zero and an unreported counter stay different readings", () => 
         React.createElement(UsageView, {
             selection: { range: "ACTIVE_SESSIONS", values: {} },
             activeSessions: {
-                schema: "autodev-usage-active-sessions-v3",
+                schema: "autodev-usage-active-sessions-v4",
                 lifecycle: "ready",
                 lifecycleChangedAt: "2026-10-01T12:00:00.000Z",
-                activeSessions: 0,
                 identifiedSessionCount: 0,
                 activeSubagentThreads: 0,
                 inFlightRequests: 0,
@@ -4171,10 +4170,9 @@ test("a measured zero and an unreported counter stay different readings", () => 
         React.createElement(UsageView, {
             selection: { range: "ACTIVE_SESSIONS", values: {} },
             activeSessions: {
-                schema: "autodev-usage-active-sessions-v3",
+                schema: "autodev-usage-active-sessions-v4",
                 lifecycle: "ready",
                 lifecycleChangedAt: "2026-10-01T12:00:00.000Z",
-                activeSessions: null,
                 identifiedSessionCount: null,
                 activeSubagentThreads: null,
                 inFlightRequests: null,
@@ -4248,10 +4246,9 @@ test("live session state projects Runtime counters without inventing defaults", 
             }
         }),
         {
-            schema: "autodev-usage-active-sessions-v3",
+            schema: "autodev-usage-active-sessions-v4",
             lifecycle: "ready",
             lifecycleChangedAt: "2026-10-01T12:00:00.000Z",
-            activeSessions: 3,
             identifiedSessionCount: 3,
             activeSubagentThreads: 1,
             inFlightRequests: 2,
@@ -4290,15 +4287,7 @@ test("live session state projects Runtime counters without inventing defaults", 
     );
 
     // A counter the Runtime never measured is null, not 0.
-    const scalarWithoutIdentity = activeSessionsFromRuntime({
-        ...base,
-        concurrency: { activeSessions: 3 }
-    });
-    assert.equal(scalarWithoutIdentity.activeSessions, 3);
-    assert.equal(scalarWithoutIdentity.sessionIdentities, null);
-
     const unreported = activeSessionsFromRuntime({ ...base, concurrency: {} });
-    assert.equal(unreported.activeSessions, null);
     assert.equal(unreported.activeSubagentThreads, null);
     assert.equal(unreported.sessionIdentities, null);
     assert.equal(unreported.identifiedSessionCount, null);
@@ -4324,7 +4313,6 @@ test("live session state projects Runtime counters without inventing defaults", 
         }
     });
     assert.equal(partlyAttributed.identifiedSessionCount, 1);
-    assert.equal(partlyAttributed.activeSessions, 3);
     assert.equal(partlyAttributed.unattributedLiveActivityCount, 2);
 });
 
@@ -13905,7 +13893,7 @@ test("AgentsView reports runtime counters as unobserved instead of zero", () => 
         })
     );
     assert.match(markup, /data-section="runtime-health"/);
-    for (const label of ["Session Concurrency Limit", "Active Subagent Threads", "Active Sessions", "Total Denials"]) {
+    for (const label of ["Session Concurrency Limit", "Active Subagent Threads", "Sessions Running Subagents", "Total Denials"]) {
         const start = markup.indexOf(label);
         assert.ok(start > 0, `${label} must be rendered`);
         const cell = markup.slice(start, start + 400);

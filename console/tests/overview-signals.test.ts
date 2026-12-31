@@ -235,10 +235,9 @@ const OK_DATA: OverviewData = {
         status: "ok",
         data: {
             activeSessions: {
-                schema: "autodev-usage-active-sessions-v3",
+                schema: "autodev-usage-active-sessions-v4",
                 lifecycle: "ready",
                 lifecycleChangedAt: null,
-                activeSessions: 4,
                 identifiedSessionCount: 2,
                 activeSubagentThreads: 5,
                 inFlightRequests: 0,
@@ -554,7 +553,6 @@ test("readOverview reads each source once, in parallel, and projects values", as
     assert.equal(data.liveActivity.status, "ok");
     if (data.liveActivity.status === "ok") {
         // Observed zero stays zero; a missing agent source stays null.
-        assert.equal(data.liveActivity.data.activeSessions.activeSessions, 0);
         assert.equal(data.liveActivity.data.activeSessions.activeSubagentThreads, 3);
         assert.equal(data.liveActivity.data.liveAgents, null);
     }

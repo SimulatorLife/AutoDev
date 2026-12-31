@@ -110,7 +110,7 @@ export function LiveRuntimeHealthGrid({ initialRuntime, children }: LiveRuntimeH
         React.createElement(DetailValue, { label: "In-Flight Requests" }, observedCount(runtime?.inFlightRequestCount)),
         React.createElement(DetailValue, { label: "Active Subagent Threads" }, observedCount(concurrency?.activeSubagentThreads)),
         React.createElement(DetailValue, { label: "Session Concurrency Limit", rowClassName: "sm:col-span-2", valueClassName: null }, children),
-        React.createElement(DetailValue, { label: "Active Sessions" }, observedCount(concurrency?.activeSessions)),
+        React.createElement(DetailValue, { label: "Sessions Running Subagents" }, observedCount(concurrency?.activeSessions)),
         React.createElement(DetailValue, { label: "Total Denials" }, observedCount(concurrency?.denials)),
         React.createElement(
             DetailValue,

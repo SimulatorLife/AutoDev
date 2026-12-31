@@ -292,15 +292,12 @@ unreachable counter indistinguishable from an idle Runtime, which is the one
 reading the Console must never synthesize.
 */
 export interface UsageActiveSessions {
-    readonly schema: "autodev-usage-active-sessions-v3";
+    readonly schema: "autodev-usage-active-sessions-v4";
     readonly lifecycle: "ready" | "draining" | null;
     readonly lifecycleChangedAt: string | null;
     /**
-  The Runtime concurrency active-session scalar; `null` when not observed.
-  */
-    readonly activeSessions: number | null;
-    /**
-  Exact number of distinct source-confirmed IDs, even if the row list truncates.
+  How many sessions are running: distinct reported IDs, exact even when the
+  row list is cut. `null` when not observed.
   */
     readonly identifiedSessionCount: number | null;
     /**

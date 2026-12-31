@@ -293,7 +293,7 @@ export function nativeHookObservation(
             return parsed.success ? parsed.data : null;
         }
     }
-    if (event === undefined) return null;
+    if (event === undefined || isCompactionStart(event, payload)) return null;
     const client = declared ?? (environment.CLAUDECODE === "1" || environment.CLAUDE_CODE_ENTRYPOINT ? "claude_code" : null);
     if (!client) return null;
     // A payload names the model only on some events (Claude Code: session
@@ -309,6 +309,15 @@ export function nativeHookObservation(
         ...hostAgent
     });
     return parsed.success ? parsed.data : null;
+}
+
+/**
+Hosts also report a session start once they have compacted a conversation.
+That starts nothing: a turn that was running still is, and an idle session
+stays idle, so the session keeps the state it had.
+*/
+function isCompactionStart(event: NativeSessionObservation["event"], payload: Readonly<Record<string, unknown>>): boolean {
+    return event === "start" && payload.source === "compact";
 }
 
 const CODEX_ROOT_HOOK_EVENT = { start: "SessionStart", prompt: "UserPromptSubmit", stop: "Stop", end: "SessionEnd" } as const;
@@ -330,7 +339,7 @@ export function nativeCodexHookObservation(
         payload.hook_event_name !== CODEX_ROOT_HOOK_EVENT[event] ||
         payload.agent_id !== undefined ||
         payload.agent_type !== undefined ||
-        (event === "start" && payload.source === "compact")
+        isCompactionStart(event, payload)
     )
         return null;
     const parsed = nativeCodexHookObservationSchema.safeParse({

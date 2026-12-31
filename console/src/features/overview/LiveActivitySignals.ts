@@ -5,9 +5,8 @@ import React from "react";
 
 import { runtimeLiveActiveSessions, runtimeLiveCounts } from "../../components/runtime-live/runtime-live-projection.ts";
 import { useRuntimeLiveProjection } from "../../components/runtime-live/RuntimeLiveProjectionProvider.ts";
-import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
 import { DataTable } from "../../components/tables/DataTable.ts";
-import { liveSessionColumns, type UsageActiveSessionIdentity } from "../../components/tables/live-session-columns.ts";
+import { liveSessionColumns, liveSessionCountLabel, type UsageActiveSessionIdentity } from "../../components/tables/live-session-columns.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import { count, fact, facts, WARNING_CLASS } from "./overview-facts.ts";
 
@@ -42,18 +41,17 @@ export function LiveActivitySignals({ initialActiveSessions, initialLiveAgents }
     const liveAgents = polledCounts === undefined ? initialLiveAgents : polledCounts;
     const identities = activeSessions.sessionIdentities;
     const unattributed = activeSessions.unattributedLiveActivityCount;
-    const sessionCount = activeSessions.identifiedSessionCount;
-    const sessionCountLabel = count(sessionCount);
     const identityCountLabel = count(identities?.length);
     const runningAgentCountLabel = count(liveAgents?.count);
     const subagentThreadCountLabel = count(activeSessions.activeSubagentThreads);
     const inFlightRequestCountLabel = count(activeSessions.inFlightRequests);
+    const sessionCountLabel = liveSessionCountLabel(activeSessions);
     const isIncomplete = unattributed !== null && unattributed > 0;
     return h(
         React.Fragment,
         null,
         facts([
-            fact("Sessions", sessionCount === null ? NOT_OBSERVED_LABEL : isIncomplete ? `${sessionCountLabel}+` : sessionCountLabel),
+            fact("Sessions", sessionCountLabel),
             fact("Running agents", runningAgentCountLabel),
             fact("Subagent threads", subagentThreadCountLabel),
             fact("In-flight requests", inFlightRequestCountLabel)
@@ -61,7 +59,7 @@ export function LiveActivitySignals({ initialActiveSessions, initialLiveAgents }
         activeSessions.lifecycle === "draining" ? h("p", { className: WARNING_CLASS }, "Runtime draining") : null,
         isIncomplete ? h("p", { className: WARNING_CLASS }, "Some activity has no session ID.") : null,
         activeSessions.sessionIdentitiesPartial
-            ? h("p", { className: WARNING_CLASS }, `Showing ${identityCountLabel} of ${sessionCountLabel} sessions.`)
+            ? h("p", { className: WARNING_CLASS }, `Showing ${identityCountLabel} of ${count(activeSessions.identifiedSessionCount)} sessions.`)
             : null,
         identities === null
             ? h("p", { className: MUTED_META_CLASS }, "Session list unavailable.")

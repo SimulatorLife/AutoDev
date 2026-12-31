@@ -4,7 +4,7 @@ import React from "react";
 
 import { agentDetailHref, modelPath, providerPath } from "../../lib/routes.ts";
 import { EntityLink, SessionIdentityLink } from "../navigation/EntityLink.ts";
-import { NOT_OBSERVED_VALUE } from "../status/StatusBadge.ts";
+import { NOT_OBSERVED_LABEL, NOT_OBSERVED_VALUE } from "../status/StatusBadge.ts";
 import { InstantDisplay } from "../ui/InstantDisplay.ts";
 import type { DataTableFeatures } from "./DataTable.ts";
 
@@ -41,12 +41,31 @@ function isPluginObservedChatgpt(session: UsageActiveSessionIdentity): boolean {
     return session.clientSurface === "chatgpt" && isChatgptObservedSessionId(session.sessionId);
 }
 
+/**
+How many sessions are running, as every page states it. Activity that carries
+no session ID belongs to a session the list cannot show, so the count reads as
+a lower bound.
+*/
+export function liveSessionCountLabel(active: UsageActiveSessions): string {
+    if (active.identifiedSessionCount === null) return NOT_OBSERVED_LABEL;
+    const label = active.identifiedSessionCount.toLocaleString("en-US");
+    return (active.unattributedLiveActivityCount ?? 0) > 0 ? `${label}+` : label;
+}
+
+const ACTIVITY_LABELS = {
+    active: "Working",
+    tool_wait: "Running a tool",
+    user_wait: "Waiting for you",
+    subagent_wait: "Waiting for subagents",
+    resumed: "Resumed"
+} as const satisfies Record<UsageActiveSessionIdentity["state"], string>;
+
 function liveSessionActivity(session: UsageActiveSessionIdentity): string {
     if (isPluginObservedChatgpt(session)) {
-        if (session.state === "user_wait") return "tool idle";
-        if (session.state === "active") return "tool active";
+        if (session.state === "user_wait") return "No tool running";
+        if (session.state === "active") return "Running a tool";
     }
-    return session.state.replaceAll("_", " ");
+    return ACTIVITY_LABELS[session.state];
 }
 
 export function liveSessionColumns(

@@ -68,10 +68,9 @@ const RUNTIME_STATUS: ControlApiRuntimeResponse = {
 };
 
 const ACTIVE_SESSIONS: UsageActiveSessions = {
-    schema: "autodev-usage-active-sessions-v3",
+    schema: "autodev-usage-active-sessions-v4",
     lifecycle: "ready",
     lifecycleChangedAt: "2026-02-01T00:00:00.000Z",
-    activeSessions: 2,
     identifiedSessionCount: null,
     activeSubagentThreads: 1,
     inFlightRequests: 3,
@@ -229,8 +228,7 @@ test("the live-projection endpoint answers with the Runtime's own projection, an
     const projection = expectOk(body);
     assert.equal(projection.runtime.schema, "autodev-control-runtime-v3", "the projection carries the Runtime's own validated answer");
     assert.equal(projection.runtime.liveAgents?.count, 2);
-    assert.equal(projection.activeSessions.schema, "autodev-usage-active-sessions-v3");
-    assert.equal(projection.activeSessions.activeSessions, 2);
+    assert.equal(projection.activeSessions.schema, "autodev-usage-active-sessions-v4");
     assert.equal(Number.isFinite(new Date(projection.observedAt).getTime()), true, "the projection says when the Console read the Runtime");
     assert.equal(
         new Date(projection.observedAt).getTime() >= readAt - 1000,

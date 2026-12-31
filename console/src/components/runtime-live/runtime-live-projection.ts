@@ -114,7 +114,6 @@ function isActiveSessions(value: unknown): value is UsageActiveSessions {
     if (!isRecord(value)) return false;
     return (
         typeof value.schema === "string" &&
-        (value.activeSessions === null || typeof value.activeSessions === "number") &&
         (value.identifiedSessionCount === null || typeof value.identifiedSessionCount === "number") &&
         (value.activeSubagentThreads === null || typeof value.activeSubagentThreads === "number") &&
         (value.inFlightRequests === null || typeof value.inFlightRequests === "number")
