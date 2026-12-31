@@ -189,7 +189,7 @@ test("a wildcard grant names no tool and stays text", () => {
         })
     );
 
-    assert.ok(markup.includes(">*<"), "the wildcard grant is shown");
+    assert.ok(markup.includes(">All tools<"), "the wildcard grant is shown as what it means");
     assert.ok(!markup.includes('href="/tools/mcp__filesystem%20server__*"'), "the wildcard grant opens no page");
 });
 

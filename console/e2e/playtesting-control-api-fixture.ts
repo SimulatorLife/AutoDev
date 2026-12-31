@@ -4171,7 +4171,7 @@ function didHandleAgentAndSkillCatalogRead(url: URL, response: ServerResponse): 
             sourceText: FIXTURE_PERMISSION_SOURCE,
             policyStatus: "valid",
             policyReason: null,
-            applied: null,
+            applied: { approvalPolicy: "never", webSearch: permissionPolicy.webSearch, approvalsReviewer: permissionPolicy.approvalsReviewer },
             appliedSource: "/fixture/codex/config.toml",
             policy: {
                 approvalPolicy: permissionPolicy.approvalPolicy,

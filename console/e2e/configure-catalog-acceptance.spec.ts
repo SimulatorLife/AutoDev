@@ -163,6 +163,7 @@ for (const { path, pattern } of [
 test("the Permissions list shows the policy and the role capability matrix", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/permissions");
+    await waitForPageContent(page);
 
     const policy = page.getByRole("region", { name: "Permission Policy" });
     await expect(policy.getByText("on-request", { exact: true })).toBeVisible();
@@ -173,7 +174,22 @@ test("the Permissions list shows the policy and the role capability matrix", asy
     // The capability matrix is a real projection: a role's reach into an MCP
     // server is not permission to call everything on it.
     await expect(page.getByRole("heading", { name: "Effective Role Capability Matrix" })).toBeVisible();
-    await expect(page.locator('[data-tool-role="default"]')).toBeVisible();
-    await expect(page.locator('[data-tool-role="default"] [data-tool-server="lsp"]')).toBeVisible();
+    // The applied value stands beside the declared one it differs from.
+    await expect(policy.locator('[data-policy-difference="approvalPolicy"]')).toHaveText("Applied now: never");
+
+    // Roles open one at a time, by keyboard as well.
+    const grants = page.locator('[data-role-grants="default"]');
+    const lsp = grants.locator('[data-tool-server="lsp"]');
+    await expect(lsp).toBeHidden();
+    await grants.locator("summary").focus();
+    await page.keyboard.press("Enter");
+    await expect(lsp.getByRole("link", { name: "Open tool lsp_goto_definition" })).toBeVisible();
+
+    // A search is an address, and it opens what it matched.
+    await page.getByRole("searchbox", { name: "Search grants" }).fill("goto");
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/\/permissions\?q=goto$/u);
+    await expect(lsp).toBeVisible();
+    await expect(page.locator('[data-role-grants="worker"]')).toHaveCount(0);
     expect(await doesDocumentFitViewport(page)).toBe(true);
 });

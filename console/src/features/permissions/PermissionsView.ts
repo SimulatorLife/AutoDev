@@ -10,10 +10,11 @@ import { EntityLink } from "../../components/navigation/EntityLink.ts";
 import { DetailGrid, DetailValue, StatGrid } from "../../components/panels/DetailGrid.ts";
 import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
 import { Tag } from "../../components/status/Tag.ts";
-import { Chip, CHIP_TONE_CLASS, chipList } from "../../components/tables/Chips.ts";
+import { CHIP_TONE_CLASS } from "../../components/tables/Chips.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
-import { MONO_ID_CLASS, MONO_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
-import { agentDetailHref, mcpDetailHref, mcpToolPath, skillDetailHref } from "../../lib/routes.ts";
+import { MONO_ID_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
+import { agentDetailHref } from "../../lib/routes.ts";
+import { RoleGrants, serverGrantSummary, skillGrantSummary, toolGrantSummary } from "./RoleGrants.ts";
 
 export interface PermissionsViewProperties {
     /**
@@ -58,28 +59,60 @@ export interface PermissionsViewProperties {
   empty matrix set is a different claim from a contract nobody read.
   */
     readonly executionContractObserved: boolean;
+    /**
+    The grant search in the address, or an empty string.
+    */
+    readonly grantQuery?: string | undefined;
 }
 
 function accessLabel(readOnly: RoleCapabilityMatrix["readOnly"]): string {
     return readOnly ? "Read-only" : "Read / Write";
 }
 
+interface PolicyField {
+    readonly key: keyof PermissionPolicy;
+    readonly label: string;
+    readonly text: (policy: PermissionPolicy) => string;
+}
+
+const POLICY_FIELDS: readonly PolicyField[] = [
+    { key: "approvalPolicy", label: "Approval policy", text: (policy) => policy.approvalPolicy },
+    { key: "approvalsReviewer", label: "Approvals reviewer", text: (policy) => policy.approvalsReviewer },
+    { key: "webSearch", label: "Web search", text: (policy) => (policy.webSearch ? "Enabled" : "Disabled") }
+];
+
 /**
 How the applied state reads.
 
-The canonical source and the composed configuration are two facts, and the
-page says which of them it is showing. A policy that was written and never
-composed is pending: the operator's change is recorded and the product is
-not running it yet.
+The canonical source and the composed configuration are two facts. A policy
+that was written and never composed is pending. A composed configuration nobody
+could read is not observed, which says nothing about whether it matches.
 */
-function appliedStateLabel(policy: PermissionPolicy | null, applied: PermissionPolicy | null): string {
-    if (policy === null) return NOT_OBSERVED_LABEL;
-    if (applied === null) return "Pending";
-    const isSame =
-        applied.approvalPolicy === policy.approvalPolicy &&
-        applied.approvalsReviewer === policy.approvalsReviewer &&
-        applied.webSearch === policy.webSearch;
-    return isSame ? "Converged" : "Pending";
+function appliedState(policy: PermissionPolicy | null, applied: PermissionPolicy | null): { readonly value: string; readonly detail: string | null } {
+    if (policy === null || applied === null) return { value: NOT_OBSERVED_LABEL, detail: null };
+    const differing = POLICY_FIELDS.filter(({ key }) => applied[key] !== policy[key]);
+    return differing.length === 0
+        ? { value: "Converged", detail: null }
+        : { value: "Pending", detail: `Not applied yet: ${differing.map(({ label }) => label.toLowerCase()).join(", ")}` };
+}
+
+/**
+One declared value, with the applied one beside it when the two differ.
+*/
+function policyValue(field: PolicyField, policy: PermissionPolicy | null, applied: PermissionPolicy | null): React.JSX.Element {
+    const isDifferent = policy !== null && applied !== null && applied[field.key] !== policy[field.key];
+    return React.createElement(
+        DetailValue,
+        { key: field.key, label: field.label },
+        policy === null ? NOT_OBSERVED_LABEL : isDifferent ? React.createElement("span", null, field.text(policy)) : field.text(policy),
+        isDifferent
+            ? React.createElement(
+                  "span",
+                  { className: "mt-1 block text-xs text-warning", "data-policy-difference": field.key },
+                  `Applied now: ${field.text(applied)}`
+              )
+            : null
+    );
 }
 
 export function PermissionsView({
@@ -91,7 +124,8 @@ export function PermissionsView({
     applied,
     appliedSource,
     roleMatrices,
-    executionContractObserved
+    executionContractObserved,
+    grantQuery = ""
 }: PermissionsViewProperties): React.JSX.Element {
     const columns: ColumnDef<DataTableFeatures, RoleCapabilityMatrix>[] = [
         {
@@ -118,50 +152,31 @@ export function PermissionsView({
             }
         },
         {
-            id: "mcps",
-            header: "Allowed MCP Servers",
-            cell: ({ row: { original: r } }) =>
-                chipList({
-                    items: r.allowedMcpServers,
-                    // The chip keeps its shape and becomes the link: a name that
-                    // opens the server's page is still a chip, and the chip's own
-                    // tone is the resting colour.
-                    renderItem: (server) => React.createElement(Chip, { href: mcpDetailHref(server), label: `Open MCP server ${server}` }, server),
-                    emptyLabel: "No MCP servers",
-                    testId: "role-mcps",
-                    className: "font-mono"
-                }),
-            meta: {
-                align: "tokens"
-            }
+            id: "servers",
+            header: "MCP Servers",
+            cell: ({ row: { original: r } }) => serverGrantSummary(r),
+            meta: { weight: 150 }
+        },
+        {
+            id: "tools",
+            header: "MCP Tools",
+            cell: ({ row: { original: r } }) => toolGrantSummary(r),
+            meta: { align: "prose", weight: 260 }
         },
         {
             id: "skills",
-            header: "Allowed Skills",
-            cell: ({ row: { original: r } }) =>
-                chipList({
-                    items: r.allowedSkills,
-                    renderItem: (skill) => React.createElement(Chip, { href: skillDetailHref(skill), label: `Open skill ${skill}` }, skill),
-                    emptyLabel: "No skills",
-                    testId: "role-skills"
-                }),
-            meta: {
-                align: "tokens"
-            }
+            header: "Skills",
+            cell: ({ row: { original: r } }) => skillGrantSummary(r),
+            meta: { weight: 120 }
         }
     ];
 
-    const policyValues = React.createElement(
-        DetailGrid,
-        { columns: 3 },
-        React.createElement(DetailValue, { label: "Approval policy" }, policy?.approvalPolicy ?? NOT_OBSERVED_LABEL),
-        React.createElement(DetailValue, { label: "Approvals reviewer" }, policy?.approvalsReviewer ?? NOT_OBSERVED_LABEL),
-        React.createElement(DetailValue, { label: "Web search" }, policy === null ? NOT_OBSERVED_LABEL : policy.webSearch ? "Enabled" : "Disabled")
-    );
+    const policyValues = React.createElement(DetailGrid, { columns: 3 }, ...POLICY_FIELDS.map((field) => policyValue(field, policy, applied)));
+    const state = appliedState(policy, applied);
     const appliedStateCard = React.createElement(StatCard, {
         title: "Applied State",
-        value: appliedStateLabel(policy, applied),
-        subtitle: applied === null ? NOT_OBSERVED_LABEL : appliedSource
+        value: state.value,
+        subtitle: state.detail ?? (applied === null ? `${appliedSource} was not read` : appliedSource)
     });
     const canonicalSourceCard = React.createElement(StatCard, {
         title: "Canonical Source",
@@ -234,102 +249,6 @@ export function PermissionsView({
                 label: "Effective role capability matrix"
             })
         ),
-        // Below the matrix rather than as a fifth column: a role's tool grants run
-        // to a dozen names per server, and the Console measures every table header
-        // against a browser-measured minimum that cannot be produced here. The
-        // question this section answers -- may this role call *this* tool -- needs
-        // the vertical room anyway.
-        React.createElement(RoleToolExposure, {
-            roleMatrices,
-            executionContractObserved
-        })
-    );
-}
-
-/**
-Which tools each role may call on each server it can reach.
-
-The matrix above names the servers; this names the tools inside them.
-Omitting the second half did not read as "not reported" -- it read as
-unrestricted, because a role listed against `lsp` looked like a role that may
-call all of it.
-
-A role with no grants gets an explicit line rather than a missing entry,
-because "reaches no MCP tools" and "its grants were not reported" must not
-look alike.
-*/
-function RoleToolExposure({
-    roleMatrices,
-    executionContractObserved
-}: {
-    readonly roleMatrices: readonly RoleCapabilityMatrix[];
-    readonly executionContractObserved: boolean;
-}): React.JSX.Element {
-    const granted = roleMatrices.filter((role) => Object.keys(role.allowedMcpTools).length > 0);
-    return React.createElement(
-        "section",
-        {
-            className: "flex flex-col gap-3",
-            "data-testid": "role-tool-exposure"
-        },
-        React.createElement("h2", { className: SECTION_HEADING_CLASS }, "Role Tool Exposure"),
-        granted.length === 0
-            ? React.createElement(
-                  "p",
-                  { className: MUTED_TEXT_CLASS },
-                  // The grants are the execution contract's, and a contract nobody read
-                  // grants nothing to everybody. "No role has a grant" and "the grants
-                  // were not read" are different claims.
-                  executionContractObserved
-                      ? "No role has an MCP tool grant recorded in the execution contract."
-                      : "The execution contract was not read, so no MCP tool grants are known."
-              )
-            : React.createElement(
-                  "ul",
-                  { className: "flex flex-col gap-3" },
-                  granted.map((role) =>
-                      React.createElement(
-                          "li",
-                          {
-                              key: role.role,
-                              className: "flex flex-col gap-2",
-                              "data-tool-role": role.role
-                          },
-                          React.createElement(EntityLink, { href: agentDetailHref(role.role), className: MONO_ID_CLASS }, role.role),
-                          React.createElement(
-                              "div",
-                              { className: "flex flex-col gap-1.5" },
-                              Object.entries(role.allowedMcpTools).map(([server, names]) =>
-                                  React.createElement(
-                                      "div",
-                                      {
-                                          key: server,
-                                          className: "flex flex-wrap items-baseline gap-x-3 gap-y-1",
-                                          "data-tool-server": server
-                                      },
-                                      React.createElement(EntityLink, { href: mcpDetailHref(server), className: MONO_META_CLASS }, server),
-                                      chipList({
-                                          items: names,
-                                          // `*` is the contract's way of saying "every tool on
-                                          // this server". It names no tool, so there is no
-                                          // page to open and it stays text.
-                                          renderItem: (tool) =>
-                                              React.createElement(
-                                                  Chip,
-                                                  { href: tool === "*" ? undefined : mcpToolPath(server, tool), label: `Open tool ${tool}` },
-                                                  tool
-                                              ),
-                                          // Empty is a real grant state: the contract named this
-                                          // server for the role with no tools on it.
-                                          emptyLabel: "No tools on this server",
-                                          testId: "role-mcp-tools",
-                                          className: "font-mono"
-                                      })
-                                  )
-                              )
-                          )
-                      )
-                  )
-              )
+        React.createElement(RoleGrants, { roleMatrices, executionContractObserved, query: grantQuery })
     );
 }

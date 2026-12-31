@@ -11554,7 +11554,7 @@ test("the policy shows the canonical value the repository states", () => {
             })
         );
         assert.match(markup, new RegExp(`>${approvalPolicy}<`, "u"));
-        assert.doesNotMatch(markup, /<form|<select|name="expectedRevision"/u);
+        assert.doesNotMatch(markup, /method="POST"|<select|name="expectedRevision"/iu);
     }
 });
 
@@ -16928,15 +16928,15 @@ test("the permissions page answers which tools a role may call, not only which s
 
     // The server list alone used to be the whole answer, and a role named
     // against `lsp` read as a role that may call all of it.
-    assert.match(markup, /Role Tool Exposure/u);
-    assert.match(markup, /data-tool-role="worker"/u);
+    assert.match(markup, /Role Grants/u);
+    assert.match(markup, /data-role-grants="worker"/u);
     assert.match(markup, /lsp_find_symbol/u);
     assert.match(markup, /lsp_goto_definition/u);
     // A server named with an empty grant is shown as such, not omitted.
     assert.match(markup, /No tools on this server/u);
     // A role with no grants at all is absent from the section rather than listed
     // with nothing, and the section says so when no role has one.
-    assert.doesNotMatch(markup, /data-tool-role="orchestrator"/u);
+    assert.doesNotMatch(markup, /data-role-grants="orchestrator"/u);
 });
 
 test("the permissions view says the execution contract was not read", () => {
@@ -16966,7 +16966,7 @@ test("the permissions view says the execution contract was not read", () => {
         })
     );
     assert.match(unobserved, /The execution contract was not read, so no role capability matrix is known\./u);
-    assert.match(unobserved, /The execution contract was not read, so no MCP tool grants are known\./u);
+    assert.match(unobserved, /The execution contract was not read, so no role grants are known\./u);
 
     const observed = renderToStaticMarkup(
         React.createElement(PermissionsView, {
@@ -16976,10 +16976,10 @@ test("the permissions view says the execution contract was not read", () => {
         })
     );
     assert.match(observed, /No role capability matrices were observed\./u);
-    assert.match(observed, /No role has an MCP tool grant recorded in the execution contract\./u);
+    assert.match(observed, /No role has a grant recorded in the execution contract\./u);
 });
 
-test("a permissions page where no role has a tool grant says so instead of rendering an empty list", () => {
+test("a role that reaches a server with no recorded tool grant says so instead of hiding the server", () => {
     const { policy, policyStatus, policyReason, revision, applied, appliedSource, roleMatrices } = permissionsFromControlApi({
         schema: "autodev-control-permissions-v2",
         executionContractObserved: true,
@@ -17019,10 +17019,8 @@ test("a permissions page where no role has a tool grant says so instead of rende
             sourceText: null
         })
     );
-    assert.match(markup, /No role has an MCP tool grant recorded/u);
-    // Reaching a server is still reported: this role does reach `lsp`, and the
-    // page must not hide that in order to be consistent about the tools.
-    assert.match(markup, /lsp/u);
+    assert.match(markup, /data-tool-server="lsp"/u);
+    assert.match(markup, /No tool grant recorded/u);
 });
 
 test("a permissions payload whose tool grants are unreadable fails closed", async () => {

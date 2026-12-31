@@ -3,7 +3,7 @@ import React from "react";
 
 import { ResourceUnavailable } from "../../src/components/status/ResourceUnavailable.ts";
 import { PermissionsView } from "../../src/features/permissions/index.ts";
-import { PERMISSIONS_PATH } from "../../src/lib/routes.ts";
+import { PERMISSIONS_PATH, type RawQueryValue, singleQueryValue } from "../../src/lib/routes.ts";
 import { controlApiFailureCode, fetchPermissions } from "../../src/lib/server/control-api.ts";
 import { permissionsFromControlApi } from "../../src/lib/server/views.ts";
 import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../_console.ts";
@@ -14,7 +14,12 @@ export const metadata: Metadata = {
     title: "Permissions"
 };
 
-export default async function PermissionsPage(): Promise<React.JSX.Element> {
+interface PermissionsPageProperties {
+    readonly searchParams?: Promise<{ readonly q?: RawQueryValue }>;
+}
+
+export default async function PermissionsPage({ searchParams }: PermissionsPageProperties = {}): Promise<React.JSX.Element> {
+    const query = await searchParams;
     const { section, config } = readNodeContext(PERMISSIONS_PATH);
     if (!config) {
         return React.createElement(ConsolePageShell, { section }, controlApiCredentialUnavailable("permission policy"));
@@ -53,7 +58,8 @@ export default async function PermissionsPage(): Promise<React.JSX.Element> {
             applied,
             appliedSource,
             roleMatrices,
-            executionContractObserved
+            executionContractObserved,
+            grantQuery: singleQueryValue(query?.q) ?? ""
         })
     );
 }
