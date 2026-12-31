@@ -16552,6 +16552,14 @@ test("client behavior stays in explicitly approved interaction islands", () => {
             "Changes workspace immediately while preserving the canonical Run route and clearing workspace-specific filters and selection."
         ],
         [
+            join("src", "features", "playtesting", "PlaytestingSelectionField.ts"),
+            "Submits the sessions named in the address with a filter form, because choosing one changes the address without a server render."
+        ],
+        [
+            join("src", "features", "playtesting", "PlaytestingSelectedSessions.ts"),
+            "Removes sessions from the review selection and keeps the keyboard in the list when a removed row takes its button with it."
+        ],
+        [
             join("src", "features", "playtesting", "PlaytestingSelectionPanel.ts"),
             "Starts an optional bounded review for the sessions selected in the row list; eligibility, the critique cap and receipts come from the Runtime owner."
         ],

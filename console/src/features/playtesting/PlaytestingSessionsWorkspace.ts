@@ -15,7 +15,7 @@ import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { EmptyState } from "../../components/status/EmptyState.ts";
 import { CHECKBOX_CONTROL_CLASS } from "../../components/ui/field-classes.ts";
-import { MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
+import { ACTION_LINK_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import {
     executionStatusBadge,
     gameOutcomeBadge,
@@ -34,7 +34,8 @@ import {
     type PlaytestingScope
 } from "./playtesting-url.ts";
 import { PlaytestingPager } from "./PlaytestingPager.ts";
-import { PlaytestingSelectionPanel } from "./PlaytestingSelectionPanel.ts";
+import { PlaytestingSelectionField } from "./PlaytestingSelectionField.ts";
+import { PLAYTESTING_SELECTION_PANEL_ID, PlaytestingSelectionPanel } from "./PlaytestingSelectionPanel.ts";
 
 const SESSIONS_HEADING_ID = "playtesting-episodes-heading";
 
@@ -80,19 +81,25 @@ function sessionSearchBar(scope: PlaytestingScope): React.JSX.Element {
         submitLabel: "Search",
         submitTestId: "playtesting-session-search",
         dataAttributes: { "data-session-search": "true" },
-        children: React.createElement(FilterSearchField, {
-            name: "q",
-            defaultValue: scope.filters.q ?? "",
-            label: "Search sessions",
-            placeholder: "Session id, batch, target",
-            testId: "playtesting-session-query"
-        })
+        children: React.createElement(
+            React.Fragment,
+            null,
+            React.createElement(FilterSearchField, {
+                name: "q",
+                defaultValue: scope.filters.q ?? "",
+                label: "Search sessions",
+                placeholder: "Session id, batch, target",
+                testId: "playtesting-session-query"
+            }),
+            React.createElement(PlaytestingSelectionField)
+        )
     });
 }
 
 export function PlaytestingSessionsWorkspace({
-    scope,
+    scope: loadedScope,
     rows,
+    selectedElsewhere = [],
     total,
     nextCursor,
     reviews = null,
@@ -101,6 +108,10 @@ export function PlaytestingSessionsWorkspace({
 }: {
     readonly scope: PlaytestingScope;
     readonly rows: readonly PlaytestEpisode[];
+    /**
+  Selected sessions that are not among the rows, as far as they could be read.
+  */
+    readonly selectedElsewhere?: readonly PlaytestEpisode[] | undefined;
     readonly total: number;
     readonly nextCursor: string | null;
     /**
@@ -121,9 +132,12 @@ export function PlaytestingSessionsWorkspace({
   */
     readonly findingCounts?: readonly ControlApiPlaytestingEpisodeFindingCount[] | null | undefined;
 }): React.JSX.Element {
-    const [selectedEpisodeIds, setSelectedEpisodeIds] = useState(scope.selectedEpisodeIds);
-    const [rejectedSelection, setRejectedSelection] = useState(scope.invalidSelection);
-    const [layout, setLayout] = useState<PlaytestingLayout>(scope.layout);
+    const [selectedEpisodeIds, setSelectedEpisodeIds] = useState(loadedScope.selectedEpisodeIds);
+    const [rejectedSelection, setRejectedSelection] = useState(loadedScope.invalidSelection);
+    const [layout, setLayout] = useState<PlaytestingLayout>(loadedScope.layout);
+    // The scope this page was read with, with the choices made since: every
+    // link below keeps the sessions the operator has selected.
+    const scope = useMemo(() => ({ ...loadedScope, layout, selectedEpisodeIds }), [layout, loadedScope, selectedEpisodeIds]);
 
     /**
   What the analyst recorded about each session.
@@ -193,17 +207,9 @@ export function PlaytestingSessionsWorkspace({
     const changeLayout = useCallback(
         (next: PlaytestingLayout) => {
             setLayout(next);
-            globalThis.history.pushState(
-                null,
-                "",
-                playtestingListHref({
-                    ...scope,
-                    layout: next,
-                    selectedEpisodeIds
-                })
-            );
+            globalThis.history.pushState(null, "", playtestingListHref({ ...scope, layout: next }));
         },
-        [scope, selectedEpisodeIds]
+        [scope]
     );
 
     const toggle = useCallback(
@@ -279,7 +285,14 @@ export function PlaytestingSessionsWorkspace({
         "div",
         { className: "flex flex-wrap items-center justify-end gap-3" },
         layoutSwitcher,
-        selectionCount
+        selectionCount,
+        selectedEpisodeIds.length === 0
+            ? null
+            : React.createElement(
+                  NavigationLink,
+                  { href: `${playtestingListHref(scope)}#${PLAYTESTING_SELECTION_PANEL_ID}`, className: `text-sm ${ACTION_LINK_CLASS}` },
+                  "Go to review"
+              )
     );
     // The read is a window. A workspace with more reviews than the read
     // returned has reviews this page never saw, so the list says which
@@ -329,10 +342,11 @@ export function PlaytestingSessionsWorkspace({
                           "li",
                           {
                               key: episode.episodeId,
-                              className:
+                              className: `${
                                   layout === "grid"
-                                      ? "flex min-w-0 flex-col items-start gap-4 rounded-xl border border-border bg-surface p-4"
-                                      : "flex min-w-0 flex-wrap items-center gap-3 rounded-lg border border-border bg-surface p-3 sm:flex-nowrap",
+                                      ? "flex min-w-0 flex-col items-start gap-4 rounded-xl border p-4"
+                                      : "flex min-w-0 flex-wrap items-center gap-3 rounded-lg border p-3 sm:flex-nowrap"
+                              } ${checked ? "border-accent bg-accent/10" : "border-border bg-surface"}`,
                               "data-session-row": episode.episodeId
                           },
                           React.createElement("input", {
@@ -460,6 +474,7 @@ export function PlaytestingSessionsWorkspace({
         React.createElement(PlaytestingSelectionPanel, {
             scope,
             selectedEpisodeIds,
+            episodes: [...rows, ...selectedElsewhere],
             rejectedSelection,
             onSelectionChange: changeSelection
         })

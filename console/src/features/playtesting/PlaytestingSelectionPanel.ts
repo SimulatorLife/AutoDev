@@ -7,6 +7,7 @@ import {
     type ControlApiPlaytestingAnalysesResponse,
     type ControlApiPlaytestingAnalysisDispatchResponse,
     isRecord,
+    type PlaytestEpisode,
     PLAYTESTS_MAX_ANALYSIS_SESSIONS
 } from "@simulatorlife/autodev-core";
 import { isControlApiPlaytestingAnalysisDispatchResponse } from "@simulatorlife/autodev-core/control-api/playtesting-guards";
@@ -23,6 +24,9 @@ import { type AnalystRuns, startAnalystStatusPoll } from "./playtesting-analysis
 import { responseMessage } from "./playtesting-run-messages.ts";
 import type { PlaytestingScope } from "./playtesting-url.ts";
 import { PlaytestingAnalysisResults } from "./PlaytestingAnalysisResults.ts";
+import { PlaytestingSelectedSessions } from "./PlaytestingSelectedSessions.ts";
+
+export const PLAYTESTING_SELECTION_PANEL_ID = "playtesting-analyst-review";
 
 /**
 The response body as JSON, or `null` when the body is not JSON at all.
@@ -102,6 +106,10 @@ export async function performAnalystReviewDispatch(options: {
 export interface PlaytestingSelectionPanelProperties {
     readonly scope: PlaytestingScope;
     readonly selectedEpisodeIds: readonly string[];
+    /**
+  The records of the selected sessions, as far as they could be read.
+  */
+    readonly episodes: readonly PlaytestEpisode[];
     readonly rejectedSelection: boolean;
     readonly onSelectionChange: (episodeIds: readonly string[]) => void;
 }
@@ -109,6 +117,7 @@ export interface PlaytestingSelectionPanelProperties {
 export function PlaytestingSelectionPanel({
     scope,
     selectedEpisodeIds,
+    episodes,
     rejectedSelection,
     onSelectionChange
 }: PlaytestingSelectionPanelProperties): React.JSX.Element {
@@ -200,47 +209,13 @@ export function PlaytestingSelectionPanel({
     const focusedRun = (resultRunId ? runs.find((run) => run.analysisId === resultRunId) : null) ?? result?.analysis ?? runs[0] ?? null;
     const displayedRuns = focusedRun ? [focusedRun, ...runs.filter((run) => run.analysisId !== focusedRun.analysisId)] : runs;
 
-    const selectedSessionsSummary =
-        selectedEpisodeIds.length > 0
-            ? React.createElement(
-                  "div",
-                  { className: "flex flex-wrap items-center gap-2" },
-                  React.createElement(
-                      "ul",
-                      {
-                          className: "flex min-w-0 flex-1 flex-wrap gap-2",
-                          "aria-label": "Sessions selected for analyst review"
-                      },
-                      ...selectedEpisodeIds.map((episodeId) =>
-                          React.createElement(
-                              "li",
-                              {
-                                  key: episodeId,
-                                  className: "max-w-full wrap-anywhere rounded border border-border px-2 py-1 font-mono text-xs",
-                                  title: episodeId
-                              },
-                              episodeId
-                          )
-                      )
-                  ),
-                  React.createElement(
-                      Button,
-                      {
-                          variant: "secondary",
-                          size: "compact",
-                          disabled: pending,
-                          onClick: () => onSelectionChange([])
-                      },
-                      "Clear selection"
-                  )
-              )
-            : React.createElement("p", { className: MUTED_BODY_CLASS }, "Choose a session above to prepare a review.");
-
     return React.createElement(
         "section",
         {
+            id: PLAYTESTING_SELECTION_PANEL_ID,
+            tabIndex: -1,
             "aria-label": "Analyst review",
-            className: LIST_PANEL_CLASS,
+            className: `${LIST_PANEL_CLASS} flex flex-col gap-3`,
             "data-testid": "playtesting-selection",
             "data-selected": String(selectedEpisodeIds.length)
         },
@@ -248,7 +223,7 @@ export function PlaytestingSelectionPanel({
         React.createElement(
             "p",
             { className: MUTED_BODY_CLASS },
-            "Optional read-only review of the selected sessions together: one analyst reads one frozen evidence packet of every eligible session, so the sessions are each other's only cross-session context. Runtime checks eligibility, enforces the approved critique budget, and reports why a session was excluded. This does not run gameplay or turn hypotheses into verified findings."
+            "One analyst reads the selected sessions together. It plays nothing, and what it reports are hypotheses, not verified findings. Runtime applies the approved critique budget and says why it leaves a session out."
         ),
         rejectedSelection
             ? React.createElement(
@@ -261,12 +236,18 @@ export function PlaytestingSelectionPanel({
                   `The shared session selection was rejected. Choose at most ${String(PLAYTESTS_MAX_ANALYSIS_SESSIONS)} sessions; nothing was started.`
               )
             : null,
-        selectedSessionsSummary,
+        React.createElement(PlaytestingSelectedSessions, {
+            selectedEpisodeIds,
+            episodes,
+            disabled: pending,
+            onSelectionChange
+        }),
         React.createElement(
             Button,
             {
                 variant: "secondary",
                 size: "compact",
+                className: "w-fit",
                 // A request that is on its way is a control that is working, not a
                 // control that is unavailable: it stays in the page's focus order so
                 // the operator keeps their place, and a second press is swallowed by

@@ -254,6 +254,28 @@ test("session rows own analyst selection and link directly to diagnosis", () => 
     assert.match(gridHtml, />Loss</u);
 });
 
+test("a selection names its sessions and stays with the list's own links", () => {
+    const current = episode();
+    const elsewhere = { ...current, episodeId: "episode-elsewhere" };
+    const html = renderToStaticMarkup(
+        React.createElement(PlaytestingSessionsWorkspace, {
+            scope: scope({ view: "sessions", sessions: "episode-17,episode-elsewhere,episode-unread" }),
+            rows: [current],
+            selectedElsewhere: [elsewhere],
+            total: 30,
+            nextCursor: "cursor-2"
+        })
+    );
+    assert.match(html, /3 of 4 selected/u);
+    const tray = html.slice(html.indexOf('data-testid="playtesting-selection"'));
+    assert.equal(tray.match(/data-selected-session=/gu)?.length, 3);
+    // Two records were read; the third is shown by id, saying what is missing.
+    assert.equal(tray.match(/<time/gu)?.length, 2);
+    assert.equal(tray.match(/could not be read for this session/gu)?.length, 1);
+    assert.match(html, /border-accent bg-accent\/10" data-session-row="episode-17"/u);
+    assert.match(html, /sessions=episode-17%2Cepisode-elsewhere%2Cepisode-unread&amp;cursor=cursor-2/u);
+});
+
 test("finding witness links open the exact cited step while execution and outcome remain distinct", () => {
     const symptom = { kind: "page-error", text: "Uncaught TypeError: advance is not a function" } as const;
     const identity = playtestFindingIdentity(WORKSPACE, symptom);

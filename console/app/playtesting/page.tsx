@@ -30,6 +30,7 @@ import {
 import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../_console.ts";
 import {
     fetchPlaytestingComparison,
+    fetchPlaytestingEpisode,
     fetchPlaytestingEpisodeFindingCounts,
     fetchPlaytestingEpisodesPage,
     fetchPlaytestingFinding,
@@ -244,11 +245,15 @@ async function loadList(scope: PlaytestingScope, config: ControlApiConfig): Prom
         const rows = result.data.page.rows;
         // The finding counts name the sessions on this page, so they are read
         // once the page is known.
-        const findingCounts = await fetchPlaytestingEpisodeFindingCounts(
-            scope.workspaceId!,
-            rows.map((episode) => episode.episodeId),
-            config
-        );
+        const rowIds = rows.map((episode) => episode.episodeId);
+        const [findingCounts, ...selected] = await Promise.all([
+            fetchPlaytestingEpisodeFindingCounts(scope.workspaceId!, rowIds, config),
+            // A selection outlives the page and filters it was made under, so a
+            // selected session missing from the rows is read by id.
+            ...scope.selectedEpisodeIds
+                .filter((episodeId) => !rowIds.includes(episodeId))
+                .map((episodeId) => fetchPlaytestingEpisode(scope.workspaceId!, episodeId, config))
+        ]);
         return {
             kind: "list",
             runSetup,
@@ -262,7 +267,8 @@ async function loadList(scope: PlaytestingScope, config: ControlApiConfig): Prom
                 // rows without that line, rather than taking the list down with it.
                 reviews: reviews.kind === "ok" ? reviews.data.rows : null,
                 reviewTotal: reviews.kind === "ok" ? reviews.data.total : null,
-                findingCounts: findingCounts.kind === "ok" ? findingCounts.data.counts : null
+                findingCounts: findingCounts.kind === "ok" ? findingCounts.data.counts : null,
+                selectedElsewhere: selected.flatMap((read) => (read.kind === "ok" ? [read.data.record] : []))
             }
         };
     }
@@ -343,7 +349,8 @@ function pageResult(
                       nextCursor: loaded.data.nextCursor,
                       reviews: loaded.data.reviews ?? null,
                       reviewTotal: loaded.data.reviewTotal ?? null,
-                      findingCounts: loaded.data.findingCounts ?? null
+                      findingCounts: loaded.data.findingCounts ?? null,
+                      selectedElsewhere: loaded.data.selectedElsewhere
                   })
                 : undefined;
         content = React.createElement(PlaytestingView, {

@@ -59,6 +59,7 @@ import {
 import { PlaytestingCompare } from "./PlaytestingCompare.ts";
 import { PlaytestingFindingDetail, type PlaytestingIssueDraftState } from "./PlaytestingFindingDetail.ts";
 import { PlaytestingPager } from "./PlaytestingPager.ts";
+import { PlaytestingSelectionField } from "./PlaytestingSelectionField.ts";
 
 /**
 The stack a drawer's sections are laid out in.
@@ -173,6 +174,11 @@ export type PlaytestingListData =
       verified finding when nobody could look.
       */
           readonly findingCounts?: readonly ControlApiPlaytestingEpisodeFindingCount[] | null | undefined;
+          /**
+      Sessions selected for review that are not on this page, as far as they
+      could be read.
+      */
+          readonly selectedElsewhere?: readonly PlaytestEpisode[] | undefined;
       }
     | {
           readonly resource: "findings";
@@ -1431,7 +1437,7 @@ function workspaceFilterForm(scope: PlaytestingScope, fields: ReturnType<typeof 
         action: "/playtesting",
         preserved: playtestingPreservedFields(scope, fields.editable),
         summary: scope.workspaceId ? `Workspace: ${scope.workspaceId}` : "Choose a workspace to read playtest data.",
-        children: React.createElement(React.Fragment, null, ...fields.children)
+        children: React.createElement(React.Fragment, null, ...fields.children, React.createElement(PlaytestingSelectionField))
     });
 }
 

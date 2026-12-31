@@ -68,6 +68,7 @@ test("the Console action starts the bounded read-only analyst role", () => {
         React.createElement(PlaytestingSelectionPanel, {
             scope,
             selectedEpisodeIds: ["episode-1"],
+            episodes: [],
             rejectedSelection: false,
             onSelectionChange: () => {}
         })
@@ -75,8 +76,11 @@ test("the Console action starts the bounded read-only analyst role", () => {
 
     assert.match(markup, /aria-label="Analyst review"/u);
     assert.match(markup, /Analyze the selected session/u);
-    assert.match(markup, /Optional read-only review/u);
-    assert.match(markup, /This does not run gameplay/u);
+    assert.match(markup, /It plays nothing, and what it reports are hypotheses/u);
+    // A selected session whose record was not read is still named and removable.
+    assert.match(markup, /data-selected-session="episode-1"/u);
+    assert.match(markup, /could not be read for this session/u);
+    assert.match(markup, /aria-label="Remove session episode-1 from the review"/u);
     assert.match(markup, /Start analyst review/u);
 });
 
@@ -91,6 +95,7 @@ test("an oversized shareable selection is explicitly rejected without truncation
         React.createElement(PlaytestingSelectionPanel, {
             scope: rejectedScope,
             selectedEpisodeIds: rejectedScope.selectedEpisodeIds,
+            episodes: [],
             rejectedSelection: rejectedScope.invalidSelection,
             onSelectionChange: () => {}
         })

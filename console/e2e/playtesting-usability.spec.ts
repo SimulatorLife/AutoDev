@@ -1,5 +1,7 @@
 import { type APIRequestContext, expect, type Locator, type Page, test } from "@playwright/test";
 
+import { doesDocumentFitViewport, waitForPageContent } from "./acceptance-helpers.ts";
+
 const SESSION_17_URL_PATTERN = /\/playtesting\/sessions\/episode-17\?/u;
 const VISUAL_DEBRIEF_EPISODE_ID = "episode-visual-debrief";
 const VIEW_FINDINGS_PATTERN = /view=findings/u;
@@ -861,6 +863,51 @@ test("sessions selected together are reviewed as one packet, and each links its 
     await expect(page.getByTestId("discovery-analyst-review").getByTestId("discovery-review-sessions")).toContainText(
         "episode-visual-debrief (this session)"
     );
+});
+
+test("a selection survives filters, names every session, and is removed by keyboard or touch", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/playtesting?view=sessions&workspaceId=fixture%2Fgame&sessions=episode-visual-debrief,episode-missing");
+    await waitForPageContent(page);
+    const selected = page.getByRole("list", { name: "Sessions selected for analyst review" });
+    // Neither session is in the list above; one can be read by id and the other cannot.
+    await expect(selected.locator('[data-selected-session="episode-visual-debrief"]').locator("time")).toHaveCount(1);
+    await expect(selected.locator('[data-selected-session="episode-missing"]')).toContainText("could not be read for this session");
+
+    // A session chosen on the page, which the server has not seen, stays through a search.
+    await page.getByRole("checkbox", { name: "Include session episode-17 in analyst review" }).check();
+    await expect(selected.getByRole("listitem")).toHaveCount(3);
+    await page.locator('input[name="q"]').first().fill("episode");
+    await page.locator('input[name="q"]').first().press("Enter");
+    await expect(page).toHaveURL(/q=episode/u);
+    await waitForPageContent(page);
+    expect(new URL(page.url()).searchParams.get("sessions")).toBe("episode-visual-debrief,episode-missing,episode-17");
+    await expect(selected.getByRole("listitem")).toHaveCount(3);
+    await expect(page.locator("[data-session-row='episode-17']").getByRole("checkbox")).toBeChecked();
+    expect(await doesDocumentFitViewport(page)).toBe(true);
+
+    await page.getByRole("button", { name: "Remove session episode-missing from the review" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(selected.getByRole("listitem")).toHaveCount(2);
+    await expect(page.getByRole("group", { name: "Selected sessions" })).toBeFocused();
+    await expect.poll(() => new URL(page.url()).searchParams.get("sessions")).toBe("episode-visual-debrief,episode-17");
+
+    await page.getByRole("button", { name: "Clear selection" }).click();
+    await expect(page.getByTestId("playtesting-selection-count")).toHaveText("0 of 4 selected");
+    await expect.poll(() => new URL(page.url()).searchParams.has("sessions")).toBe(false);
+});
+
+test("pressing the review button twice starts one review", async ({ page }) => {
+    await page.goto("/playtesting?view=sessions&workspaceId=fixture%2Fgame&sessions=episode-17");
+    await waitForPageContent(page);
+    let dispatches = 0;
+    page.on("request", (request) => {
+        if (request.method() === "POST" && request.url().endsWith("/api/playtesting/analyses")) dispatches += 1;
+    });
+    const panel = page.getByRole("region", { name: ANALYST_PANEL_NAME });
+    await panel.getByRole("button", { name: START_ANALYST_REVIEW_LABEL }).dblclick();
+    await expect(panel.getByTestId(ANALYST_RUN_TEST_ID).first()).toBeVisible();
+    expect(dispatches).toBe(1);
 });
 
 test("an oversized shared analyst selection is refused without truncation", async ({ page }) => {
