@@ -31,13 +31,13 @@ The three kinds of assertion that are worth having:
 
 ## Where the expectation comes from
 
-| The test wants to know | Read the expectation from |
-| --- | --- |
-| What a projection contains | The canonical `.rulesync/` source |
-| Which target owns which feature | `rulesync.jsonc`, read through `tests/support/rulesync-config.ts` |
-| Which files a target writes | RuleSync itself, observed by running it |
-| Whether a tracked projection is current | RuleSync's own `--check` mode |
-| What a helper does | A synthetic fixture the test builds |
+| The test wants to know                  | Read the expectation from                                         |
+| --------------------------------------- | ----------------------------------------------------------------- |
+| What a projection contains              | The canonical `.rulesync/` source                                 |
+| Which target owns which feature         | `rulesync.jsonc`, read through `tests/support/rulesync-config.ts` |
+| Which files a target writes             | RuleSync itself, observed by running it                           |
+| Whether a tracked projection is current | RuleSync's own `--check` mode                                     |
+| What a helper does                      | A synthetic fixture the test builds                               |
 
 `tests/support/rulesync-config.ts` is the one place that reads
 `rulesync.jsonc`; `tests/support/skill-document.ts` is the one place that
@@ -76,9 +76,7 @@ assert.ok(headings(body).some((title) => /8-step review procedure/i.test(title))
 
 ```ts
 // Brittle: the test now owns the production inventory.
-assert.deepEqual(permissions.deny, [
-  { tool_name: "bash", matcher: { kind: "command", pattern: "rm -rf *" } }
-]);
+assert.deepEqual(permissions.deny, [{ tool_name: "bash", matcher: { kind: "command", pattern: "rm -rf *" } }]);
 
 // Better: the projection carries the canonical deny list.
 assert.deepEqual(projected, canonicalDenyPatterns(home));
@@ -99,8 +97,8 @@ A translation, a parser, or a renderer is tested with controlled inputs:
 
 ```ts
 assert.deepEqual(toMcodePermissionEntry("Bash(exit 1)", home), {
-  tool_name: "bash",
-  matcher: { kind: "command", pattern: "exit 1" }
+    tool_name: "bash",
+    matcher: { kind: "command", pattern: "exit 1" }
 });
 ```
 
@@ -123,17 +121,17 @@ be derived.
 
 ## Suites
 
-| Suite | Owns |
-| --- | --- |
-| `tests/rulesync-config.test.ts` | The canonical target state, one owner per output tree, and the tracked-projection drift gate |
-| `tests/rulesync-rules.test.ts` | The shared root instructions |
-| `tests/rulesync-skills.test.ts` | The canonical skill source and the projections derived from it |
-| `tests/rulesync-commands.test.ts` | The canonical command catalog and its projections |
-| `tests/rulesync-hooks-shadow.test.ts` | The canonical hook declarations and each client's hook file |
-| `tests/rulesync-permissions-inventory.test.ts` | Who owns the permissions, and what the permission documents must contain |
-| `tests/rulesync-mcp.test.ts` | The canonical MCP catalogue |
-| `tests/support/rulesync-config.ts` | The canonical RuleSync configuration, and the one accessor the suites run RuleSync through |
-| `tests/agent-instructions.test.ts` | One instruction file, and no copies of it |
+| Suite                                          | Owns                                                                                         |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `tests/rulesync-config.test.ts`                | The canonical target state, one owner per output tree, and the tracked-projection drift gate |
+| `tests/rulesync-rules.test.ts`                 | The shared root instructions                                                                 |
+| `tests/rulesync-skills.test.ts`                | The canonical skill source and the projections derived from it                               |
+| `tests/rulesync-commands.test.ts`              | The canonical command catalog and its projections                                            |
+| `tests/rulesync-hooks-shadow.test.ts`          | The canonical hook declarations and each client's hook file                                  |
+| `tests/rulesync-permissions-inventory.test.ts` | Who owns the permissions, and what the permission documents must contain                     |
+| `tests/rulesync-mcp.test.ts`                   | The canonical MCP catalogue                                                                  |
+| `tests/support/rulesync-config.ts`             | The canonical RuleSync configuration, and the one accessor the suites run RuleSync through   |
+| `tests/agent-instructions.test.ts`             | One instruction file, and no copies of it                                                    |
 
 ## Isolation from the operator's live state
 
@@ -165,7 +163,7 @@ The removal is registered with the context rather than written as a `finally` in
 
 1. Edit the source under `.rulesync/`.
 2. Regenerate the projections: `node_modules/.bin/rulesync generate --config
-   rulesync.jsonc`.
+rulesync.jsonc`.
 3. Run the RuleSync suites: `node --test tests/rulesync-*.test.ts`.
 
 Step 2 is what keeps the tracked projections current, and step 3 is what

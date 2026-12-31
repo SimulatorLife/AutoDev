@@ -149,7 +149,8 @@ test("a test file that starts a Router authority isolates itself, however it is 
     }
 
     // The operator's own state, held by a live owner, while a file runs without the preload.
-    using home = mkdtempDisposableSync(path.join(realpathSync(tmpdir()), "ad-live-"));
+    const temporaryRoot = realpathSync(tmpdir());
+    using home = mkdtempDisposableSync(path.join(temporaryRoot, "ad-live-"));
     const recovery = path.join(home.path, ".codex", "codex-router-state.json.specialized-turns");
     mkdirSync(recovery, { recursive: true, mode: 0o700 });
     const evidence = path.join(recovery, "owner-evidence");
