@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 
 import { createWorkspaceLease, inspectCommandLeaseRoots, readCommandLeaseDirectory } from "../src/mcp/commands-main.ts";
+import { HostedCommandIndex, hostedCommandIndexFile } from "../src/mcp/hosted-command-index.ts";
 import { commandsChecks } from "../src/qualification/checks/commands.ts";
 import type { QualificationContext } from "../src/qualification/types.ts";
 
@@ -30,8 +32,8 @@ function fixture(t: TestContext): { context: QualificationContext; cliRun: strin
     };
 }
 
-async function qualify(context: QualificationContext) {
-    const check = commandsChecks.find((candidate) => candidate.id === "commands.receipts");
+async function qualify(context: QualificationContext, id = "commands.receipts") {
+    const check = commandsChecks.find((candidate) => candidate.id === id);
     assert.ok(check);
     return check.run(context);
 }
@@ -184,4 +186,38 @@ test("missing lease roots are untested without creating them, while unsafe or gu
     assert.match(guard.detail ?? "", /1 unresolved/u);
     assert.equal(existsSync(path.join(cliRun, "command-interrupted.lock.recovery")), true);
     assert.equal(existsSync(path.join(cliRun, "command-interrupted.lock")), false);
+});
+
+test("a hosted command scope that cannot be read or has no room is blocked, not healthy", async (t) => {
+    const { context } = fixture(t);
+    // The gateway keeps its records under its own state root, not the CLI's.
+    const gateway = { ...context.environment, AUTODEV_HOME: context.codexHome };
+    const verdict = () => qualify(context, "commands.hosted-capacity");
+    assert.equal((await verdict()).status, "untested");
+    const index = new HostedCommandIndex(hostedCommandIndexFile(gateway, "worker.commands"));
+    const submit = (number: number) => {
+        const key = number.toString(16).padStart(64, "0");
+        index.upsert({
+            key,
+            requestDigest: key,
+            owner: "fixture",
+            toolName: "test",
+            taskId: "",
+            submissionId: randomUUID(),
+            createdAt: Date.now(),
+            expiresAt: Date.now() + 60_000,
+            status: "creating"
+        });
+    };
+    submit(0);
+    assert.equal((await verdict()).status, "passed");
+    for (let number = 1; number < 64; number += 1) submit(number);
+    const full = await verdict();
+    assert.equal(full.status, "blocked");
+    assert.match(full.detail ?? "", /1 full, 0 unreadable\. One holds 64 of 64 unresolved submissions \(64 in progress/u);
+
+    writeFileSync(hostedCommandIndexFile(gateway, "worker.commands"), "{broken", { mode: 0o600 });
+    const unreadable = await verdict();
+    assert.equal(unreadable.status, "blocked");
+    assert.match(unreadable.detail ?? "", /0 full, 1 unreadable/u);
 });

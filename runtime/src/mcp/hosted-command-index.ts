@@ -13,7 +13,7 @@ than truncate it or permit a replay on rollback. Do not roll back such an
 index by discarding retained bindings.
 */
 import { createHash } from "node:crypto";
-import { closeSync, lstatSync } from "node:fs";
+import { closeSync, lstatSync, readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 
 import { isTerminal } from "@modelcontextprotocol/sdk/experimental/tasks/interfaces.js";
@@ -22,7 +22,7 @@ import { tryAcquireDirectoryLease } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
 import { autodevRunDirectory } from "../shared/autodev-home.ts";
-import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
+import { assertPrivateDirectory, ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
 import { isRecordedProcessAlive } from "./command-process-tree.ts";
 import { commandNotAdmittedResult, type HostedRecovery } from "./command-task-store.ts";
 import { COMMAND_NO_PROCESS_LAUNCH_META, commandResultSchema } from "./commands-catalogue.ts";
@@ -39,6 +39,7 @@ what makes a repeated submission key resolve to the original submission
 instead of starting a new run.
 */
 const HOSTED_SUBMISSION_RETENTION_MS = 24 * 60 * 60_000;
+const HOSTED_INDEX_DIRECTORY = "hosted-command-index";
 // Unresolved submissions and durable retained bindings have separate capacity
 // budgets. Neither a verified settlement nor an expired no-replay fence may
 // crowd out current execution or be evicted early to make space.
@@ -387,7 +388,96 @@ Where one Commands backend keeps its index.
 */
 export function hostedCommandIndexFile(environment: NodeJS.ProcessEnv, backend: string): string {
     const scope = createHash("sha256").update(backend).digest("hex").slice(0, 24);
-    return path.join(autodevRunDirectory(environment), "hosted-command-index", `${scope}.json`);
+    return path.join(autodevRunDirectory(environment), HOSTED_INDEX_DIRECTORY, `${scope}.json`);
+}
+
+/**
+What an index holds against its limits.
+*/
+export interface HostedCommandIndexUsage {
+    /**
+    Submissions that have not ended, as far as the index knows.
+    */
+    readonly inProgress: number;
+    /**
+    Submissions that ended without a proven outcome and still count.
+    */
+    readonly uncertain: number;
+    /**
+    When the first of the uncertain ones stops counting, if that is known.
+    */
+    readonly uncertainReleasedAt: number | null;
+    readonly bindings: number;
+    readonly isFull: boolean;
+}
+
+function hostedCommandIndexUsage(entries: readonly DurableHostedCommandEntry[], now: number): HostedCommandIndexUsage {
+    const unresolved = entries.filter((entry) => !isVerifiedHostedCommandSettlement(entry) && !isArchivedUncertainFence(entry, now));
+    const uncertain = unresolved.filter((entry) => entry.uncertain === true);
+    const releases = uncertain.flatMap(({ expiresAt, nativeResultExpiresAt }) =>
+        nativeResultExpiresAt === undefined ? [] : [Math.max(expiresAt, nativeResultExpiresAt)]
+    );
+    return {
+        inProgress: unresolved.length - uncertain.length,
+        uncertain: uncertain.length,
+        uncertainReleasedAt: releases.length > 0 ? Math.min(...releases) : null,
+        bindings: entries.length,
+        isFull: unresolved.length >= HOSTED_INDEX_MAX_ACTIVE_ENTRIES || entries.length >= HOSTED_INDEX_MAX_BINDINGS
+    };
+}
+
+/**
+How full an index is, in words an agent or operator can act on.
+*/
+export function describeHostedCommandIndexUsage({ inProgress, uncertain, uncertainReleasedAt, bindings }: HostedCommandIndexUsage): string {
+    const release = uncertainReleasedAt === null ? "" : `, the first of which stops counting at ${new Date(uncertainReleasedAt).toISOString()}`;
+    return (
+        `${String(inProgress + uncertain)} of ${String(HOSTED_INDEX_MAX_ACTIVE_ENTRIES)} unresolved submissions ` +
+        `(${String(inProgress)} in progress, ${String(uncertain)} with an unknown outcome${release}) and ` +
+        `${String(bindings)} of ${String(HOSTED_INDEX_MAX_BINDINGS)} submission keys`
+    );
+}
+
+function readHostedCommandEntries(file: string): Map<string, DurableHostedCommandEntry> {
+    const result = new Map<string, DurableHostedCommandEntry>();
+    const raw = privateRead(file, HOSTED_INDEX_MAX_BYTES);
+    if (!raw) {
+        if (lstatSync(file, { throwIfNoEntry: false })) throw new Error("Hosted command recovery index is empty.");
+        return result;
+    }
+    const entries = hostedCommandEntriesSchema.parse(JSON.parse(raw)).map(normalizeHostedCommandEntry);
+    const seen = new Set<string>();
+    const now = Date.now();
+    for (const entry of entries) {
+        if (seen.has(entry.key)) throw new Error("Duplicate hosted command recovery key.");
+        seen.add(entry.key);
+        if (isRetained(entry, now)) result.set(entry.key, entry);
+    }
+    return result;
+}
+
+/**
+Every index under these run directories, null for one that cannot be read.
+Reading creates and changes nothing.
+*/
+export function inspectHostedCommandIndexes(runDirectories: readonly string[]): readonly (HostedCommandIndexUsage | null)[] {
+    const directories = runDirectories
+        .map((directory) => path.join(directory, HOSTED_INDEX_DIRECTORY))
+        .filter((directory) => lstatSync(directory, { throwIfNoEntry: false }));
+    // Two configured state roots can be the same directory.
+    const physical = new Set(directories.map((directory) => realpathSync(directory)));
+    return Array.from(physical).flatMap((directory) => {
+        assertPrivateDirectory(directory);
+        const files = readdirSync(directory).filter((name) => name.endsWith(".json"));
+        return files.map((name) => {
+            try {
+                const entries = readHostedCommandEntries(path.join(directory, name));
+                return hostedCommandIndexUsage(entries.values().toArray(), Date.now());
+            } catch {
+                return null;
+            }
+        });
+    });
 }
 
 export class HostedCommandIndex {
@@ -404,12 +494,17 @@ export class HostedCommandIndex {
             .values()
             .filter((entry) => isRetained(entry, now))
             .toArray();
-        const retainedCount = live.filter((entry) => isVerifiedHostedCommandSettlement(entry) || isArchivedUncertainFence(entry, now)).length;
+        const usage = hostedCommandIndexUsage(live, now);
         if (live.length > HOSTED_INDEX_MAX_BINDINGS) {
             throw new Error("Hosted command recovery durable binding capacity reached; operator reconciliation is required. No binding was removed.");
         }
-        if (live.length - retainedCount > HOSTED_INDEX_MAX_ACTIVE_ENTRIES) {
-            throw new Error("Hosted command recovery retention capacity reached.");
+        if (usage.inProgress + usage.uncertain > HOSTED_INDEX_MAX_ACTIVE_ENTRIES) {
+            // The refused submission is in these entries, so describe the index without it.
+            const held = hostedCommandIndexUsage(readHostedCommandEntries(this.file).values().toArray(), now);
+            throw new Error(
+                `Hosted command recovery retention capacity reached: ${describeHostedCommandIndexUsage(held)}. ` +
+                    "Nothing was started. Collect or cancel a command that is in progress, then submit this one again."
+            );
         }
         const content = JSON.stringify(hostedCommandEntriesSchema.parse(live.map((entry) => persistedHostedCommandEntry(entry, now))));
         if (Buffer.byteLength(content, "utf8") > HOSTED_INDEX_MAX_BYTES) throw new Error("Hosted command recovery index capacity reached.");
@@ -588,21 +683,7 @@ export class HostedCommandIndex {
     }
 
     read(): Map<string, DurableHostedCommandEntry> {
-        const result = new Map<string, DurableHostedCommandEntry>();
-        const raw = privateRead(this.file, HOSTED_INDEX_MAX_BYTES);
-        if (!raw) {
-            if (lstatSync(this.file, { throwIfNoEntry: false })) throw new Error("Hosted command recovery index is empty.");
-            return result;
-        }
-        const entries = hostedCommandEntriesSchema.parse(JSON.parse(raw)).map(normalizeHostedCommandEntry);
-        const seen = new Set<string>();
-        const now = Date.now();
-        for (const entry of entries) {
-            if (seen.has(entry.key)) throw new Error("Duplicate hosted command recovery key.");
-            seen.add(entry.key);
-            if (isRetained(entry, now)) result.set(entry.key, entry);
-        }
-        return result;
+        return readHostedCommandEntries(this.file);
     }
 
     /**

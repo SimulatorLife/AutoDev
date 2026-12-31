@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { createLeaseCommandBackend, type LeaseCommandBackend } from "../../runtime/src/cli/lease.ts";
-import { createWorkspaceLease, leaseRunDirectories } from "../../runtime/src/mcp/commands-main.ts";
+import { commandRunDirectories, createWorkspaceLease } from "../../runtime/src/mcp/commands-main.ts";
 import { createLeaseCli } from "../../runtime/src/operations/host/lifecycle.ts";
 
 interface CliResult {
@@ -102,7 +102,7 @@ test("releasing a lease requires a workspace key", async () => {
 
 test("lease diagnostics inspect the CLI and actual gateway state roots", async () => {
     const home = mkdtempSync(path.join(tmpdir(), "autodev-lease-cli-"));
-    const [cli, gateway] = leaseRunDirectories({}, home);
+    const [cli, gateway] = commandRunDirectories({}, home);
     const backend = createLeaseCommandBackend({}, home);
     try {
         assert.deepEqual(backend.list(), []);
@@ -142,9 +142,9 @@ test("lease diagnostics inspect the CLI and actual gateway state roots", async (
 
 test("explicit provider state home is not inspected twice", () => {
     const home = "/operator";
-    assert.deepEqual(leaseRunDirectories({ CODEX_HOME: "/operator/custom-codex" }, home), ["/operator/custom-codex/run"]);
+    assert.deepEqual(commandRunDirectories({ CODEX_HOME: "/operator/custom-codex" }, home), ["/operator/custom-codex/run"]);
     assert.deepEqual(
-        leaseRunDirectories(
+        commandRunDirectories(
             {
                 AUTODEV_HOME: "/operator/custom-autodev",
                 CODEX_HOME: "/operator/custom-codex"

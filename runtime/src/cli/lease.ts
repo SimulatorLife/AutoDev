@@ -8,7 +8,7 @@ lease operations below this module use this backend to inspect or release it.
 */
 import { homedir } from "node:os";
 
-import { type CommandLeaseReport, inspectCommandLeaseRoots, leaseRunDirectories, releaseCommandLease } from "../mcp/commands-main.ts";
+import { type CommandLeaseReport, commandRunDirectories, inspectCommandLeaseRoots, releaseCommandLease } from "../mcp/commands-main.ts";
 
 /**
 The run directory and lease effects the canonical Incur commands use.
@@ -44,7 +44,7 @@ export function createLeaseCommandBackend(
     environment: NodeJS.ProcessEnv = process.env,
     home = environment.HOME?.trim() || homedir()
 ): LeaseCommandBackend {
-    const directories = leaseRunDirectories(environment, home);
+    const directories = commandRunDirectories(environment, home);
     const inspect = () =>
         inspectCommandLeaseRoots(environment, home).flatMap((root) => {
             if (root.status === "unreadable") throw new Error("Command state directory could not be inspected safely.");

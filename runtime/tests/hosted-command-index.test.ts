@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { closeSync, mkdtempDisposableSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, mkdtempDisposableSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -21,10 +21,13 @@ import { COMMAND_NO_PROCESS_LAUNCH_META } from "../src/mcp/commands-catalogue.ts
 import {
     type DurableHostedCommandEntry,
     HostedCommandIndex,
+    hostedCommandIndexFile,
     hostedSubmissionBindingExpiresAt,
     hostedSubmissionDeadlineMs,
+    inspectHostedCommandIndexes,
     isVerifiedHostedCommandSettlement
 } from "../src/mcp/hosted-command-index.ts";
+import { autodevRunDirectory } from "../src/shared/autodev-home.ts";
 
 /**
 Previous release's strict persisted shape. Keep this fixture schema independent
@@ -429,7 +432,10 @@ test("retention capacity cannot evict an older unresolved hosted submission", ()
     const index = new HostedCommandIndex(path.join(root.path, "index.json"));
     const entries = Array.from({ length: 64 }, (_, number) => intent(number.toString(16).padStart(64, "0")));
     for (const entry of entries) index.upsert(entry);
-    assert.throws(() => index.upsert(intent("f".repeat(64))), /retention capacity reached/u);
+    assert.throws(
+        () => index.upsert(intent("f".repeat(64))),
+        /retention capacity reached: 64 of 64 unresolved submissions \(64 in progress, 0 with an unknown outcome\) and 64 of 4096 submission keys\. Nothing was started\./u
+    );
     assert.equal(index.read().size, 64);
     assert.deepEqual(index.read().get(entries[0]!.key), entries[0]);
 });
@@ -1248,4 +1254,40 @@ test("a settlement is acknowledged until the native owner has it, and an uncerta
     const kept = await settle(uncertain, false, () => Promise.resolve());
     assert.equal(new HostedCommandIndex(file).read().get(uncertain.key)?.uncertain, true);
     assert.deepEqual(kept.acknowledged, []);
+});
+
+test("the indexes on a host are counted without creating or changing one", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-hosted-inspect-"));
+    const environment = { HOME: root.path };
+    const run = autodevRunDirectory(environment);
+    assert.deepEqual(inspectHostedCommandIndexes([run, run]), []);
+    assert.deepEqual(readdirSync(root.path), []);
+
+    const now = Date.now();
+    const file = hostedCommandIndexFile(environment, "orchestrator.commands");
+    const index = new HostedCommandIndex(file);
+    const release = now + 120_000;
+    const uncertain = Array.from({ length: 63 }, (_, number) => ({
+        ...intent(number.toString(16).padStart(64, "0")),
+        status: "settled" as const,
+        taskId: `native-${String(number)}`,
+        expiresAt: now + 60_000,
+        nativeResultExpiresAt: release + number,
+        uncertain: true as const
+    }));
+    for (const entry of uncertain) index.upsert(entry);
+    index.upsert(intent("e".repeat(64)));
+    writeFileSync(hostedCommandIndexFile(environment, "worker.commands"), "{broken", { mode: 0o600 });
+    const before = readFileSync(file, "utf8");
+
+    const usages = inspectHostedCommandIndexes([run, run]);
+    assert.equal(usages.length, 2);
+    assert.ok(usages.includes(null), "an index that cannot be read is not an empty one");
+    const full = usages.find((usage) => usage !== null);
+    assert.deepEqual(full, { inProgress: 1, uncertain: 63, uncertainReleasedAt: release, bindings: 64, isFull: true });
+    assert.throws(
+        () => index.upsert(intent("f".repeat(64))),
+        new RegExp(`1 in progress, 63 with an unknown outcome, the first of which stops counting at ${new Date(release).toISOString()}`, "u")
+    );
+    assert.equal(readFileSync(file, "utf8"), before);
 });

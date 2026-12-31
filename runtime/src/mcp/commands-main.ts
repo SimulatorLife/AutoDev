@@ -916,7 +916,7 @@ The existing Runtime and gateway run directories. The gateway may project a
 different CODEX_HOME from a standalone Runtime's AUTODEV_HOME; neither is
 inferred from the workspace. Preserve the existing operator scope selection.
 */
-export function leaseRunDirectories(
+export function commandRunDirectories(
     environment: NodeJS.ProcessEnv = process.env,
     home = environment.HOME?.trim() || homedir(),
     gatewayHome = environment.CODEX_HOME?.trim() || path.join(home, ".codex")
@@ -954,7 +954,7 @@ export function inspectCommandWorkspaceActivityAcrossRoots(
     try {
         const gatewayRun = path.normalize(autodevRunDirectory({ CODEX_HOME: gatewayHome }, home));
         let result: CommandLeaseActivity = "idle";
-        for (const directory of leaseRunDirectories(environment, home, gatewayHome)) {
+        for (const directory of commandRunDirectories(environment, home, gatewayHome)) {
             const activity = inspectCommandWorkspaceActivity(directory, workspaces, directory === gatewayRun ? quarantined : undefined);
             // One verified active lease suffices to block, even when another
             // root is unobservable; no unobservable root can establish idle.
@@ -1023,7 +1023,7 @@ An unreadable or redirected root never establishes that no work was retained.
 export function inspectCommandLeaseRoots(environment: NodeJS.ProcessEnv, home: string, gatewayHome?: string): readonly CommandLeaseRootObservation[] {
     const roots: CommandLeaseRootObservation[] = [];
     const seen = new Set<string>();
-    for (const directory of leaseRunDirectories(environment, home, gatewayHome)) {
+    for (const directory of commandRunDirectories(environment, home, gatewayHome)) {
         try {
             const evidence = readCommandLeaseDirectory(directory);
             if (evidence) {
