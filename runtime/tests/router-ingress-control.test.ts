@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { closeSync, existsSync } from "node:fs";
+import { closeSync, existsSync, writeFileSync } from "node:fs";
 import { chmod, link, mkdir, readdir, readFile, realpath, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -664,26 +664,30 @@ for (const retirementProbe of ["legacy", "missing", "wrong_nonce", "wrong_genera
     });
 }
 
-test("an unresponsive worker is replaced and drained, not killed with its delegated executions", { timeout: 20_000 }, async (t) => {
+/**
+A real worker that a request can stall, watched by quick health checks.
+*/
+async function stallableWorkerFixture(t: TestContext, workerStartupTimeoutMs: number, source: (directory: string) => string = () => workerSource()) {
     const directory = createShortTemporaryDirectory("adi-", DAEMON_SOCKET_RESERVED_BYTES);
     const releases = path.join(directory, "releases");
     await mkdir(releases);
-    const entry = publishRouterWorker(releases, workerSource());
+    const entry = publishRouterWorker(releases, source(directory));
     const socket = path.join(directory, "control.sock");
     await writeFile(path.join(directory, "control-token"), TOKEN, { mode: 0o600 });
-    const events: RouterIngressEvent[] = [];
+    const events: Array<{ readonly event: RouterIngressEvent; readonly at: number }> = [];
     const ingress = new RouterIngress({
         readinessTimeoutMs: 5000,
         healthProbeTimeoutMs: 100,
         retirementDrainTimeoutMs: 300,
         onEvent: (event) => {
-            events.push(event);
+            events.push({ event, at: performance.now() });
         }
     });
     const supervisor = new RouterIngressSupervisor({
         ingress,
         controlSocket: socket,
         releasesDirectory: releases,
+        workerStartupTimeoutMs,
         workerHealthCheckIntervalMs: 100,
         workerShutdownTimeoutMs: 1000
     });
@@ -704,6 +708,43 @@ test("an unresponsive worker is replaced and drained, not killed with its delega
     const base = "http://127.0.0.1:" + address.port;
     const activated = await controlRequest(socket, "POST", "/v1/generations", TOKEN, { id: "generation-a", entry });
     assert.equal(activated.status, 200);
+    return { directory, releases, socket, base, events };
+}
+
+test("a worker that answers late keeps serving instead of being replaced", { timeout: 20_000 }, async (t) => {
+    const { socket, base, events } = await stallableWorkerFixture(t, 30_000);
+    const stalled = fetch(base + "/stall?ms=2500");
+    await waitForStatus(socket, (status) => status.ready === false);
+    assert.equal(await (await stalled).text(), "generation-a");
+    const recovered = await waitForStatus(socket, (status) => status.ready === true);
+    assert.equal(recovered.activeGenerationId, "generation-a");
+    assert.equal((recovered.generations as unknown[]).length, 1, "no replacement was started beside the slow worker");
+    assert.ok(events.every(({ event }) => event.phase !== "generation_worker_unhealthy"));
+});
+
+test("replacements that cannot start in time are tried less and less often", { timeout: 40_000 }, async (t) => {
+    const startupMs = 700;
+    const mode = (directory: string): string => path.join(directory, "mode");
+    const { directory, socket, base, events } = await stallableWorkerFixture(t, startupMs, (root) => {
+        writeFileSync(mode(root), "fast");
+        return adaptiveWorkerSource(mode(root), path.join(root, "attempts"));
+    });
+    await writeFile(mode(directory), "never");
+    const stalled = fetch(base + "/stall?ms=16000");
+    const tries = (): number[] => events.filter(({ event }) => event.phase === "generation_worker_unhealthy").map(({ at }) => at);
+    while (tries().length < 4) await delay(50);
+    const [first = 0, second = 0, third = 0, fourth = 0] = tries();
+    // Each gap holds one failed start and the wait before the next: the
+    // normal deadline once more, then twice it, then four times it.
+    assert.ok(second - first >= 2 * startupMs);
+    assert.ok(third - second >= 3 * startupMs);
+    assert.ok(fourth - third >= 5 * startupMs);
+    assert.equal(await (await stalled).text(), "generation-a", "the worker it could not replace still answers");
+    assert.equal((await waitForStatus(socket, (status) => status.ready === true)).activeGenerationId, "generation-a");
+});
+
+test("an unresponsive worker is replaced and drained, not killed with its delegated executions", { timeout: 20_000 }, async (t) => {
+    const { releases, socket, base, events } = await stallableWorkerFixture(t, 2000);
     const heldWorkerPort = Number(await (await fetch(base + "/hold")).text());
     // A coordinator's session stays pinned to the worker that runs its delegates.
     const coordinator = base + "/v1/acp/sessions/coordinator-watching-its-delegate/prompt";
@@ -714,7 +755,7 @@ test("an unresponsive worker is replaced and drained, not killed with its delega
         "generation-a"
     );
 
-    const stalled = fetch(base + "/stall");
+    const stalled = fetch(base + "/stall?ms=9000");
     const replaced = await waitForStatus(socket, (status) => status.activeGenerationId === "generation-a.restart-1");
     assert.deepEqual(
         (replaced.generations as Array<Record<string, unknown>>).find((generation) => generation.id === "generation-a"),
@@ -729,17 +770,17 @@ test("an unresponsive worker is replaced and drained, not killed with its delega
     const settled = await fetch(`http://127.0.0.1:${heldWorkerPort}/settle`);
     assert.equal(await settled.text(), String(heldWorkerPort));
     await waitForWorkerRetirement(socket, "generation-a");
-    assert.ok(events.some((event) => event.phase === "generation_worker_unhealthy" && event.generationId === "generation-a"));
+    assert.ok(events.some(({ event }) => event.phase === "generation_worker_unhealthy" && event.generationId === "generation-a"));
     assert.ok(
         events.some(
-            (event) =>
+            ({ event }) =>
                 event.phase === "generation_restarted" &&
                 event.generationId === "generation-a.restart-1" &&
                 "sourceGenerationId" in event &&
                 event.sourceGenerationId === "generation-a"
         )
     );
-    assert.ok(events.every((event) => event.phase !== "generation_worker_exited"));
+    assert.ok(events.every(({ event }) => event.phase !== "generation_worker_exited"));
 });
 
 test("activation and rollback reject changed releases and preserve the active worker", async (t) => {

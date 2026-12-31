@@ -287,6 +287,8 @@ export class RouterIngressSupervisor {
     private crashStreak = 0;
     private restartCount = 0;
     private consecutiveListenerDeadlines = 0;
+    // Replacements for a still running worker that could not start in time.
+    private replacementDeadlineStreak = 0;
     private backgroundRecovery: AbortController | null = null;
     private recoveryTimer: ReturnType<typeof setTimeout> | null = null;
     private recoveryAttempts = 0;
@@ -1206,11 +1208,13 @@ export class RouterIngressSupervisor {
             }
             if (healthy) {
                 this.consecutiveHealthFailures = 0;
+                this.replacementDeadlineStreak = 0;
                 return;
             }
             this.consecutiveHealthFailures += 1;
             if (this.consecutiveHealthFailures < HEALTH_CHECK_FAILURE_THRESHOLD) return;
             this.consecutiveHealthFailures = 0;
+            if (await this.shouldKeepUnansweringWorker(activeId)) return;
             this.ingress.report({
                 phase: "generation_worker_unhealthy",
                 generationId: activeId
@@ -1222,6 +1226,23 @@ export class RouterIngressSupervisor {
         } finally {
             this.isHealthProbeInFlight = false;
         }
+    }
+
+    /**
+  Whether a worker that missed its checks should keep serving. On a starved
+  host a healthy worker can take minutes to answer, and a replacement needs
+  the same memory and CPU, so it only adds to the load. The worker therefore
+  gets as long as its replacement would be given to start, and longer after
+  each replacement that could not start in time. A worker that answers that
+  it is not ready ends the wait at once.
+  */
+    private async shouldKeepUnansweringWorker(activeId: string): Promise<boolean> {
+        const patienceMs = backgroundStartupDeadlineMs(this.startupTimeoutMs, this.replacementDeadlineStreak);
+        const isAnswering = await this.ingress.probeGenerationReadiness(activeId, patienceMs);
+        if (isAnswering) this.replacementDeadlineStreak = 0;
+        return (
+            isAnswering || this.lifetime.signal.aborted || this.maintenance.isHolding() || this.ingress.getStatus().activeGenerationId !== activeId
+        );
     }
 
     /**
@@ -1254,6 +1275,7 @@ export class RouterIngressSupervisor {
             });
         } catch (error) {
             if (this.lifetime.signal.aborted) return;
+            this.replacementDeadlineStreak = error instanceof WorkerListenerDeadlineError ? this.replacementDeadlineStreak + 1 : 0;
             this.recordActivationFailure(unhealthyId, release.name, error);
             writeErrorLine(`Router replacement for unresponsive generation ${unhealthyId} failed: ${String(error)}`);
         }

@@ -33,9 +33,9 @@ export async function removeTestDirectory(directory: string): Promise<void> {
 
 /**
 A worker fixture: answers readiness, echoes its generation, streams on
-/stream, exits with code 3 on /crash, blocks its event loop for three
-seconds on /stall, reports one running delegated execution on /hold until
-/settle is called, and records SIGTERM beside itself.
+/stream, exits with code 3 on /crash, blocks its event loop on /stall (three
+seconds, or its `ms` query), reports one running delegated execution on /hold
+until /settle is called, and records SIGTERM beside itself.
 */
 export type FixtureRetirementReply =
     "normal" | "missing" | "wrong_nonce" | "wrong_generation" | "stale_nonce" | "malformed" | "delay_ack" | "lost_ack" | "legacy";
@@ -131,7 +131,7 @@ export function workerSource(
         "    return;",
         "  }",
         '  if (req.url === "/crash") { process.exit(3); }',
-        '  if (req.url === "/stall") { const end = Date.now() + 3000; while (Date.now() < end); res.end(id); return; }',
+        '  if (req.url.startsWith("/stall")) { const end = Date.now() + Number(new URL(req.url, "http://fixture").searchParams.get("ms") ?? 3000); while (Date.now() < end); res.end(id); return; }',
         '  if (req.url === "/stream") {',
         '    res.writeHead(200, { "content-type": "text/event-stream" });',
         String.raw`    res.write("data: " + id + "-first\n\n");`,
