@@ -19,7 +19,7 @@ import { Button } from "../../components/forms/Button.ts";
 import { CheckboxField } from "../../components/forms/CheckboxField.ts";
 import { SELECT_CONTROL_BLOCK_WRAPPER_CLASS, SelectChevron } from "../../components/forms/SelectChevron.ts";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
-import { DETAIL_PANEL_CLASS, NESTED_PANEL_CLASS } from "../../components/layout/Panel.ts";
+import { DETAIL_PANEL_CLASS, PANEL_GROUP_CLASS } from "../../components/layout/Panel.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import { ControlFailureNotice, type ControlFailureNoticeProperties, isControlRefusalReason } from "../../components/status/ControlFailureNotice.ts";
 import { StatusBadge } from "../../components/status/StatusBadge.ts";
@@ -132,7 +132,7 @@ function GrantSummary({ grant }: { readonly grant: WorkspacePlaytestingGrant }):
     );
     return React.createElement(
         "div",
-        { className: `${NESTED_PANEL_CLASS} mt-3`, "data-playtesting-grant": grant.grantId, "data-approval-state": isActive ? "active" : "revoked" },
+        { className: `${PANEL_GROUP_CLASS} mt-3`, "data-playtesting-grant": grant.grantId, "data-approval-state": isActive ? "active" : "revoked" },
         React.createElement(
             "div",
             { className: "flex flex-wrap items-start justify-between gap-3" },
@@ -285,7 +285,7 @@ function GrantApprovalForm({
     return React.createElement(
         "form",
         {
-            className: "mt-4 grid gap-4 rounded-lg border border-border bg-surface p-4",
+            className: `mt-4 grid gap-4 ${PANEL_GROUP_CLASS}`,
             onSubmit,
             "aria-label": "Approve Playtesting grant",
             "data-playtesting-grant-approval-form": "true"

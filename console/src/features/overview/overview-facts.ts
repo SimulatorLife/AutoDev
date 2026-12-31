@@ -1,12 +1,11 @@
 import React from "react";
 
-import { NESTED_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { NOT_OBSERVED_LABEL, presentValue } from "../../components/status/StatusBadge.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 
 const h = React.createElement;
 
-export const FACT_GRID_CLASS = "grid list-none grid-cols-1 gap-3 p-0 m-0 sm:grid-cols-3 xl:grid-cols-6";
+export const FACT_GRID_CLASS = "grid list-none grid-cols-2 gap-x-6 gap-y-4 p-0 m-0 sm:grid-cols-3 xl:grid-cols-6";
 export const WARNING_CLASS = "text-sm text-warning";
 
 /**
@@ -19,7 +18,7 @@ export function count(value: number | null | undefined): string {
 export function fact(label: string, value: string, note?: string): React.JSX.Element {
     return h(
         "div",
-        { key: label, className: `${NESTED_PANEL_CLASS} min-w-0` },
+        { key: label, className: "min-w-0 break-words" },
         h("dt", { className: MUTED_META_CLASS }, label),
         // A fact grid is a value slot, so an unobserved fact is the shared
         // placeholder rather than the word repeated across the grid.

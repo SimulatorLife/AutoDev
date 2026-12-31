@@ -22,7 +22,7 @@ border, so a panel around it is a box inside a box: two competing edges, and
 does not need. Six of the Console's list pages render their table bare; the
 four that wrapped it gave their tables 42px less room, and on the agents,
 providers, prompts and usage tables that was the difference between a table
-that fits its column and one that sc sideways to a column nobody could see.
+that fits its column and one that scrolled sideways to a column nobody could see.
 A section whose content is a table is a heading and the table; a section
 whose content is text, a grid or a chart is a panel.
 */
@@ -49,11 +49,11 @@ rhythm, so the box stays a little tighter than a detail panel.
 export const LIST_PANEL_CLASS = `${PANEL_SHAPE} p-5 border-border bg-surface`;
 
 /**
-A box inside another panel. It has no shadow of its own: stacking an
-elevation shadow inside an already elevated panel produces two competing
-edges and reads as a mistake rather than as nesting.
+One group inside a panel. It is set apart by a rule and space rather than a
+box of its own: a box inside a box is two competing edges, and its padding
+takes the room the content needs.
 */
-export const NESTED_PANEL_CLASS = "rounded-lg border border-border bg-surface p-5";
+export const PANEL_GROUP_CLASS = "border-t border-border pt-4";
 
 /**
 The box a filter bar sits in. Denser than a list panel because it holds one

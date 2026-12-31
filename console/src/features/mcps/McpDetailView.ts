@@ -4,7 +4,7 @@ import React from "react";
 import { CALLOUT_ERROR_CLASS, CALLOUT_WARNING_CLASS } from "../../components/layout/Callout.ts";
 import { ENTITY_EYEBROW_CLASS, EntityTitle, SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PageBody } from "../../components/layout/PageBody.ts";
-import { DETAIL_PANEL_CLASS, NESTED_PANEL_CLASS } from "../../components/layout/Panel.ts";
+import { DETAIL_PANEL_CLASS, LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { EntityLink } from "../../components/navigation/EntityLink.ts";
 import { FieldBox, gridRowClass } from "../../components/panels/DetailGrid.ts";
 import { NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
@@ -411,14 +411,14 @@ export function McpDetailView({
             },
             React.createElement(
                 "div",
-                { className: NESTED_PANEL_CLASS },
-                React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Desired state"),
+                { className: LIST_PANEL_CLASS },
+                React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Setting"),
                 React.createElement(DesiredState, { server }),
                 React.createElement("p", { className: `mt-2 ${MUTED_META_CLASS}` }, transportLabel)
             ),
             React.createElement(
                 "div",
-                { className: NESTED_PANEL_CLASS },
+                { className: LIST_PANEL_CLASS },
                 React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Runtime connection"),
                 React.createElement(McpLiveConnectionBadge, { runtime, server: server.name }),
                 pendingCallsLine,
@@ -428,12 +428,12 @@ export function McpDetailView({
                     { className: `mt-2 ${MUTED_META_CLASS}` },
                     observation
                         ? "This server is in use; its health and timings are on the Connection / Health tab."
-                        : "A canonical declaration does not prove that a server is connected or healthy."
+                        : "No connection to this server has been reported."
                 )
             ),
             React.createElement(
                 "div",
-                { className: NESTED_PANEL_CLASS },
+                { className: LIST_PANEL_CLASS },
                 React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Source validation"),
                 React.createElement(StatusBadge, {
                     status: sourceValidity === null ? NOT_OBSERVED_STATUS : sourceValidity ? "valid" : "invalid",

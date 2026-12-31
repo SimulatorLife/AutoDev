@@ -251,14 +251,14 @@ test("the MCP detail separates the declaration it has from the connection it has
     await expect(page.locator('[data-section="mcp-overview"]')).toBeVisible();
     await expect(detailTabs(page).locator('[data-tab-item="overview"]')).toHaveAttribute("aria-current", "page");
 
-    await expect(page.getByText("Desired state")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Setting", exact: true })).toBeVisible();
     await expect(page.getByText("Enabled by default")).toBeVisible();
     await expect(page.getByText("Transport: STDIO")).toBeVisible();
 
     // The runtime connection is the one thing a declaration cannot prove, and
     // the page says that rather than showing a connected state.
     await expect(page.getByText("Runtime connection")).toBeVisible();
-    await expect(page.getByText("A canonical declaration does not prove that a server is connected or healthy.")).toBeVisible();
+    await expect(page.getByText("No connection to this server has been reported.")).toBeVisible();
 
     await expect(page.getByText("Source validation")).toBeVisible();
     await expect(page.getByText("Source valid", { exact: true })).toBeVisible();

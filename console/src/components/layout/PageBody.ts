@@ -17,8 +17,11 @@ blocks need the same separation as top-level sections.
 `gap-6` rather than something tighter because the sections are bordered
 panels, not a paragraph flow: the panel's own border and padding carry the
 separation, and a smaller gap makes a stack of boxes read as one box.
+
+A heading that is itself one of the blocks gives half of that gap back, so it
+sits nearer what it names than what came before it.
 */
-export const PAGE_SECTION_STACK_CLASS = "flex flex-col gap-6";
+export const PAGE_SECTION_STACK_CLASS = "flex flex-col gap-6 [&>:is(h2,h3)]:-mb-3";
 
 export interface PageBodyProperties {
     /**

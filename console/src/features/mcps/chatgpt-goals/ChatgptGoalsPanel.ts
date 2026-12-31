@@ -13,7 +13,7 @@ import React from "react";
 import { Button } from "../../../components/forms/Button.ts";
 import { TextField } from "../../../components/forms/TextField.ts";
 import { SECTION_HEADING_CLASS } from "../../../components/layout/Heading.ts";
-import { DETAIL_PANEL_CLASS } from "../../../components/layout/Panel.ts";
+import { DETAIL_PANEL_CLASS, PANEL_GROUP_CLASS } from "../../../components/layout/Panel.ts";
 import { EntityLink } from "../../../components/navigation/EntityLink.ts";
 import { NavigationLink } from "../../../components/navigation/NavigationLink.ts";
 import { pageRows, Pagination } from "../../../components/navigation/Pagination.ts";
@@ -404,7 +404,7 @@ function goalCard(goal: ChatgptGoalOperatorView, isReadOnly = false): React.Reac
         "div",
         {
             key: goal.recordKey,
-            className: "flex flex-col gap-3 rounded border border-border p-3",
+            className: `flex flex-col gap-3 ${PANEL_GROUP_CLASS}`,
             "data-chatgpt-goal": goal.recordKey
         },
         goalCardHeader(goal),

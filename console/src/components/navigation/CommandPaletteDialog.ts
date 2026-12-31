@@ -279,7 +279,7 @@ export function CommandPaletteDialog({
     const countLine = React.createElement(
         "p",
         {
-            className: MUTED_META_CLASS + " border-b border-border px-3 py-1.5",
+            className: MUTED_META_CLASS + " max-w-none border-b border-border px-3 py-1.5",
             role: "status",
             "data-palette-count": "true"
         },

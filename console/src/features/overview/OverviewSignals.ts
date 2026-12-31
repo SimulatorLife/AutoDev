@@ -11,7 +11,7 @@ import React from "react";
 
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PAGE_SECTION_STACK_CLASS } from "../../components/layout/PageBody.ts";
-import { DETAIL_PANEL_CLASS, NESTED_PANEL_CLASS } from "../../components/layout/Panel.ts";
+import { DETAIL_PANEL_CLASS, PANEL_GROUP_CLASS } from "../../components/layout/Panel.ts";
 import { SessionIdentityLink } from "../../components/navigation/EntityLink.ts";
 import { NOT_OBSERVED_LABEL, StatusBadge, type StatusBadgeVariant } from "../../components/status/StatusBadge.ts";
 import { redactedSessionLabel } from "../../components/tables/live-session-columns.ts";
@@ -192,11 +192,11 @@ function qualificationCheckItem(check: QualificationEvidence): React.JSX.Element
         h("strong", null, check.title),
         h("span", { className: MUTED_META_CLASS }, check.area),
         verdictBadge(check.status),
-        h(InstantDisplay, { value: check.observedAt, label: "Observed" })
+        h(InstantDisplay, { value: check.observedAt, label: "Checked" })
     );
     return h(
         "li",
-        { key: check.id, className: `${NESTED_PANEL_CLASS} min-w-0 break-words`, "data-qualification-status": check.status },
+        { key: check.id, className: `${PANEL_GROUP_CLASS} min-w-0 break-words`, "data-qualification-status": check.status },
         heading,
         check.detail === undefined ? null : h("p", { className: MUTED_META_CLASS }, check.detail),
         check.remediation === undefined ? null : h("p", { className: MUTED_META_CLASS }, "Remediation: ", check.remediation)
@@ -227,7 +227,7 @@ function qualificationRunRecord(
     ];
     return h(
         "details",
-        { className: "rounded border border-border px-3 py-2", "data-qualification-details": "true" },
+        { className: PANEL_GROUP_CLASS, "data-qualification-details": "true" },
         h("summary", { className: "cursor-pointer text-sm font-medium" }, `Run record and passed checks (${count(passed.length)})`),
         h(
             "div",

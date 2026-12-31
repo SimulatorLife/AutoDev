@@ -6,7 +6,7 @@ import { SourceView } from "../../components/code/SourceView.ts";
 import { CALLOUT_WARNING_CLASS } from "../../components/layout/Callout.ts";
 import { ENTITY_EYEBROW_CLASS, EntityTitle, SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PageBody } from "../../components/layout/PageBody.ts";
-import { DETAIL_PANEL_CLASS, NESTED_PANEL_CLASS } from "../../components/layout/Panel.ts";
+import { DETAIL_PANEL_CLASS, PANEL_GROUP_CLASS } from "../../components/layout/Panel.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { Pager } from "../../components/navigation/Pagination.ts";
 import { ExactValues } from "../../components/panels/ExactValues.ts";
@@ -215,7 +215,7 @@ function selectedPromptVersionDiff(version: ControlApiPromptVersionResponse): Re
 function selectedPromptVersionSource(version: ControlApiPromptVersionResponse): React.JSX.Element {
     return React.createElement(
         "details",
-        { className: NESTED_PANEL_CLASS },
+        { className: PANEL_GROUP_CLASS },
         React.createElement(
             "summary",
             {

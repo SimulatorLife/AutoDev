@@ -61,20 +61,20 @@ there is one answer per resource, no page can have a different one, and a
 resource added to the navigation cannot be added without one.
 */
 const CANONICAL_SECTION_PURPOSE = {
-    Overview: "A starting point for configuring AutoDev and navigating its canonical resources.",
-    Agents: "Configured agent roles, runtime enablement, concurrency limits, and effective provider routing.",
-    Providers: "Configure which providers to use, which models to use for each role, and agent spawn limits.",
-    MCPs: "Canonical RuleSync MCP server declarations, role assignments, and target overrides.",
-    Skills: "Canonical RuleSync skill definitions, the roles that may invoke them, and each skill's assignment state.",
-    Hooks: "Canonical RuleSync lifecycle hook declarations, matchers, and target projections.",
-    Prompts: "Canonical RuleSync command prompts, validation status, and target projections.",
-    Permissions: "Canonical permission policy, effective role capability matrix, and MCP tool grants.",
-    Tools: "Effective tool catalog across native, MCP, plugin, and app capabilities.",
-    Usage: "Active runtime sessions and OpenTelemetry request, token, cost, latency, and trace telemetry.",
-    Evaluations: "Retained evaluation results, metric breakdowns, and linked OpenTelemetry traces.",
-    Playtesting: "Workspace-scoped playtest sessions, recorded episodes, analyst findings, and matched comparisons.",
+    Overview: "What is running now, what needs attention, and the health of this installation.",
+    Agents: "The roles agents work in, whether each is on, how many may run, and which provider each uses.",
+    Providers: "Which providers to use, which model each role gets, and how many agents may run.",
+    MCPs: "The MCP servers agents can use, the roles that may use them, and their connections.",
+    Skills: "The instructions agents can load, and the roles that may use each one.",
+    Hooks: "What runs automatically before and after agent actions.",
+    Prompts: "The saved commands agents and operators can run, and their versions.",
+    Permissions: "The policy for what each role is allowed to do, and the tools it may call.",
+    Tools: "Every tool an agent can call, from built-in tools, servers, plugins and apps.",
+    Usage: "Sessions running now, and requests, tokens, cost, latency and traces over time.",
+    Evaluations: "Evaluation results, their scores, and the traces behind them.",
+    Playtesting: "Playtest sessions recorded for each game, what the analyst found, and comparisons between builds.",
     Workspaces: "The repositories and folders agents work in, their settings, playtesting approvals and recent requests.",
-    GitHub: "Repository workflow definitions, cron schedules, and GitHub Actions runs."
+    GitHub: "Scheduled and manual GitHub workflows, and their recent runs."
 } as const satisfies Record<CanonicalNavSection, string>;
 
 /**

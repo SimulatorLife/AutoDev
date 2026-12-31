@@ -10,6 +10,7 @@ import type {
 import React from "react";
 
 import { Icon } from "../../components/icons/Icon.ts";
+import { CALLOUT_WARNING_CLASS } from "../../components/layout/Callout.ts";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PageBody } from "../../components/layout/PageBody.ts";
 import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
@@ -64,8 +65,7 @@ const DISABLED_STEP_BUTTON_CLASS = "rounded-md border border-border px-2.5 py-1 
 const STEP_BUTTON_CLASS =
     "rounded-md border border-border bg-surface-raised px-2.5 py-1 text-xs font-medium text-fg hover:bg-surface hover:text-accent transition";
 const STEP_BUTTON_INNER_CLASS = "inline-flex items-center gap-1";
-const RAISED_PANEL_CLASS = "rounded-lg border border-border bg-surface-raised p-3";
-const SURFACE_PANEL_CLASS = "rounded-lg border border-border bg-surface p-3";
+const STAGE_GROUP_CLASS = "border-t border-border pt-3";
 
 const EVIDENCE_LINK_CLASS = `text-xs ${ACTION_LINK_CLASS}`;
 
@@ -624,7 +624,7 @@ function truncationExplanation(episode: ControlApiPlaytestingEpisodeDetailRespon
     return React.createElement(
         "p",
         {
-            className: "rounded-md border border-warning/40 bg-surface-raised px-3 py-2 text-sm text-fg-muted",
+            className: CALLOUT_WARNING_CLASS,
             role: "status",
             "data-testid": "playtesting-truncation-explanation"
         },
@@ -664,7 +664,7 @@ function refusalExplanation(episode: ControlApiPlaytestingEpisodeDetailResponse[
     return React.createElement(
         "p",
         {
-            className: "rounded-md border border-warning/40 bg-surface-raised px-3 py-2 text-sm text-fg-muted",
+            className: CALLOUT_WARNING_CLASS,
             role: "status",
             "data-testid": "playtesting-refusal-explanation"
         },
@@ -703,7 +703,7 @@ function runtimeFailureExplanation(episode: ControlApiPlaytestingEpisodeDetailRe
     return React.createElement(
         "p",
         {
-            className: "rounded-md border border-warning/40 bg-surface-raised px-3 py-2 text-sm text-fg-muted",
+            className: CALLOUT_WARNING_CLASS,
             role: "status",
             "data-testid": "playtesting-runtime-failure-explanation"
         },
@@ -928,7 +928,7 @@ function spectatorCockpitPanel({
     readonly labelClassName?: string;
 }): React.JSX.Element {
     const label = React.createElement("p", { className: labelClassName }, React.createElement(Icon, { name: icon, size: 14 }), title);
-    return React.createElement("div", { className: RAISED_PANEL_CLASS }, label, content);
+    return React.createElement("div", { className: STAGE_GROUP_CLASS }, label, content);
 }
 
 function spectatorCockpitPanels(facts: TraceStepFacts | null, executedAction: string | null, phaseText: string | null): React.JSX.Element {
@@ -972,7 +972,7 @@ function spectatorCockpitPanels(facts: TraceStepFacts | null, executedAction: st
 
 function spectatorTelemetryCard(title: string, content: React.ReactNode): React.JSX.Element {
     const label = React.createElement("p", { className: SECTION_LABEL_CLASS }, title);
-    return React.createElement("div", { className: SURFACE_PANEL_CLASS }, label, content);
+    return React.createElement("div", { className: STAGE_GROUP_CLASS }, label, content);
 }
 
 function spectatorTelemetryStrip(episode: PlaytestEpisode, executedAction: string | null, phaseText: string | null): React.JSX.Element {
@@ -1402,7 +1402,7 @@ function discoveryClaimCard(
         "article",
         {
             key: section + ":" + String(index),
-            className: "rounded-lg border border-border bg-surface p-3 space-y-2"
+            className: `${STAGE_GROUP_CLASS} space-y-2`
         },
         label,
         claimText,
@@ -1458,7 +1458,7 @@ function discoveryReviewMeasures(review: PlaytestDiscoverySessionReview): React.
     if (review.measures === null || review.episodes.length < 2) return null;
     return React.createElement(
         "details",
-        { className: "rounded-lg border border-border p-3", "data-testid": "discovery-review-measures" },
+        { className: STAGE_GROUP_CLASS, "data-testid": "discovery-review-measures" },
         React.createElement(
             "summary",
             { className: "cursor-pointer text-xs font-semibold text-fg" },
@@ -1510,9 +1510,7 @@ function discoveryAnalystReview(review: PlaytestDiscoverySessionReview | null, s
     const followUpSummary = React.createElement("summary", { className: "cursor-pointer text-xs font-semibold text-fg" }, "Suggested follow-ups");
     const followUpList = React.createElement("ul", { className: "mt-2 list-disc space-y-1 pl-5 text-xs text-fg-secondary" }, ...experimentRows);
     const followUps =
-        experimentRows.length === 0
-            ? null
-            : React.createElement("details", { className: "rounded-lg border border-border p-3" }, followUpSummary, followUpList);
+        experimentRows.length === 0 ? null : React.createElement("details", { className: STAGE_GROUP_CLASS }, followUpSummary, followUpList);
     return React.createElement(
         "section",
         {

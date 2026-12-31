@@ -1,7 +1,7 @@
 import type { ControlApiHooksAppliedResponse, HookAction, HookEvent } from "@simulatorlife/autodev-core";
 import React from "react";
 
-import { NESTED_PANEL_CLASS } from "../../components/layout/Panel.ts";
+import { PANEL_GROUP_CLASS } from "../../components/layout/Panel.ts";
 import { NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import { HookActionsView } from "./HookActionsView.ts";
@@ -81,7 +81,7 @@ declared ones so the two can be read against each other.
 export function hookAppliedActions(event: HookEvent, actions: readonly HookAction[]): React.JSX.Element {
     return React.createElement(
         "div",
-        { className: `${NESTED_PANEL_CLASS} flex flex-col gap-2`, "data-hook-applied-event": event },
+        { className: `${PANEL_GROUP_CLASS} flex flex-col gap-2`, "data-hook-applied-event": event },
         React.createElement("h4", { className: "text-sm font-semibold text-fg" }, "Applied now"),
         React.createElement(HookActionsView, { actions, label: "Applied hook actions", commandLabel: "Applied hook command" })
     );

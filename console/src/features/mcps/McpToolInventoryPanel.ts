@@ -39,7 +39,7 @@ const DETAIL_STACK_CLASS = "flex min-w-0 flex-col gap-2";
 function schemaDetails(label: string, schema: Record<string, unknown>): React.ReactElement {
     return React.createElement(
         "details",
-        { className: "min-w-0 rounded border border-border px-3 py-2" },
+        { className: "min-w-0 border-t border-border pt-2" },
         React.createElement("summary", { className: "cursor-pointer font-medium" }, label),
         React.createElement(
             "pre",

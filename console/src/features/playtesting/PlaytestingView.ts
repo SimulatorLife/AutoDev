@@ -17,8 +17,8 @@ import { StatCard } from "../../components/cards/StatCard.ts";
 import { FilterBar } from "../../components/filters/FilterBar.ts";
 import { SelectField } from "../../components/forms/SelectField.ts";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
-import { PageBody } from "../../components/layout/PageBody.ts";
-import { LIST_PANEL_CLASS, NESTED_PANEL_CLASS } from "../../components/layout/Panel.ts";
+import { PAGE_SECTION_STACK_CLASS, PageBody } from "../../components/layout/PageBody.ts";
+import { LIST_PANEL_CLASS, PANEL_GROUP_CLASS } from "../../components/layout/Panel.ts";
 import { EntityLink } from "../../components/navigation/EntityLink.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { DetailDrawer } from "../../components/panels/DetailDrawer.ts";
@@ -964,7 +964,6 @@ function analystHypotheses(reviews: readonly ControlApiPlaytestingReview[], revi
     return React.createElement(
         "section",
         {
-            className: LIST_PANEL_CLASS,
             "aria-labelledby": "playtesting-hypotheses-heading"
         },
         sectionHeading("playtesting-hypotheses-heading", "Analyst Hypotheses"),
@@ -1045,7 +1044,7 @@ function findingsTable(
             header: "Investigation",
             cell: ({ row: { original: finding } }) => findingInvestigationStatusLabel(finding.investigationStatus),
             meta: {
-                weight: 100
+                weight: 140
             }
         },
         {
@@ -1094,7 +1093,7 @@ function findingsTable(
     ];
     return React.createElement(
         "div",
-        { className: "flex flex-col gap-4" },
+        { className: PAGE_SECTION_STACK_CLASS },
         analystHypotheses(reviews, reviewTotal, scope),
         selectedFinding === null
             ? null
@@ -1106,7 +1105,6 @@ function findingsTable(
         React.createElement(
             "section",
             {
-                className: LIST_PANEL_CLASS,
                 "aria-labelledby": "playtesting-findings-heading"
             },
             sectionHeading("playtesting-findings-heading", "Findings"),
@@ -1155,7 +1153,7 @@ function humanValidationCell(cell: {
     return React.createElement(
         "li",
         {
-            className: NESTED_PANEL_CLASS,
+            className: PANEL_GROUP_CLASS,
             key: cell.id,
             "data-human-cell": cell.id,
             "data-suppression-state": cell.state

@@ -109,6 +109,29 @@ body {
 }
 
 /*
+ * Reading defaults for every page. A paragraph stops at a readable measure
+ * (60ch is about 80 characters of this face) instead of running the width of the content column, wrapped lines come out
+ * even, and a placeholder is as legible as the muted text beside it: the
+ * user agent's grey is under 4.5:1 on the raised surface. A utility class
+ * still wins over each of these.
+ */
+@layer base {
+  p {
+    max-width: 60ch;
+    text-wrap: pretty;
+  }
+
+  :is(h1, h2, h3, h4) {
+    text-wrap: balance;
+  }
+
+  ::placeholder {
+    color: var(--color-fg-muted);
+    opacity: 1;
+  }
+}
+
+/*
  * One canonical focus ring for the whole Console.
  *
  * Keyboard focus is a property of the design system, not of each component: the

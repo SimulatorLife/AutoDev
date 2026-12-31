@@ -95,7 +95,7 @@ export function AppShell({ activeSection, title, counts, children, actions, desc
             : React.createElement(
                   "p",
                   {
-                      className: "text-xs leading-snug text-fg-muted wrap-anywhere",
+                      className: "max-w-none text-xs leading-snug text-fg-muted wrap-anywhere",
                       title: description,
                       "data-page-purpose": activeSection ?? ""
                   },

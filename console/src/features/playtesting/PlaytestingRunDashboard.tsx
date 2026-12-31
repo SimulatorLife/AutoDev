@@ -47,7 +47,7 @@ function PlaytestingStartButton({ workspaceId, onOpen }: { readonly workspaceId:
             title: workspaceId === null ? "Choose a workspace before starting a playtest" : undefined,
             "data-playtesting-open-dialog": "true"
         },
-        React.createElement(Icon, { name: "play", size: 16, className: "text-accent" }),
+        React.createElement(Icon, { name: "play", size: 16 }),
         "Start playtest"
     );
 }

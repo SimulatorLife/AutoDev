@@ -493,7 +493,7 @@ test("Usage active-session stats and detail use the shared section spacing", () 
         })
     );
 
-    assert.match(markup, /Active Sessions<\/h2><div class="flex flex-col gap-6"><div class="[^"]*" data-stat-grid="3">/u);
+    assert.match(markup, /Active Sessions<\/h2><div class="flex flex-col gap-6 [^"]*"><div class="[^"]*" data-stat-grid="3">/u);
     assert.match(markup, /session-…re-a/u);
     assert.match(markup, /••••/u);
     // The rendered identity stays masked; the link carries it, because the
@@ -582,7 +582,7 @@ test("UsageView groups validated request, reliability, skill, and MCP metrics wi
     // before anything was said about the page.
     assert.match(
         reliabilitySection,
-        /<\/h2><div class="flex flex-col gap-6"><div class="[^"]*" data-stat-grid="4">[\s\S]*Failed attempts by provider/u
+        /<\/h2><div class="flex flex-col gap-6 [^"]*"><div class="[^"]*" data-stat-grid="4">[\s\S]*Failed attempts by provider/u
     );
 });
 

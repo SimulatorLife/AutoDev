@@ -328,11 +328,14 @@ export function illegibleText(page: Page, selector: string): Promise<readonly st
       */
             const failureOf = (element: Element): string | null => {
                 if (element.children.length > 0) return null;
-                const text = (element.textContent ?? "").trim();
+                // An empty field paints its placeholder, in the placeholder's colour.
+                const isField = element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement;
+                if (isField && element.value !== "") return null;
+                const text = (isField ? element.placeholder : (element.textContent ?? "")).trim();
                 if (text.length === 0) return null;
                 const rect = element.getBoundingClientRect();
                 if (rect.width === 0 || rect.height === 0) return null;
-                const style = getComputedStyle(element);
+                const style = getComputedStyle(element, isField ? "::placeholder" : null);
                 // Text that is not painted is not too faint to read. A closed disclosure
                 // hides its content with `content-visibility`, and the hidden content
                 // still reports a box and a colour -- so a sweep that measures it is

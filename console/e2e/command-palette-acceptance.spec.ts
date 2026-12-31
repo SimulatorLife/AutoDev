@@ -78,7 +78,7 @@ test("the palette finds a resource by name and by what it is for", async ({ page
     const results = page.locator("[data-command-palette] a");
     await expect.poll(() => results.count()).toBeGreaterThanOrEqual(14);
     await expect(results.first()).toContainText("Overview");
-    await expect(results.filter({ hasText: "Agents" }).first()).toContainText("Configured agent roles");
+    await expect(results.filter({ hasText: "Agents" }).first()).toContainText("The roles agents work in");
 
     // The purpose is searchable, which is the reason the palette exists.
     await page.locator("#command-palette-input").fill("playtest sessions");

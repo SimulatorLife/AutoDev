@@ -31,10 +31,10 @@ The three tones below are built from this rather than each re-spelling
 `rounded border p-3 text-sm`, which left this constant exported and unused
 while the same four tokens appeared in every variant. Token order moves here,
 but nothing conflicts: this sets border-radius, border-width, padding and
-font-size, and a tone adds only border colour, background colour and text
+font-size, and fills the width a paragraph would stop short of. A tone adds only border colour, background colour and text
 colour.
 */
-export const CALLOUT_CLASS = "rounded border p-3 text-sm";
+export const CALLOUT_CLASS = "max-w-none rounded border p-3 text-sm";
 
 /**
 Neutral information: what the Console is showing and where it came from.

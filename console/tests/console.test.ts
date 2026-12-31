@@ -4673,7 +4673,7 @@ test("McpDetailView combines canonical desired state with unknown runtime health
             activeTab: "overview"
         })
     );
-    assert.match(overviewMarkup, /Desired state/);
+    assert.match(overviewMarkup, />Setting</);
     assert.match(overviewMarkup, /Enabled by default/);
     assert.match(overviewMarkup, /Runtime connection/);
     assert.match(overviewMarkup, /Unknown/);
@@ -5511,7 +5511,7 @@ test("McpDetailView falls back to the Overview tab for an unknown or missing ?ta
         })
     );
     assert.match(unknownTabMarkup, /data-section="mcp-overview"/);
-    assert.match(unknownTabMarkup, /Desired state/);
+    assert.match(unknownTabMarkup, />Setting</);
     assert.doesNotMatch(unknownTabMarkup, /data-section="mcp-configuration"/);
     assert.match(unknownTabMarkup, /aria-current="page"[^>]*data-tab-item="overview"/);
 
@@ -5526,7 +5526,7 @@ test("McpDetailView falls back to the Overview tab for an unknown or missing ?ta
         })
     );
     assert.match(missingTabMarkup, /data-section="mcp-overview"/);
-    assert.match(missingTabMarkup, /Desired state/);
+    assert.match(missingTabMarkup, />Setting</);
     assert.match(missingTabMarkup, /aria-current="page"[^>]*data-tab-item="overview"/);
 });
 
@@ -15969,7 +15969,11 @@ test("one page rhythm: every view body stacks its sections through the shared cl
 
     // And the rhythm itself, asserted on the constant every page resolves to, so
     // the value is pinned as well as the routing.
-    assert.equal(PAGE_SECTION_STACK_CLASS, "flex flex-col gap-6", "the shared page rhythm is the value every page is measured against");
+    assert.equal(
+        PAGE_SECTION_STACK_CLASS,
+        "flex flex-col gap-6 [&>:is(h2,h3)]:-mb-3",
+        "the shared page rhythm is the value every page is measured against"
+    );
 });
 
 test("Console source names values only through the theme", () => {

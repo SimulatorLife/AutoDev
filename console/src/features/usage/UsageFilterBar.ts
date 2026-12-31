@@ -63,13 +63,13 @@ function renderFilterSelect(
                     value
                 })
             ),
-            React.createElement(
-                "span",
-                { className: MUTED_META_CLASS },
-                selected.length > 0
-                    ? `Selected: ${selected.map((id) => workspaceLabels?.get(id)?.label ?? id).join(", ")}`
-                    : "No selection is active."
-            )
+            selected.length === 0
+                ? null
+                : React.createElement(
+                      "span",
+                      { className: MUTED_META_CLASS },
+                      `Selected: ${selected.map((id) => workspaceLabels?.get(id)?.label ?? id).join(", ")}`
+                  )
         );
     }
 

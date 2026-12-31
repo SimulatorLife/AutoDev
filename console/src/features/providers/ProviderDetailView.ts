@@ -268,7 +268,7 @@ function ModelsPanel({
               );
     return React.createElement(
         "section",
-        { className: DETAIL_PANEL_CLASS, "data-section": "provider-models" },
+        { "data-section": "provider-models" },
         React.createElement(
             "div",
             { className: "mb-3 flex flex-wrap items-center gap-2" },
