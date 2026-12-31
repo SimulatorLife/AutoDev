@@ -145,6 +145,7 @@ const PROVIDER: ControlApiProviderRecord = {
         subagent: { priority: "disabled", model: null, mutable: false, convergence: NO_CONVERGENCE }
     },
     agentLimits: null,
+    occupiedAgentSlots: 0,
     agentModels: [],
     models: [],
     priorities: [],

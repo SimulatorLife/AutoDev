@@ -93,6 +93,7 @@ const PROVIDERS_FIXTURE = {
                 }
             },
             agentLimits: null,
+            occupiedAgentSlots: 0,
             agentModels: [],
             models: [],
             priorities: [],

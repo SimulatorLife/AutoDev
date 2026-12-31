@@ -1818,7 +1818,11 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
     /**
     The provider control catalogue the coordinator reads.
     */
-    function handleProviderControlCatalog(method: string, parameters: Record<string, unknown>, coordinatorSession: string | null): unknown {
+    async function handleProviderControlCatalog(
+        method: string,
+        parameters: Record<string, unknown>,
+        coordinatorSession: string | null
+    ): Promise<unknown> {
         const parsedRequest = providerControlCatalogRpcRequestSchema.safeParse(parameters);
         if (!parsedRequest.success || parsedRequest.data.coordinatorSession !== coordinatorSession) {
             throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "provider.control-catalog request is invalid");
@@ -1826,7 +1830,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         if (!options.readProviderCatalogSnapshot) {
             throw new OrchestrationRpcError("ORCHESTRATION_UNAVAILABLE", "Provider catalog reader is not configured.");
         }
-        return providerControlCatalogRpcResponseSchema.parse(options.readProviderCatalogSnapshot());
+        return providerControlCatalogRpcResponseSchema.parse(await options.readProviderCatalogSnapshot());
     }
 
     /**

@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import {
+    type AgentOccupancy,
     type AllocationCandidateStanding,
     type AllocationCandidateVerdict,
     type AllocationRoleVerdict,
@@ -278,6 +279,7 @@ Which of a provider's operator-set agent limits refuses a new agent.
 export interface ManagedTurnAdmission {
     hasEligibleRoleCapacity(role: string, sessionId: string): Promise<boolean>;
     inspectRoleEligibility(role: string, sessionId: string): Promise<RoleEligibilitySnapshot>;
+    inspectAgentOccupancy(): Promise<AgentOccupancy>;
     acquire(reservation: ManagedTurnReservation, role: string, transport?: "opencli" | "acp"): Promise<ManagedTurnDenial | null>;
     bindExecutor(id: string, existingId?: string): Promise<ManagedExecutorBinding>;
     release(id: string, isSettled: boolean, isSuccessful?: boolean): Promise<void>;
@@ -1199,6 +1201,14 @@ export class RoutingPolicy {
         if (this.managedTurnAdmission) return this.managedTurnAdmission.inspectRoleEligibility(role, sessionId);
         await this.refreshManagedTransportReadiness();
         return this.inspectLocalRoleEligibility(role, sessionId, this.localManagedTurns);
+    }
+
+    /**
+    The agents each provider is running, as the authority that admits new ones counts them.
+    */
+    async inspectAgentOccupancy(): Promise<AgentOccupancy> {
+        const shared = await this.managedTurnAdmission?.inspectAgentOccupancy();
+        return shared ?? this.localManagedTurns.occupancy();
     }
 
     hasLocalRoleCapacity(role: string, sessionId: string, reservations: ManagedTurnReservations): boolean {

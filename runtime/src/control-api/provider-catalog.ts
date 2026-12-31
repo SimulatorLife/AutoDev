@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 import {
+    type AgentOccupancy,
     buildReconciliationView,
     CONTROL_API_PROVIDER_MODEL_DISCOVERY_SCHEMA_ID,
     CONTROL_API_PROVIDER_VERSIONS_SCHEMA_ID,
@@ -34,7 +35,7 @@ import { providerControlCatalogRpcResponseSchema } from "../shared/provider-cata
 import { createSourceSlot } from "../shared/source-slot.ts";
 import { getControlApiProviderModelDiscoverySnapshot } from "./model-catalog.ts";
 import { findLatestAuditFor, getOperationHistory, historyForResource, latestAuditEvidence } from "./operation-audit.ts";
-import { controlApiProviderHealth } from "./provider-health.ts";
+import { controlApiAgentOccupancy, controlApiProviderHealth } from "./provider-health.ts";
 
 /**
 Shared identity of the provider resource in the Runtime Control API.
@@ -217,7 +218,7 @@ function modelApiField(provider: string): { readonly modelApi?: ControlApiProvid
     return view ? { modelApi: view } : {};
 }
 
-function providersView(now: number): ControlApiProvidersResponse {
+function providersView(now: number, occupancy: AgentOccupancy | null): ControlApiProvidersResponse {
     const names = ROUTING_POLICY.providerIds();
     const health = controlApiProviderHealth(now);
     const providers = names.map((provider) => {
@@ -291,6 +292,7 @@ function providersView(now: number): ControlApiProvidersResponse {
                 };
             }),
             agentLimits,
+            occupiedAgentSlots: occupancy ? (occupancy[provider] ?? 0) : null,
             ...modelApiField(provider),
             agentModels: agentModelsView(provider, priorities),
             models: assignedModels,
@@ -349,8 +351,8 @@ function providerVersionsView(): ControlApiProviderVersionsResponse {
     } satisfies ControlApiProviderVersionsResponse;
 }
 
-export function readControlApiProvidersView(now = Date.now()): ControlApiProvidersResponse {
-    return controlApiProvidersResponseSchema.parse(providersView(now));
+export async function readControlApiProvidersView(now = Date.now()): Promise<ControlApiProvidersResponse> {
+    return controlApiProvidersResponseSchema.parse(providersView(now, await controlApiAgentOccupancy()));
 }
 
 function readControlApiProviderModelsView(): ControlApiProviderModelsResponse {
@@ -361,9 +363,9 @@ function readControlApiProviderVersionsView(): ControlApiProviderVersionsRespons
     return controlApiProviderVersionsResponseSchema.parse(providerVersionsView());
 }
 
-export function readControlApiProviderCatalogSnapshot(now = Date.now()) {
+export async function readControlApiProviderCatalogSnapshot(now = Date.now()) {
     return providerControlCatalogRpcResponseSchema.parse({
-        providers: readControlApiProvidersView(now),
+        providers: await readControlApiProvidersView(now),
         models: readControlApiProviderModelsView(),
         versions: readControlApiProviderVersionsView()
     });

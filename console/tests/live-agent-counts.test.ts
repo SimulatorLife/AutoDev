@@ -50,6 +50,7 @@ const PROVIDER: ControlApiProviderRecord = {
         }
     },
     agentLimits: null,
+    occupiedAgentSlots: 0,
     agentModels: [],
     models: [],
     priorities: [],

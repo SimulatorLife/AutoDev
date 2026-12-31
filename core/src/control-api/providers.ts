@@ -289,6 +289,12 @@ export const controlApiProviderRecordSchema = z
             .readonly(),
         agentLimits: controlApiProviderAgentLimitsSchema.nullable(),
         /**
+    Agents holding a slot now, managed or started by a user, as the admission
+    authority counts them. It can exceed a limit. Null when that authority
+    could not be read.
+    */
+        occupiedAgentSlots: nonNegativeSafeIntSchema.nullable(),
+        /**
     Present for a model-API provider; absent for a provider that runs in its
     own agent harness.
     */

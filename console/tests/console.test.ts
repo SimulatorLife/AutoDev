@@ -10379,6 +10379,7 @@ const PROVIDERS_FIXTURE: ControlApiProvidersResponse = {
             },
             disabled: false,
             agentLimits: { perSession: 3, acrossSessions: 8 },
+            occupiedAgentSlots: 0,
             agentModels: [],
             route: {
                 baseUrl: "http://127.0.0.1:4000/v1",
@@ -10470,6 +10471,7 @@ const PROVIDERS_FIXTURE: ControlApiProvidersResponse = {
             links: { usage: "https://usage.example.test/codex", documentation: null },
             disabled: true,
             agentLimits: { perSession: null, acrossSessions: null },
+            occupiedAgentSlots: 0,
             agentModels: [],
             route: {
                 baseUrl: "https://chatgpt.com/backend-api/codex",
@@ -13029,6 +13031,7 @@ test("every provider mutation addresses its canonical Control API operation path
                 schema: "autodev-control-provider-limits-v1",
                 provider: "claude",
                 agentLimits: { perSession: 3, acrossSessions: null },
+                occupiedAgentSlots: 0,
                 agentModels: [],
                 previous: null,
                 actor: LOCAL_CONTROL_API_ACTOR,
@@ -14635,6 +14638,7 @@ test("a catalog row missing the fields its view reads fails closed instead of th
         links: { usage: null, documentation: null },
         disabled: false,
         agentLimits: { perSession: 2, acrossSessions: null },
+        occupiedAgentSlots: 0,
         agentModels: [],
         route: null,
         credential: { envKey: "ANTHROPIC_API_KEY", configured: true },

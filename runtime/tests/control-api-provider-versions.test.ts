@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { readControlApiProviderCatalogSnapshot, setControlApiProviderCliVersionSource } from "../src/control-api/provider-catalog.ts";
+import { setControlApiAgentOccupancySource } from "../src/control-api/provider-health.ts";
 import { ProviderCliVersionService } from "../src/providers/cli-versions.ts";
 
 interface ProviderVersionEntry {
@@ -16,13 +17,14 @@ interface ProviderVersionEntry {
     };
 }
 
-function readVersions() {
-    return readControlApiProviderCatalogSnapshot().versions;
+async function readVersions() {
+    const catalog = await readControlApiProviderCatalogSnapshot();
+    return catalog.versions;
 }
 
-test("a Runtime that has not read the versions says so for every provider", () => {
+test("a Runtime that has not read the versions says so for every provider", async () => {
     setControlApiProviderCliVersionSource(null);
-    const read = readVersions();
+    const read = await readVersions();
     assert.equal(read.schema, "autodev-control-provider-versions-v1");
     assert.equal(read.source, "runtime-provider-cli-versions");
     const providers = read.providers as ProviderVersionEntry[];
@@ -50,7 +52,7 @@ test("the versions read carries the version the Runtime observed", async () => {
     await service.refresh();
     setControlApiProviderCliVersionSource(() => service.snapshot());
     try {
-        const read = readVersions();
+        const read = await readVersions();
         const providers = read.providers as ProviderVersionEntry[];
         const claude = providers.find((entry) => entry.provider === "claude");
         assert.equal(claude?.cli.status, "observed");
@@ -60,4 +62,23 @@ test("the versions read carries the version the Runtime observed", async () => {
     } finally {
         setControlApiProviderCliVersionSource(null);
     }
+});
+
+test("the providers read says how many agent slots are taken, and never guesses when the authority cannot be read", async (t) => {
+    t.after(() => setControlApiAgentOccupancySource(null));
+    const readSlots = async () => {
+        const catalog = await readControlApiProviderCatalogSnapshot();
+        return new Map(catalog.providers.providers.map(({ id, occupiedAgentSlots }) => [id, occupiedAgentSlots]));
+    };
+    setControlApiAgentOccupancySource(() => Promise.resolve({ claude: 4 }));
+    const observed = await readSlots();
+    assert.equal(observed.get("claude"), 4);
+    assert.equal(observed.get("codex"), 0);
+
+    setControlApiAgentOccupancySource(() => Promise.reject(new Error("ingress is restarting")));
+    const unreadable = await readSlots();
+    assert.equal(unreadable.get("claude"), null);
+    setControlApiAgentOccupancySource(null);
+    const unpublished = await readSlots();
+    assert.equal(unpublished.get("claude"), null);
 });

@@ -4265,6 +4265,7 @@ export interface operations {
                                     perSession: number | null;
                                     acrossSessions: number | null;
                                 } | null;
+                                occupiedAgentSlots: number | null;
                                 readonly modelApi?: {
                                     api: string;
                                     host: string | null;

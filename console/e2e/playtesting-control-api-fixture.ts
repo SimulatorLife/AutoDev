@@ -4916,6 +4916,7 @@ const server = createServer(async (request: IncomingMessage, response: ServerRes
                 ])
             ),
             agentLimits: null,
+            occupiedAgentSlots: 2,
             agentModels: fixtureAgentModels(id, model),
             models: model === null ? [] : [{ tier: "default", model }],
             priorities: groups,

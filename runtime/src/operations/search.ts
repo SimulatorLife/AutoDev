@@ -23,11 +23,11 @@ import { readAgentsCatalog } from "../control-api/agents-catalog.ts";
 import { readHooksCatalog } from "../control-api/hooks-applied.ts";
 import { readControlApiModelCatalog } from "../control-api/model-catalog.ts";
 import { readPromptsCatalog } from "../control-api/prompt-catalog.ts";
-import { readControlApiProvidersView } from "../control-api/provider-catalog.ts";
 import { readSkillsCatalog } from "../control-api/skill-catalog.ts";
 import { resolveChatgptConversationAlias } from "../mcp/chatgpt-conversation-aliases.ts";
 import { createChatgptGoalStore } from "../mcp/chatgpt-goals.ts";
 import { readExternalWorkspaceState } from "../mcp/external-workspace-state.ts";
+import { ROUTING_POLICY } from "../router/routing-state.ts";
 import { coordinatorJournalDirectory, searchRetainedTaskEvidence } from "../router/xacpx-journal.ts";
 import { mcpGatewayDirectory } from "../shared/local-admission.ts";
 import { tryMcpToolName } from "../shared/tool-names.ts";
@@ -230,16 +230,16 @@ const CATALOG_SOURCES: readonly CatalogSource[] = [
     {
         source: "providers",
         read: () =>
-            readControlApiProvidersView().providers.map((provider) => ({
+            ROUTING_POLICY.providerIds().map((provider) => ({
                 result: {
                     kind: "provider",
-                    id: provider.id,
-                    title: provider.id,
+                    id: provider,
+                    title: provider,
                     detail: "Provider",
-                    consolePath: `/providers/${encodeURIComponent(provider.id)}`
+                    consolePath: `/providers/${encodeURIComponent(provider)}`
                 },
-                text: `provider ${provider.id}`,
-                exactNames: [provider.id]
+                text: `provider ${provider}`,
+                exactNames: [provider]
             }))
     },
     {

@@ -2,6 +2,7 @@ import type { ControlApiProviderRecord } from "@simulatorlife/autodev-core";
 import React from "react";
 
 import { type LimitRange, LimitStepper, UnlimitedLimitButton } from "../../components/forms/LimitControls.ts";
+import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 
 /**
@@ -64,6 +65,18 @@ function axisValue(provider: ControlApiProviderRecord, axis: LimitAxis): AxisVal
 }
 
 /**
+How many agent slots are taken and how many are left. Sessions a user starts
+are never refused, so the count can be higher than the limit.
+*/
+function agentSlotsText({ occupiedAgentSlots: occupied, agentLimits }: ControlApiProviderRecord): string {
+    if (occupied === null) return NOT_OBSERVED_LABEL;
+    const limit = agentLimits?.acrossSessions ?? null;
+    if (limit === null) return `${occupied} (no limit)`;
+    const free = Math.max(0, limit - occupied);
+    return `${occupied} of ${limit} (${free === 0 ? "none" : free} free)`;
+}
+
+/**
 The Agent Limits cell for one provider.
 
 Sized and structured to fit the narrow Agent Limits column: each stepper
@@ -77,6 +90,12 @@ export function ProviderLimitsControls({
     readonly returnTo: string;
 }): React.JSX.Element {
     const isUnlimited = provider.agentLimits === null || (provider.agentLimits.perSession === null && provider.agentLimits.acrossSessions === null);
+    const slotsInUse = React.createElement(
+        "div",
+        { className: "flex min-w-0 flex-col items-start gap-1", "data-agent-slots": provider.id },
+        React.createElement("span", { className: `${MUTED_META_CLASS} shrink-0` }, "Slots in use"),
+        React.createElement("span", { className: "tabular-nums" }, agentSlotsText(provider))
+    );
     const unlimitedButton = React.createElement(
         "div",
         { className: "flex min-w-0 items-center" },
@@ -96,6 +115,7 @@ export function ProviderLimitsControls({
             className: "flex min-w-0 flex-col gap-2",
             "data-provider-limits": provider.id
         },
+        slotsInUse,
         React.createElement(
             // A write surface inside a table cell is a group of controls rather
             // than a landmark: the operator finds it in the cell, and an

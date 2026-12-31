@@ -89,6 +89,7 @@ function provider(id: string, health: ControlApiProviderHealth | null): ControlA
         disabled: false,
         roles,
         agentLimits: null,
+        occupiedAgentSlots: 0,
         agentModels: [],
         models: [],
         priorities: [],

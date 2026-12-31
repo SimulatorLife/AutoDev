@@ -228,6 +228,16 @@ test("the providers table names the CLI version each provider is on", async ({ p
     await expect(details.locator('dt:text-is("CLI version")').locator("xpath=following-sibling::dd[1]")).toHaveText("claude 2.1.280");
 });
 
+test("the providers table and detail page say how many agent slots are in use", async ({ page }) => {
+    for (const route of ["/providers", "/providers/claude"]) {
+        await page.goto(route);
+        const slots = page.locator('[data-agent-slots="claude"]');
+        await expect(slots).toBeVisible();
+        await expect(slots).toHaveText("Slots in use2 (no limit)");
+        expect(await slots.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    }
+});
+
 test("Provider detail reuses provider-wide controls and navigates in place", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(PROVIDERS_TAB_URL);

@@ -14,9 +14,10 @@ import { getDefaultUsageTracker } from "@simulatorlife/autodev-runtime/router/us
 import { setControlApiLiveAgentCountsSource, setControlApiLiveSessionsSource } from "../control-api/live-agent-source.ts";
 import { setControlApiProviderModelDiscoverySource } from "../control-api/model-catalog.ts";
 import { setControlApiProviderCliVersionSource, setControlApiProviderQuotaAxiSource } from "../control-api/provider-catalog.ts";
-import { setControlApiProviderHealthSource } from "../control-api/provider-health.ts";
+import { setControlApiAgentOccupancySource, setControlApiProviderHealthSource } from "../control-api/provider-health.ts";
 import { setControlApiProviderCheckSource } from "../control-api/provider-routing-mutations.ts";
 import { checkProvider, controlApiLiveAgentCounts, controlApiProviderHealth, getRouterStatus } from "./http.ts";
+import { ROUTING_POLICY } from "./routing-state.ts";
 import { setRouterStatusSource } from "./status-client.ts";
 
 export interface ControlApiSourceBindings {
@@ -36,6 +37,7 @@ export function installControlApiSources(bindings: ControlApiSourceBindings): vo
     if (bindings.quotaReport) setControlApiProviderQuotaAxiSource(bindings.quotaReport);
     setControlApiProviderCheckSource((provider) => checkProvider(provider, bindings.modelDiscoveryRefresh));
     setControlApiProviderHealthSource(controlApiProviderHealth);
+    setControlApiAgentOccupancySource(() => ROUTING_POLICY.inspectAgentOccupancy());
     setControlApiLiveAgentCountsSource(controlApiLiveAgentCounts);
     setControlApiLiveSessionsSource((now) => getDefaultUsageTracker().listLiveSessions(now, agentActivity)!);
     setRouterStatusSource(getRouterStatus);
@@ -51,6 +53,7 @@ export function removeControlApiSources(): void {
     setControlApiProviderQuotaAxiSource(null);
     setControlApiProviderCheckSource(null);
     setControlApiProviderHealthSource(null);
+    setControlApiAgentOccupancySource(null);
     setControlApiLiveAgentCountsSource(null);
     setControlApiLiveSessionsSource(null);
     setRouterStatusSource(null);

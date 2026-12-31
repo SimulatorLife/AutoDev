@@ -45,6 +45,7 @@ function providerRecord(id: string): ControlApiProviderRecord {
         disabled: false,
         roles: { orchestrator: role, subagent: role },
         agentLimits: null,
+        occupiedAgentSlots: 0,
         agentModels: [],
         models: [],
         priorities: [],

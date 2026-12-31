@@ -85,7 +85,7 @@ test("A role change made before the page's scripts run is still submitted", asyn
 });
 
 const AGENT_LIMITS_HELP =
-    "Provider-wide concurrent-agent limits. Per session caps one session's agents; Across sessions caps every session's agents together. Unlimited has no ceiling. Sessions you start yourself count toward them but are never blocked.";
+    "Provider-wide concurrent-agent limits. Per session caps one session's agents; Across sessions caps every session's agents together. Unlimited has no ceiling. Slots in use counts the agents running now, including sessions you start yourself; those are never blocked, so the count can pass the limit.";
 
 test.describe("provider table column help", () => {
     test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });

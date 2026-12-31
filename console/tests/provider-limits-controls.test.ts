@@ -14,6 +14,7 @@ function createMockProvider(overrides?: Partial<ControlApiProviderRecord>): Cont
         links: { usage: null, documentation: null },
         disabled: false,
         agentLimits: { perSession: 4, acrossSessions: 12 },
+        occupiedAgentSlots: 0,
         agentModels: [],
         route: {
             baseUrl: "http://127.0.0.1:4000/v1",
@@ -264,3 +265,16 @@ for (const [disabled, state, action] of [
         assert.equal(markup.match(/<input\b/gu)?.length, 3, "the route accepts exactly three fields");
     });
 }
+
+test("ProviderLimitsControls says how many slots are taken and free, even past the limit", () => {
+    const slots = (occupiedAgentSlots: number | null, acrossSessions: number | null) => {
+        const provider = createMockProvider({ occupiedAgentSlots, agentLimits: { perSession: null, acrossSessions } });
+        const markup = renderToStaticMarkup(React.createElement(ProviderLimitsControls, { provider, returnTo: "/providers" }));
+        return /data-agent-slots="anthropic".*?<span class="tabular-nums">([^<]*)</u.exec(markup)?.[1];
+    };
+    assert.equal(slots(2, 3), "2 of 3 (1 free)");
+    assert.equal(slots(3, 3), "3 of 3 (none free)");
+    assert.equal(slots(4, 3), "4 of 3 (none free)");
+    assert.equal(slots(2, null), "2 (no limit)");
+    assert.equal(slots(null, 3), "Unknown");
+});

@@ -1616,6 +1616,7 @@ test("sessions users start themselves occupy provider capacity for new managed t
     const roots = [1, 2, 3].map((index) => `01924ba1-0123-7000-8000-00000000000${index}`);
     const report = (client: SharedRouterStateClient, subject: string, isActive: boolean, observedAt: number, expiresAt = Date.now() + 60_000) =>
         client.call("report_observed_turns", { turns: [{ subject, provider: "claude", isActive, observedAt, expiresAt }] });
+    const occupancy = () => b.call("inspect_agent_occupancy", {});
     const reserve = (client: SharedRouterStateClient, id: string, sessionId = "unrelated-parent") =>
         turns.reserve(client, id, id, sessionId, "claude", "sonnet");
     const acrossSessions = { reason: "agent_limit_across_sessions" };
@@ -1626,10 +1627,13 @@ test("sessions users start themselves occupy provider capacity for new managed t
             a.call("patch_routing_policy", { routingPolicy: { providerLimits: { claude: { perSession, acrossSessions: across } } } });
 
         await limit(null, 1);
+        assert.deepEqual(await occupancy(), {});
         for (const root of roots) assert.deepEqual(await report(a, root, true, 10), { ok: true }, "a manual start past the limit is only recorded");
         assert.deepEqual(await reserve(b, "blocked"), acrossSessions, "every generation admits against the same occupancy");
         await limit(null, 4);
+        assert.deepEqual(await occupancy(), { claude: 3 }, "a refused turn holds nothing");
         assert.deepEqual(await reserve(b, "fourth"), { reason: null });
+        assert.deepEqual(await occupancy(), { claude: 4 });
         assert.deepEqual(await reserve(b, "fifth"), acrossSessions);
         await limit(null, 1);
         assert.deepEqual(await turns.release(b, "fourth"), { ok: true }, "an admitted turn finishes under a lowered limit");
@@ -1657,7 +1661,9 @@ test("sessions users start themselves occupy provider capacity for new managed t
 
         // One execution seen both ways is one occupant.
         await limit(null, 3);
+        const before = await occupancy();
         await report(b, "other-child", true, 50);
+        assert.deepEqual(await occupancy(), before);
         assert.deepEqual(await reserve(b, "third"), { reason: null });
         assert.deepEqual(await reserve(b, "over"), acrossSessions);
 
@@ -2502,6 +2508,7 @@ test("shared managed turn admission validates reasoningEffort before capacity in
             inspectRoleEligibility: async () => {
                 throw new Error("unused");
             },
+            inspectAgentOccupancy: async () => ({}),
             acquire: async (reservation, role, transport) => {
                 capturedEfforts.push(reservation.reasoningEffort);
                 const response = (await client.call("reserve_managed_turn", {

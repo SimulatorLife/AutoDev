@@ -2,6 +2,7 @@ import { closeSync, existsSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import {
+    agentOccupancySchema,
     type ControlApiLiveAgentCounts,
     type ControlApiProviderCheck,
     type ControlApiProviderCheckResponse,
@@ -1103,6 +1104,7 @@ export async function initializeWorkerSharedState(): Promise<SharedRouterStateCl
         },
         inspectRoleEligibility: async (role, sessionId) =>
             roleEligibilitySnapshotSchema.parse(await client.call("inspect_role_eligibility", { role, sessionId })),
+        inspectAgentOccupancy: async () => agentOccupancySchema.parse(await client.call("inspect_agent_occupancy", {})),
         acquire: async (reservation, role, transport) => {
             const response = await client.call("reserve_managed_turn", {
                 ...reservation,

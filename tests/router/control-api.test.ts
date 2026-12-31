@@ -579,7 +579,7 @@ test("provider model discovery is an authenticated read-only snapshot, separate 
             ]
         }));
 
-        const result = readControlApiProviderCatalogSnapshot().models;
+        const { models: result } = await readControlApiProviderCatalogSnapshot();
         const firstProvider = result.providers[0];
         const secondProvider = result.providers[1];
         assert.ok(firstProvider);
@@ -606,7 +606,7 @@ test("unobserved provider discovery publishes every known provider exactly once"
     try {
         configure();
         setControlApiProviderModelDiscoverySource(null);
-        const result = readControlApiProviderCatalogSnapshot().models;
+        const { models: result } = await readControlApiProviderCatalogSnapshot();
         assert.deepEqual(
             result.providers.map((entry: { provider: string }) => entry.provider),
             ROUTING_POLICY.providerIds()
@@ -652,7 +652,7 @@ test("viewer reads control resources; MCP and Skills views contain configuration
             providers: {}
         } as unknown as ExecutionContract);
 
-        const providers = readControlApiProvidersView();
+        const providers = await readControlApiProvidersView();
         assert.equal(providers.schema, "autodev-control-providers-v5");
         assert.deepEqual(providers.quotaAxi, quotaAxi);
         // Each provider's external links are its routing config's, unchanged.
@@ -1031,7 +1031,7 @@ test("a provider with no delegation path cannot be assigned the orchestrator rol
 
         // The view reports the capability beside the priority, so the Console
         // never shows a priority the router will not route to.
-        const view = readControlApiProvidersView();
+        const view = await readControlApiProvidersView();
         const minimax = view.providers.find((provider: { id: string }) => provider.id === "minimax");
         assert.ok(minimax);
         assert.equal(minimax.roles.orchestrator.canServe, false);
@@ -1334,7 +1334,7 @@ test("a model-API provider's agent CLI host is chosen, cleared, and refused for 
     } as unknown as RouterPersistence);
     try {
         configure();
-        const listed = readControlApiProvidersView();
+        const listed = await readControlApiProvidersView();
         const lattice = listed.providers.find((provider: { id: string }) => provider.id === "lattice");
         assert.ok(lattice?.modelApi);
         const latticeModelApi = lattice.modelApi;
@@ -1706,7 +1706,7 @@ test("providers v2 reports routes, credential presence, tier models, priorities,
     const saved = saveEnvironment();
     try {
         configure();
-        const body = readControlApiProvidersView();
+        const body = await readControlApiProvidersView();
         assert.equal(body.orchestratorTier, "orchestrator");
         assert.deepEqual(body.tiers.map(({ tier }: { tier: string }) => tier).sort(STRING_COLLATOR.compare), ["orchestrator", "subagent"]);
         const claude = body.providers.find((provider: { id: string }) => provider.id === "claude");
@@ -1766,7 +1766,7 @@ test("providers v2 reports routes, credential presence, tier models, priorities,
                 lastFailure: null
             }
         }));
-        const observed = readControlApiProvidersView();
+        const observed = await readControlApiProvidersView();
         const observedClaude = observed.providers.find((provider: { id: string }) => provider.id === "claude");
         assert.ok(observedClaude?.health);
         assert.equal(observedClaude.health.inFlightRequests, 2);
@@ -2110,7 +2110,8 @@ test("Copilot declared models support assignment and independent enablement for 
                 ]
             };
         });
-        const { providers: reported } = controlApiProviderModelsResponseSchema.parse(readControlApiProviderCatalogSnapshot().models);
+        const catalog = await readControlApiProviderCatalogSnapshot();
+        const { providers: reported } = controlApiProviderModelsResponseSchema.parse(catalog.models);
         assert.equal(reported[0]?.discovery.status, "declared");
 
         const unlisted = await callProviderRoleOperation("copilot", "subagent", {

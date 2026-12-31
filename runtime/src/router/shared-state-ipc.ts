@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { connect as connectUnixSocket, createServer, type Socket } from "node:net";
 
 import {
+    type AgentOccupancy,
     isCodexNativeThreadId,
     isRecord,
     type ManagedTurnReservation,
@@ -258,6 +259,7 @@ export class SharedRouterStateServer {
             const readiness = await this.handleRoleEligibility(payload, client);
             return { ready: readiness.capacityAvailable };
         },
+        inspect_agent_occupancy: (_socket, _payload, client) => this.handleAgentOccupancy(client),
         inspect_role_eligibility: (_socket, payload, client) => this.handleRoleEligibility(payload, client),
         reserve_specialized_turn: (_socket, payload, client) => this.handleReserveSpecializedTurn(payload, client),
         authorize_specialized_turn: (_socket, payload, client) => this.handleAuthorizeSpecializedTurn(payload, client),
@@ -683,6 +685,12 @@ export class SharedRouterStateServer {
         }
         await this.admissionPolicy().refreshManagedTransportReadiness();
         return this.admissionPolicy().inspectLocalRoleEligibility(role, sessionId, this.managedTurns);
+    }
+
+    private handleAgentOccupancy(client: ClientRegistration | undefined): AgentOccupancy {
+        if (!client?.generationId) throw new Error("Invalid agent occupancy request.");
+        this.reconcileSpecializedReservations();
+        return this.managedTurns.occupancy();
     }
 
     private async handleReserveManagedTurn(

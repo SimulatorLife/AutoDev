@@ -21,6 +21,9 @@ export function providerAgentLimitReason(
     return live.filter(({ sessionId }) => sessionId === agent.sessionId).length >= limits.perSession ? "agent_limit_per_session" : null;
 }
 
+export const agentOccupancySchema = z.record(z.string(), z.number().int().nonnegative()).readonly();
+export type AgentOccupancy = z.infer<typeof agentOccupancySchema>;
+
 export interface ManagedTurnReservation extends LiveProviderAgent {
     readonly id: string;
     readonly owner: string;
@@ -141,15 +144,19 @@ export class ManagedTurnReservations {
         this.observedTurns = observedTurns;
     }
 
+    private uncoveredTurns(managed: readonly LiveProviderAgent[]): readonly Pick<ObservedTurn, "subject" | "provider">[] {
+        const covered = new Set(managed.map(({ subject }) => subject));
+        return this.observedTurns().filter(({ subject }) => !covered.has(subject));
+    }
+
     /**
     The provider's observed turns that no reservation already covers. A turn
     that is the root of the reservation's own session group counts in it.
     */
     private observedAgents(reservation: ManagedTurnReservation, managed: readonly ManagedTurnReservation[]): LiveProviderAgent[] {
-        const covered = new Set([reservation.subject, ...managed.map(({ subject }) => subject)]);
         const rootSubject = extractCoordinatorThreadId(reservation.sessionId) ?? reservation.sessionId;
-        return this.observedTurns()
-            .filter((turn) => turn.provider === reservation.provider && !covered.has(turn.subject))
+        return this.uncoveredTurns([reservation, ...managed])
+            .filter((turn) => turn.provider === reservation.provider)
             .map(({ subject }) => ({ subject, sessionId: subject === rootSubject ? reservation.sessionId : subject }));
     }
 
@@ -182,6 +189,20 @@ export class ManagedTurnReservations {
         this.entries.delete(id);
         entry.settle?.(isSuccessful);
         return true;
+    }
+
+    /**
+    The agents each provider is running now, counted as admission counts them.
+    A provider with none is absent.
+    */
+    occupancy(): AgentOccupancy {
+        const managed = this.entries
+            .values()
+            .map(({ reservation }) => reservation)
+            .toArray();
+        const counts = new Map<string, number>();
+        for (const { provider } of [...managed, ...this.uncoveredTurns(managed)]) counts.set(provider, (counts.get(provider) ?? 0) + 1);
+        return Object.fromEntries(counts);
     }
 
     get size(): number {
