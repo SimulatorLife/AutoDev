@@ -243,11 +243,10 @@ function saveNotice(outcome: McpDeclarationSaveOutcome | undefined): React.JSX.E
     const message = {
         conflict:
             "The canonical MCP declaration changed after the editor was filled, so your edit was not saved. The edit is still here; reload the editor to start from the current declaration before saving again.",
-        validation:
-            "The Runtime refused the submitted launch configuration, so the canonical declaration was not changed. Review the fields and try again.",
+        validation: "The Runtime refused the submitted launch configuration, so the declaration was not changed. Review the fields and try again.",
         "apply-failed":
-            "The canonical declaration was updated, but the Runtime could not apply the projection. The declaration is shown as it now stands; do not assume the applied configuration matches it.",
-        failed: "The write and its result could not be confirmed. Reload the canonical declaration before retrying."
+            "The declaration was updated, but the Runtime could not apply it. The declaration is shown as it now stands; do not assume the applied configuration matches it.",
+        failed: "The write and its result could not be confirmed. Reload the declaration before retrying."
     }[outcome];
     return React.createElement(
         "p",
@@ -277,7 +276,7 @@ function declarationEditor(serverName: string, applied: ControlApiMcpAppliedResp
                 className: MUTED_META_CLASS,
                 "data-mcp-declaration-editor": "unavailable"
             },
-            "The canonical declaration could not be read, so there is nothing to edit here."
+            "The declaration could not be read, so there is nothing to edit here."
         );
     }
     return React.createElement(McpDeclarationEditor, {
@@ -623,7 +622,7 @@ export function McpDetailView({
             serverIdentity,
             React.createElement(StatusBadge, {
                 status: server.declared ? CONFIGURED_STATUS : "invalid",
-                label: server.declared ? "Canonical declaration" : "Missing declaration"
+                label: server.declared ? "Declaration" : "Missing declaration"
             })
         ),
         React.createElement(TabNav, {

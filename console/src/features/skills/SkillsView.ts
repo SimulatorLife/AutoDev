@@ -241,11 +241,7 @@ function unresolvedAssignmentsSection(assignments: readonly SkillEligibility[] |
             "data-unresolved-skill-assignments": assignments.length
         },
         React.createElement("h2", { className: "font-semibold" }, "Unresolved role assignments"),
-        React.createElement(
-            "p",
-            { className: "mt-1 text-xs" },
-            "The execution contract assigns these skills, but no canonical RuleSync skill source exists:"
-        ),
+        React.createElement("p", { className: "mt-1 text-xs" }, "The execution contract assigns these skills, but no RuleSync skill source exists:"),
         React.createElement(
             "ul",
             { className: "mt-2 flex flex-col gap-1" },

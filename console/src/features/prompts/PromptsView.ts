@@ -24,7 +24,7 @@ export interface PromptsViewProperties {
   The narrowing is applied here and not by the page, because the stat row
   above the table is about the catalogue and not about the view of it. A
   page that narrowed the list before handing it over would have made the
-  "Canonical Prompts" card report the narrowed count for a catalogue of
+  "All prompts" card report the narrowed count for a catalogue of
   seventy-six, which is a different claim from the one the card makes -- and
   the navigation badge beside it would have said seventy-six.
   */
@@ -306,7 +306,7 @@ export function PromptsView({
             StatGrid,
             { columns: 3 },
             React.createElement(StatCard, {
-                title: "Canonical Prompts",
+                title: "All prompts",
                 value: counts.canonical
             }),
             React.createElement(StatCard, {

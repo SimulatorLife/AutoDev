@@ -85,15 +85,15 @@ const POLICY_FIELDS: readonly PolicyField[] = [
 How the applied state reads.
 
 The canonical source and the composed configuration are two facts. A policy
-that was written and never composed is pending. A composed configuration nobody
+that was written and never composed differs from it. A composed configuration nobody
 could read is not observed, which says nothing about whether it matches.
 */
 function appliedState(policy: PermissionPolicy | null, applied: PermissionPolicy | null): { readonly value: string; readonly detail: string | null } {
     if (policy === null || applied === null) return { value: NOT_OBSERVED_LABEL, detail: null };
     const differing = POLICY_FIELDS.filter(({ key }) => applied[key] !== policy[key]);
     return differing.length === 0
-        ? { value: "Converged", detail: null }
-        : { value: "Pending", detail: `Not applied yet: ${differing.map(({ label }) => label.toLowerCase()).join(", ")}` };
+        ? { value: "Up to date", detail: null }
+        : { value: "Settings differ", detail: `Not applied yet: ${differing.map(({ label }) => label.toLowerCase()).join(", ")}` };
 }
 
 /**
@@ -174,12 +174,12 @@ export function PermissionsView({
     const policyValues = React.createElement(DetailGrid, { columns: 3 }, ...POLICY_FIELDS.map((field) => policyValue(field, policy, applied)));
     const state = appliedState(policy, applied);
     const appliedStateCard = React.createElement(StatCard, {
-        title: "Applied State",
+        title: "Applied settings",
         value: state.value,
         subtitle: state.detail ?? (applied === null ? `${appliedSource} was not read` : appliedSource)
     });
     const canonicalSourceCard = React.createElement(StatCard, {
-        title: "Canonical Source",
+        title: "Source",
         value: policyStatus === "valid" ? "Readable" : NOT_OBSERVED_LABEL,
         subtitle: revision === null ? NOT_OBSERVED_LABEL : `revision ${revision.slice(0, 12)}`
     });
@@ -229,7 +229,7 @@ export function PermissionsView({
                 {
                     className: SECTION_HEADING_CLASS
                 },
-                "Effective Role Capability Matrix"
+                "What each role can use"
             ),
             React.createElement<DataTableProperties<RoleCapabilityMatrix>>(DataTable, {
                 data: roleMatrices,

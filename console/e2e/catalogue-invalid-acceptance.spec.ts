@@ -102,7 +102,7 @@ test("a prompt catalogue that could not be applied is not an empty catalogue", a
     // takes the count away: the card says the catalogue is invalid rather than
     // counting the half that survived. A number here would count a catalogue
     // the Runtime never declared.
-    const canonicalCard = page.locator("dl").filter({ has: page.locator("dt", { hasText: "Canonical Prompts" }) });
+    const canonicalCard = page.locator("dl").filter({ has: page.locator("dt", { hasText: "All prompts" }) });
     await expect(canonicalCard.locator("dd span").first()).toHaveText("Invalid");
     await expect(page.locator('[data-nav-item="prompts"]')).toHaveAttribute("aria-label", "Prompts");
 });

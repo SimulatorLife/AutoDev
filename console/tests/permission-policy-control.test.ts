@@ -103,24 +103,24 @@ test("a role's access level is rendered from its readOnly flag", () => {
     assert.match(readWriteMarkup, /Read \/ Write/u);
 });
 
-test("an applied policy nobody read is not observed rather than pending or converged", () => {
+test("an applied policy nobody read reads as unknown", () => {
     const rendered = markup();
-    assert.match(rendered, /Applied State/u);
+    assert.match(rendered, /Applied settings/u);
     assert.match(rendered, /\/tmp\/codex\/config\.toml was not read/u);
     assert.doesNotMatch(rendered, />Settings differ<|>Up to date<|data-policy-difference/u);
-    assert.match(rendered, /Canonical Source/u);
+    assert.match(rendered, /Source<\/dt>/u);
 });
 
-test("a pending policy names each field that differs and its applied value", () => {
+test("a policy that is not applied names each field that differs and its applied value", () => {
     const rendered = markup({ applied: { ...POLICY, approvalPolicy: "on-request", webSearch: false } });
-    assert.match(rendered, />Pending</u);
+    assert.match(rendered, />Settings differ</u);
     assert.match(rendered, /Not applied yet: approval policy, web search/u);
     assert.match(rendered, /data-policy-difference="approvalPolicy">Applied now: on-request</u);
     assert.match(rendered, /data-policy-difference="webSearch">Applied now: Disabled</u);
     assert.doesNotMatch(rendered, /data-policy-difference="approvalsReviewer"/u);
 
     const same = markup({ applied: POLICY });
-    assert.match(same, />Converged</u);
+    assert.match(same, />Up to date</u);
     assert.doesNotMatch(same, /data-policy-difference/u);
 });
 

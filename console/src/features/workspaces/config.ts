@@ -56,7 +56,7 @@ export function workspaceConfigSaveNotice(
     const message = {
         conflict: `The canonical workspace catalog${clause} changed after the control was filled, so your edit was not saved. The edit is still here; reload the page to start from the current catalog before saving again.`,
         validation: `The Runtime refused the submitted configuration${clause}, so the canonical workspace catalog was not changed. A base branch is a branch name, and a role scope is a list of role names; the edit is still here.`,
-        failed: `The write to the canonical workspace catalog${clause} and its result could not be confirmed. Reload the canonical catalog before retrying.`
+        failed: `The write to the workspace catalog${clause} and its result could not be confirmed. Reload the workspace catalog before retrying.`
     }[outcome];
     return React.createElement(
         "p",

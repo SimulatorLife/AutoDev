@@ -129,7 +129,7 @@ export function HookEventDetailView({
         React.createElement(DetailValue, { label: "Actions" }, String(hook.actions.length)),
         React.createElement(
             DetailValue,
-            { label: "Canonical source" },
+            { label: "Source" },
             // The source's own state is a fact about the read: a declaration
             // that was not read has no state, and one that was read and found
             // invalid is not the same as one that was read and found sound.
@@ -149,10 +149,10 @@ export function HookEventDetailView({
             "section",
             {
                 className: DETAIL_PANEL_CLASS,
-                "aria-label": "Canonical declaration",
+                "aria-label": "Declaration",
                 "data-section": "hook-declaration"
             },
-            React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Canonical declaration"),
+            React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Declaration"),
             React.createElement(SourceView, {
                 source: sourceText,
                 format: "JSONC",

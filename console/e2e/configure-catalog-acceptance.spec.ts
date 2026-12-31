@@ -95,7 +95,7 @@ test("the Prompts list shows the canonical commands and the role prompts", async
     await page.goto("/prompts");
 
     const promptStats = page.locator(STAT_GRID);
-    await expect(promptStats.getByText("Canonical Prompts", { exact: true })).toBeVisible();
+    await expect(promptStats.getByText("All prompts", { exact: true })).toBeVisible();
     await expect(promptStats.getByText("RuleSync Commands", { exact: true })).toBeVisible();
     await expect(promptStats.getByText("Agent Role Prompts", { exact: true })).toBeVisible();
     await expect(page.getByRole("link", { name: "Open prompt review" })).toBeVisible();
@@ -147,7 +147,7 @@ for (const { path, pattern } of [
         const source = view.getByRole("button", { name: "Source", exact: true });
         await source.click();
         await expect(view).toHaveAttribute("data-source-view", "source");
-        await expect(view.getByLabel("Canonical source")).toHaveText(pattern);
+        await expect(view.getByLabel("Source", { exact: true })).toHaveText(pattern);
         await expect(source).toBeFocused();
         await view.getByRole("button", { name: "Rendered", exact: true }).click();
         await expect(view.locator("[data-source-rendered]")).toBeVisible();
@@ -171,7 +171,7 @@ test("the Permissions list shows the policy and the role capability matrix", asy
 
     // The capability matrix is a real projection: a role's reach into an MCP
     // server is not permission to call everything on it.
-    await expect(page.getByRole("heading", { name: "Effective Role Capability Matrix" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "What each role can use" })).toBeVisible();
     // The applied value stands beside the declared one it differs from.
     await expect(policy.locator('[data-policy-difference="approvalPolicy"]')).toHaveText("Applied now: never");
 

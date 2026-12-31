@@ -129,7 +129,7 @@ test("the stat row counts the catalog, not the narrowed view of it", () => {
     // The narrowing is applied in the view, so the view holds both the
     // catalogue and the query. The cards above the table are about the
     // catalogue: a page that narrowed the list before handing it over made the
-    // "Canonical Prompts" card report the narrowed count for a catalogue of
+    // "All prompts" card report the narrowed count for a catalogue of
     // seventy-six, while the navigation badge beside it said seventy-six.
     const markup = renderToStaticMarkup(
         React.createElement(PromptsView, {
@@ -141,7 +141,7 @@ test("the stat row counts the catalog, not the narrowed view of it", () => {
         })
     );
 
-    assert.match(markup, /Canonical Prompts<\/dt>[\s\S]*?>3</u, "the catalogue holds three entries, and the query narrowed the rows below");
+    assert.match(markup, /All prompts<\/dt>[\s\S]*?>3</u, "the catalogue holds three entries, and the query narrowed the rows below");
     assert.match(markup, /RuleSync Commands<\/dt>[\s\S]*?>2</u);
     assert.match(markup, /Agent Role Prompts<\/dt>[\s\S]*?>1</u);
     // And the rows are what the query selected.
@@ -166,7 +166,7 @@ test("a catalogue whose role prompts were not read states no count", () => {
 
     assert.match(markup, /data-prompts-observed="false"/u);
     assert.match(markup, /data-prompts-role-source-observed="false"/u);
-    assert.match(markup, /Canonical Prompts<\/dt>[\s\S]*?>Unknown</u, "the catalogue's size is not known");
+    assert.match(markup, /All prompts<\/dt>[\s\S]*?>Unknown</u, "the catalogue's size is not known");
     assert.match(markup, /Agent Role Prompts<\/dt>[\s\S]*?>Unknown</u, "the role prompts were not read, so their count is not known");
     // The command catalogue was read, so its own count is a measurement.
     assert.match(markup, /RuleSync Commands<\/dt>[\s\S]*?>2</u);

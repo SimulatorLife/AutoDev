@@ -217,7 +217,7 @@ export function WorkspaceConfigForm({ workspace, revision, catalogStatus, return
         React.createElement(
             "p",
             { className: `${MUTED_META_CLASS} col-span-full` },
-            "A workspace's role scope names the roles that may work here. Any role leaves the scope open, an empty role list admits no role at all, and every change writes the whole configuration to the canonical catalog."
+            "A workspace's role scope names the roles that may work here. Any role leaves the scope open, an empty role list admits no role at all, and every change saves the whole workspace configuration."
         )
     );
 }

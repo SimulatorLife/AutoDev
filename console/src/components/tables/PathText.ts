@@ -6,7 +6,7 @@ A path that wraps between its segments and never inside one.
 Both of the alternatives a table cell can offer are wrong for a path, and the
 Console was using each of them in a different column. `truncate` cuts the
 cell and leaves an ellipsis: measured at 1440 against the live RuleSync
-catalog, `/prompts`'s Canonical Source was cut on **70 of 70 rows**, because
+catalog, `/prompts`'s Source was cut on **70 of 70 rows**, because
 the constant `.rulesync/commands/` prefix ate 18 of the 38 characters while
 the discriminating part — the one that differs between rows — was the part
 that disappeared. `/workspaces`'s Repository column truncated the same way.

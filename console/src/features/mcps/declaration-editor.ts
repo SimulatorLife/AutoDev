@@ -102,7 +102,7 @@ export function McpDeclarationEditor({ name, declared, revision }: McpDeclaratio
             React.createElement(
                 "p",
                 { className: `max-w-2xl ${MUTED_META_CLASS}` },
-                "Saving writes the canonical declaration for the codexcli target and asks the Runtime to apply it. A cleared field removes that key from the declaration; the headers the declaration already carries are left alone."
+                "Saving writes the declaration for the codexcli target and asks the Runtime to apply it. A cleared field removes that key from the declaration; the headers the declaration already carries are left alone."
             ),
             React.createElement(Button, { type: "submit", variant: "primary", testId: "mcp-declaration-save" }, "Save and apply")
         )

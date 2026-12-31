@@ -123,7 +123,7 @@ function sourceAuthorityLabel(authority: ToolCatalogItem["sourceAuthority"]): st
 
 function coverageBanner(coverage: ToolCatalogCoverage, validity: ToolCatalogValidity, isExecutionContractObserved: boolean): string {
     if (validity === "invalid") {
-        return "The canonical RuleSync MCP source is invalid; the tool catalog is unavailable until the source is repaired.";
+        return "The RuleSync MCP source is invalid; the tool catalog is unavailable until the source is repaired.";
     }
     if (validity === NOT_OBSERVED_STATUS) {
         return "The MCP server settings could not be read, so the tool list is unavailable.";

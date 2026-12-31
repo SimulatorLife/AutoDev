@@ -11052,7 +11052,7 @@ test("the hook event's page names the canonical source's own state and revision"
     );
     // A source that was read and found sound is valid, and the revision
     // identifies the exact declaration the page describes.
-    assert.match(read, /Canonical source<\/dt><dd[^>]*>Valid/u);
+    assert.match(read, /Source<\/dt><dd[^>]*>Valid/u);
     assert.match(read, new RegExp("a".repeat(64), "u"));
     const unread = renderToStaticMarkup(
         React.createElement(HookEventDetailView, {
@@ -11066,7 +11066,7 @@ test("the hook event's page names the canonical source's own state and revision"
     );
     // A source that could not be read has no state and no revision, and the
     // page says "not observed" rather than claiming a valid declaration.
-    assert.match(unread, /Canonical source<\/dt><dd[^>]*><span[^>]*data-not-observed="true"/u);
+    assert.match(unread, /Source<\/dt><dd[^>]*><span[^>]*data-not-observed="true"/u);
     assert.doesNotMatch(unread, new RegExp("a".repeat(64), "u"));
     const invalid = renderToStaticMarkup(
         React.createElement(HookEventDetailView, {
@@ -11079,7 +11079,7 @@ test("the hook event's page names the canonical source's own state and revision"
         })
     );
     // A source that was read and found invalid is a third fact, not a valid one.
-    assert.match(invalid, /Canonical source<\/dt><dd[^>]*>Invalid/u);
+    assert.match(invalid, /Source<\/dt><dd[^>]*>Invalid/u);
 });
 
 test("the hook event's page shows what the Runtime published for that event", () => {

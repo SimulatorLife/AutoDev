@@ -3,6 +3,7 @@
     // Knip reports unused files, dependencies, and exports.
     //   pnpm run knip             whole repository, tests included
     //   pnpm run knip:production  shipped code only: finds code kept alive by tests
+    //                             (knip.production.ts adds what only that scan needs)
     //
     // Plugins (node --test, Next.js, Playwright, ESLint, TypeScript) supply the
     // default entries. The entries below are files started by a path string
@@ -19,7 +20,9 @@
                 // Skill scripts are run directly by agents following the skill.
                 ".rulesync/skills/*/scripts/*.ts",
                 // Manually run benchmarks.
-                "scripts/*.ts"
+                "scripts/*.ts",
+                // Named by the knip:production package script.
+                "knip.production.ts"
             ],
             // Repository tooling and tests only; nothing here ships.
             "project": ["*.{js,ts}", ".rulesync/**/*.ts", "scripts/*.{ts,mjs}", "tests/**/*.ts"],

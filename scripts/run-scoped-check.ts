@@ -314,7 +314,12 @@ function main(): number {
             return run(repositoryTool("prettier"), [...TOOL_FLAGS[selection.check], "--", ...formatTargets(selection)]);
         }
         case "knip": {
-            return run(repositoryTool("knip"), [...selection.flags, ...selection.workspaces.flatMap((workspace) => ["--workspace", workspace])]);
+            const config = selection.flags.has("--production") ? ["--config", "knip.production.ts"] : [];
+            return run(repositoryTool("knip"), [
+                ...selection.flags,
+                ...config,
+                ...selection.workspaces.flatMap((workspace) => ["--workspace", workspace])
+            ]);
         }
         default: {
             return run(repositoryTool("jscpd"), [...selection.flags, ...(selection.paths.length > 0 ? ["--", ...selection.paths] : [])]);

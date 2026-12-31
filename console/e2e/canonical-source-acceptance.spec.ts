@@ -83,7 +83,7 @@ for (const item of cases) {
         });
         const source = view.getByRole("button", { name: "Source", exact: true });
         await source.click();
-        expect(await view.getByLabel("Canonical source").textContent()).toBe(original);
+        expect(await view.getByLabel("Source", { exact: true }).textContent()).toBe(original);
         await expect(source).toBeFocused();
         await view.getByRole("button", { name: "Rendered", exact: true }).click();
         await expect(view.locator("[data-source-rendered]")).not.toContainText(MOVED_MARKER);
@@ -95,6 +95,6 @@ for (const item of cases) {
         await waitForPageContent(page);
         await expect(view.locator("[data-source-rendered]")).toContainText(MOVED_MARKER);
         await source.click();
-        expect(await view.getByLabel("Canonical source").textContent()).toBe(moved);
+        expect(await view.getByLabel("Source", { exact: true }).textContent()).toBe(moved);
     });
 }

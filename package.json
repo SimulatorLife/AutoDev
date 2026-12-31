@@ -43,7 +43,7 @@
         "format": "node scripts/run-scoped-check.ts format",
         "format:check": "node scripts/run-scoped-check.ts format:check",
         "knip": "knip",
-        "knip:production": "knip --production",
+        "knip:production": "knip --production --config knip.production.ts",
         "duplicates": "jscpd",
         "duplicates:similar": "jscpd --similarity"
     },

@@ -126,7 +126,7 @@ test("Skills rows link to the canonical source detail, and the detail is read-on
     // ConsolePageShell), so the body must not render a second trail.
     assert.doesNotMatch(detail, /aria-label="Breadcrumb"/u);
     assert.match(detail, /aria-label="Source representation"/u);
-    assert.match(detail, /Canonical RuleSync source/u);
+    assert.match(detail, /<h3[^>]*>Source</u);
     assert.match(detail, /data-source-view="rendered"/u);
     assert.match(detail, /data-source-rendered="true"/u);
     assert.match(detail, /Release/u);

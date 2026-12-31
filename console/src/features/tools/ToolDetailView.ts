@@ -136,7 +136,7 @@ function coverageBanner(coverage: ToolCatalogCoverage, validity: ToolCatalogVali
         "p",
         { className: classes },
         validity === "invalid"
-            ? "The canonical RuleSync MCP source is invalid; this tool entry is rendered as Invalid until the source is repaired."
+            ? "The RuleSync MCP source is invalid; this tool entry is rendered as Invalid until the source is repaired."
             : validity === NOT_OBSERVED_STATUS
               ? "The MCP server settings could not be read, so these details are partial."
               : isExecutionContractObserved

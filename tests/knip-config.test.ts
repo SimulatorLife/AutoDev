@@ -22,6 +22,17 @@ test("Console acceptance resolves the browser CLI through its owning workspace",
     assert.ok(consoleManifest.scripts["test:playtesting:browser"].endsWith("pnpm run test:acceptance"));
 });
 
+test("the production scan keeps the shared configuration and adds only its own rules", async () => {
+    const shared = parseJsoncObject(knipConfig) as { workspaces: Record<string, { entry: string[] }> };
+    const { default: production } = await import("../knip.production.ts");
+    assert.deepEqual(Object.keys(production.workspaces), Object.keys(shared.workspaces));
+    assert.equal(production.ignoreExportsUsedInFile, true);
+    assert.ok(shared.workspaces.runtime?.entry.every((entry) => production.workspaces.runtime.entry.includes(entry)));
+    const { scripts } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+    assert.equal(scripts["knip:production"], "knip --production --config knip.production.ts");
+    assert.equal(scripts.knip, "knip");
+});
+
 test("Knip tracks Playwright files without importing the runtime config", () => {
     assert.match(knipConfig, /"playwright"\s*:\s*false/u);
     assert.match(knipConfig, /"e2e\/\*\*\/\*\.spec\.ts"/u);

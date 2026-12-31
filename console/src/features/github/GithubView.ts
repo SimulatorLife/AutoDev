@@ -550,7 +550,7 @@ function perRepositorySchedulingSection(scheduling: ControlApiGithubSchedulingPo
         React.createElement(
             "p",
             { className: MUTED_META_CLASS },
-            `Read-only projection from ${scheduling.source}, config/workspaces.json, and workflow definitions. ${sharedSummary}`
+            `Read from ${scheduling.source}, config/workspaces.json, and workflow definitions. ${sharedSummary}`
         ),
         scheduling.agents.length > 0
             ? React.createElement(

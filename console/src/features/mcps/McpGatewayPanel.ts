@@ -126,7 +126,7 @@ function gatewayDetails(gateway: ControlApiMcpGateway, grants: readonly React.Re
             React.createElement(
                 "p",
                 { className: MUTED_BODY_CLASS },
-                "Read-only. Grants come from the canonical role contract and `.rulesync/permissions.jsonc`; an operator may only narrow them."
+                "Read-only. Grants come from the role definitions and `.rulesync/permissions.jsonc`; an operator may only narrow them."
             ),
             grants.length === 0
                 ? React.createElement("p", { className: MUTED_BODY_CLASS }, "No reviewed MCP tool grants.")

@@ -109,7 +109,7 @@ export function SkillDetailView({ source, scopedSkill = null }: SkillDetailViewP
         React.createElement(
             "section",
             { className: "flex flex-col gap-3" },
-            React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Canonical RuleSync source"),
+            React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Source"),
             React.createElement(SourceView, {
                 source: source.content,
                 format: "Source",

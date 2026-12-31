@@ -66,12 +66,12 @@ export function SourceView({
                           role: "status",
                           "data-source-unavailable": "true"
                       },
-                      "The canonical source was not read."
+                      "The source was not read."
                   )
                 : React.createElement(CodeBlock, {
                       content: source,
                       height: "primary",
-                      ariaLabel: "Canonical source",
+                      ariaLabel: "Source",
                       copyLabel
                   })
             : React.createElement("div", { "data-source-rendered": "true" }, rendered)

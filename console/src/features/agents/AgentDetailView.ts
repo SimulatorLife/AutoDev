@@ -194,7 +194,7 @@ export function AgentDetailView({
             React.createElement(
                 "p",
                 { className: `mb-3 ${MUTED_META_CLASS}` },
-                "Runtime owns whether this agent role is enabled. The refreshed value is authoritative after a change."
+                "Runtime owns whether this agent role is enabled. The page shows the saved value after a change."
             ),
             enablementControl
         ),

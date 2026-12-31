@@ -80,7 +80,7 @@ for (const item of cases) {
         await expect(view).toHaveAttribute("data-source-view", "source");
         // The raw view is the canonical source: the comment is in it, and a
         // serialization of the declaration would not carry it.
-        await expect(view.getByLabel("Canonical source")).toContainText(item.sourceMarker);
+        await expect(view.getByLabel("Source", { exact: true })).toContainText(item.sourceMarker);
         expect(mutations).toEqual([]);
 
         // The rendered side is still there to go back to, and going back writes
@@ -112,7 +112,7 @@ test("canonical permission source copies its exact whitespace and scrolls by key
 
     const view = page.locator("[data-source-view]");
     await view.getByRole("button", { name: "JSONC", exact: true }).click();
-    const source = view.locator('pre[aria-label="Canonical source"]');
+    const source = view.locator('pre[aria-label="Source"]');
     await expect(source).toBeVisible();
     await expect.poll(() => source.evaluate((element) => element.hasAttribute("tabindex"))).toBe(false);
 
