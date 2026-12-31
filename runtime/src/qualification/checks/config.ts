@@ -10,8 +10,16 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import { isRecord } from "@simulatorlife/autodev-core";
-import { readConsumerConfig, readWorkspaceCatalogFile, resolveRoleSkills, resolveWorkspaceCatalogFilePath } from "@simulatorlife/autodev-data";
+import {
+    autodevHome,
+    readConsumerConfig,
+    readWorkspaceCatalogFile,
+    resolveRoleSkills,
+    resolveWorkspaceCatalogFilePath
+} from "@simulatorlife/autodev-data";
 import { parseRuleSyncFrontmatter } from "@simulatorlife/autodev-data/rulesync-parser";
+import { SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
+import { installedExecutionContracts } from "@simulatorlife/autodev-runtime/config";
 
 import { blocked, failed, passed, type QualificationCheck, type QualificationContext, type QualificationOutcome, untested } from "../types.ts";
 
@@ -101,16 +109,24 @@ export const configChecks: readonly QualificationCheck[] = [
     {
         id: "config.execution-contract",
         area: "config",
-        title: "The installed execution contract is present",
-        run: (context) => {
-            const contract = installedContractFile(context);
-            if (!existsSync(contract)) {
+        title: "The installed execution contracts match the declared roles",
+        run: ({ codexHome, environment, home, repositoryRoot }) => {
+            const contracts = installedExecutionContracts(
+                {
+                    subagentsDirectory: path.join(repositoryRoot, SUBAGENTS_SOURCE),
+                    rootConfigPath: path.join(repositoryRoot, ".rulesync", "mcp.jsonc"),
+                    contractPath: path.join(repositoryRoot, "config", "execution-contract.json")
+                },
+                { codexHome, runtimeHome: autodevHome(environment, home) }
+            );
+            const stale = contracts.filter(({ isCurrent }) => !isCurrent).map(({ file }) => file);
+            if (stale.length > 0) {
                 return failed(
-                    `The installed execution contract is missing: ${contract}`,
-                    "Install the Runtime so the execution contract is materialized."
+                    `These installed execution contracts are missing or differ from the roles declared in ${repositoryRoot}: ${stale.join(", ")}.`,
+                    "Reinstall AutoDev, then qualify again."
                 );
             }
-            return passed(`The installed execution contract is at ${contract}.`);
+            return passed(`Every installed execution contract matches the declared roles: ${contracts.map(({ file }) => file).join(", ")}.`);
         }
     },
     {

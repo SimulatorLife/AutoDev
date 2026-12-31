@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import { atomicWriteSync, parseJsoncObject } from "@simulatorlife/autodev-data/files";
@@ -226,4 +227,18 @@ export function isExecutionContractCurrent(input: ExecutionContractWriteInput): 
     } catch {
         return false;
     }
+}
+
+/**
+Whether each installed copy of the contract matches its canonical inputs.
+
+Codex and every other managed consumer read their own copy, so each one must
+enforce the same role permissions.
+*/
+export function installedExecutionContracts(
+    input: Omit<ExecutionContractWriteInput, "outputPath">,
+    homes: { readonly codexHome: string; readonly runtimeHome: string }
+): readonly { readonly file: string; readonly isCurrent: boolean }[] {
+    const files = new Set([homes.codexHome, homes.runtimeHome].map((home) => path.join(path.resolve(home), "config", "execution-contract.json")));
+    return Array.from(files, (file) => ({ file, isCurrent: isExecutionContractCurrent({ ...input, outputPath: file }) }));
 }

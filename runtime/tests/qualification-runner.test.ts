@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempDisposableSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempDisposableSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -95,6 +95,46 @@ test("a role's skill qualifies only when its own instructions can be read where 
     const installed = await observe();
     assert.equal(installed.status, "passed");
     assert.match(installed.detail ?? "", /all 2 skills given to roles can be read\. No agent was asked to use one/u);
+});
+
+test("the installed role contracts qualify only when every copy matches the declared roles", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-contracts-"));
+    const home = root.path;
+    const codexHome = path.join(home, ".codex");
+    const repositoryRoot = path.resolve(import.meta.dirname, "..", "..");
+    const copies = [codexHome, path.join(home, ".autodev")].map((base) => path.join(base, "config", "execution-contract.json"));
+    const declared = readFileSync(path.join(repositoryRoot, "config", "execution-contract.json"), "utf8");
+    const check = configChecks.find(({ id }) => id === "config.execution-contract")!;
+    const observe = async () =>
+        check.run({
+            codexHome,
+            home,
+            stateHome: home,
+            repositoryRoot,
+            environment: {},
+            platform: process.platform,
+            generation: "test",
+            now: () => new Date()
+        });
+    for (const copy of copies) {
+        mkdirSync(path.dirname(copy), { recursive: true });
+        // The installer writes another layout of the same contract.
+        writeFileSync(copy, JSON.stringify(JSON.parse(declared)));
+    }
+    const current = await observe();
+    assert.equal(current.status, "passed", current.detail);
+
+    const [, second = ""] = copies;
+    const changed = JSON.parse(declared) as { roles: Record<string, unknown> };
+    delete changed.roles.worker;
+    writeFileSync(second, JSON.stringify(changed));
+    const drifted = await observe();
+    assert.equal(drifted.status, "failed");
+    assert.ok(drifted.detail?.includes(second));
+    assert.ok(!drifted.detail?.includes(copies[0] ?? ""), "the matching copy is not named");
+
+    rmSync(second);
+    assert.equal((await observe()).status, "failed");
 });
 
 test("a check that answers synchronously is recorded as the verdict it reached", async () => {

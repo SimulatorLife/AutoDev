@@ -54,27 +54,29 @@ function hasSameActions(left: readonly HookAction[], right: readonly HookAction[
     return keys(left) === keys(right);
 }
 
-function compareEvent(declared: HookDefinition | null, applied: readonly HookAction[] | null, isComparable: boolean): HookEventComparison {
-    if (!isComparable) return "unknown";
-    if (declared === null) return "undeclared";
-    if (applied === null) return declared.actions.length === 0 ? "same" : "missing";
-    return hasSameActions(declared.actions, applied) ? "same" : "different";
+function compareEvent(expected: readonly HookAction[] | null, applied: readonly HookAction[] | null): HookEventComparison {
+    if (applied === null) return expected?.length === 0 ? "same" : "missing";
+    if (expected === null) return "undeclared";
+    return hasSameActions(expected, applied) ? "same" : "different";
 }
 
 /**
 Every event that is declared or applied, once, in the order a session reaches
-them. The two sides are compared only when both were read.
+them. The two sides are compared only when both were read, and in the form the
+target runs them, which is not always the form the source declares.
 */
 export function hookEventEntries(
     hooks: readonly HookDefinition[],
     applied: ControlApiHooksAppliedResponse | null,
     isDeclarationRead: boolean
 ): readonly HookEventEntry[] {
-    const isComparable = isDeclarationRead && applied?.available === true;
+    const projection = applied?.available === true ? applied : null;
     return LIFECYCLE_ORDER.flatMap((event) => {
         const declared = hooks.find((hook) => hook.event === event) ?? null;
-        const published = applied?.available === true ? (applied.events.find((entry) => entry.event === event)?.actions ?? null) : null;
+        const published = projection?.events.find((entry) => entry.event === event)?.actions ?? null;
         if (declared === null && published === null) return [];
-        return { event, declared, applied: published, comparison: compareEvent(declared, published, isComparable) };
+        const expected = projection?.declaredEvents.find((entry) => entry.event === event)?.actions ?? null;
+        const comparison = isDeclarationRead && projection !== null ? compareEvent(expected, published) : "unknown";
+        return { event, declared, applied: published, comparison };
     });
 }

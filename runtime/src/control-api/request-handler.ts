@@ -288,8 +288,11 @@ export async function didHandleControlApiRequest(
     if (!actor) return true;
     if (pathname === CONTROL_API_OPERATIONS_PATH || pathname.startsWith(CONTROL_API_OPERATIONS_PATH + "/")) {
         const repositoryRoot = options.repositoryRoot ?? DEFAULT_REPO_ROOT;
+        // Each Router worker answers from its own XACPX server, and a replaced
+        // worker keeps its coordinators' journals until it retires. The worker
+        // is therefore part of this coordinator's identity.
         const coordinatorSession = `control-api-${createHash("sha256")
-            .update(JSON.stringify(actorAuthority(actor)))
+            .update(JSON.stringify([process.env.AUTODEV_ROUTER_WORKER_GENERATION ?? "", actorAuthority(actor)]))
             .digest("hex")
             .slice(0, 32)}`;
         const environment: NodeJS.ProcessEnv = {

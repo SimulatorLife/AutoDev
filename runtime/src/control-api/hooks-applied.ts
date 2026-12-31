@@ -224,23 +224,15 @@ function hooksAppliedState(
 } {
     const declaration = new RuleSyncRepository(repositoryRoot).loadHooksState(HOOK_APPLIED_TARGET);
     const applied = readAppliedHookProjection(codexHome);
+    // The applied projection runs each declared command with the Codex host
+    // argument appended, so the declared side is taken in that form; comparing
+    // the bare declaration would report drift forever.
     const declaredEvents: ControlApiHookDeclaration[] = declaration.events.map((event) => ({
         event: event.event,
         origin: event.origin,
-        actions: event.actions
+        actions: event.actions.map((action) => ({ ...action, command: codexProjectedHookCommand(action.command) }))
     }));
-    // The applied projection runs each declared command with the Codex host
-    // argument appended, so the desired generation is taken over the commands
-    // as projected; comparing the bare declaration would report drift forever.
-    const desiredGeneration =
-        declaration.valid === true && declaredEvents.length > 0
-            ? hookGeneration(
-                  declaredEvents.map((event) => ({
-                      ...event,
-                      actions: event.actions.map((action) => ({ ...action, command: codexProjectedHookCommand(action.command) }))
-                  }))
-              )
-            : null;
+    const desiredGeneration = declaration.valid === true && declaredEvents.length > 0 ? hookGeneration(declaredEvents) : null;
     const observedGeneration = applied.available && applied.events.length > 0 ? hookGeneration(applied.events) : null;
     const evidence: ReconciliationEvidence = {
         desiredGeneration,

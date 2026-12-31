@@ -68,6 +68,8 @@ export const controlApiHooksAppliedResponseSchema = z
         declarationSource: z.literal(".rulesync/hooks.jsonc"),
         target: z.string(),
         available: z.boolean(),
+        // The declaration as the target is meant to run it, so each event
+        // compares directly with the applied one.
         declaredEvents: z.array(controlApiHookDeclarationSchema).readonly(),
         events: z.array(controlApiHookEventSchema).readonly(),
         reconciliation: reconciliationViewSchema

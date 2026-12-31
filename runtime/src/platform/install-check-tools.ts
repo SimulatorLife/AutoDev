@@ -9,7 +9,7 @@ for every external tool rather than the install check that orchestrates them.
 import { existsSync } from "node:fs";
 import path from "node:path";
 
-import { type ExecutionContractWriteInput, isExecutionContractCurrent } from "@simulatorlife/autodev-runtime/config";
+import { type ExecutionContractWriteInput, installedExecutionContracts, isExecutionContractCurrent } from "@simulatorlife/autodev-runtime/config";
 import { MCODE_MANAGED_REGION, mcodeManagedProfileDirectory } from "@simulatorlife/autodev-runtime/shared/acp-executors";
 import { autodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
@@ -62,19 +62,8 @@ export function checkExecutionContracts(
     failures: { value: number }
 ): void {
     check("execution contract", isExecutionContractCurrent({ ...input, outputPath: input.contractPath }), failures);
-    check(
-        "installed execution contract",
-        isExecutionContractCurrent({ ...input, outputPath: path.join(paths.codexHome, "config", "execution-contract.json") }),
-        failures
-    );
-    const runtimeHome = autodevHome(process.env, paths.home);
-    if (path.resolve(runtimeHome) !== path.resolve(paths.codexHome)) {
-        check(
-            "AutoDev Runtime execution contract",
-            isExecutionContractCurrent({ ...input, outputPath: path.join(runtimeHome, "config", "execution-contract.json") }),
-            failures
-        );
-    }
+    const installed = installedExecutionContracts(input, { codexHome: paths.codexHome, runtimeHome: autodevHome(process.env, paths.home) });
+    for (const { file, isCurrent } of installed) check(`installed execution contract ${file}`, isCurrent, failures);
 }
 
 function isCommandAvailable(command: string): boolean {

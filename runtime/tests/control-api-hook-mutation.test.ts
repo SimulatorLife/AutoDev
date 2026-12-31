@@ -132,6 +132,11 @@ test("an applied projection written by the installer reads as converged with its
     const status = applied.reconciliation.status as Record<string, unknown>;
     assert.equal(status.desiredGeneration, status.observedGeneration);
     assert.equal(status.convergence, "converged");
+    // Each event also reads as the same on its own, not only the whole.
+    assert.deepEqual(
+        applied.declaredEvents.map(({ event, actions }) => ({ event, actions })),
+        applied.events
+    );
     // The projection's write is the last apply; the read is the observation.
     assert.equal(status.lastApplyAt, statSync(appliedPath).mtime.toISOString());
     assert.equal(typeof status.lastObservationAt, "string");

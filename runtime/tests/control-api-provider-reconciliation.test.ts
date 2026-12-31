@@ -534,6 +534,46 @@ test("provider control operations execute the same contracts through CLI, MCP, a
     }
 });
 
+test("a new worker answers provider reads while the worker it replaced still holds its journals", async (t) => {
+    const directory = createShortTemporaryDirectory("provider-cutover-", DAEMON_SOCKET_RESERVED_BYTES);
+    const restoreCredential = installControlApiCredential({ token: SERVICE_TOKEN, operators: OPERATOR_ACTOR, viewers: VIEWER_ACTOR });
+    const names = ["XACPX_ORCHESTRATION_SOCKET", "AUTODEV_ROUTER_WORKER_GENERATION"] as const;
+    const previous = names.map((name) => [name, process.env[name]] as const);
+    const workers: Array<Awaited<ReturnType<typeof startXacpxOrchestrationIpcServer>>> = [];
+    t.after(async () => {
+        for (const [name, value] of previous) {
+            if (value === undefined) delete process.env[name];
+            else process.env[name] = value;
+        }
+        restoreCredential();
+        await Promise.all(workers.map((worker) => worker.close()));
+        rmSync(directory, { recursive: true, force: true });
+    });
+    const readFromWorker = async (generation: string): Promise<number> => {
+        const socketPath =
+            process.platform === "win32"
+                ? String.raw`\\.\pipe\autodev-provider-cutover-` + generation + "-" + randomUUID()
+                : path.join(directory, `${generation}.sock`);
+        workers.push(
+            await startXacpxOrchestrationIpcServer({
+                socketPath,
+                repositoryRoot: REPOSITORY_ROOT,
+                env: { ...process.env, HOME: directory, CODEX_HOME: path.join(directory, ".codex") },
+                coordinatorJournalDirectory: path.join(directory, "journals"),
+                manager: new XacpxSessionManager(),
+                readProviderCatalogSnapshot: readControlApiProviderCatalogSnapshot
+            })
+        );
+        process.env.XACPX_ORCHESTRATION_SOCKET = socketPath;
+        process.env.AUTODEV_ROUTER_WORKER_GENERATION = generation;
+        const response = responseRecorder();
+        await didHandleControlApiRequest(request("GET", PROVIDERS_PATH), response, PROVIDERS_PATH, { repositoryRoot: REPOSITORY_ROOT });
+        return response.statusCode;
+    };
+    assert.equal(await readFromWorker("generation-a"), 200);
+    assert.equal(await readFromWorker("generation-b"), 200, "the first worker is still running");
+});
+
 test("an applied provider write is observed on the next read", async () => {
     const h = await harness();
     try {
