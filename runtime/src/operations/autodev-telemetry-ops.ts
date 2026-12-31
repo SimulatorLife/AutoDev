@@ -283,6 +283,7 @@ export function registerTelemetryAndStatusOperations(operations: Cli.Cli, contex
             run: ({ error }) =>
                 execute({ error }, async () => {
                     resolveAutoDevelopmentMcpScope(environment);
+                    requireHostRecordAccess(context.fullDiagnosticsAccess);
                     const hostPressure = await readHostPressure(resolveAutoDevelopmentCodexHome(environment));
                     return readControlApiRuntimeStatus(Date.now(), hostPressure);
                 })

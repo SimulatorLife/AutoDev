@@ -1269,6 +1269,8 @@ test("repository-scoped but non-operator MCP cannot read unrestricted session di
         ["list-hook-denials", { sinceDays: 7 }],
         ["get-session-investigation-comparison", { beforeSessionId: "unrelated-before", afterSessionId: "unrelated-after" }],
         ["get-recovery-diagnostics", {}],
+        ["get-runtime-status", {}],
+        ["get-mcp-runtime", {}],
         ["get-change-attribution", { limit: 1 }],
         ["search", { query: "unrelated" }],
         ["get-usage", { scope: "active-sessions-refresh" }],

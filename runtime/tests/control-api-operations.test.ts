@@ -470,7 +470,7 @@ test("canonical read operations match across CLI, MCP, and the authenticated gat
                 AUTODEV_INTERNAL_REPO_ROOT: REPOSITORY_ROOT,
                 AUTODEV_XACPX_COORDINATOR_SESSION: "permissions-routing-parity"
             };
-            const cli = createAutoDevelopmentCli({ environment });
+            const cli = createAutoDevelopmentCli({ environment, fullDiagnosticsAccess: true });
 
             const runCli = async (operation: string, arguments_: readonly string[]): Promise<unknown> => {
                 const chunks: string[] = [];

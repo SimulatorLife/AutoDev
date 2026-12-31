@@ -99,6 +99,7 @@ import {
     operationInputString,
     OPERATOR_MUTATION_MCP_ANNOTATIONS,
     READ_ONLY_MCP_ANNOTATIONS,
+    requireHostRecordAccess,
     requireOperatorActor,
     resolveAutoDevelopmentMcpScope
 } from "./autodev-helpers.ts";
@@ -127,12 +128,13 @@ const MCP_SERVER_MUTATION_ERROR_STATUSES = {
 export interface CatalogOperationsContext {
     readonly environment: NodeJS.ProcessEnv;
     readonly operatorActor: string | null;
+    readonly fullDiagnosticsAccess: boolean;
     readonly evaluationRepository: Pick<EvaluationRepository, "listEvaluations">;
     readonly discoverServerTools?: typeof discoverMcpServerTools;
 }
 
 export function registerCatalogOperations(operations: Cli.Cli, context: CatalogOperationsContext): void {
-    const { environment, operatorActor, evaluationRepository, discoverServerTools = discoverMcpServerTools } = context;
+    const { environment, operatorActor, fullDiagnosticsAccess, evaluationRepository, discoverServerTools = discoverMcpServerTools } = context;
 
     operations
         .command(CONTROL_API_PERMISSIONS_OPERATION_NAME, {
@@ -171,7 +173,12 @@ export function registerCatalogOperations(operations: Cli.Cli, context: CatalogO
                 title: "Get MCP runtime observations",
                 annotations: READ_ONLY_MCP_ANNOTATIONS
             },
-            run: ({ error }) => execute({ error }, () => mcpRuntimeView(resolveAutoDevelopmentCodexHome(environment)))
+            run: ({ error }) =>
+                execute({ error }, () => {
+                    resolveAutoDevelopmentMcpScope(environment);
+                    requireHostRecordAccess(fullDiagnosticsAccess);
+                    return mcpRuntimeView(resolveAutoDevelopmentCodexHome(environment));
+                })
         })
         .command(CONTROL_API_MCP_APPLIED_OPERATION_NAME, {
             description: "Read the MCP launch configuration the Runtime applied, with its reconciliation against the canonical declaration.",

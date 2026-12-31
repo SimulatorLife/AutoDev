@@ -11,7 +11,12 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
-import { CONTROL_API_CONTRACT, CONTROL_API_CONTRACT_OPERATION_NAME, CONTROL_API_OPERATIONS_PATH } from "@simulatorlife/autodev-core";
+import {
+    CONTROL_API_AGENTS_OPERATION_NAME,
+    CONTROL_API_CONTRACT,
+    CONTROL_API_CONTRACT_OPERATION_NAME,
+    CONTROL_API_OPERATIONS_PATH
+} from "@simulatorlife/autodev-core";
 import { Cli, Openapi, z } from "incur";
 
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
@@ -583,7 +588,7 @@ test("the authenticated HTTP gateway streams each Incur record and closes after 
     assert.equal(hasStreamFinished, true);
 });
 
-test("the production Incur MCP stdio entrypoint serves the canonical Runtime status operation", async (t) => {
+test("the production Incur MCP stdio entrypoint serves a canonical operation", async (t) => {
     const home = mkdtempSync(path.join(tmpdir(), "autodev-operation-stdio-"));
     const codexHome = path.join(home, ".codex");
     mkdirSync(codexHome, { recursive: true });
@@ -613,8 +618,8 @@ test("the production Incur MCP stdio entrypoint serves the canonical Runtime sta
 
     await client.connect(transport);
     const tools = await client.listTools();
-    assert.ok(tools.tools.some((tool) => tool.name === "get-runtime-status"));
-    const result = await client.callTool({ name: "get-runtime-status", arguments: {} });
+    assert.ok(tools.tools.some((tool) => tool.name === CONTROL_API_AGENTS_OPERATION_NAME));
+    const result = await client.callTool({ name: CONTROL_API_AGENTS_OPERATION_NAME, arguments: {} });
     assert.notEqual(result.isError, true, "the deployed Incur stdio server executes the canonical operation");
     assert.ok(hasTextContent(result.content));
 });

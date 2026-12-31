@@ -859,6 +859,7 @@ export function createAutoDevelopmentCli({
     registerCatalogOperations(operations, {
         environment,
         operatorActor,
+        fullDiagnosticsAccess,
         evaluationRepository,
         ...(mcpToolInventory?.discoverServerTools !== undefined && {
             discoverServerTools: mcpToolInventory.discoverServerTools

@@ -13,7 +13,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { CallToolResultSchema, type ContentBlock, type Tool } from "@modelcontextprotocol/sdk/types.js";
-import { CONTROL_API_RUNTIME_SCHEMA_ID, controlApiRuntimeResponseSchema } from "@simulatorlife/autodev-core";
+import { CONTROL_API_AGENTS_OPERATION_NAME, controlApiAgentsResponseSchema } from "@simulatorlife/autodev-core";
 import { SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
 import { runCommand } from "@simulatorlife/autodev-data/subprocess";
 
@@ -48,11 +48,11 @@ import { temporaryDirectory } from "./support/temporary-directory.ts";
 const REPOSITORY_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const RUNTIME_ROOT = fileURLToPath(new URL("..", import.meta.url));
 /**
-The canonical read-only operation the production AutoDev MCP exposes. It is
+A read the production AutoDev MCP answers for a gateway-bound session. It is
 source-backed, so executing it proves the entrypoint runs its real operation
 handlers rather than only advertising an inventory.
 */
-const CANONICAL_RUNTIME_STATUS_OPERATION = "get-runtime-status";
+const CANONICAL_READ_OPERATION = CONTROL_API_AGENTS_OPERATION_NAME;
 
 function temporaryFixtureRoot(prefix: string): string {
     const directory = mkdtempSync(path.join(tmpdir(), prefix));
@@ -104,28 +104,23 @@ function materializeRuntimeSource(root: string): string {
     return runtimeSource;
 }
 
-async function verifyCanonicalRuntimeStatus(client: Client, listedTools: readonly string[], metadata?: Record<string, unknown>): Promise<void> {
+async function verifyCanonicalRead(client: Client, listedTools: readonly string[], metadata?: Record<string, unknown>): Promise<void> {
     assert.ok(
-        listedTools.includes(CANONICAL_RUNTIME_STATUS_OPERATION),
-        `the staged AutoDev MCP entrypoint must expose the canonical ${CANONICAL_RUNTIME_STATUS_OPERATION} read`
+        listedTools.includes(CANONICAL_READ_OPERATION),
+        `the staged AutoDev MCP entrypoint must expose the canonical ${CANONICAL_READ_OPERATION} read`
     );
     const canonicalRead = CallToolResultSchema.parse(
         await client.callTool({
-            name: CANONICAL_RUNTIME_STATUS_OPERATION,
+            name: CANONICAL_READ_OPERATION,
             arguments: {},
             _meta: metadata
         })
     );
-    assert.notEqual(
-        canonicalRead.isError,
-        true,
-        `the staged AutoDev MCP entrypoint must execute the canonical ${CANONICAL_RUNTIME_STATUS_OPERATION} read`
-    );
+    assert.notEqual(canonicalRead.isError, true, `the staged AutoDev MCP entrypoint must execute the canonical ${CANONICAL_READ_OPERATION} read`);
     const canonicalData = canonicalRead.structuredContent;
-    assert.ok(canonicalData, `the canonical ${CANONICAL_RUNTIME_STATUS_OPERATION} read must return structured operation data`);
-    const canonicalStatus = controlApiRuntimeResponseSchema.parse(canonicalData);
-    assert.equal(canonicalStatus.schema, CONTROL_API_RUNTIME_SCHEMA_ID, "the canonical read must return the canonical Runtime status envelope");
-    assert.deepEqual(canonicalData, canonicalStatus, "the canonical read must return exactly the canonical Runtime status data");
+    assert.ok(canonicalData, `the canonical ${CANONICAL_READ_OPERATION} read must return structured operation data`);
+    const catalog = controlApiAgentsResponseSchema.parse(canonicalData);
+    assert.deepEqual(canonicalData, catalog, "the canonical read must return exactly the canonical agent catalog");
     const canonicalText = canonicalRead.content.find((block): block is Extract<ContentBlock, { type: "text" }> => block.type === "text");
     assert.ok(canonicalText, "the canonical read must return a text block");
     assert.deepEqual(
@@ -170,7 +165,7 @@ async function verifyStagedAutoDevelopmentInventory(
             // Do not attach raw child or transport error messages to startup diagnostics.
             assert.fail(`The staged AutoDev MCP entrypoint failed its stdio inventory check (${name}): ${diagnostic}`);
         }
-        await verifyCanonicalRuntimeStatus(
+        await verifyCanonicalRead(
             client,
             tools.map((tool) => tool.name)
         );
@@ -370,7 +365,7 @@ test("[host] the deployed Runtime qualifies AutoDev, Delivery, and Playtesting t
     // The production admitted launcher uses macOS workspace confinement.
     if (process.platform !== "darwin") return;
     const grants = {
-        [MCP_SERVER_AUTODEV]: [CANONICAL_RUNTIME_STATUS_OPERATION, ...expected, ...playtestTools],
+        [MCP_SERVER_AUTODEV]: [CANONICAL_READ_OPERATION, ...expected, ...playtestTools],
         [MCP_SERVER_DELIVERY]: [
             "get_delivery",
             "get_pull_request",
@@ -466,7 +461,7 @@ test("the staged AutoDev and Delivery MCP inventories are served through pinned 
         AUTODEV_DISABLE_KEYCHAIN: "1"
     };
     const operationGrants = {
-        [MCP_SERVER_AUTODEV]: [CANONICAL_RUNTIME_STATUS_OPERATION, "list-model-providers", "update-provider-routing"],
+        [MCP_SERVER_AUTODEV]: [CANONICAL_READ_OPERATION, "list-model-providers", "update-provider-routing"],
         [MCP_SERVER_DELIVERY]: [
             "get_delivery",
             "get_pull_request",
@@ -521,7 +516,7 @@ test("the staged AutoDev and Delivery MCP inventories are served through pinned 
 
     const parsedConfig = supergatewayConfigSchema.parse(JSON.parse(readFileSync(configPath, "utf8")));
     const expectedPublishedToolNames = [
-        `autodev__${CANONICAL_RUNTIME_STATUS_OPERATION}`,
+        `autodev__${CANONICAL_READ_OPERATION}`,
         "autodev__list-model-providers",
         "autodev__update-provider-routing",
         ...operationGrants[MCP_SERVER_DELIVERY].map((tool) => `delivery__${tool}`),
@@ -556,7 +551,7 @@ test("the staged AutoDev and Delivery MCP inventories are served through pinned 
             operationGrants[MCP_SERVER_AUTODEV],
             "the production role-scoped AutoDev route must list its complete approved inventory"
         );
-        await verifyCanonicalRuntimeStatus(routeClient, routeToolNames, { "openai/session": conversationId });
+        await verifyCanonicalRead(routeClient, routeToolNames, { "openai/session": conversationId });
         assert.equal(existsSync(approvalRoot), false, "MCP discovery must not initialize unrelated playtest approval storage");
     } finally {
         await closeQuietly(() => routeClient.close());
