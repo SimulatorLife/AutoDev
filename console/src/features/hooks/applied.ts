@@ -1,11 +1,10 @@
-import type { ControlApiHookEvent, ControlApiHooksAppliedResponse } from "@simulatorlife/autodev-core";
+import type { ControlApiHooksAppliedResponse, HookAction, HookEvent } from "@simulatorlife/autodev-core";
 import React from "react";
 
 import { NESTED_PANEL_CLASS } from "../../components/layout/Panel.ts";
-import { EntityLink } from "../../components/navigation/EntityLink.ts";
 import { NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
-import { MONO_ID_CLASS, MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
-import { hookEventPath } from "../../lib/routes.ts";
+import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
+import { HookActionsView } from "./HookActionsView.ts";
 
 /**
 The vocabulary the applied hook projection's two surfaces share.
@@ -76,28 +75,14 @@ export function hookAppliedSummaryText(applied: ControlApiHooksAppliedResponse):
 }
 
 /**
-One event the Runtime published.
-
-The projection groups the actions by matcher, so what is published for an
-event is the event's actions and the matcher they run under.
+The handlers the Runtime published for one event, in the same form as the
+declared ones so the two can be read against each other.
 */
-export function hookAppliedEventPanel(event: ControlApiHookEvent): React.JSX.Element {
+export function hookAppliedActions(event: HookEvent, actions: readonly HookAction[]): React.JSX.Element {
     return React.createElement(
         "div",
-        {
-            key: event.event,
-            className: `${NESTED_PANEL_CLASS} flex flex-col gap-1 font-mono text-xs`,
-            "data-hook-applied-event": event.event
-        },
-        // The published event is the event the Console has a page for.
-        React.createElement(EntityLink, { href: hookEventPath(event.event), className: MONO_ID_CLASS }, event.event),
-        event.actions.map((action, index) =>
-            React.createElement(
-                "div",
-                { key: `${event.event}-${index}`, className: "text-fg" },
-                React.createElement("span", { className: MUTED_TEXT_CLASS }, `${action.matcher ?? "*"} -> $`),
-                action.command
-            )
-        )
+        { className: `${NESTED_PANEL_CLASS} flex flex-col gap-2`, "data-hook-applied-event": event },
+        React.createElement("h4", { className: "text-sm font-semibold text-fg" }, "Applied now"),
+        React.createElement(HookActionsView, { actions, label: "Applied hook actions", commandLabel: "Applied hook command" })
     );
 }

@@ -85,8 +85,8 @@ test("the Hooks list shows the declaration it read", async ({ page }) => {
     // the declaration's own row rather than the text.
     await expect(page.locator('[data-hook-event="preToolUse"]')).toBeVisible();
     const declared = page.locator('[data-hook-event="preToolUse"]');
-    await expect(declared.getByText("Bash", { exact: true })).toBeVisible();
-    await expect(declared.getByLabel("Hook command")).toHaveText("echo guarded");
+    await expect(declared.getByText("Bash", { exact: true }).first()).toBeVisible();
+    await expect(declared.getByLabel("Hook command", { exact: true })).toHaveText("echo guarded");
     await expect(declared.locator("form, input, textarea")).toHaveCount(0);
     expect(await doesDocumentFitViewport(page)).toBe(true);
 });

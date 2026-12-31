@@ -10,11 +10,18 @@ import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { StatGrid } from "../../components/panels/DetailGrid.ts";
 import { ReconciliationPanel } from "../../components/status/ConvergenceBadge.ts";
 import { SourceValidationIssues } from "../../components/status/SourceValidationIssues.ts";
-import { NOT_OBSERVED_LABEL, NOT_OBSERVED_VALUE, statusBadgeLabel } from "../../components/status/StatusBadge.ts";
+import {
+    NOT_OBSERVED_LABEL,
+    NOT_OBSERVED_VALUE,
+    StatusBadge,
+    statusBadgeLabel,
+    type StatusBadgeVariant
+} from "../../components/status/StatusBadge.ts";
 import { Tag } from "../../components/status/Tag.ts";
 import { ENTITY_LINK_CLASS, MONO_ID_CLASS, MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
 import { hookEventPath } from "../../lib/routes.ts";
-import { hookAppliedEventPanel, hookAppliedSummaryText, hookAppliedUnavailableNotice, type HooksAppliedUnavailable } from "./applied.ts";
+import { hookAppliedActions, hookAppliedSummaryText, hookAppliedUnavailableNotice, type HooksAppliedUnavailable } from "./applied.ts";
+import { HOOK_EVENT_TRIGGERS, type HookEventComparison, hookEventEntries, type HookEventEntry } from "./hook-events.ts";
 import { HookActionsView } from "./HookActionsView.ts";
 
 /**
@@ -68,43 +75,25 @@ export interface HooksViewProperties {
 }
 
 /**
-The hook configuration the Runtime applied.
-
-The declaration says what the operator asked for and the applied projection
-says what the Runtime published; the two are different readings, and the
-reconciliation between them is the Runtime's own verdict. The Console
-renders it rather than deriving one.
+What the Runtime published as a whole. Each event already says where it
+differs, so the generations and history behind the verdict open on demand.
 */
 function appliedPanel(applied: ControlApiHooksAppliedResponse | null, unavailable: HooksAppliedUnavailable | null): React.JSX.Element {
-    if (applied === null) {
-        return hookAppliedUnavailableNotice(unavailable);
-    }
-    return React.createElement(
-        "div",
-        { className: "flex flex-col gap-3" },
-        appliedSummary(applied),
-        React.createElement(ReconciliationPanel, {
-            status: applied.reconciliation.status,
-            history: applied.reconciliation.history
-        })
-    );
-}
-
-/**
-What the Runtime published, and the events it published.
-*/
-function appliedSummary(applied: ControlApiHooksAppliedResponse): React.JSX.Element {
+    if (applied === null) return hookAppliedUnavailableNotice(unavailable);
+    const reconciliation = React.createElement(ReconciliationPanel, {
+        status: applied.reconciliation.status,
+        history: applied.reconciliation.history
+    });
     return React.createElement(
         "div",
         { className: "flex flex-col gap-2" },
         React.createElement("p", { className: MUTED_META_CLASS }, hookAppliedSummaryText(applied)),
-        applied.available && applied.events.length > 0
-            ? React.createElement(
-                  "div",
-                  { className: "flex flex-col gap-2" },
-                  applied.events.map((event) => hookAppliedEventPanel(event))
-              )
-            : null
+        React.createElement(
+            "details",
+            { className: LIST_PANEL_CLASS, "data-hook-reconciliation": "true" },
+            React.createElement("summary", { className: "cursor-pointer text-sm font-medium" }, "Generations and history"),
+            reconciliation
+        )
     );
 }
 
@@ -133,73 +122,94 @@ function sourceValidityCount(sourceValidity: boolean | null, count: number): num
 }
 
 /**
-The declared events, or the reason there are none to show.
-
-An invalid source shows none of its events: the first fault is why the rest
-of the document was never examined, and a partial list would read as the
-whole declaration.
+Why no event is declared, or null when some are. An invalid source shows none
+of its events: the first fault is why the rest was never examined, and a
+partial list would read as the whole declaration.
 */
-function declaredEvents(
-    hooks: readonly HookDefinition[],
-    sourceValidity: boolean | null,
-    validationIssues: readonly ControlApiValidationIssue[]
-): React.JSX.Element {
-    if (hooks.length > 0) {
-        return React.createElement("div", { className: "flex flex-col gap-4" }, hooks.map(hookEventPanel));
-    }
+function absentDeclaration(sourceValidity: boolean | null, issueCount: number): React.JSX.Element {
     const state = sourceValidity === null ? "not-observed" : sourceValidity ? "empty" : "invalid";
     const message =
         sourceValidity === null
             ? "Hook source not observed."
             : sourceValidity
               ? "No hook actions configured."
-              : `Hook source is invalid; actions are not shown. ${validationIssues.length} problem${validationIssues.length === 1 ? "" : "s"} found.`;
-    return React.createElement(
-        "p",
+              : `Hook source is invalid; actions are not shown. ${issueCount} problem${issueCount === 1 ? "" : "s"} found.`;
+    return React.createElement("p", { className: `${LIST_PANEL_CLASS} ${MUTED_TEXT_CLASS}`, "data-hook-state": state }, message);
+}
+
+const COMPARISON_BADGES: Readonly<Record<Exclude<HookEventComparison, "unknown">, { readonly status: StatusBadgeVariant; readonly label: string }>> =
+    {
+        same: { status: "converged", label: "Applied" },
+        different: { status: "pending", label: "Applied version differs" },
+        missing: { status: "pending", label: "Not applied" },
+        undeclared: { status: "pending", label: "Applied but no longer declared" }
+    };
+
+/**
+One event: when it fires, its declared handlers, and what is applied instead
+wherever that is not the same.
+*/
+function hookEventPanel({ event, declared, applied, comparison }: HookEventEntry): React.JSX.Element {
+    const eventLink = React.createElement(
+        NavigationLink,
         {
-            className: `${LIST_PANEL_CLASS} ${MUTED_TEXT_CLASS}`,
-            "data-hook-state": state
+            href: hookEventPath(event),
+            className: `${MONO_ID_CLASS} ${ENTITY_LINK_CLASS}`,
+            "aria-label": `Open hook event ${event}`,
+            dataAttributes: { "data-hook-event-link": event }
         },
-        message
+        event
+    );
+    // Only a declared event has a page of its own.
+    const name = declared === null ? React.createElement("span", { className: MONO_ID_CLASS }, event) : eventLink;
+    const badge = comparison === "unknown" ? null : React.createElement(StatusBadge, COMPARISON_BADGES[comparison]);
+    const origin =
+        declared === null
+            ? null
+            : React.createElement(Tag, { children: hookOriginLabel(declared.origin), dataAttributes: { "data-hook-origin": event } });
+    const heading = React.createElement(
+        "div",
+        { className: "flex min-w-0 flex-col gap-0.5" },
+        React.createElement("h3", { className: "text-base" }, name),
+        React.createElement("p", { className: MUTED_META_CLASS }, HOOK_EVENT_TRIGGERS[event])
+    );
+    const isAppliedShown = applied !== null && comparison !== "same" && (comparison !== "unknown" || declared === null);
+    return React.createElement(
+        "section",
+        {
+            key: event,
+            className: `${LIST_PANEL_CLASS} flex flex-col gap-3`,
+            "aria-label": event,
+            "data-hook-event": event,
+            "data-hook-comparison": comparison
+        },
+        React.createElement(
+            "div",
+            { className: "flex flex-wrap items-start justify-between gap-2 border-b border-border pb-2" },
+            heading,
+            React.createElement("div", { className: "flex flex-wrap items-center gap-2" }, badge, origin)
+        ),
+        declared === null ? null : React.createElement(HookActionsView, { actions: declared.actions }),
+        isAppliedShown ? hookAppliedActions(event, applied) : null
     );
 }
 
 /**
-One event and its declaration.
+Every lifecycle event once, with the reason first when none is declared. What
+is still applied stays listed even then: it is what sessions run.
 */
-function hookEventPanel(hook: HookDefinition): React.JSX.Element {
-    const eventLink = React.createElement(
-        NavigationLink,
-        {
-            // The event is the item's own name and the item's own page: the
-            // card's header is where the operator opens it.
-            href: hookEventPath(hook.event),
-            className: `${MONO_ID_CLASS} ${ENTITY_LINK_CLASS}`,
-            "aria-label": `Open hook event ${hook.event}`,
-            dataAttributes: { "data-hook-event-link": hook.event }
-        },
-        hook.event
-    );
-    const originTag = React.createElement(Tag, {
-        children: hookOriginLabel(hook.origin),
-        dataAttributes: { "data-hook-origin": hook.event }
-    });
+function lifecycleEvents(
+    hooks: readonly HookDefinition[],
+    applied: ControlApiHooksAppliedResponse | null,
+    sourceValidity: boolean | null,
+    issueCount: number
+): React.JSX.Element {
+    const entries = hookEventEntries(hooks, applied, sourceValidity === true);
     return React.createElement(
         "div",
-        {
-            key: hook.event,
-            className: `${LIST_PANEL_CLASS} flex flex-col gap-3`,
-            "data-hook-event": hook.event
-        },
-        React.createElement(
-            "div",
-            {
-                className: "flex items-center justify-between border-b border-border pb-2"
-            },
-            eventLink,
-            originTag
-        ),
-        React.createElement(HookActionsView, { actions: hook.actions })
+        { className: "flex flex-col gap-4" },
+        hooks.length === 0 ? absentDeclaration(sourceValidity, issueCount) : null,
+        entries.map((entry) => hookEventPanel(entry))
     );
 }
 
@@ -239,7 +249,7 @@ export function HooksView({
                   // the same one.
                   statusBadgeLabel(applied.reconciliation.status.convergence)
     });
-    const declaredEventsPanel = declaredEvents(hooks, sourceValidity, validationIssues);
+    const lifecyclePanel = lifecycleEvents(hooks, applied, sourceValidity, validationIssues.length);
 
     return React.createElement(
         PageBody,
@@ -276,7 +286,7 @@ export function HooksView({
             React.createElement(SourceView, {
                 source: sourceText,
                 format: "JSONC",
-                rendered: declaredEventsPanel
+                rendered: lifecyclePanel
             })
         ),
         React.createElement(

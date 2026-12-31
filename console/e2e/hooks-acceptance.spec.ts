@@ -1,7 +1,8 @@
 import { type APIRequestContext, expect, test } from "@playwright/test";
 
+import { waitForPageContent } from "./acceptance-helpers.ts";
+
 const FIXTURE_BASE_URL = `http://127.0.0.1:${process.env.AUTODEV_PLAYTEST_FIXTURE_PORT ?? "4311"}`;
-const NOT_OBSERVED = "Not observed";
 
 /**
 The command the declaration gives the shared event.
@@ -49,7 +50,7 @@ test("the hooks page shows the target's effective events and where each is decla
     // published. The two differ here -- the Runtime is behind the declaration --
     // so the field can only be showing one of them.
     const declaration = page.locator(`[data-hook-event="${SHARED_EVENT}"]`);
-    await expect(declaration.getByLabel("Hook command")).toHaveText(DECLARED_COMMAND);
+    await expect(declaration.getByLabel("Hook command", { exact: true })).toHaveText(DECLARED_COMMAND);
     await expect(declaration.locator("form, input, textarea")).toHaveCount(0);
 });
 
@@ -59,22 +60,32 @@ test("the hooks page keeps the declaration and the applied configuration apart",
 
     // The applied side is the Runtime's own reading of what it published, and
     // the verdict on it is the Runtime's too.
-    await expect(page.locator(`[data-hook-applied-event="${SHARED_EVENT}"]`)).toBeVisible();
-    await expect(page.locator('[data-feature="reconciliation"]')).toBeVisible();
+    const shared = page.locator(`[data-hook-event="${SHARED_EVENT}"]`);
+    await expect(shared.getByText("Applied version differs", { exact: true })).toBeVisible();
+    await expect(shared.locator(`[data-hook-applied-event="${SHARED_EVENT}"]`)).toBeVisible();
+    // An event applied exactly as declared says so and repeats nothing.
+    const target = page.locator(`[data-hook-event="${TARGET_EVENT}"]`);
+    await expect(target.getByText("Applied", { exact: true })).toBeVisible();
+    await expect(target.locator("[data-hook-applied-event]")).toHaveCount(0);
+    // The generations behind the verdict open on demand.
+    await expect(page.getByText("Desired generation", { exact: true })).toBeHidden();
+    await waitForPageContent(page);
+    await page.getByText("Generations and history", { exact: true }).click();
     await expect(page.getByText("Desired generation", { exact: true })).toBeVisible();
     // The Runtime has not caught up with the declaration yet, and the page says
     // so rather than reporting convergence.
     await expect(page.getByText("Pending", { exact: true }).first()).toBeVisible();
 });
 
-test("the hooks page says when the applied configuration has not been observed", async ({ page }) => {
+test("the hooks page says when an apply has not been observed", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/hooks");
+    await waitForPageContent(page);
 
-    // The applied read is a separate question from the declaration, and a
-    // failure to read it is not a failure to read the declaration.
-    await expect(page.getByText("Hook Events", { exact: true })).toBeVisible();
-    await expect(page.getByText(NOT_OBSERVED).first()).toBeVisible();
+    // The fixture's Runtime never recorded an apply, which must not read as an
+    // empty value.
+    await page.getByText("Generations and history", { exact: true }).click();
+    await expect(page.locator('[data-feature="reconciliation"]').locator('[data-not-observed="true"]').first()).toBeVisible();
 });
 
 test("the list links each event to its own page", async ({ page }) => {
@@ -102,7 +113,7 @@ test("the hook event's own page carries the same read-only actions the list carr
     await expect(trail.locator('[aria-current="page"]')).toHaveText(SHARED_EVENT);
 
     const declaration = page.getByRole("list", { name: "Declared hook actions" });
-    await expect(declaration.getByLabel("Hook command")).toHaveText(DECLARED_COMMAND);
+    await expect(declaration.getByLabel("Hook command", { exact: true })).toHaveText(DECLARED_COMMAND);
     await expect(page.locator("form, input, textarea")).toHaveCount(0);
     // The origin is the same fact the card shows.
     await expect(page.locator(`[data-hook-origin="${SHARED_EVENT}"]`)).toContainText("Declared for every target");

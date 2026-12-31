@@ -10,7 +10,8 @@ import { ReconciliationPanel } from "../../components/status/ConvergenceBadge.ts
 import { NOT_OBSERVED_VALUE } from "../../components/status/StatusBadge.ts";
 import { Tag } from "../../components/status/Tag.ts";
 import { MONO_META_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
-import { hookAppliedEventPanel, hookAppliedSummaryText, hookAppliedUnavailableNotice, type HooksAppliedUnavailable } from "./applied.ts";
+import { hookAppliedActions, hookAppliedSummaryText, hookAppliedUnavailableNotice, type HooksAppliedUnavailable } from "./applied.ts";
+import { HOOK_EVENT_TRIGGERS } from "./hook-events.ts";
 import { HookActionsView } from "./HookActionsView.ts";
 import { hookOriginLabel } from "./HooksView.ts";
 
@@ -94,7 +95,7 @@ function appliedEventPanel(
                   },
                   "The Runtime published no action for this event."
               )
-            : hookAppliedEventPanel(published),
+            : hookAppliedActions(published.event, published.actions),
         React.createElement(ReconciliationPanel, {
             status: applied.reconciliation.status,
             history: applied.reconciliation.history
@@ -123,6 +124,7 @@ export function HookEventDetailView({
     const declarationFields = React.createElement(
         DetailGrid,
         { columns: 2 },
+        React.createElement(DetailValue, { label: "Runs" }, HOOK_EVENT_TRIGGERS[hook.event]),
         React.createElement(DetailValue, { label: "Declared for" }, hookOriginLabel(hook.origin)),
         React.createElement(DetailValue, { label: "Actions" }, String(hook.actions.length)),
         React.createElement(
