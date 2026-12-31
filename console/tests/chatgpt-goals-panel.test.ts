@@ -41,6 +41,37 @@ test("ChatgptGoalsPanel renders active goals, budgets, gateway-observed checks, 
     assert.match(html, /<summary[^>]*>Goal history<\/summary>/u);
 });
 
+test("an open goal with no budget left says why it cannot continue and what to do", () => {
+    const goal = STATUS.goals[0]!;
+    const exhausted = {
+        code: "budget_wall_time_exhausted",
+        message: "Maximum active execution time (120 minutes) reached.",
+        recovery: "Clear this goal."
+    };
+    const render = (overrides: Partial<typeof goal>): string =>
+        renderToStaticMarkup(
+            React.createElement(ChatgptGoalsPanel, {
+                goals: { ...STATUS, goals: [{ ...goal, remainingBudget: { ...goal.remainingBudget, exhausted }, ...overrides }] }
+            })
+        );
+    assert.match(
+        render({ status: "open", stopReason: null }),
+        /No further continuation can start\. Maximum active execution time \(120 minutes\) reached\. Clear this goal\./u
+    );
+    // A recorded stop already gives the reason, so only the way out is added.
+    const paused = render({
+        status: "paused",
+        inFlightDispatch: null,
+        clearBlockedReason: null,
+        stopReason: { code: exhausted.code, message: exhausted.message, recordedAt: "2026-12-02T20:55:00.000Z" }
+    });
+    assert.equal(paused.match(/Maximum active execution time/gu)?.length, 1);
+    assert.match(paused, /data-goal-budget="exhausted">Clear this goal\.</u);
+    assert.doesNotMatch(paused, /name="action" value="resume"/u);
+    const available = renderToStaticMarkup(React.createElement(ChatgptGoalsPanel, { goals: STATUS }));
+    assert.doesNotMatch(available, /data-goal-budget/u);
+});
+
 test("ChatgptGoalHistory renders all retained history when opened", () => {
     const goal = STATUS.goals[0]!;
     const html = renderToStaticMarkup(React.createElement(ChatgptGoalHistory, { history: goal, defaultOpen: true }));

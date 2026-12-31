@@ -670,7 +670,8 @@ const chatgptGoalRemainingBudgetViewSchema = z
         continuationsRemaining: z.number().int().nonnegative(),
         activeElapsedMs: z.number().int().nonnegative(),
         wallTimeMinutesRemaining: z.number().int().nonnegative(),
-        noProgressContinuationsRemaining: z.number().int().nonnegative()
+        noProgressContinuationsRemaining: z.number().int().nonnegative(),
+        exhausted: z.object({ code: z.string().min(1), message: z.string().min(1), recovery: z.string().min(1) }).nullable()
     })
     .readonly();
 

@@ -15642,6 +15642,11 @@ export interface operations {
                                     activeElapsedMs: number;
                                     wallTimeMinutesRemaining: number;
                                     noProgressContinuationsRemaining: number;
+                                    exhausted: {
+                                        code: string;
+                                        message: string;
+                                        recovery: string;
+                                    } | null;
                                 };
                                 stopReason: {
                                     code: string;
@@ -16512,6 +16517,11 @@ export interface operations {
                                     activeElapsedMs: number;
                                     wallTimeMinutesRemaining: number;
                                     noProgressContinuationsRemaining: number;
+                                    exhausted: {
+                                        code: string;
+                                        message: string;
+                                        recovery: string;
+                                    } | null;
                                 };
                                 stopReason: {
                                     code: string;
@@ -17143,6 +17153,11 @@ export interface operations {
                                     activeElapsedMs: number;
                                     wallTimeMinutesRemaining: number;
                                     noProgressContinuationsRemaining: number;
+                                    exhausted: {
+                                        code: string;
+                                        message: string;
+                                        recovery: string;
+                                    } | null;
                                 };
                                 stopReason: {
                                     code: string;
@@ -17774,6 +17789,11 @@ export interface operations {
                                     activeElapsedMs: number;
                                     wallTimeMinutesRemaining: number;
                                     noProgressContinuationsRemaining: number;
+                                    exhausted: {
+                                        code: string;
+                                        message: string;
+                                        recovery: string;
+                                    } | null;
                                 };
                                 stopReason: {
                                     code: string;
@@ -18405,6 +18425,11 @@ export interface operations {
                                     activeElapsedMs: number;
                                     wallTimeMinutesRemaining: number;
                                     noProgressContinuationsRemaining: number;
+                                    exhausted: {
+                                        code: string;
+                                        message: string;
+                                        recovery: string;
+                                    } | null;
                                 };
                                 stopReason: {
                                     code: string;
@@ -19044,6 +19069,11 @@ export interface operations {
                                     activeElapsedMs: number;
                                     wallTimeMinutesRemaining: number;
                                     noProgressContinuationsRemaining: number;
+                                    exhausted: {
+                                        code: string;
+                                        message: string;
+                                        recovery: string;
+                                    } | null;
                                 };
                                 stopReason: {
                                     code: string;

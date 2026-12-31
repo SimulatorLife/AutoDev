@@ -15,6 +15,7 @@ import {
     chatgptGoalStartToolInputSchema,
     chatgptGoalUpdateToolInputSchema,
     checkInputCoverageKey,
+    computeGoalRemainingBudget,
     createChatgptGoalStore,
     goalBindingDigests,
     goalChecksRequiringRevision,
@@ -1132,6 +1133,40 @@ test("a widget claim cannot submit after the goal's active wall-time budget", ()
     );
     assert.equal(store.get(BINDING_A).goal?.status, "paused");
     assert.equal(store.get(BINDING_A).goal?.stopReason?.code, "budget_wall_time_exhausted");
+});
+
+test("an open goal that ran out of time says so on a read, before anything tries to continue it", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-idle-expiry-"));
+    const store = createChatgptGoalStore(root.path);
+    const { revision } = store.set(BINDING_A, chatgptGoalSetInputSchema.parse({ ...setInput, budget: { maxWallTimeMinutes: 1 } }));
+    // A restart does not stop the clock, and neither does the absence of any turn.
+    const read = createChatgptGoalStore(root.path).get(BINDING_A);
+    assert.ok(read.goal);
+    const expiry = Date.parse(read.goal.createdAt) + 60_000;
+    assert.equal(computeGoalRemainingBudget(read.goal, expiry - 1).exhausted, null);
+
+    const { exhausted, activeElapsedMs, wallTimeMinutesRemaining } = computeGoalRemainingBudget(read.goal, expiry);
+    assert.deepEqual([activeElapsedMs, wallTimeMinutesRemaining], [60_000, 0]);
+    assert.ok(exhausted);
+    assert.match(exhausted.recovery, /clear this goal and start a new one/u);
+    assert.equal(store.get(BINDING_A).goal?.status, "open", "a read records no stop");
+    assert.equal(store.get(BINDING_A).goal?.observedUsage.activeElapsedMs, 0, "only a stop or a continuation banks the time");
+
+    // The scheduler stops it for the same reason the read gave, and the paused goal still names the way out.
+    const stopped = store.beginContinuationDispatch(BINDING_A, {
+        expectedRevision: revision,
+        mode: "user_confirmed",
+        transportState: "user_confirmed_only",
+        now: expiry
+    });
+    assert.ok(!stopped.dispatched);
+    assert.partialDeepStrictEqual(stopped.stopReason, { code: exhausted.code, message: exhausted.message });
+    const paused = store.get(BINDING_A).goal;
+    assert.ok(paused);
+    assert.equal(paused.status, "paused");
+    assert.deepEqual(computeGoalRemainingBudget(paused, expiry + 86_400_000).exhausted, exhausted);
+    assert.equal(computeGoalRemainingBudget(paused, expiry + 86_400_000).activeElapsedMs, 60_000, "a paused goal spends no time");
+    assert.equal(computeGoalRemainingBudget({ ...paused, status: "completed" }, expiry).exhausted, null);
 });
 
 test("the wall-time deadline cancels a reservation on a repeated continuation request", () => {

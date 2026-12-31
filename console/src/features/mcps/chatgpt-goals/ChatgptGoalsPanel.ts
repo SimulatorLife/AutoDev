@@ -151,8 +151,7 @@ function goalActions(goal: ChatgptGoalOperatorView): React.ReactElement[] {
         }
         const canResume =
             (goal.status === "paused" || goal.status === "blocked") &&
-            goal.remainingBudget.continuationsRemaining > 0 &&
-            goal.remainingBudget.wallTimeMinutesRemaining > 0 &&
+            goal.remainingBudget.exhausted === null &&
             !isDispatchUnresolved &&
             goal.clearBlockedReason === null;
         if (canResume) {
@@ -397,8 +396,18 @@ function goalDetailGrid(goal: ChatgptGoalOperatorView): React.ReactElement {
 
 function goalCard(goal: ChatgptGoalOperatorView, isReadOnly = false): React.ReactElement {
     const description = goal.description ? React.createElement("p", { className: MUTED_BODY_CLASS }, goal.description) : null;
+    const { exhausted } = goal.remainingBudget;
     const stopNotice = goal.stopReason
         ? React.createElement("p", { className: "text-sm" }, `Stopped (${goal.stopReason.code}): ${goal.stopReason.message}`)
+        : null;
+    // The gateway records a stop only when something asks it to continue, so an
+    // open goal can be out of budget with no stop recorded yet.
+    const budgetNotice = exhausted
+        ? React.createElement(
+              "p",
+              { className: "text-sm text-warning", "data-goal-budget": "exhausted" },
+              goal.stopReason ? exhausted.recovery : `No further continuation can start. ${exhausted.message} ${exhausted.recovery}`
+          )
         : null;
     const actionRow = isReadOnly ? null : React.createElement("div", { className: "flex flex-wrap justify-end gap-2" }, ...goalActions(goal));
     return React.createElement(
@@ -419,6 +428,7 @@ function goalCard(goal: ChatgptGoalOperatorView, isReadOnly = false): React.Reac
         description,
         goalDetailGrid(goal),
         stopNotice,
+        budgetNotice,
         goal.clearBlockedReason ? React.createElement("p", { className: MUTED_BODY_CLASS }, goal.clearBlockedReason) : null,
         React.createElement(ChatgptGoalHistory, {
             history: {

@@ -141,7 +141,8 @@ export const GOALS_FIXTURE: ChatgptGoalsStatus = {
                 continuationsRemaining: 17,
                 activeElapsedMs: 600_000,
                 wallTimeMinutesRemaining: 110,
-                noProgressContinuationsRemaining: 3
+                noProgressContinuationsRemaining: 3,
+                exhausted: null
             },
             stopReason: null,
             inFlightDispatch: {

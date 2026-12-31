@@ -766,9 +766,19 @@ export type ChatgptGoal = z.infer<typeof goalSchema>;
 
 const goalRemainingBudgetSchema = z.strictObject({
     continuationsRemaining: z.number().int().nonnegative(),
-    activeElapsedMs: z.number().int().nonnegative(),
+    activeElapsedMs: z
+        .number()
+        .int()
+        .nonnegative()
+        .describe(
+            "Wall time spent up to this read. It runs for as long as the goal is open, with or without a turn; observedUsage.activeElapsedMs is only the part banked at the last stop or continuation."
+        ),
     wallTimeMinutesRemaining: z.number().int().nonnegative(),
-    noProgressContinuationsRemaining: z.number().int().nonnegative()
+    noProgressContinuationsRemaining: z.number().int().nonnegative(),
+    exhausted: z
+        .strictObject({ code: goalStopCodeSchema, message: z.string().min(1), recovery: z.string().min(1) })
+        .nullable()
+        .describe("Why no further continuation can start, even while the goal still reads open. Null while budget remains.")
 });
 export type ChatgptGoalRemainingBudget = z.infer<typeof goalRemainingBudgetSchema>;
 
@@ -1504,11 +1514,43 @@ export function computeGoalRemainingBudget(
     const maxWallMs = goal.budget.maxWallTimeMinutes * 60_000;
     // Attempts written before acceptance accounting already spent their slot.
     const reserved = goal.inFlightDispatch?.progressFingerprint === undefined ? 0 : 1;
+    const continuationsRemaining = Math.max(0, goal.budget.maxContinuations - goal.observedUsage.continuationsDispatched - reserved);
+    const wallTimeMinutesRemaining = Math.max(0, Math.ceil((maxWallMs - activeElapsedMs) / 60_000));
     return {
-        continuationsRemaining: Math.max(0, goal.budget.maxContinuations - goal.observedUsage.continuationsDispatched - reserved),
+        continuationsRemaining,
         activeElapsedMs,
-        wallTimeMinutesRemaining: Math.max(0, Math.ceil((maxWallMs - activeElapsedMs) / 60_000)),
-        noProgressContinuationsRemaining: Math.max(0, goal.budget.maxNoProgressContinuations - goal.observedUsage.consecutiveNoProgress)
+        wallTimeMinutesRemaining,
+        noProgressContinuationsRemaining: Math.max(0, goal.budget.maxNoProgressContinuations - goal.observedUsage.consecutiveNoProgress),
+        exhausted: goalBudgetExhaustion(goal, continuationsRemaining, wallTimeMinutesRemaining)
+    };
+}
+
+const EXHAUSTED_GOAL_RECOVERY =
+    "Report completion if the acceptance criteria are met; otherwise clear this goal and start a new one. The budget is not extended automatically.";
+
+/**
+The budget limit that stops the next continuation. A read, the scheduler and
+the Console all take it from here, so an open goal whose time has run out says
+so before anything tries to continue it.
+*/
+function goalBudgetExhaustion(
+    goal: Pick<ChatgptGoal, "status" | "budget" | "inFlightDispatch">,
+    continuationsRemaining: number,
+    wallTimeMinutesRemaining: number
+): ChatgptGoalRemainingBudget["exhausted"] {
+    if (goal.status === "completed" || goal.status === "cancelled") return null;
+    if (!goal.inFlightDispatch && continuationsRemaining <= 0) {
+        return {
+            code: "budget_continuations_exhausted",
+            message: `Maximum continuation turns (${String(goal.budget.maxContinuations)}) reached.`,
+            recovery: EXHAUSTED_GOAL_RECOVERY
+        };
+    }
+    if (wallTimeMinutesRemaining > 0) return null;
+    return {
+        code: "budget_wall_time_exhausted",
+        message: `Maximum active execution time (${String(goal.budget.maxWallTimeMinutes)} minutes) reached.`,
+        recovery: EXHAUSTED_GOAL_RECOVERY
     };
 }
 
@@ -2637,27 +2679,19 @@ function stopGoalBeforeDispatch(
 }
 
 function goalWallTimeStopReason(goal: ChatgptGoal, now: number): ChatgptGoalStopReason | null {
-    if (!isGoalExecutionActive(goal.status) || computeGoalRemainingBudget(goal, now).wallTimeMinutesRemaining > 0) return null;
-    return {
-        code: "budget_wall_time_exhausted",
-        message: `Maximum active execution time (${String(goal.budget.maxWallTimeMinutes)} minutes) reached.`,
-        recordedAt: new Date(now).toISOString()
-    };
+    if (!isGoalExecutionActive(goal.status)) return null;
+    const { wallTimeMinutesRemaining } = computeGoalRemainingBudget(goal, now);
+    // Only time stops a goal here: its last turn may still be settling.
+    const exhausted = goalBudgetExhaustion(goal, 1, wallTimeMinutesRemaining);
+    return exhausted && { code: exhausted.code, message: exhausted.message, recordedAt: new Date(now).toISOString() };
 }
 
 function goalBudgetStopBeforeReservation(
     goal: ChatgptGoal,
-    remaining: ChatgptGoalRemainingBudget,
-    now: number
+    remaining: ChatgptGoalRemainingBudget
 ): Pick<ChatgptGoalStopReason, "code" | "message"> | null {
-    if (!goal.inFlightDispatch && remaining.continuationsRemaining <= 0) {
-        return {
-            code: "budget_continuations_exhausted",
-            message: `Maximum continuation turns (${String(goal.budget.maxContinuations)}) reached.`
-        };
-    }
     // An already authorized claim can still deliver and must be accounted for.
-    return goal.inFlightDispatch?.status === "claimed" ? null : goalWallTimeStopReason(goal, now);
+    return goal.inFlightDispatch?.status === "claimed" ? null : remaining.exhausted;
 }
 
 function stopGoalAtClaim(goal: ChatgptGoal, blocker: ChatgptGoalProviderBlocker | undefined, now: number, revision: number): ChatgptGoal | null {
@@ -4136,7 +4170,7 @@ export function createChatgptGoalStore(
                     return persistStop("blocked", "provider_quota_or_rate_limit", `Reported provider blocker: ${context.providerBlockedReason}`);
                 }
 
-                const budgetStop = goalBudgetStopBeforeReservation(goal, remainingBudget, now);
+                const budgetStop = goalBudgetStopBeforeReservation(goal, remainingBudget);
                 if (budgetStop) return persistStop("paused", budgetStop.code, budgetStop.message);
 
                 const waitState = { revision: v2.revision, remainingBudget, nowIso };
