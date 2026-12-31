@@ -836,7 +836,9 @@ test("the verdict and the selection agree on the candidate the policy would take
     assert.throws(
         () =>
             policy.selectSessionCandidate("explorer", {
-                excluded: new Map(verdict.map((candidate) => [`${candidate.provider}/${candidate.model ?? ""}`, "already_attempted" as const]))
+                excluded: new Map(
+                    verdict.map(({ provider, model }) => [`${provider}/${model ?? ""}`, { reason: "already_attempted" as const, detail: "refused" }])
+                )
             }),
         /unavailable|execution constraints/u
     );
@@ -990,11 +992,48 @@ test("an exclusion carries the reason the attempt was refused", async () => {
 
     // The trail names the candidate the chain left with the reason it was
     // left, not only the fact that it was left.
-    const trail = policy.allocationTrail("explorer", null, {}, new Map([[`${first.provider}/${first.model}`, "safe_rejection" as const]]));
+    const trail = policy.allocationTrail(
+        "explorer",
+        null,
+        {},
+        new Map([[`${first.provider}/${first.model}`, { reason: "safe_rejection" as const, detail: "no such model" }]])
+    );
     const excluded = trail.find((candidate) => candidate.provider === first.provider && candidate.model === first.model);
     assert.equal(excluded?.status, "excluded");
     assert.equal(excluded?.reason, "safe_rejection");
-    assert.match(String(excluded?.detail), /refused the request without doing/u);
+    assert.equal(excluded?.detail, "no such model");
+});
+
+test("a refusal with no candidate left names each provider's own reason once", async () => {
+    const policy = new RoutingPolicy(structuredClone(ROUTING_POLICY.config), ROUTING_POLICY.configFile, {
+        environment: {},
+        runtime: {
+            cooldown: (provider) => (provider === "claude" ? { kind: "soft", until: Date.now() + 60_000 } : null) as never,
+            quotaExclusion: () => null
+        }
+    });
+    for (const [provider, models] of [
+        ["claude", ["claude-sonnet-5-6", "claude-opus-5-6"]],
+        ["codex", ["gpt-6-luna"]]
+    ] as const) {
+        policy.setDiscoveredProviderModels(
+            provider,
+            models.map((id) => ({ id, displayName: id, routeability: { status: "supported" } })),
+            { status: "observed" }
+        );
+    }
+    await assert.rejects(
+        policy.executeWithAllocationFallback("explorer", async (excluded) => {
+            const candidate = policy.selectSessionCandidate("explorer", { excluded });
+            throw new AllocationAttemptRejected(candidate, new Error("agent_limit_across_sessions"), "candidate_unavailable");
+        }),
+        (error: Error) => {
+            assert.match(error.message, /codex\/gpt-6-luna: agent_limit_across_sessions/u);
+            assert.equal(error.message.match(/claude[^;]*: cooling down/gu)?.length, 1, error.message);
+            assert.doesNotMatch(error.message, /already attempted/u);
+            return true;
+        }
+    );
 });
 
 test("an exact model cannot inherit an incompatible configured reasoning effort", () => {

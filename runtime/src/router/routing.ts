@@ -157,14 +157,19 @@ export class AllocationAttemptRejected extends Error {
 /**
 The candidates a chain has already tried, and why each was left.
 
-The exclusion is keyed by the provider/model pair and carries the reason, so
-the next selection reports why *this* candidate was skipped rather than only
-that it was skipped. A chain that excluded a candidate because the provider
+The exclusion is keyed by the provider/model pair and carries the reason and
+the refusal's own words, so the next selection reports why *this* candidate
+was skipped rather than only that it was skipped. A chain that excluded a candidate because the provider
 refused it without doing the work and a chain that excluded it because it was
 cooling down are different facts, and the diagnostics trail must be able to
 tell them apart.
 */
-export type ExcludedCandidates = ReadonlyMap<string, Exclude<RouterAllocationReason, "selected">>;
+export type ExcludedCandidates = ReadonlyMap<string, CandidateExclusion>;
+
+interface CandidateExclusion {
+    readonly reason: Exclude<RouterAllocationReason, "selected">;
+    readonly detail: string;
+}
 
 /**
 No candidate has been tried yet.
@@ -193,14 +198,27 @@ interface CandidateAllocationBlocker {
     readonly reason: "quota_exhausted" | "rate_limited" | "cooling_down" | "reasoning_effort_unsupported" | "candidate_unavailable";
 }
 
+interface RejectedCandidate {
+    readonly provider: string;
+    readonly model: string;
+    readonly detail: string;
+}
+
 /**
-Why an excluded candidate was left, in the prose a refusal carries.
+Why no candidate could serve, naming each distinct reason once per provider.
+
+A provider that is cooling down refuses every model it lists for the same
+reason, and one line per model buries the refusals that differ.
 */
-function excludedCandidateDetail(reason: RouterAllocationReason): string {
-    if (reason === "quota_exhausted") return "quota exhausted";
-    if (reason === "rate_limited") return "rate limited";
-    if (reason === "reasoning_effort_unsupported") return "reasoning effort unsupported";
-    return reason === "safe_rejection" ? "the provider refused the request without doing the work" : "already attempted";
+function describeRejectedCandidates(rejected: readonly RejectedCandidate[]): string {
+    return Map.groupBy(rejected, ({ provider, detail }) => JSON.stringify([provider, detail]))
+        .values()
+        .map((group) => {
+            const { provider, model, detail } = group[0]!;
+            return `${provider}${group.length === 1 ? `/${model}` : ` (${group.length} models)`}: ${detail}`;
+        })
+        .toArray()
+        .join("; ");
 }
 
 export interface OrchestratorCandidate extends Candidate {
@@ -799,8 +817,8 @@ export class RoutingPolicy {
         if (exclusion !== undefined)
             return {
                 eligible: true,
-                blocker: excludedCandidateDetail(exclusion),
-                reason: exclusion
+                blocker: exclusion.detail,
+                reason: exclusion.reason
             };
 
         const blocker = this.allocationBlocker(candidate, now);
@@ -2304,7 +2322,7 @@ export class RoutingPolicy {
         const explicitCandidates = this.resolveExplicitModelCandidates(scope, role, constraints);
         const rawCandidates = explicitCandidates ?? (scope === "orchestrator" ? this.orchestratorCandidates() : this.roleCandidates(role));
         this.recordConfiguredProviderExclusions(scope, role);
-        const rejected: Array<{ detail: string; reason: RouterAllocationReason }> = [];
+        const rejected: Array<RejectedCandidate & { readonly reason: RouterAllocationReason }> = [];
         const now = Date.now();
         for (const candidate of rawCandidates) {
             const decision = this.evaluateAllocationCandidate(candidate, role, this.isCandidateIntentMatched(candidate, constraints), excluded, now);
@@ -2312,14 +2330,16 @@ export class RoutingPolicy {
             if (!decision.blocker) return candidate;
             if (decision.eligible) {
                 rejected.push({
-                    detail: `${candidate.provider}/${candidate.model}: ${decision.blocker}`,
+                    provider: candidate.provider,
+                    model: candidate.model,
+                    detail: decision.blocker,
                     reason: decision.reason
                 });
             }
         }
         if (rejected.length > 0) {
             throw new AllocationUnavailableError(
-                `All eligible provider candidates for role '${role}' are unavailable: ${rejected.map(({ detail }) => detail).join("; ")}.`,
+                `All eligible provider candidates for role '${role}' are unavailable: ${describeRejectedCandidates(rejected)}.`,
                 { providerLimitReached: rejected.every(({ reason }) => isProviderAllocationLimitReason(reason)) }
             );
         }
@@ -2345,14 +2365,15 @@ export class RoutingPolicy {
         options: { readonly signal?: AbortSignal } = {}
     ): Promise<T> {
         const { signal } = options;
-        const excluded = new Map<string, Exclude<RouterAllocationReason, "selected">>();
+        const excluded = new Map<string, CandidateExclusion>();
+        const isEveryExclusionLimit = () => excluded.values().every(({ reason }) => isProviderAllocationLimitReason(reason));
         const maxAttempts = Math.max(this.providerIds().length, this.discoveredModels().length, 1);
 
         const attemptNext = async (index: number, lastRejection?: AllocationAttemptRejected): Promise<T> => {
             if (index >= maxAttempts) {
                 throw new AllocationUnavailableError(lastRejection?.message ?? `No provider allocation for role '${role}'.`, {
                     cause: lastRejection?.cause,
-                    providerLimitReached: excluded.size > 0 && excluded.values().every(isProviderAllocationLimitReason)
+                    providerLimitReached: excluded.size > 0 && isEveryExclusionLimit()
                 });
             }
             signal?.throwIfAborted();
@@ -2360,15 +2381,15 @@ export class RoutingPolicy {
                 return await attempt(excluded);
             } catch (error) {
                 if (lastRejection && error instanceof AllocationUnavailableError) {
-                    throw new AllocationUnavailableError(`${lastRejection.message}; ${error.message}`, {
+                    throw new AllocationUnavailableError(error.message, {
                         cause: lastRejection.cause,
-                        providerLimitReached: error.providerLimitReached && excluded.values().every(isProviderAllocationLimitReason)
+                        providerLimitReached: error.providerLimitReached && isEveryExclusionLimit()
                     });
                 }
                 if (!(error instanceof AllocationAttemptRejected)) throw error;
                 const key = providerModelKey(error.candidate.provider, error.candidate.model);
                 if (excluded.has(key)) throw error.cause;
-                excluded.set(key, error.reason);
+                excluded.set(key, { reason: error.reason, detail: error.message });
                 recordRouterAllocationDecision({
                     provider: error.candidate.provider,
                     model: error.candidate.model,
