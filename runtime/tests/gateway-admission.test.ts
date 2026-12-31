@@ -7,7 +7,7 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
-import { chatgptGoalConversationDigest, delegatedTaskLookupSchema } from "@simulatorlife/autodev-core";
+import { chatgptGoalConversationDigest, delegatedTaskLookupSchema, safeAutoDevelopmentSessionId } from "@simulatorlife/autodev-core";
 import { identifyProject } from "@simulatorlife/autodev-data/workspaces";
 
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
@@ -187,6 +187,13 @@ test("Gateway provisions scoped task evidence only for the exact authenticated e
     assert.equal(readScopedTaskEvidence({ ...environment, [SCOPED_TASK_EVIDENCE_ENV]: "{malformed" }), null);
     revokeExternalWorkspace({ codexHome, conversationKey, role });
     assert.equal(read(binding.session, "external"), null);
+});
+
+test("every generated session can be observed and attributed", () => {
+    for (let count = 0; count < 500; count++) {
+        const session = newGrantSession();
+        assert.equal(safeAutoDevelopmentSessionId(session), session);
+    }
 });
 
 test("Gateway routes a real MCP task lookup to its own binding and refuses revoked scope", async () => {

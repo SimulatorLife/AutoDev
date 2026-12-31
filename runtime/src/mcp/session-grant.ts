@@ -68,10 +68,12 @@ const claimsSchema = z
 export type SessionGrantClaims = z.infer<typeof claimsSchema>;
 
 /**
-A fresh, unguessable session identity.
+A fresh, unguessable session identity. It is hexadecimal because a session ID
+that starts with punctuation, as base64url may, is refused wherever sessions are
+observed or attributed.
 */
 export function newGrantSession(): string {
-    return randomBytes(18).toString("base64url");
+    return randomBytes(18).toString("hex");
 }
 
 export function issueSessionGrant(
