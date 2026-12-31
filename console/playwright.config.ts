@@ -4,6 +4,8 @@ import { createServer } from "node:net";
 import { defineConfig, devices } from "@playwright/test";
 import { type ListenerPort, resolveServicePort } from "@simulatorlife/autodev-core";
 
+import { removeBrowserBuild } from "./e2e/browser-build.ts";
+
 async function allocateEphemeralPort(): Promise<ListenerPort> {
     const server = createServer();
     server.listen(0, "127.0.0.1");
@@ -67,6 +69,8 @@ function publishPorts(ports: {
 
 publishPorts({ fixturePort, consolePort, usageFixturePort, stateProxyPort });
 const e2eDistDir = `.next-staging-e2e-${process.pid}-${consolePort}`;
+// Playwright stops the Console before this process exits, however the run ended.
+process.once("exit", () => removeBrowserBuild(import.meta.dirname, e2eDistDir));
 /**
 Where the Console server's own output is kept.
 
