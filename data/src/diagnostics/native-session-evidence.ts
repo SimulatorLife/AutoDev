@@ -5,6 +5,7 @@ import { statSync } from "node:fs";
 
 import {
     type ClientSurface,
+    isAntigravitySessionClient,
     isCodexNativeSessionClient,
     isCodexNativeThreadId,
     isNativeSessionClient,
@@ -90,6 +91,8 @@ function parseAntigravityInvocationMetadata(
     raw: Readonly<Record<string, unknown>>,
     event: ParsedNativeEvent["event"]
 ): Pick<ParsedNativeEvent, "turnBoundary" | "operationCategory" | "hasIncompleteInvocationMetadata"> {
+    // A stop with no boundary is the end of the whole turn, not of a model call.
+    if (event === "stop" && raw.turnBoundary === undefined && raw.operationCategory === undefined) return {};
     if (event === "prompt" || event === "stop") {
         const marker = nativeInvocationMarkerSchema.safeParse(raw.turnBoundary);
         const expectedMarker = event === "prompt" ? "invocation_start" : "invocation_end";
@@ -141,7 +144,7 @@ function nativeEvent(line: string): ParsedNativeEvent | null {
         const provider = typeof raw.provider === "string" && OBSERVED_LABEL_PATTERN.test(raw.provider) ? raw.provider : null;
         const model = typeof raw.model === "string" && OBSERVED_LABEL_PATTERN.test(raw.model) ? raw.model : null;
         const workspace = typeof raw.workspace === "string" && WORKSPACE_NAME_PATTERN.test(raw.workspace) ? raw.workspace : null;
-        const invocationMetadata = client === "antigravity_ide" ? parseAntigravityInvocationMetadata(raw, event) : {};
+        const invocationMetadata = isAntigravitySessionClient(client) ? parseAntigravityInvocationMetadata(raw, event) : {};
         return {
             id,
             client,
@@ -245,7 +248,7 @@ function incrementBounded(value: number): number {
 
 function applyNativeInvocationEvent(session: MutableObservedNativeSession, observed: ParsedNativeEvent): void {
     if (
-        observed.client !== "antigravity_ide" ||
+        !isAntigravitySessionClient(observed.client) ||
         (observed.turnBoundary === undefined && observed.operationCategory === undefined && observed.hasIncompleteInvocationMetadata !== true)
     )
         return;
@@ -358,7 +361,7 @@ function buildInvocationEvidence(state: MutableInvocationEvidence): NativeInvoca
         byCategory: { ...state.operations.byCategory }
     };
     return {
-        source: "antigravity_ide_hooks",
+        source: "antigravity_hooks",
         coverage: hasObservedActivity ? (isComplete ? "observed" : "partial") : "unavailable",
         totalStarts: state.totalStarts,
         unmatchedEnds: state.unmatchedEnds,
@@ -409,7 +412,7 @@ interface InvocationEventDeduplication {
 
 function hasInvocationData(observed: ParsedNativeEvent): boolean {
     return (
-        observed.client === "antigravity_ide" &&
+        isAntigravitySessionClient(observed.client) &&
         (observed.turnBoundary !== undefined || observed.operationCategory !== undefined || observed.hasIncompleteInvocationMetadata === true)
     );
 }

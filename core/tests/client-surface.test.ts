@@ -268,6 +268,8 @@ test("labels a client version by the surface the client runs on", () => {
     assert.equal(clientVersionLabel("codex_desktop"), "App version");
     assert.equal(clientVersionLabel("codex_vscode"), "IDE version");
     assert.equal(clientVersionLabel("antigravity_ide"), "IDE version");
+    assert.equal(clientVersionLabel("antigravity_app"), "App version");
+    assert.equal(clientVersionLabel("antigravity_cli"), "CLI version");
     assert.equal(clientVersionLabel("claude_code"), "Client version");
     assert.equal(clientVersionLabel("minimax_code"), "Client version");
     assert.equal(clientVersionLabel("chatgpt"), "Client version");

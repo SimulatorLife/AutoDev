@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 
 import {
+    isAntigravitySessionClient,
     isChatgptConversationDigest,
     isCodexNativeSessionClient,
     isCodexNativeThreadId,
@@ -75,7 +76,7 @@ interface ClientObservationCombination {
     readonly turnId?: string | undefined;
 }
 
-function isValidAntigravityIdeObservation(event: ClientObservationCombination): boolean {
+function isValidAntigravityObservation(event: ClientObservationCombination): boolean {
     if (event.workspaceBinding !== undefined) return false;
     if (event.event === "start" || event.event === "end") {
         return event.turnBoundary === undefined && event.operationCategory === undefined;
@@ -140,8 +141,8 @@ function isValidClientObservationCombination(event: ClientObservationCombination
             event.operationCategory === undefined
         );
     }
-    if (event.client === "antigravity_ide") {
-        return isValidAntigravityIdeObservation(event);
+    if (isAntigravitySessionClient(event.client)) {
+        return isValidAntigravityObservation(event);
     }
     return (
         event.event !== "tool_start" &&
@@ -166,7 +167,7 @@ export const nativeSessionObservationSchema = z
         workspace: z.string().regex(OBSERVED_WORKSPACE).nullable(),
         // Trusted gateway observation only, never forwarded into tool metadata or logs.
         workspaceBinding: observedWorkspaceBindingSchema.optional(),
-        // Bounded content-free Antigravity IDE invocation boundary and tool category metadata.
+        // Bounded content-free Antigravity invocation boundary and tool category metadata.
         turnBoundary: nativeInvocationMarkerSchema.optional(),
         operationCategory: nativeOperationCategorySchema.optional(),
         observedAt: observedAtSchema.optional(),

@@ -22,6 +22,7 @@ import { createCodexPermissionsSource } from "./codex-permissions-source.ts";
 import {
     check,
     checkAntigravityCli,
+    checkAntigravityNativeSessionHooks,
     checkClaudeCodeTelemetry,
     checkClaudeDesktopMcp,
     checkCommandCatalogue,
@@ -682,6 +683,7 @@ export async function runInstallCheck(overrides: InstallCheckOptions = {}): Prom
         checkOtelIngress(paths, failures);
         checkClaudeCodeTelemetry(paths, failures);
         checkCopilotNativeSessionHooks(paths, failures);
+        checkAntigravityNativeSessionHooks(paths, failures);
         checkClaudeDesktopMcp(paths, failures);
         checkObsoleteSkillPaths(paths, failures);
         checkAntigravityCli(paths, failures);

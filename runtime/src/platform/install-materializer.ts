@@ -41,6 +41,7 @@ import { applyClaudeDesktopMcpIfInstalled } from "./claude-desktop-mcp.ts";
 import { readCheckoutCommandCatalogue } from "./command-catalogue-install.ts";
 import { materializeCodexRulesAndMcp, syncHookTrust, writeCodexUserHooks, writeUserInstructions } from "./install-codex-projections.ts";
 import {
+    applyAntigravityNativeSessionHooksIfInstalled,
     applyClaudeCodeTelemetryIfInstalled,
     applyCopilotNativeSessionHooksIfInstalled,
     applyMcodeProfiles,
@@ -1276,10 +1277,8 @@ export function materializeInstallation(options: MaterializeOptions): void {
         home: options.home
     });
     applyClaudeCodeTelemetryIfInstalled(options, autodevHome);
-    applyCopilotNativeSessionHooksIfInstalled(
-        { home: options.home, codexHome: options.codexHome, materializeOnly: options.materializeOnly },
-        autodevHome
-    );
+    applyCopilotNativeSessionHooksIfInstalled(options, autodevHome);
+    applyAntigravityNativeSessionHooksIfInstalled(options, autodevHome);
 }
 
 /**

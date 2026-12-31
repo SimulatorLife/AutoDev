@@ -17,6 +17,7 @@ import { findAgyBinary, findCopilotBinary, resolveCommandOnPath } from "@simulat
 import { writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 
 import { catalogueDigest } from "../mcp/commands-main.ts";
+import { antigravityNativeSessionHooksDrift, antigravityNativeSessionHooksPath, hasAntigravityHost } from "./antigravity-native-session-hooks.ts";
 import { antigravitySkillsStatus, missingAntigravityPermissions } from "./antigravity-settings.ts";
 import { claudeCodeHeadersHelperCommand, claudeCodeTelemetryDrift } from "./claude-code-telemetry.ts";
 import { claudeDesktopMcpCheck } from "./claude-desktop-mcp.ts";
@@ -105,6 +106,30 @@ export function checkClaudeCodeTelemetry(paths: RunInstallPaths, failures: { val
     writeLine(`ok Claude Code native telemetry (${settingsPath})`);
 }
 
+function nativeSessionScript(paths: RunInstallPaths): string {
+    return path.join(autodevHome({ ...process.env, HOME: paths.home }, paths.home), "src", "hooks", "native-session.ts");
+}
+
+function checkNativeSessionHooks(
+    { host, hooksPath, readDrift }: { readonly host: string; readonly hooksPath: string; readonly readDrift: () => readonly string[] },
+    failures: { value: number }
+): void {
+    let missing: readonly string[];
+    try {
+        missing = readDrift();
+    } catch {
+        writeLine(`unreadable ${host} hooks ${hooksPath}`);
+        failures.value = 1;
+        return;
+    }
+    if (missing.length > 0) {
+        writeLine(`missing-or-drifted ${host} native session hooks: ${missing.join(", ")}`);
+        failures.value = 1;
+        return;
+    }
+    writeLine(`ok ${host} native session hooks (${hooksPath})`);
+}
+
 /**
 Copilot CLI's AutoDev-owned user-level native session hooks.
 */
@@ -112,25 +137,18 @@ export function checkCopilotNativeSessionHooks(paths: RunInstallPaths, failures:
     const environment = { ...process.env, HOME: paths.home };
     if (!findCopilotBinary(environment)) return;
     const hooksPath = copilotNativeSessionHooksPath(paths.home, environment);
-    let missing: readonly string[];
-    try {
-        missing = copilotNativeSessionHooksDrift(
-            hooksPath,
-            process.execPath,
-            path.join(autodevHome(environment, paths.home), "src", "hooks", "native-session.ts"),
-            paths.codexHome
-        );
-    } catch {
-        writeLine(`unreadable Copilot CLI hooks ${hooksPath}`);
-        failures.value = 1;
-        return;
-    }
-    if (missing.length > 0) {
-        writeLine(`missing-or-drifted Copilot CLI native session hooks: ${missing.join(", ")}`);
-        failures.value = 1;
-        return;
-    }
-    writeLine(`ok GitHub Copilot CLI native session hooks (${hooksPath})`);
+    const readDrift = () => copilotNativeSessionHooksDrift(hooksPath, process.execPath, nativeSessionScript(paths), paths.codexHome);
+    checkNativeSessionHooks({ host: "GitHub Copilot CLI", hooksPath, readDrift }, failures);
+}
+
+/**
+The AutoDev-owned entry in the hook file Antigravity's app, CLI and IDE share.
+*/
+export function checkAntigravityNativeSessionHooks(paths: RunInstallPaths, failures: { value: number }): void {
+    if (!hasAntigravityHost(paths.home)) return;
+    const hooksPath = antigravityNativeSessionHooksPath(paths.home);
+    const command = { nodeExecutable: process.execPath, scriptPath: nativeSessionScript(paths), codexHome: paths.codexHome };
+    checkNativeSessionHooks({ host: "Antigravity", hooksPath, readDrift: () => antigravityNativeSessionHooksDrift(hooksPath, command) }, failures);
 }
 
 /**

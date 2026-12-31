@@ -135,7 +135,7 @@ const nativeInvocationSegmentSchema = z.strictObject({
 });
 
 export const nativeInvocationEvidenceSchema = z.strictObject({
-    source: z.literal("antigravity_ide_hooks"),
+    source: z.literal("antigravity_hooks"),
     coverage: coverageSchema,
     totalStarts: rowCount,
     unmatchedEnds: rowCount,

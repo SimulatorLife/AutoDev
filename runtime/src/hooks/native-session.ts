@@ -5,6 +5,7 @@ import { closeSync, constants, fstatSync, openSync, readFileSync, readSync } fro
 import path from "node:path";
 
 import {
+    type AntigravitySessionClient,
     isNativeSessionEvent,
     isRecord,
     type NativeInvocationMarker,
@@ -98,19 +99,34 @@ function declaredClient(arguments_: readonly string[]): ReturnType<typeof native
 }
 
 /**
-Antigravity IDE's hook contract pairs its conversationId with an artifact path
-under its own app-data directory. Other clients use their declared marker or
-Claude Code's launch environment.
+Antigravity's app, CLI and IDE share one hook contract, and each keeps its
+artifacts under its own directory in `~/.gemini`. That directory names the host.
+A managed session has a directory of its own, so it is none of these. Other
+clients use their declared marker or Claude Code's launch environment.
 */
 const ARTIFACT_PATH_SEGMENT_PATTERN = /[\\/]/u;
+const ANTIGRAVITY_CLIENT_BY_DIRECTORY: ReadonlyMap<string, AntigravitySessionClient> = new Map([
+    ["antigravity", "antigravity_app"],
+    ["antigravity-cli", "antigravity_cli"],
+    ["antigravity-ide", "antigravity_ide"]
+]);
 
-const ANTIGRAVITY_IDE_HOOK_EVENTS: Readonly<Record<string, NativeSessionObservation["event"]>> = {
+function antigravityClient(artifactDirectoryPath: string): AntigravitySessionClient | null {
+    const segments = artifactDirectoryPath.split(ARTIFACT_PATH_SEGMENT_PATTERN);
+    const root = segments.indexOf(".gemini");
+    return root === -1 ? null : (ANTIGRAVITY_CLIENT_BY_DIRECTORY.get(segments[root + 1] ?? "") ?? null);
+}
+
+/**
+Antigravity has no event for the end of a session: `Stop` ends one turn.
+*/
+const ANTIGRAVITY_HOOK_EVENTS: Readonly<Record<string, NativeSessionObservation["event"]>> = {
     SessionStart: "start",
     PreInvocation: "prompt",
     PostInvocation: "stop",
     PreToolUse: "tool_start",
     PostToolUse: "tool_stop",
-    Stop: "end"
+    Stop: "stop"
 };
 
 const ANTIGRAVITY_TOOL_CATEGORY_BY_NAME: ReadonlyMap<string, NativeOperationCategory> = new Map([
@@ -193,20 +209,21 @@ export function classifyAntigravityOperationCategory(toolName: unknown): NativeO
     return ANTIGRAVITY_TOOL_CATEGORY_BY_NAME.get(normalized) ?? "other";
 }
 
-interface AntigravityIdeHookMetadata {
+interface AntigravityHookMetadata {
+    readonly client: AntigravitySessionClient;
     readonly sessionId: string;
     readonly event: NativeSessionObservation["event"];
     readonly turnBoundary?: NativeInvocationMarker;
     readonly operationCategory?: NativeOperationCategory;
 }
 
-function parseAntigravityIdeHook(
+function parseAntigravityHook(
     payload: Readonly<Record<string, unknown>>,
     explicitEvent?: NativeSessionObservation["event"]
-): AntigravityIdeHookMetadata | null {
+): AntigravityHookMetadata | null {
     const hookEventName = typeof payload.hookEventName === "string" ? payload.hookEventName : null;
     const mappedEvent =
-        hookEventName !== null && Object.hasOwn(ANTIGRAVITY_IDE_HOOK_EVENTS, hookEventName) ? ANTIGRAVITY_IDE_HOOK_EVENTS[hookEventName]! : null;
+        hookEventName !== null && Object.hasOwn(ANTIGRAVITY_HOOK_EVENTS, hookEventName) ? ANTIGRAVITY_HOOK_EVENTS[hookEventName]! : null;
     const artifactDirectoryPath = payload.artifactDirectoryPath;
     const conversationId = stringOrNull(payload.conversationId);
     if (mappedEvent === null || conversationId === null || typeof artifactDirectoryPath !== "string") {
@@ -215,24 +232,18 @@ function parseAntigravityIdeHook(
     if (explicitEvent !== undefined && explicitEvent !== mappedEvent) {
         return null;
     }
-    const pathSegments = artifactDirectoryPath.split(ARTIFACT_PATH_SEGMENT_PATTERN);
-    const hasAntigravityIdeDirectory = pathSegments.some((segment, index) => segment === ".gemini" && pathSegments[index + 1] === "antigravity-ide");
-    if (!hasAntigravityIdeDirectory) {
-        return null;
-    }
-    if (mappedEvent === "prompt") {
-        return { sessionId: conversationId, event: mappedEvent, turnBoundary: "invocation_start" };
-    }
-    if (mappedEvent === "stop") {
-        return { sessionId: conversationId, event: mappedEvent, turnBoundary: "invocation_end" };
-    }
+    const client = antigravityClient(artifactDirectoryPath);
+    if (client === null) return null;
+    const session = { client, sessionId: conversationId, event: mappedEvent };
+    if (hookEventName === "PreInvocation") return { ...session, turnBoundary: "invocation_start" };
+    if (hookEventName === "PostInvocation") return { ...session, turnBoundary: "invocation_end" };
     if (mappedEvent === "tool_start" || mappedEvent === "tool_stop") {
         const toolCall = isRecord(payload.toolCall) ? payload.toolCall : null;
         const operationCategory = classifyAntigravityOperationCategory(toolCall?.name);
         if (operationCategory === null) return null;
-        return { sessionId: conversationId, event: mappedEvent, operationCategory };
+        return { ...session, operationCategory };
     }
-    return { sessionId: conversationId, event: mappedEvent };
+    return session;
 }
 
 /**
@@ -253,11 +264,11 @@ export function nativeHookObservation(
         return null;
     }
     const declared = declaredClient(arguments_);
-    if (declared === null || declared === "antigravity_ide") {
-        const antigravity = parseAntigravityIdeHook(payload, event);
+    if (declared === null) {
+        const antigravity = parseAntigravityHook(payload, event);
         if (antigravity !== null) {
             const parsed = nativeSessionObservationSchema.safeParse({
-                client: "antigravity_ide",
+                client: antigravity.client,
                 sessionId: antigravity.sessionId,
                 event: antigravity.event,
                 model: observedLabel(context.model),
@@ -268,7 +279,6 @@ export function nativeHookObservation(
             });
             return parsed.success ? parsed.data : null;
         }
-        if (declared === "antigravity_ide") return null;
     }
     if (event === undefined) return null;
     const client = declared ?? (environment.CLAUDECODE === "1" || environment.CLAUDE_CODE_ENTRYPOINT ? "claude_code" : null);
@@ -321,6 +331,15 @@ export function nativeCodexHookObservation(
     return parsed.success ? parsed.data : null;
 }
 
+/**
+What the host expects on stdout. Antigravity reads every hook's answer as JSON
+and logs a failed hook for an empty one; the empty object asks for nothing.
+*/
+export function nativeHookResponse(input: string): string {
+    const payload = parseHookPayload(input);
+    return typeof payload?.hookEventName === "string" && typeof payload.artifactDirectoryPath === "string" ? "{}" : "";
+}
+
 export async function reportNativeSession(input: string, event?: NativeSessionObservation["event"], observedAt = Date.now()): Promise<void> {
     try {
         const arguments_ = process.argv.slice(2);
@@ -335,9 +354,10 @@ export async function reportNativeSession(input: string, event?: NativeSessionOb
 
 if (isEntryPoint(import.meta.url)) {
     const firstArgument = process.argv[2];
-    if (firstArgument === undefined || firstArgument.startsWith("--")) {
-        await reportNativeSession(readFileSync(0, "utf8"));
-    } else if (isNativeSessionEvent(firstArgument)) {
-        await reportNativeSession(readFileSync(0, "utf8"), firstArgument);
+    const event = firstArgument === undefined || firstArgument.startsWith("--") ? undefined : firstArgument;
+    if (event === undefined || isNativeSessionEvent(event)) {
+        const input = readFileSync(0, "utf8");
+        await reportNativeSession(input, event);
+        process.stdout.write(nativeHookResponse(input));
     }
 }

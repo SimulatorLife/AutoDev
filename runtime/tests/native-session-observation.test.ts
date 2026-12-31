@@ -8,7 +8,7 @@ import test from "node:test";
 import { setImmediate } from "node:timers/promises";
 
 import { agentActivity, createAgentActivityTracker } from "../src/agents/agent-activity.ts";
-import { classifyAntigravityOperationCategory, nativeHookObservation, transcriptServing } from "../src/hooks/native-session.ts";
+import { classifyAntigravityOperationCategory, nativeHookObservation, nativeHookResponse, transcriptServing } from "../src/hooks/native-session.ts";
 import { createChatgptSessionObserver } from "../src/mcp/chatgpt-session-observation.ts";
 import { RouterEventRecorder, setDefaultRouterEventRecorder } from "../src/router/events.ts";
 import { didHandleObservationRoute } from "../src/router/observation-routes.ts";
@@ -176,18 +176,19 @@ test("Antigravity IDE generic and explicit lifecycle hooks map all documented ev
         turnBoundary: "invocation_end"
     });
 
-    const end = nativeHookObservation(makePayload({ hookEventName: "Stop" }), undefined, {}, []);
-    assert.deepEqual(end, {
+    // Stop ends one turn; the session goes on until its next message.
+    const turnEnd = nativeHookObservation(makePayload({ hookEventName: "Stop" }), undefined, {}, []);
+    assert.deepEqual(turnEnd, {
         client: "antigravity_ide",
         sessionId,
-        event: "end",
+        event: "stop",
         model: "gemini-2.5-pro",
         provider: null,
         workspace: nativeProjectId
     });
-    assert.deepEqual(nativeHookObservation(makePayload({ hookEventName: "Stop" }), "end", {}, []), end);
+    assert.deepEqual(nativeHookObservation(makePayload({ hookEventName: "Stop" }), "stop", {}, []), turnEnd);
     // Mismatched explicit event arguments are rejected rather than remapped.
-    assert.equal(nativeHookObservation(makePayload({ hookEventName: "Stop" }), "stop", {}, []), null);
+    assert.equal(nativeHookObservation(makePayload({ hookEventName: "Stop" }), "end", {}, []), null);
     assert.equal(nativeHookObservation(makePayload({ hookEventName: "PreInvocation" }), "start", {}, []), null);
     // Invalid modelName labels are cleared to null.
     assert.equal(
@@ -265,6 +266,30 @@ test("Antigravity IDE hooks classify bounded operation categories, redact sensit
     }
 });
 
+test("the directory Antigravity keeps a session in names its app, CLI or IDE", () => {
+    const sessionId = "8f699f76-2237-4d71-9b0c-54d3b617efa5";
+    for (const [directory, client] of [
+        ["antigravity", "antigravity_app"],
+        ["antigravity-cli", "antigravity_cli"],
+        ["antigravity-ide", "antigravity_ide"]
+    ] as const) {
+        for (const separator of ["/", "\\"]) {
+            const artifactDirectoryPath = ["", "home", "test", ".gemini", directory, "brain", sessionId].join(separator);
+            const payload = JSON.stringify({ hookEventName: "PreInvocation", conversationId: sessionId, artifactDirectoryPath });
+            const observation = nativeHookObservation(payload, undefined, {}, []);
+            assert.equal(observation?.client, client);
+            assert.equal(nativeSessionIdentity(observation), `native:${client}:${sessionId}`);
+        }
+    }
+});
+
+test("an Antigravity hook is answered with JSON, and no other host's is", () => {
+    const artifactDirectoryPath = "/home/test/.gemini/antigravity-cli/brain/session";
+    assert.equal(nativeHookResponse(JSON.stringify({ hookEventName: "Stop", artifactDirectoryPath })), "{}");
+    assert.equal(nativeHookResponse(JSON.stringify({ hook_event_name: "Stop", session_id: "session" })), "");
+    assert.equal(nativeHookResponse("not json"), "");
+});
+
 test("Antigravity IDE hooks reject missing/invalid identity, wrong artifact path, missing tool name, and managed sessions", () => {
     const sessionId = "8f699f76-2237-4d71-9b0c-54d3b617efa5";
     const validArtifact = `/home/test/.gemini/antigravity-ide/brain/${sessionId}`;
@@ -274,7 +299,12 @@ test("Antigravity IDE hooks reject missing/invalid identity, wrong artifact path
         { hookEventName: "SessionStart", conversationId: " ".repeat(3), artifactDirectoryPath: validArtifact },
         { hookEventName: "SessionStart", conversationId: "../private", artifactDirectoryPath: validArtifact },
         { hookEventName: "SessionStart", conversationId: sessionId },
-        { hookEventName: "SessionStart", conversationId: sessionId, artifactDirectoryPath: `/home/test/.gemini/antigravity-cli/brain/${sessionId}` },
+        {
+            hookEventName: "SessionStart",
+            conversationId: sessionId,
+            artifactDirectoryPath: `/home/test/.gemini/autodev-acp-${"a".repeat(64)}/brain/${sessionId}`
+        },
+        { hookEventName: "SessionStart", conversationId: sessionId, artifactDirectoryPath: `/home/test/antigravity-cli/brain/${sessionId}` },
         { hookEventName: "UnknownEvent", conversationId: sessionId, artifactDirectoryPath: validArtifact },
         { hookEventName: "PreToolUse", conversationId: sessionId, artifactDirectoryPath: validArtifact },
         {
@@ -320,6 +350,9 @@ test("nativeSessionObservationSchema restricts turnBoundary and operationCategor
         { ...baseAntigravity, event: "start" as const },
         { ...baseAntigravity, event: "prompt" as const, turnBoundary: "invocation_start" as const },
         { ...baseAntigravity, event: "stop" as const, turnBoundary: "invocation_end" as const },
+        { ...baseAntigravity, event: "stop" as const },
+        { ...baseAntigravity, client: "antigravity_app" as const, event: "prompt" as const, turnBoundary: "invocation_start" as const },
+        { ...baseAntigravity, client: "antigravity_cli" as const, event: "tool_stop" as const, operationCategory: "shell" as const },
         { ...baseAntigravity, event: "tool_start" as const, operationCategory: "shell" as const },
         { ...baseAntigravity, event: "tool_stop" as const, operationCategory: "file_read" as const },
         { ...baseAntigravity, event: "end" as const }
@@ -861,6 +894,12 @@ test("authenticated Antigravity IDE observations persist only enum metadata and 
             }),
             200
         );
+        assert.equal(agentActivity.getState(identity), "active", "a finished model call is not a finished turn");
+
+        assert.equal(
+            await post({ client: "antigravity_ide", sessionId, event: "stop", model: "gemini-2.5-pro", provider: null, workspace: "AutoDev" }),
+            200
+        );
         assert.equal(agentActivity.getState(identity), "user_wait");
 
         assert.equal(
@@ -904,6 +943,7 @@ test("authenticated Antigravity IDE observations persist only enum metadata and 
                 ["tool_start", null, "file_read"],
                 ["tool_stop", null, "file_read"],
                 ["stop", "invocation_end", null],
+                ["stop", null, null],
                 ["end", null, null]
             ]
         );

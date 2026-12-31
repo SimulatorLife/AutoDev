@@ -1,7 +1,7 @@
 /**
 The client surface a session was started from -- the Codex desktop app, the
 interactive Codex CLI, `codex exec`, the Codex VS Code extension, Claude Code,
-GitHub Copilot CLI, MiniMax Code, Antigravity IDE or ChatGPT.
+GitHub Copilot CLI, MiniMax Code, Antigravity (its app, CLI or IDE) or ChatGPT.
 
 Codex names its own client in the `originator` it sends with every model
 request (the `originator` header, and the first token of its `User-Agent`)
@@ -32,6 +32,8 @@ export const CLIENT_SURFACES = [
     "claude_code",
     "copilot_cli",
     "minimax_code",
+    "antigravity_app",
+    "antigravity_cli",
     "antigravity_ide",
     "chatgpt",
     "other"
@@ -142,12 +144,23 @@ export function isCodexNativeThreadId(value: unknown): value is string {
     return typeof value === "string" && CODEX_NATIVE_THREAD_ID_PATTERN.test(value);
 }
 
+/**
+Antigravity's three hosts. They share one hook contract, so everything but the
+name of the host is the same for them.
+*/
+export const ANTIGRAVITY_SESSION_CLIENTS = ["antigravity_app", "antigravity_cli", "antigravity_ide"] as const satisfies readonly ClientSurface[];
+export type AntigravitySessionClient = (typeof ANTIGRAVITY_SESSION_CLIENTS)[number];
+
+export function isAntigravitySessionClient(value: unknown): value is AntigravitySessionClient {
+    return (ANTIGRAVITY_SESSION_CLIENTS as readonly unknown[]).includes(value);
+}
+
 export const NATIVE_SESSION_CLIENTS = [
     ...CODEX_NATIVE_SESSION_CLIENTS,
     "claude_code",
     "copilot_cli",
     "minimax_code",
-    "antigravity_ide",
+    ...ANTIGRAVITY_SESSION_CLIENTS,
     "chatgpt"
 ] as const satisfies readonly ClientSurface[];
 
@@ -396,6 +409,8 @@ const CLIENT_VERSION_LABELS: Readonly<Record<ClientSurface, ClientVersionLabel>>
     claude_code: CLIENT_VERSION_LABEL,
     copilot_cli: CLI_VERSION_LABEL,
     minimax_code: CLIENT_VERSION_LABEL,
+    antigravity_app: APP_VERSION_LABEL,
+    antigravity_cli: CLI_VERSION_LABEL,
     antigravity_ide: IDE_VERSION_LABEL,
     chatgpt: CLIENT_VERSION_LABEL,
     other: CLIENT_VERSION_LABEL
@@ -598,6 +613,8 @@ const CLIENT_SURFACE_LABELS: Readonly<Record<ClientSurface, string>> = {
     claude_code: "Claude Code",
     copilot_cli: "GitHub Copilot CLI",
     minimax_code: "MiniMax Code",
+    antigravity_app: "Antigravity app",
+    antigravity_cli: "Antigravity CLI",
     antigravity_ide: "Antigravity IDE",
     chatgpt: "ChatGPT",
     other: "Other client"

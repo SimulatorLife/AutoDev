@@ -65,7 +65,9 @@ test("Antigravity evidence incrementally reports model invocations and session-l
                 }),
                 nativeEvent(SESSION_ID, 5, "tool_stop", { operationCategory: "shell", toolCall: { name: "private-name", result: "private-output" } }),
                 nativeEvent(SESSION_ID, 6, "prompt", { turnBoundary: "invocation_start" }),
-                nativeEvent(SESSION_ID, 7, "stop", { turnBoundary: "invocation_end" })
+                nativeEvent(SESSION_ID, 7, "stop", { turnBoundary: "invocation_end" }),
+                // The end of the turn names no model call, so nothing is missing.
+                nativeEvent(SESSION_ID, 8, "stop")
             ].join("\n") + "\n"
         );
 
@@ -172,6 +174,26 @@ test("Antigravity invocation output caps retained segments and marks truncation"
         assert.equal(evidence.segments.length, 1024);
         assert.equal(evidence.totalStarts, 1025);
         assert.equal(evidence.coverage, "partial");
+    } finally {
+        rmSync(fixture.directory, { recursive: true, force: true });
+    }
+});
+
+test("each Antigravity host's invocations are read, and its session stays open after a turn", () => {
+    const fixture = temporaryLog();
+    try {
+        for (const clientSurface of ["antigravity_app", "antigravity_cli"]) {
+            const host = { clientSurface, thread: `native:${clientSurface}:${SESSION_ID}` };
+            appendFileSync(
+                fixture.routerLog,
+                `${nativeEvent(SESSION_ID, 0, "prompt", { ...host, turnBoundary: "invocation_start" })}\n${nativeEvent(SESSION_ID, 1, "stop", host)}\n`
+            );
+        }
+        const sessions = readNativeSessionEvidence(fixture.routerLog);
+        assert.deepEqual(
+            sessions.map(({ id, clientSurface, endedAt, invocationEvidence }) => [id, clientSurface, endedAt, invocationEvidence?.totalStarts]),
+            ["antigravity_app", "antigravity_cli"].map((client) => [`native:${client}:${SESSION_ID}`, client, null, 1])
+        );
     } finally {
         rmSync(fixture.directory, { recursive: true, force: true });
     }

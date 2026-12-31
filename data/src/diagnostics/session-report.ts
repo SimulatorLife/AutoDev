@@ -13,6 +13,7 @@ import {
     clientVersionFromReportedBuild,
     compareStrings,
     extractCoordinatorThreadId,
+    isAntigravitySessionClient,
     isClientOwnBuild,
     isCodexNativeSessionClient,
     type NativeInvocationEvidence,
@@ -959,7 +960,7 @@ function readNativeInvocationEvidence(
     ledgerPins: readonly AcpPinRecord[],
     threads: readonly SessionThreadTrace[]
 ): NativeInvocationEvidence | null {
-    if (options.taskScope !== undefined || options.threadId !== undefined || native?.clientSurface !== "antigravity_ide") return null;
+    if (options.taskScope !== undefined || options.threadId !== undefined || !isAntigravitySessionClient(native?.clientSurface)) return null;
     const hostId = nativeSessionHostId(native.id);
     if (hostId === null || (options.id !== native.id && options.id !== hostId)) return null;
     const isMatch = (id: string | null) => id === hostId || id === native.id;

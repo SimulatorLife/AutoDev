@@ -1,13 +1,14 @@
 /**
 Host integration helpers invoked after core runtime tree materialization:
 LaunchAgent rendering, MiniMax Code profile reconciliation, and native session
-enrollment for Claude Code and GitHub Copilot CLI.
+enrollment for Claude Code, GitHub Copilot CLI and Antigravity.
 */
 import path from "node:path";
 
 import { findCopilotBinary, resolveCommandOnPath } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 
+import { antigravityNativeSessionHooksPath, hasAntigravityHost, reconcileAntigravityNativeSessionHooks } from "./antigravity-native-session-hooks.ts";
 import { claudeCodeHeadersHelperCommand, reconcileClaudeCodeTelemetry } from "./claude-code-telemetry.ts";
 import { copilotNativeSessionHooksPath, reconcileCopilotNativeSessionHooks } from "./copilot-native-session-hooks.ts";
 import { type LaunchAgentPaths, renderLaunchAgent, resolveLaunchAgentValues } from "./macos/launchagent.ts";
@@ -62,4 +63,20 @@ export function applyCopilotNativeSessionHooksIfInstalled(
         path.join(autodevHome, "src", "hooks", "native-session.ts"),
         options.codexHome
     );
+}
+
+/**
+Enroll the sessions of Antigravity's app, CLI and IDE through the user-level
+hook file they share.
+*/
+export function applyAntigravityNativeSessionHooksIfInstalled(
+    options: { readonly home: string; readonly codexHome: string; readonly materializeOnly: boolean },
+    autodevHome: string
+): void {
+    if (options.materializeOnly || !hasAntigravityHost(options.home)) return;
+    reconcileAntigravityNativeSessionHooks(antigravityNativeSessionHooksPath(options.home), {
+        nodeExecutable: process.execPath,
+        scriptPath: path.join(autodevHome, "src", "hooks", "native-session.ts"),
+        codexHome: options.codexHome
+    });
 }

@@ -34,6 +34,7 @@ import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 import { isRecord } from "../shared/core-contract.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
 import { readRuntimeSecret } from "../shared/runtime-secrets.ts";
+import { shellQuote } from "../shared/shell-quote.ts";
 
 /**
 The OpenLIT receiver's OTLP/HTTP base endpoint (see config/openlit/otlp-endpoints.md).
@@ -71,7 +72,7 @@ The headers-helper command, run through the installed hook launcher.
 */
 export function claudeCodeHeadersHelperCommand(autodevHome: string): string {
     return [path.join(autodevHome, "hooks", "run-autodev-hook.sh"), path.join(autodevHome, "src", "platform", "claude-code-telemetry.ts")]
-        .map((part) => `'${part.replaceAll("'", String.raw`'\''`)}'`)
+        .map((part) => shellQuote(part))
         .join(" ");
 }
 

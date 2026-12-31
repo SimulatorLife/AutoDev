@@ -1604,7 +1604,7 @@ function nativeViewText(markup: string): string {
 
 test("Antigravity invocation evidence shows session-level tool counts and unavailable tokens", () => {
     const invocationEvidence: NativeInvocationEvidence = {
-        source: "antigravity_ide_hooks",
+        source: "antigravity_hooks",
         coverage: "observed",
         totalStarts: 1,
         unmatchedEnds: 0,

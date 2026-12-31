@@ -3,6 +3,7 @@ import {
     type ClientSurface,
     CODEX_NATIVE_SESSION_CLIENTS,
     CONTROL_API_LIVE_SESSION_IDENTITY_LIMIT,
+    isAntigravitySessionClient,
     isCodexNativeSessionClient,
     isCodexNativeThreadId,
     mergeNativeWorkspaceObservation,
@@ -284,9 +285,12 @@ function snapshotRecord(rec: ActivityRecord, at: number): AgentActivitySnapshot 
     };
 }
 
-function nativeActivityState({ client, event }: NativeSessionObservation): string {
+function nativeActivityState({ client, event, turnBoundary }: NativeSessionObservation): string {
     if (event === "end") return "finished";
-    const isWorking = event === "prompt" || event === "tool_start" || (client === "antigravity_ide" && event === "tool_stop");
+    // Between two model calls or tools an Antigravity turn is still running; it
+    // is over at the stop that names no boundary.
+    const isMidTurn = isAntigravitySessionClient(client) && (event === "tool_stop" || turnBoundary === "invocation_end");
+    const isWorking = event === "prompt" || event === "tool_start" || isMidTurn;
     return isWorking ? "active" : "user_wait";
 }
 

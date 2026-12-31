@@ -598,7 +598,7 @@ test("a report that matched no rollout or native observation says so instead of 
 
 test("session diagnostics validate and render Antigravity invocation evidence without implying human turns", () => {
     const invocationEvidence: NativeInvocationEvidence = {
-        source: "antigravity_ide_hooks",
+        source: "antigravity_hooks",
         coverage: "observed",
         totalStarts: 1,
         unmatchedEnds: 0,

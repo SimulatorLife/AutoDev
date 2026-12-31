@@ -7224,6 +7224,8 @@ export interface operations {
                                               | "claude_code"
                                               | "copilot_cli"
                                               | "minimax_code"
+                                              | "antigravity_app"
+                                              | "antigravity_cli"
                                               | "antigravity_ide"
                                               | "chatgpt"
                                               | "other"
@@ -7615,6 +7617,8 @@ export interface operations {
                                       | "claude_code"
                                       | "copilot_cli"
                                       | "minimax_code"
+                                      | "antigravity_app"
+                                      | "antigravity_cli"
                                       | "antigravity_ide"
                                       | "chatgpt"
                                       | "other"
@@ -7832,7 +7836,7 @@ export interface operations {
                                     /**
                                     @constant
                                     */
-                                    source: "antigravity_ide_hooks";
+                                    source: "antigravity_hooks";
                                     /**
                                     @enum {string}
                                     */
@@ -7898,6 +7902,8 @@ export interface operations {
                                     | "claude_code"
                                     | "copilot_cli"
                                     | "minimax_code"
+                                    | "antigravity_app"
+                                    | "antigravity_cli"
                                     | "antigravity_ide"
                                     | "chatgpt"
                                     | "other";
@@ -7918,6 +7924,8 @@ export interface operations {
                                         | "claude_code"
                                         | "copilot_cli"
                                         | "minimax_code"
+                                        | "antigravity_app"
+                                        | "antigravity_cli"
                                         | "antigravity_ide"
                                         | "chatgpt"
                                         | "other";
@@ -8254,6 +8262,8 @@ export interface operations {
                                           | "claude_code"
                                           | "copilot_cli"
                                           | "minimax_code"
+                                          | "antigravity_app"
+                                          | "antigravity_cli"
                                           | "antigravity_ide"
                                           | "chatgpt"
                                           | "other"
@@ -8525,6 +8535,8 @@ export interface operations {
                                         | "claude_code"
                                         | "copilot_cli"
                                         | "minimax_code"
+                                        | "antigravity_app"
+                                        | "antigravity_cli"
                                         | "antigravity_ide"
                                         | "chatgpt"
                                         | "other";
@@ -8706,6 +8718,8 @@ export interface operations {
                                         | "claude_code"
                                         | "copilot_cli"
                                         | "minimax_code"
+                                        | "antigravity_app"
+                                        | "antigravity_cli"
                                         | "antigravity_ide"
                                         | "chatgpt"
                                         | "other";
@@ -8835,6 +8849,8 @@ export interface operations {
                                           | "claude_code"
                                           | "copilot_cli"
                                           | "minimax_code"
+                                          | "antigravity_app"
+                                          | "antigravity_cli"
                                           | "antigravity_ide"
                                           | "chatgpt"
                                           | "other"
@@ -8947,6 +8963,8 @@ export interface operations {
                                           | "claude_code"
                                           | "copilot_cli"
                                           | "minimax_code"
+                                          | "antigravity_app"
+                                          | "antigravity_cli"
                                           | "antigravity_ide"
                                           | "chatgpt"
                                           | "other"
