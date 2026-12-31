@@ -179,7 +179,7 @@ function ProviderLimitsPanel({ provider, returnTo }: { readonly provider: Contro
             React.createElement(
                 "p",
                 { className: `mt-1 ${MUTED_META_CLASS}` },
-                "Provider-wide concurrent-agent limits and provider availability. Disabling the provider preserves its role assignments and limits."
+                "Provider-wide concurrent-agent limits and provider availability. Sessions you start yourself count toward them but are never blocked. Disabling the provider preserves its role assignments and limits."
             )
         ),
         React.createElement(ProviderLimitsControls, { provider, returnTo })

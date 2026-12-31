@@ -16,6 +16,7 @@ import { getDefaultUsageTracker, safePrivacyWorkspace } from "@simulatorlife/aut
 import { resolveExternalWorkspaceGrant } from "../mcp/external-workspace-state.ts";
 import { readCodexQuotaCredential } from "../providers/codex-auth.ts";
 import { isExactBearerHeader, readExactAuthorizationHeader } from "../shared/bearer-credential.ts";
+import { createChatgptConversationRoleStore } from "../shared/chatgpt-conversation-roles.ts";
 import { readLocalAdmission } from "../shared/local-admission.ts";
 import {
     NATIVE_SESSION_EVENT_LIMIT,
@@ -120,6 +121,21 @@ async function handleSkillReadObservation(
     sendJson(response, 200, { accepted });
 }
 
+/**
+The managed session a ChatGPT conversation is executing for, or null for a
+conversation the user opened. A managed conversation reaches the gateway like
+any other, and only its confirmed role binding tells them apart.
+*/
+function managedSubjectOf(observed: NativeSessionObservation, codexHome: string): string | null {
+    if (observed.client !== "chatgpt") return null;
+    try {
+        return createChatgptConversationRoleStore(codexHome).bindingFor(observed.sessionId)?.delegation?.workerSession ?? null;
+    } catch {
+        // Unreadable bindings are missing evidence; the conversation still counts once.
+        return null;
+    }
+}
+
 interface ResolvedNativeObservation {
     readonly observed: NativeSessionObservation;
     /**
@@ -195,7 +211,7 @@ async function handleNativeSessionObservation(
             }
         }
         const sessionId = nativeSessionIdentity(observed)!;
-        const activity = agentActivity.observeNativeSession(observed);
+        const activity = agentActivity.observeNativeSession(observed, managedSubjectOf(observed, dependencies.codexHome));
         if (!activity) {
             sendJson(response, 409, errorBody("Native session observation unavailable", "invalid_request_error"));
             return;

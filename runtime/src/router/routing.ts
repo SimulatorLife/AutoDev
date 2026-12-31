@@ -4,19 +4,17 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import {
-    type AgentLimitReason,
     type AllocationCandidateVerdict,
     type AllocationRoleVerdict,
     type ControlApiDiscoveredProviderModel,
     isHardLimitClass,
     isProviderRolePriority,
     isRecord,
-    type LiveProviderAgent,
     type ManagedTurnDenial,
     type ManagedTurnReservation,
     ManagedTurnReservations,
+    type ObservedTurn,
     PROVIDER_ROLES,
-    providerAgentLimitReason,
     type ProviderAgentLimits,
     type ProviderModelDiscoveryStatus,
     type ProviderRole,
@@ -252,7 +250,6 @@ export type ProviderCapability = "specialized_executor";
 /**
 Which of a provider's operator-set agent limits refuses a new agent.
 */
-export type { AgentLimitReason, LiveProviderAgent } from "@simulatorlife/autodev-core";
 
 export interface ManagedTurnAdmission {
     hasEligibleRoleCapacity(role: string, sessionId: string): Promise<boolean>;
@@ -511,7 +508,8 @@ export class RoutingPolicy {
   The host agent CLI the operator chose per model-API provider.
   */
     private readonly providerHosts = new Map<string, string>();
-    private readonly localManagedTurns = new ManagedTurnReservations();
+    private observedTurns: () => readonly ObservedTurn[] = () => [];
+    private readonly localManagedTurns = new ManagedTurnReservations(() => this.observedTurns());
     private managedTurnAdmission: ManagedTurnAdmission | null = null;
     private managedTransportReadiness: ManagedTransportReadiness | null = null;
     /**
@@ -1151,6 +1149,13 @@ export class RoutingPolicy {
         );
     }
 
+    /**
+    The turns users started themselves, for a Router that admits its own managed turns.
+    */
+    setObservedTurns(observedTurns: () => readonly ObservedTurn[]): void {
+        this.observedTurns = observedTurns;
+    }
+
     setManagedTurnAdmission(admission: ManagedTurnAdmission): void {
         this.managedTurnAdmission = admission;
     }
@@ -1496,20 +1501,6 @@ export class RoutingPolicy {
 
     limitsFor(provider: unknown): ProviderAgentLimits | undefined {
         return typeof provider === "string" && provider.trim().length > 0 ? this.providerLimits.get(this.providerKey(provider)) : undefined;
-    }
-
-    /**
-  Whether the provider's agent limits refuse one more agent, and which.
-  
-  The limits bound how many agents run on the provider at once: `perSession`
-  within one session (the root and its subagents share a session id),
-  `acrossSessions` over every session. `live` is the provider's live agents.
-  An agent already among them is continuing, not arriving, so it is never
-  refused -- a lowered limit gates new agents rather than cutting off the
-  ones mid-turn. An agent without a session id is its own session.
-  */
-    agentLimitReason(provider: unknown, agent: LiveProviderAgent, live: readonly LiveProviderAgent[]): AgentLimitReason | null {
-        return providerAgentLimitReason(this.limitsFor(provider), agent, live);
     }
 
     setProviderLimits(provider: unknown, limits: ProviderAgentLimits): void {

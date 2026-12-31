@@ -4,6 +4,7 @@ import {
     CONTROL_API_LIVE_SESSION_IDENTITY_LIMIT,
     isCodexNativeSessionClient,
     mergeNativeWorkspaceObservation,
+    type ObservedTurn,
     resolveDurationMs,
     safeAutoDevelopmentSessionId
 } from "@simulatorlife/autodev-core";
@@ -111,6 +112,10 @@ interface ActivityRecord {
     workspace: string | null;
     workspaceBindingObserved?: true;
     nativeObservedAt?: number;
+    /**
+    The managed session this natively observed conversation is executing for.
+    */
+    managedSubject?: string;
     nativeTurnId?: string;
     requestId: string | null;
     startedAt: number;
@@ -248,6 +253,12 @@ function snapshotRecord(rec: ActivityRecord, at: number): AgentActivitySnapshot 
     };
 }
 
+function nativeActivityState({ client, event }: NativeSessionObservation): string {
+    if (event === "end") return "finished";
+    const isWorking = event === "prompt" || event === "tool_start" || (client === "antigravity_ide" && event === "tool_stop");
+    return isWorking ? "active" : "user_wait";
+}
+
 function isStale(rec: ActivityRecord, at: number): boolean {
     if (TERMINAL_STATES.has(rec.state)) return false;
     // An agent-kind record with an open request has a stronger liveness signal
@@ -334,6 +345,7 @@ export function createAgentActivityTracker({
         maximum: 2_147_483_647
     });
     const subjects = new Map<string, ActivityRecord>();
+    let observedTurnsListener: ((turns: readonly ObservedTurn[]) => void) | null = null;
 
     /**
   Session IDs are attribution metadata, never activity filters or metric dimensions.
@@ -572,6 +584,7 @@ export function createAgentActivityTracker({
             return snapshotRecord(rec, at);
         }
         rec.updatedAt = isFiniteInstant(timestamp) ? timestamp : at;
+        if (rec.origin === "native_session") observedTurnsListener?.(listObservedTurns(at));
         return snapshotRecord(rec, at);
     }
 
@@ -689,13 +702,13 @@ export function createAgentActivityTracker({
         return !TERMINAL_STATES.has(rec.state) || event === "start" || event === "prompt";
     }
 
-    function applyNativeObservationMetadata(rec: ActivityRecord, observation: NativeSessionObservation): void {
+    function applyNativeObservationMetadata(rec: ActivityRecord, observation: NativeSessionObservation, observedAt: number): void {
+        rec.nativeObservedAt = observedAt;
         rec.origin = "native_session";
         rec.clientSurface = observation.client;
         if (isCodexNativeSessionClient(observation.client)) {
             rec.role = "orchestrator";
             rec.provider = observation.provider;
-            rec.nativeObservedAt = observation.observedAt!;
             if (observation.turnId === undefined) {
                 delete rec.nativeTurnId;
             } else {
@@ -715,7 +728,7 @@ export function createAgentActivityTracker({
         if (workspace.workspaceBindingObserved) rec.workspaceBindingObserved = true;
     }
 
-    function observeNativeSession(observation: NativeSessionObservation): AgentActivitySnapshot | null {
+    function observeNativeSession(observation: NativeSessionObservation, managedSubject: string | null = null): AgentActivitySnapshot | null {
         const sessionId = nativeSessionIdentity(observation);
         if (!sessionId) return null;
         const at = now();
@@ -745,19 +758,41 @@ export function createAgentActivityTracker({
             }
             rec.startedAt = at;
         }
-        applyNativeObservationMetadata(rec, observation);
-        transition(
-            rec,
-            observation.event === "end"
-                ? "finished"
-                : observation.event === "prompt" ||
-                    observation.event === "tool_start" ||
-                    (observation.client === "antigravity_ide" && observation.event === "tool_stop")
-                  ? "active"
-                  : "user_wait",
-            isCodex ? observation.observedAt : at
-        );
+        const observedAt = isCodex ? observation.observedAt! : at;
+        applyNativeObservationMetadata(rec, observation, observedAt);
+        if (managedSubject !== null) rec.managedSubject = managedSubject;
+        transition(rec, nativeActivityState(observation), observedAt);
+        observedTurnsListener?.(listObservedTurns(at));
         return snapshotRecord(rec, at);
+    }
+
+    /**
+    The turns hosts report on their own, active or stopped, under the identity
+    of the work they carry out: a conversation a managed session opened is that
+    session's turn, not a second one.
+    */
+    function listObservedTurns(at = now()): ObservedTurn[] {
+        return subjects
+            .values()
+            .filter((rec) => rec.origin === "native_session" && at - rec.updatedAt < effectiveTtlMs)
+            .flatMap((rec) =>
+                rec.provider === null || rec.nativeObservedAt === undefined
+                    ? []
+                    : [
+                          {
+                              subject: rec.managedSubject ?? rec.subject,
+                              provider: rec.provider,
+                              isActive: rec.state === "active",
+                              observedAt: rec.nativeObservedAt,
+                              expiresAt: rec.updatedAt + effectiveTtlMs
+                          }
+                      ]
+            )
+            .toArray();
+    }
+
+    function setObservedTurnsListener(listener: ((turns: readonly ObservedTurn[]) => void) | null): void {
+        observedTurnsListener = listener;
     }
 
     function getState(subject: string, at = now()): string | null {
@@ -999,6 +1034,8 @@ export function createAgentActivityTracker({
         noteSubagentResolved,
         applyLifecycleEvent,
         observeNativeSession,
+        listObservedTurns,
+        setObservedTurnsListener,
         getState,
         getRecord,
         sweep,

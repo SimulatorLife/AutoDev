@@ -209,7 +209,7 @@ export function providerColumns(
             cell: ({ row: { original: provider } }) => React.createElement(ProviderLimitsControls, { provider, returnTo }),
             meta: {
                 headerHelp:
-                    "Provider-wide concurrent-agent limits. Per session caps one session's agents; Across sessions caps every session's agents together. Unlimited has no ceiling.",
+                    "Provider-wide concurrent-agent limits. Per session caps one session's agents; Across sessions caps every session's agents together. Unlimited has no ceiling. Sessions you start yourself count toward them but are never blocked.",
                 // Both stepper labels sit above their button groups, so the 184px budget
                 // leaves room for controls.
                 //

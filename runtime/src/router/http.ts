@@ -1405,6 +1405,9 @@ export async function initializeWorkerSharedState(): Promise<SharedRouterStateCl
             );
         });
     });
+    agentActivity.setObservedTurnsListener((turns) => {
+        client.notify("report_observed_turns", { turns });
+    });
     setLocalProviderRequestsListener((counts) => {
         client.notify("update_active_provider_requests", {
             generationId,

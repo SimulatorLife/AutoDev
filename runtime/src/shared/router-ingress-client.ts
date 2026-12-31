@@ -28,9 +28,9 @@ export const ROUTER_INGRESS_CONTRACT_VERSION = 21;
 
 // Shared-state wire version is independent of the ingress lifecycle version.
 // Both the worker handshake and installer consume this single declaration.
-// Version 13 requires managed-turn reasoningEffort propagation and
-// reasoning_effort_unsupported admission denial.
-export const SHARED_ROUTER_STATE_CONTRACT_VERSION = 13;
+// Version 14 requires reports of the turns users started themselves, which
+// occupy provider capacity at managed-turn admission.
+export const SHARED_ROUTER_STATE_CONTRACT_VERSION = 14;
 
 /**
 Single authoritative catalogue of shared-state RPC actions supported by the
@@ -56,6 +56,7 @@ export const SHARED_ROUTER_STATE_RPC_ACTIONS = [
     "patch_routing_policy",
     "apply_cooldown_delta",
     "update_active_provider_requests",
+    "report_observed_turns",
     "report_persisted_sections"
 ] as const;
 

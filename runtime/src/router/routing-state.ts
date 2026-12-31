@@ -13,12 +13,15 @@ generations whether or not a configuration has been rendered yet. A module that
 reads configuration at import time turns a missing file into a dead control
 plane instead of a diagnosable error on the one request that needs it.
 */
+import { agentActivity } from "@simulatorlife/autodev-runtime/agents";
+
 import { loadRoutingConfig, RoutingPolicy } from "./routing.ts";
 
 const loadedRouting = loadRoutingConfig();
 
 export const ROUTING_CONFIG_FILE = loadedRouting.file;
 export const ROUTING_POLICY = new RoutingPolicy(loadedRouting.config, loadedRouting.file);
+ROUTING_POLICY.setObservedTurns(() => agentActivity.listObservedTurns().filter((turn) => turn.isActive));
 export const ROUTING_CONFIG = ROUTING_POLICY.config;
 export const ROUTES = ROUTING_POLICY.routes;
 export const ORCHESTRATOR_ALIAS = "autodev/orchestrator";

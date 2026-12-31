@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { connect as connectUnixSocket, createServer, type Socket } from "node:net";
 
-import { isRecord, type ManagedTurnReservation, ManagedTurnReservations } from "@simulatorlife/autodev-core";
+import { isRecord, type ManagedTurnReservation, ManagedTurnReservations, ObservedTurns, observedTurnsSchema } from "@simulatorlife/autodev-core";
 import { isOpencliProvider, queryOpencliRoleTurn } from "@simulatorlife/autodev-runtime/providers/opencli-role";
 import { type ConcurrencyDenialRecord, SUBAGENT_SLOT_KIND } from "@simulatorlife/autodev-runtime/router/concurrency";
 import {
@@ -249,6 +249,7 @@ export class SharedRouterStateServer {
         patch_routing_policy: (socket, payload) => this.handlePatchRoutingPolicy(socket, payload),
         apply_cooldown_delta: (socket, payload, client) => this.handleApplyCooldownDelta(socket, payload, client),
         update_active_provider_requests: (socket, payload) => this.handleUpdateActiveProviderRequests(socket, payload),
+        report_observed_turns: (_socket, payload, client) => this.handleReportObservedTurns(payload, client),
         report_persisted_sections: (_socket, payload) => this.handleReportPersistedSections(payload)
     };
     private readonly persistence: RouterPersistence;
@@ -270,7 +271,8 @@ export class SharedRouterStateServer {
     private readonly subagentSlotsBySession = new Map<string, SharedSubagentSlotRecord[]>();
     private readonly activeProviderRequestsByGeneration = new Map<string, Map<string, number>>();
     private subagentSlotSeq = 0;
-    private readonly managedTurns = new ManagedTurnReservations();
+    private readonly observedTurns = new ObservedTurns();
+    private readonly managedTurns = new ManagedTurnReservations(() => this.observedTurns.active(Date.now()));
     private readonly closedGenerationAdmissions = new Set<string>();
     private admission: IngressAdmission = "open";
     private readonly recoveryDirectory: string;
@@ -847,6 +849,16 @@ export class SharedRouterStateServer {
         else this.activeProviderRequestsByGeneration.set(generationId, nextMap);
         this.version += 1;
         this.broadcast(socket);
+        return { ok: true };
+    }
+
+    /**
+    A user's own session outlives the worker that observed it, so its report is
+    kept until a newer one replaces it or it expires, not until that worker exits.
+    */
+    private handleReportObservedTurns(payload: Record<string, unknown>, client: ClientRegistration | undefined): unknown {
+        if (!client?.generationId || client.isStandalone) throw new Error("Invalid observed turn report.");
+        this.observedTurns.report(observedTurnsSchema.parse(payload.turns));
         return { ok: true };
     }
 

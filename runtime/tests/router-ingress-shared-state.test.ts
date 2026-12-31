@@ -1592,6 +1592,70 @@ test("read-only role readiness observes quota cooldown and managed capacity acro
     }
 });
 
+test("sessions users start themselves occupy provider capacity for new managed turns and are never refused", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "autodev-observed-turns-"));
+    const turns = managedTurnFixture();
+    const socketPath = path.join(directory, "state.sock");
+    const server = new SharedRouterStateServer({ socketPath, stateFile: () => path.join(directory, "state.json") });
+    const a = new SharedRouterStateClient({ socketPath, generationId: "a", onSync: () => {} });
+    const b = new SharedRouterStateClient({ socketPath, generationId: "b", onSync: () => {} });
+    const roots = [1, 2, 3].map((index) => `01924ba1-0123-7000-8000-00000000000${index}`);
+    const report = (client: SharedRouterStateClient, subject: string, isActive: boolean, observedAt: number, expiresAt = Date.now() + 60_000) =>
+        client.call("report_observed_turns", { turns: [{ subject, provider: "claude", isActive, observedAt, expiresAt }] });
+    const reserve = (client: SharedRouterStateClient, id: string, sessionId = "unrelated-parent") =>
+        turns.reserve(client, id, id, sessionId, "claude", "sonnet");
+    const acrossSessions = { reason: "agent_limit_across_sessions" };
+    try {
+        await server.listen();
+        await Promise.all([a.connectAndSync(), b.connectAndSync()]);
+        const limit = (perSession: number | null, across: number | null) =>
+            a.call("patch_routing_policy", { routingPolicy: { providerLimits: { claude: { perSession, acrossSessions: across } } } });
+
+        await limit(null, 1);
+        for (const root of roots) assert.deepEqual(await report(a, root, true, 10), { ok: true }, "a manual start past the limit is only recorded");
+        assert.deepEqual(await reserve(b, "blocked"), acrossSessions, "every generation admits against the same occupancy");
+        await limit(null, 4);
+        assert.deepEqual(await reserve(b, "fourth"), { reason: null });
+        assert.deepEqual(await reserve(b, "fifth"), acrossSessions);
+        await limit(null, 1);
+        assert.deepEqual(await turns.release(b, "fourth"), { ok: true }, "an admitted turn finishes under a lowered limit");
+
+        // A stop seen by the next worker outranks the previous worker's still-fresh report.
+        for (const root of roots) await report(b, root, false, 20);
+        await report(a, roots[0]!, true, 10);
+        assert.deepEqual(await reserve(a, "after-stop"), { reason: null });
+        assert.deepEqual(await turns.release(a, "after-stop"), { ok: true });
+
+        await report(a, roots[0]!, true, 30, Date.now() - 1);
+        assert.deepEqual(await reserve(a, "after-expiry"), { reason: null }, "a session that went silent holds nothing");
+        assert.deepEqual(await turns.release(a, "after-expiry"), { ok: true });
+
+        // The user's own session survives the worker that observed it.
+        await report(a, roots[0]!, true, 40);
+        server.purgeGeneration("a");
+        assert.deepEqual(await reserve(b, "after-retirement"), acrossSessions);
+
+        // The root counts in its own session group only.
+        await limit(1, null);
+        assert.deepEqual(await reserve(b, "own-child", `local:orchestrator:AutoDev:${roots[0]!}`), { reason: "agent_limit_per_session" });
+        assert.deepEqual(await reserve(b, "other-child", `local:orchestrator:AutoDev:${roots[1]!}`), { reason: null });
+
+        // One execution seen both ways is one occupant.
+        await limit(null, 3);
+        await report(b, "other-child", true, 50);
+        assert.deepEqual(await reserve(b, "third"), { reason: null });
+        assert.deepEqual(await reserve(b, "over"), acrossSessions);
+
+        await assert.rejects(a.call("report_observed_turns", { turns: [{ subject: roots[0], provider: "claude" }] }));
+    } finally {
+        turns.close();
+        a.close();
+        b.close();
+        await server.close();
+        await rm(directory, { recursive: true, force: true });
+    }
+});
+
 test("shared ingress uses one fresh local transport observation for advisory and exact managed admission", { timeout: 15_000 }, async () => {
     const directory = await mkdtemp(path.join(tmpdir(), "autodev-local-transport-"));
     const turns = managedTurnFixture();

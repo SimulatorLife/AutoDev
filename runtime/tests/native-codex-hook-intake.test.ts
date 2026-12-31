@@ -125,6 +125,35 @@ test("verified Codex lifecycle is ordered by capture time and exact turn, with o
     assert.deepEqual(managed.getRecord(sessionId), before);
 });
 
+test("observed turns are published on every change, under the managed session a conversation belongs to", () => {
+    let now = 1000;
+    const tracker = createAgentActivityTracker({ now: () => now, ttlMs: 300 });
+    const published: unknown[] = [];
+    tracker.setObservedTurnsListener((turns) => {
+        published.push(turns);
+    });
+    const observe = (fields: Record<string, unknown>, managedSubject: string | null = null) =>
+        tracker.observeNativeSession(nativeSessionObservationSchema.parse({ model: null, workspace: null, ...fields }), managedSubject);
+    const codex = { client: "codex_desktop", sessionId, provider: "codex" };
+    observe({ ...codex, event: "prompt", observedAt: 990, turnId: "one" });
+    const active = { subject: sessionId, provider: "codex", isActive: true, observedAt: 990, expiresAt: 1290 };
+    assert.deepEqual(published.at(-1), [active]);
+    now = 1100;
+    tracker.touch(sessionId);
+    assert.deepEqual(published.at(-1), [{ ...active, expiresAt: 1400 }], "renewal extends the turn without reordering it");
+    observe({ ...codex, event: "stop", observedAt: 1100, turnId: "one" });
+    assert.deepEqual(published.at(-1), [{ ...active, isActive: false, observedAt: 1100, expiresAt: 1400 }]);
+    now = 1500;
+    observe({ client: "chatgpt", sessionId: "a".repeat(24), event: "tool_start", provider: null }, "managed-worker");
+    assert.deepEqual(published.at(-1), [
+        { subject: "managed-worker", provider: "opencli-chatgpt", isActive: true, observedAt: 1500, expiresAt: 1800 }
+    ]);
+    const count = published.length;
+    tracker.beginRequest("managed", { sessionId: "managed", provider: "codex", requestId: "one" });
+    tracker.touch("managed");
+    assert.equal(published.length, count, "managed work already holds a reservation");
+});
+
 test("a turn longer than the activity TTL stays live only while its own rollout grows", () => {
     using fixture = mkdtempDisposableSync(path.join(tmpdir(), "autodev-native-codex-heartbeat-"));
     const file = path.join(fixture.path, "rollout-fixture-" + sessionId + ".jsonl");
