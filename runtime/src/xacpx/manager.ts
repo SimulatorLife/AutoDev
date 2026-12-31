@@ -102,6 +102,7 @@ import {
     withdrawUnpresentedRoleBinding
 } from "./opencli-session-runner.ts";
 import type { AcpPinLedgerPublisher } from "./pin-ledger.ts";
+import type { TurnToolProgress } from "./tool-activity.ts";
 
 export type {
     AcpTransportConnection,
@@ -125,6 +126,7 @@ interface ActiveTurn {
     progress: XacpxTurnProgress | null;
     lastReportedAt: number;
     observedProviderUpdate: boolean;
+    toolProgress: () => TurnToolProgress | null;
 }
 
 type TurnEventMetadata = Pick<
@@ -399,7 +401,7 @@ export class XacpxSessionManager {
         const turn = this.activeTurns.get(sessionId);
         if (!turn) return;
         const now = Date.now();
-        const progress = { at: new Date(now).toISOString(), summary };
+        const progress = { at: new Date(now).toISOString(), summary, tools: turn.toolProgress() };
         turn.progress = progress;
         const firstProviderUpdate = isProviderUpdate && !turn.observedProviderUpdate;
         turn.observedProviderUpdate = isProviderUpdate;
@@ -745,6 +747,8 @@ export class XacpxSessionManager {
                 : request.promptOrTask;
         handle.promptSent = true;
         const toolActivity = handle.toolActivity.startTurn();
+        const activeTurn = this.activeTurns.get(request.sessionId);
+        if (activeTurn) activeTurn.toolProgress = toolActivity.progress;
         let isToolObservationComplete = false;
         try {
             this.reportTurnProgress(request.sessionId, "ACP prompt submitted; awaiting provider");
@@ -1486,7 +1490,8 @@ export class XacpxSessionManager {
             onAdmission,
             progress: null,
             lastReportedAt: 0,
-            observedProviderUpdate: false
+            observedProviderUpdate: false,
+            toolProgress: () => null
         });
         const turnSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
         try {

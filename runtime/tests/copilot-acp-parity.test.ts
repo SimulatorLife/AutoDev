@@ -871,11 +871,12 @@ test("XACPX reports real ACP progress, distinguishes silence, and filters stuck 
             status: string;
             nextAfterSeq: number;
             events: Array<{ type: string; summary: string }>;
-            task: { lastProgressSummary: string; lastProgressAt: string };
+            task: { lastProgressSummary: string; lastProgressAt: string; toolCalls: number };
         };
         assert.equal(observed.status, "event");
         assert.ok(observed.nextAfterSeq > initial.eventSeq);
         assert.equal(observed.task.lastProgressSummary, "Provider reported a tool call");
+        assert.equal(observed.task.toolCalls, 1);
         assert.equal(observed.events[0]?.type, "progress");
         assert.doesNotMatch(JSON.stringify(observed), /PRIVATE_TOOL_ARGUMENT/);
         assert.equal(manager.describeSessionActivity(workerSession).activity.status, "working");

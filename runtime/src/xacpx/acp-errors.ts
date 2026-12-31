@@ -25,7 +25,7 @@ import type { ProviderPhaseTiming } from "../telemetry/provider-phases.ts";
 import type { AcpCompactionCollector, AcpCompactionObservation } from "./compaction.ts";
 import { ExecutorCleanupFailure } from "./executor-supervisor.ts";
 import type { FRESH_CODEX_TURN_ORIGIN, NativeCodexOrigin } from "./native-codex-origin.ts";
-import type { AcpToolActivityCollector } from "./tool-activity.ts";
+import type { AcpToolActivityCollector, TurnToolProgress } from "./tool-activity.ts";
 
 export interface XacpxBinaries {
     readonly xacpxBin: string;
@@ -197,6 +197,11 @@ Content-free progress from the actual turn owner, not a synthetic heartbeat.
 export interface XacpxTurnProgress {
     readonly at: string;
     readonly summary: string;
+    /**
+    Two reports can read the same while the agent did different work, so the
+    tool activity is reported beside the summary. Null: no tool activity yet.
+    */
+    readonly tools: TurnToolProgress | null;
 }
 
 export type TurnProgressObserver = (progress: XacpxTurnProgress) => void;

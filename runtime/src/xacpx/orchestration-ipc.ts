@@ -62,7 +62,14 @@ import {
 } from "../shared/xacpx-coordinator-session.ts";
 import type { XacpxOperatorRecoveryRequest } from "../shared/xacpx-recovery-contract.ts";
 import { isWindowsNamedPipePath } from "../shared/xacpx-socket-path.ts";
-import { AcpSessionCleanupFailure, AcpTurnFailure, type PinnedSessionRecord, type SessionTurnResult, XACPX_STUCK_AFTER_MS } from "./acp-errors.ts";
+import {
+    AcpSessionCleanupFailure,
+    AcpTurnFailure,
+    type PinnedSessionRecord,
+    type SessionTurnResult,
+    XACPX_STUCK_AFTER_MS,
+    type XacpxTurnProgress
+} from "./acp-errors.ts";
 import { validateDelegatedRole, validateDelegatedWorkspace } from "./acp-permissions.ts";
 import {
     AgentMessageConflictError,
@@ -211,6 +218,7 @@ const MAX_AGENT_MESSAGE_VIEWS = 20;
 The unresolved executions one eligibility read lists; the count covers the rest.
 */
 const MAX_RECOVERY_BLOCKER_VIEWS = 20;
+const PROGRESS_CHECKPOINT_INTERVAL_MS = 60_000;
 const RECOVERY_RECHECK_INITIAL_MS = 1000;
 const RECOVERY_RECHECK_MAX_INTERVAL_MS = 4000;
 const RECOVERY_RECHECK_BUDGET_MS = 30_000;
@@ -1067,6 +1075,26 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         persistCoordinator(task.coordinatorSession, false);
         notifyWaiters(task.taskId);
     };
+
+    /**
+    Record what a running turn reported. The same summary again is a fresher
+    time and tool count, not another event: a long turn would fill every read
+    of the task with copies. The journal keeps up within a minute, so a task
+    recovered after a restart still says when it was last seen working.
+    */
+    function recordProgress(task: XacpxTaskRecord, progress: XacpxTurnProgress): void {
+        const latest = task.events.at(-1);
+        const isRepeat = latest?.type === "progress" && latest.summary === progress.summary;
+        const isCheckpointDue =
+            Math.floor(Date.parse(progress.at) / PROGRESS_CHECKPOINT_INTERVAL_MS) !==
+            Math.floor(Date.parse(task.lastProgressAt ?? task.createdAt) / PROGRESS_CHECKPOINT_INTERVAL_MS);
+        task.updatedAt = progress.at;
+        task.lastProgressAt = progress.at;
+        task.lastProgressSummary = progress.summary;
+        if (progress.tools) Object.assign(task, progress.tools);
+        if (!isRepeat) appendEvent(task, { type: "progress", status: task.status, summary: progress.summary });
+        else if (isCheckpointDue) persistCoordinator(task.coordinatorSession, false);
+    }
 
     /**
     Record the first owned cancellation request before signalling the executor. Origin is represented in
@@ -2077,18 +2105,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                         controller.signal,
                         (progress) => {
                             if (execution.isFinishing || execution.cancellation || isTerminal(taskRecord.status)) return;
-                            const latest = taskRecord.events.at(-1);
-                            taskRecord.updatedAt = progress.at;
-                            taskRecord.lastProgressAt = progress.at;
-                            taskRecord.lastProgressSummary = progress.summary;
-                            // The same progress again is a fresher time, not another event:
-                            // a long turn would fill every read of the task with copies.
-                            if (latest?.type === "progress" && latest.summary === progress.summary) return;
-                            appendEvent(taskRecord, {
-                                type: "progress",
-                                status: taskRecord.status,
-                                summary: progress.summary
-                            });
+                            recordProgress(taskRecord, progress);
                         }
                     )
                 };

@@ -32,6 +32,15 @@ function terminalStatus(value: unknown): TerminalStatus | null {
     }
 }
 
+/**
+What a running turn's tools have done so far. The time is when the Runtime
+received the update, so provider timestamps cannot reorder it.
+*/
+export interface TurnToolProgress {
+    readonly toolCalls: number;
+    readonly lastToolActivityAt: string;
+}
+
 export class AcpToolActivityCollector {
     private readonly seen = new Set<string>();
 
@@ -40,6 +49,7 @@ export class AcpToolActivityCollector {
         const calls = new Map<string, ToolObservation>();
         let isObserved = false;
         let isPartial = false;
+        let progress: TurnToolProgress | null = null;
         return {
             observe: (update: ToolUpdate): void => {
                 isObserved = true;
@@ -59,7 +69,9 @@ export class AcpToolActivityCollector {
                     entry = { created: false, terminal: null, conflicting: false };
                     calls.set(id, entry);
                 }
-                if (update.sessionUpdate === "tool_call") entry.created = true;
+                const isNewCall = update.sessionUpdate === "tool_call" && !entry.created;
+                if (isNewCall) entry.created = true;
+                progress = { toolCalls: (progress?.toolCalls ?? 0) + (isNewCall ? 1 : 0), lastToolActivityAt: new Date().toISOString() };
                 const terminal = terminalStatus(update.status);
                 if (terminal === null) return;
                 if (entry.terminal !== null && entry.terminal !== terminal) {
@@ -68,6 +80,10 @@ export class AcpToolActivityCollector {
                 }
                 entry.terminal = terminal;
             },
+            /**
+            Null until the turn's first tool update of its own.
+            */
+            progress: (): TurnToolProgress | null => progress,
             evidence: (isTurnComplete: boolean): ProviderToolActivityEvidence | null => {
                 if (!isObserved) return null;
                 let observedCalls = 0;

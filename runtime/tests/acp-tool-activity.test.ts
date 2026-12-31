@@ -37,6 +37,22 @@ test("tool observations distinguish missing, unmatched, replayed and contradicto
     assert.equal(third.evidence(true)?.coverage, "reported");
 });
 
+test("running tool progress counts distinct calls and ignores replays from an earlier turn", (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: 1000 });
+    const collector = new AcpToolActivityCollector();
+    const first = collector.startTurn();
+    assert.equal(first.progress(), null);
+    first.observe({ sessionUpdate: "tool_call", toolCallId: "one", title: "Read file", status: "pending" });
+    first.observe({ sessionUpdate: "tool_call", toolCallId: "two", title: "Read file", status: "pending" });
+    t.mock.timers.setTime(2000);
+    first.observe({ sessionUpdate: "tool_call_update", toolCallId: "one", status: "completed" });
+    assert.deepEqual(first.progress(), { toolCalls: 2, lastToolActivityAt: new Date(2000).toISOString() });
+
+    const second = collector.startTurn();
+    second.observe({ sessionUpdate: "tool_call_update", toolCallId: "two", status: "completed" });
+    assert.equal(second.progress(), null);
+});
+
 test("tool observation capacity is bounded without counting overflow as zero or a completed call", () => {
     const collector = new AcpToolActivityCollector();
     const turn = collector.startTurn();

@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { realpathSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readFileSync, realpathSync, rmSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
+import type { XacpxTurnProgress } from "../src/xacpx/acp-errors.ts";
 import { xacpxTaskOutcomeSchema } from "../src/xacpx/orchestration-contracts.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
 import { createScriptedAcpManager, issueTestDelegationContext, rpcOk } from "./support/xacpx-ipc.ts";
@@ -60,16 +62,28 @@ test("completed validator tasks persist only their exact structured verdict and 
     }
 });
 
-test("repeated progress refreshes the task without adding an event for each report", async (t) => {
+test("repeated progress refreshes the task and its tool activity without adding an event for each report", async (t) => {
     const root = realpathSync(createShortTemporaryDirectory("adrp-", DAEMON_SOCKET_RESERVED_BYTES));
     const socketPath = path.join(root, "ipc.sock");
     const manager = createScriptedAcpManager(async () => "unused");
-    const reports = ["Reasoning", "Reasoning", "Reasoning", "Tool call", "Reasoning"].map((summary, index) => ({
-        at: new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString(),
-        summary
-    }));
+    const coordinatorSession = "repeated-progress-coordinator";
+    const at = (seconds: number): string => new Date(Date.UTC(2099, 0, 1, 0, 0, seconds)).toISOString();
+    const tools = (toolCalls: number, seconds: number) => ({ toolCalls, lastToolActivityAt: at(seconds) });
+    const reports: readonly XacpxTurnProgress[] = [
+        { at: at(0), summary: "Reasoning", tools: null },
+        { at: at(5), summary: "Reasoning", tools: null },
+        { at: at(10), summary: "Tool call", tools: tools(1, 10) },
+        // A different tool call that reads the same as the last one.
+        { at: at(15), summary: "Tool call", tools: tools(2, 15) },
+        { at: at(20), summary: "Reasoning", tools: tools(2, 15) },
+        { at: at(80), summary: "Reasoning", tools: tools(2, 15) }
+    ];
+    const checkpoint = path.join(root, "journal", createHash("sha256").update(coordinatorSession).digest("hex"), "checkpoint.json");
+    const journaled: unknown[] = [];
     t.mock.method(manager, "executeTurn", async (...parameters: Parameters<typeof manager.executeTurn>) => {
         for (const report of reports) parameters[3]?.(report);
+        const { tasks } = JSON.parse(readFileSync(checkpoint, "utf8")) as { tasks: ReadonlyArray<{ lastProgressAt?: string }> };
+        journaled.push(tasks[0]?.lastProgressAt);
         throw new Error("The scripted turn ends here.");
     });
     const ipc = await startXacpxOrchestrationIpcServer({
@@ -80,7 +94,6 @@ test("repeated progress refreshes the task without adding an event for each repo
         repositoryRoot: REPO_ROOT
     });
     try {
-        const coordinatorSession = "repeated-progress-coordinator";
         await rpcOk(socketPath, "coordinator.register_external", { coordinatorSession, workspace: root });
         const { taskId } = await rpcOk<{ taskId: string }>(socketPath, "delegate.request", {
             sourceHandle: coordinatorSession,
@@ -90,12 +103,14 @@ test("repeated progress refreshes the task without adding an event for each repo
             executionContext: issueTestDelegationContext(coordinatorSession, root)
         });
         const watched = await rpcOk<{
-            task: { lastProgressAt?: string };
+            task: { lastProgressAt?: string; toolCalls?: number; lastToolActivityAt?: string };
             events: ReadonlyArray<{ type: string; summary: string }>;
         }>(socketPath, "task.watch", { coordinatorSession, taskId, timeoutMs: 5000 });
         const progress = watched.events.filter((event) => event.type === "progress").map((event) => event.summary);
         assert.deepEqual(progress, ["Reasoning", "Tool call", "Reasoning"]);
-        assert.equal(watched.task.lastProgressAt, reports.at(-1)?.at);
+        assert.equal(watched.task.lastProgressAt, at(80));
+        assert.deepEqual([watched.task.toolCalls, watched.task.lastToolActivityAt], [2, at(15)]);
+        assert.deepEqual(journaled, [at(80)], "a restart must not make a long reasoning stretch look older than it was");
     } finally {
         await ipc.close();
         await manager.closeAllSessions();

@@ -120,6 +120,13 @@ const taskOutcomeFields = {
     updatedAt: z.string(),
     lastProgressAt: z.string().optional(),
     lastProgressSummary: z.string().optional(),
+    /**
+    The distinct tool calls the agent reported, and when it last reported on
+    one. Progress newer than that is reasoning or output, not tool work.
+    Absent: no tool activity was reported.
+    */
+    toolCalls: z.number().int().nonnegative().optional(),
+    lastToolActivityAt: z.string().optional(),
     cancelRequestedAt: z.string().optional(),
     cancelCompletedAt: z.string().optional(),
     groupId: z.string().optional(),
