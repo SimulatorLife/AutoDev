@@ -67,7 +67,6 @@ import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { EntityLink } from "../../components/navigation/EntityLink.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { Pagination } from "../../components/navigation/Pagination.ts";
-import { ObservedProjectCheckoutContext } from "../../components/ObservedProjectCheckoutContext.ts";
 import { DetailGrid, DetailValue, StatGrid } from "../../components/panels/DetailGrid.ts";
 import { NOT_OBSERVED_LABEL, NOT_OBSERVED_VALUE } from "../../components/status/StatusBadge.ts";
 import { Tag } from "../../components/status/Tag.ts";
@@ -80,7 +79,8 @@ import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { measureRepresentations, type MeasureUnit } from "../../components/ui/measure.ts";
 import { formatCostUsd } from "../../components/ui/metrics.ts";
 import { ACTION_LINK_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
-import { type ObservedProjectCatalog, unavailableObservedProjectCatalog } from "../../lib/observed-project-context.ts";
+import { WorkspaceCheckouts } from "../../components/WorkspaceCheckouts.ts";
+import { type ObservedProjectCatalog, recordedWorkspaceLabel, unavailableObservedProjectCatalog } from "../../lib/observed-project-context.ts";
 import {
     agentDetailHref,
     mcpDetailHref,
@@ -597,7 +597,12 @@ function clientVersionValue(report: SessionDiagnosticsReport): React.ReactNode {
     return report.clientSurface === null || hasClientVersionChannel(report.clientSurface) ? NOT_OBSERVED_VALUE : NOT_REPORTED_LABEL;
 }
 
-function renderContextHeader(report: SessionDiagnosticsReport, now: number, state: SessionDiagnosticsViewState): React.JSX.Element {
+function renderContextHeader(
+    report: SessionDiagnosticsReport,
+    now: number,
+    state: SessionDiagnosticsViewState,
+    workspaces: ObservedProjectCatalog
+): React.JSX.Element {
     const pin = scopedSessionPin(report);
     const native = ownNativeSession(report);
     const root = report.threads.find((thread) => thread.parentId === null);
@@ -628,7 +633,7 @@ function renderContextHeader(report: SessionDiagnosticsReport, now: number, stat
         DetailGrid,
         { columns: 3 },
         React.createElement(DetailValue, { label: "Session" }, report.rootSessionId ?? report.requestedId),
-        React.createElement(DetailValue, { label: "Project" }, workspaceCell(workspace)),
+        React.createElement(DetailValue, { label: "Workspace" }, workspaceCell(workspace, workspaces)),
         React.createElement(DetailValue, { label: "Threads" }, isNativeWithoutThreads ? NOT_APPLICABLE_LABEL : observedThreads),
         React.createElement(
             DetailValue,
@@ -685,7 +690,11 @@ const TASK_FAILURE_KIND_LABELS: Readonly<Record<TaskFailureKind, string>> = {
     generation_lost: "Router generation lost"
 };
 
-function renderTaskScopePanel(task: DelegatedTaskEvidence, state: SessionDiagnosticsViewState): React.JSX.Element {
+function renderTaskScopePanel(
+    task: DelegatedTaskEvidence,
+    state: SessionDiagnosticsViewState,
+    workspaces: ObservedProjectCatalog
+): React.JSX.Element {
     const sessionHrefFor = (sessionId: string): string => usageScopeHref({ kind: "session", sessionId }, state, { tab: "overview" });
     const goalValue = task.goalId
         ? React.createElement(
@@ -722,7 +731,7 @@ function renderTaskScopePanel(task: DelegatedTaskEvidence, state: SessionDiagnos
     // limit allows.
     const roleValue = React.createElement(DetailValue, { label: "Role" }, roleCell(task.role));
     const agentValue = React.createElement(DetailValue, { label: "Agent" }, task.agent);
-    const workspaceValue = React.createElement(DetailValue, { label: "Project" }, workspaceCell(task.workspace));
+    const workspaceValue = React.createElement(DetailValue, { label: "Workspace" }, workspaceCell(task.workspace, workspaces));
     const sharedNotice = task.sharedWorker
         ? React.createElement(
               "p",
@@ -1121,12 +1130,13 @@ const LAST_OBSERVED_LABEL = "Last seen";
 
 function renderNativeSummaryGrid(
     native: NonNullable<SessionDiagnosticsReport["nativeSession"]>,
-    clientSurface: SessionDiagnosticsReport["clientSurface"]
+    clientSurface: SessionDiagnosticsReport["clientSurface"],
+    workspaces: ObservedProjectCatalog
 ): React.JSX.Element {
     const workspaceValue =
         native.workspaceHistory && native.workspaceHistory.length > 1
-            ? native.workspaceHistory.join(" → ")
-            : (native.workspace ?? NOT_OBSERVED_VALUE);
+            ? native.workspaceHistory.map((recorded) => recordedWorkspaceLabel(workspaces, recorded)).join(" → ")
+            : workspaceCell(native.workspace, workspaces);
     const firstObservedValue = native.firstObservedAt
         ? React.createElement(InstantDisplay, { value: native.firstObservedAt, label: FIRST_OBSERVED_LABEL })
         : NOT_OBSERVED_VALUE;
@@ -1142,7 +1152,7 @@ function renderNativeSummaryGrid(
             { label: "Model" },
             native.model ?? (clientSurface === "chatgpt" ? "Not reported by ChatGPT" : NOT_OBSERVED_VALUE)
         ),
-        React.createElement(DetailValue, { label: "Project" }, workspaceValue),
+        React.createElement(DetailValue, { label: "Workspace" }, workspaceValue),
         React.createElement(DetailValue, { label: FIRST_OBSERVED_LABEL }, firstObservedValue),
         React.createElement(DetailValue, { label: LAST_OBSERVED_LABEL }, lastObservedValue)
     );
@@ -1666,8 +1676,8 @@ const DELEGATED_TASK_IDENTITY_COLUMNS: DataTableProperties<SessionDelegatedTaskE
     }
 ];
 
-function workspaceCell(workspace: string | null | undefined): React.ReactNode {
-    return workspace || NOT_OBSERVED_VALUE;
+function workspaceCell(workspace: string | null | undefined, catalog: ObservedProjectCatalog): React.ReactNode {
+    return workspace ? recordedWorkspaceLabel(catalog, workspace) : NOT_OBSERVED_VALUE;
 }
 
 function mcpServerCell(server: string | null): React.ReactNode {
@@ -1963,7 +1973,8 @@ function renderSessionGoalMcpUsageCell(summary: SessionLinkedGoalMcpUsageSummary
 
 function renderDelegatedTasksPanel(
     delegatedTasks: readonly SessionDelegatedTaskEvidence[],
-    state: SessionDiagnosticsViewState
+    state: SessionDiagnosticsViewState,
+    workspaces: ObservedProjectCatalog
 ): React.JSX.Element | null {
     return delegatedTasks.length > 0
         ? panel(
@@ -1990,8 +2001,8 @@ function renderDelegatedTasksPanel(
                       },
                       {
                           id: "workspace",
-                          header: "Project",
-                          cell: ({ row: { original: task } }) => workspaceCell(task.workspace),
+                          header: "Workspace",
+                          cell: ({ row: { original: task } }) => workspaceCell(task.workspace, workspaces),
                           meta: { weight: 120, align: "tokens" }
                       },
                       {
@@ -2097,7 +2108,8 @@ function renderLinkedGoalLiveness(liveness: SessionLinkedGoalEvidence["liveness"
 function renderLinkedGoalsPanel(
     linkedGoals: readonly SessionLinkedGoalEvidence[],
     linkedGoalsStatus: SessionDiagnosticsReport["linkedGoalsStatus"],
-    goalMcpUsage: SessionLinkedGoalMcpUsageSummary | null | undefined
+    goalMcpUsage: SessionLinkedGoalMcpUsageSummary | null | undefined,
+    workspaces: ObservedProjectCatalog
 ): React.JSX.Element | null {
     if (linkedGoalsStatus === "unavailable") {
         return panel(
@@ -2159,8 +2171,8 @@ function renderLinkedGoalsPanel(
                     ...(sessionGoalMcpUsageColumn === null ? [] : [sessionGoalMcpUsageColumn]),
                     {
                         id: "workspace",
-                        header: "Project",
-                        cell: ({ row: { original: goal } }) => workspaceCell(goal.workspace),
+                        header: "Workspace",
+                        cell: ({ row: { original: goal } }) => workspaceCell(goal.workspace, workspaces),
                         meta: { weight: 150, align: "tokens" }
                     },
                     {
@@ -2513,7 +2525,8 @@ function renderOverview(
     spansFailure: SessionDiagnosticsFailure | null,
     childUsage: SessionChildUsageSummary | null | undefined,
     state: SessionDiagnosticsViewState,
-    goalMcpUsage: SessionLinkedGoalMcpUsageSummary | null | undefined
+    goalMcpUsage: SessionLinkedGoalMcpUsageSummary | null | undefined,
+    workspaces: ObservedProjectCatalog
 ): React.JSX.Element[] {
     const aggregates = report.aggregates;
 
@@ -2539,7 +2552,7 @@ function renderOverview(
               React.createElement(
                   "div",
                   { className: PANEL_CONTENT_STACK_CLASS },
-                  renderNativeSummaryGrid(report.nativeSession, report.clientSurface),
+                  renderNativeSummaryGrid(report.nativeSession, report.clientSurface, workspaces),
                   transcript === undefined && worker === undefined
                       ? React.createElement(
                             "p",
@@ -2553,11 +2566,11 @@ function renderOverview(
           )
         : null;
 
-    const delegatedTasksPanel = renderDelegatedTasksPanel(delegatedTasks, state);
+    const delegatedTasksPanel = renderDelegatedTasksPanel(delegatedTasks, state, workspaces);
 
     const peerRequestsPanel = renderPeerRequestsPanel(peerRequests);
 
-    const linkedGoalsPanel = renderLinkedGoalsPanel(linkedGoals, linkedGoalsStatus, goalMcpUsage);
+    const linkedGoalsPanel = renderLinkedGoalsPanel(linkedGoals, linkedGoalsStatus, goalMcpUsage, workspaces);
 
     return [
         React.createElement(
@@ -3578,7 +3591,7 @@ export function SessionDiagnosticsView({
             return React.createElement(
                 "div",
                 { className: PANEL_CONTENT_STACK_CLASS },
-                renderNativeSummaryGrid(report.nativeSession, report.clientSurface),
+                renderNativeSummaryGrid(report.nativeSession, report.clientSurface, observedProjectCatalog),
                 transcript === undefined
                     ? React.createElement(
                           "p",
@@ -3620,7 +3633,7 @@ export function SessionDiagnosticsView({
                 return React.createElement(
                     "div",
                     { className: PAGE_SECTION_STACK_CLASS },
-                    ...renderOverview(report, spans, spansFailure, childUsage, state, goalMcpUsage)
+                    ...renderOverview(report, spans, spansFailure, childUsage, state, goalMcpUsage, observedProjectCatalog)
                 );
             }
         }
@@ -3635,20 +3648,17 @@ export function SessionDiagnosticsView({
     return React.createElement(
         "div",
         { className: PAGE_SECTION_STACK_CLASS, "data-session-diagnostics": "true" },
-        React.createElement(ObservedProjectCheckoutContext, {
+        React.createElement(WorkspaceCheckouts, {
             catalog: observedProjectCatalog,
-            identityValue: projectIdentity,
-            heading: "Project and checkout context",
-            headingLevel: 3,
-            description: "The project and checkouts this session worked in. Read-only."
+            identityValue: projectIdentity
         }),
-        task === null || task === undefined ? null : renderTaskScopePanel(task, state),
+        task === null || task === undefined ? null : renderTaskScopePanel(task, state, observedProjectCatalog),
         report === null
             ? React.createElement("div")
             : React.createElement(
                   "div",
                   { className: PANEL_CONTENT_STACK_CLASS },
-                  renderContextHeader(report, renderedAt, state),
+                  renderContextHeader(report, renderedAt, state, observedProjectCatalog),
                   ...renderAlerts(report)
               ),
         React.createElement(TabNav, {

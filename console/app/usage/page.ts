@@ -27,9 +27,9 @@ import { redirect } from "next/navigation.js";
 import React from "react";
 
 import type { BreadcrumbsProperties } from "../../src/components/navigation/Breadcrumbs.ts";
-import { ObservedProjectCheckoutContext } from "../../src/components/ObservedProjectCheckoutContext.ts";
 import { ResourceUnavailable } from "../../src/components/status/ResourceUnavailable.ts";
 import { MUTED_BODY_CLASS } from "../../src/components/ui/text-classes.ts";
+import { WorkspaceCheckouts } from "../../src/components/WorkspaceCheckouts.ts";
 import { ChatgptGoalDetail } from "../../src/features/mcps/chatgpt-goals/index.ts";
 import { ChangeAttributionPanel } from "../../src/features/usage/ChangeAttributionPanel.ts";
 import { ChatgptVerificationAction } from "../../src/features/usage/ChatgptVerificationAction.ts";
@@ -467,14 +467,6 @@ async function readObservedProjectCatalog(config: ControlApiConfig | null): Prom
     };
 }
 
-function usageProjectContext(catalog: ObservedProjectCatalog): React.JSX.Element {
-    return React.createElement(ObservedProjectCheckoutContext, {
-        catalog,
-        heading: "Projects on this machine",
-        description: "Usage’s project dimension is the physical project ID recorded by Runtime."
-    });
-}
-
 /**
 The delegated task's own record, and the scope it puts the page in.
 
@@ -629,12 +621,9 @@ async function renderGoalDetail(
         "div",
         { className: "flex flex-col gap-4" },
         React.createElement(ChatgptGoalDetail, { goal }),
-        React.createElement(ObservedProjectCheckoutContext, {
+        React.createElement(WorkspaceCheckouts, {
             catalog: observedProjectCatalog,
-            identityValue: goal.workspace,
-            heading: "Goal project and checkout context",
-            headingLevel: 3,
-            description: "This read-only context uses an exact project ID, checkout ID, or checkout root when the goal records one."
+            identityValue: goal.workspace
         }),
         React.createElement(GoalMcpActivityPanel, {
             evidence: goalMcpUsage.evidence,
@@ -791,8 +780,8 @@ async function renderLiveUsagePage(
                 message: "Set AUTODEV_CONTROL_API_TOKEN in the Next.js server environment to read live session state.",
                 hint: "Active sessions come from the generated get-runtime-status operation."
             }),
-            usageProjectContext(observedProjectCatalog),
             React.createElement(UsageView, {
+                observedProjectCatalog,
                 selection,
                 freshness: {
                     query,
@@ -813,8 +802,8 @@ async function renderLiveUsagePage(
                 message: live.message,
                 hint: "An unavailable read is not an idle Runtime; no session count is shown until the Runtime reports one."
             }),
-            usageProjectContext(observedProjectCatalog),
             React.createElement(UsageView, {
+                observedProjectCatalog,
                 selection,
                 freshness: {
                     query,
@@ -830,8 +819,8 @@ async function renderLiveUsagePage(
         {
             section
         },
-        usageProjectContext(observedProjectCatalog),
         React.createElement(UsageView, {
+            observedProjectCatalog,
             selection,
             activeSessions: live.activeSessions,
             activeMcpRuntime: mcpRuntimeResult?.kind === "ok" ? mcpRuntimeResult.data : null,
@@ -897,8 +886,8 @@ async function renderHistoricalUsagePage(
             section,
             breadcrumbs
         },
-        usageProjectContext(observedProjectCatalog),
         React.createElement(UsageView, {
+            observedProjectCatalog,
             ...(snapshot !== null && {
                 metrics: snapshot.data.metrics,
                 filterOptions: snapshot.data.filterOptions,
@@ -1544,12 +1533,9 @@ async function renderSessionScopedPage(
             sessionView: React.createElement(
                 "div",
                 { className: "flex flex-col gap-4" },
-                React.createElement(ObservedProjectCheckoutContext, {
+                React.createElement(WorkspaceCheckouts, {
                     catalog: observedProjectCatalog,
-                    identityValue: rootThread?.cwd ?? report?.nativeSession?.workspace,
-                    heading: "Project and checkout context",
-                    headingLevel: 3,
-                    description: "The project and checkouts this session worked in. Read-only."
+                    identityValue: rootThread?.cwd ?? report?.nativeSession?.workspace
                 }),
                 React.createElement("p", { className: MUTED_BODY_CLASS, role: "status" }, "No matching usage found.")
             )

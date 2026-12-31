@@ -1,8 +1,9 @@
 import { isGithubWorkspace, type WorkspaceDelivery, workspaceDelivery } from "@simulatorlife/autodev-core";
 
 import { ConfigRepository, type WorkspaceCatalogRead } from "../config/config-repository.ts";
-import { isPathWithin, resolveExistingPhysicalDirectory, resolveObservationalPath } from "../files/path-containment.ts";
-import { isUserControlledProjectDirectory, physicalProjectDirectoryIdentity, projectIdForIdentity } from "./project-identity.ts";
+import { isPathWithin, resolveObservationalPath } from "../files/path-containment.ts";
+import { resolveProjectFromCatalog } from "./project-catalog.ts";
+import { isUserControlledProjectDirectory, type ProjectIdentity } from "./project-identity.ts";
 import {
     nearestRepositoryBoundary,
     readRepositoryCommonDirectory,
@@ -100,33 +101,51 @@ export function readWorkspaceDelivery(workspacePath: string, environment: NodeJS
 }
 
 /**
-Project display evidence only. A configured GitHub ID is a label for the
-same verified physical common Git directory only when it is also a real
-local remote alias. Never infer an entitlement or merge unrelated clones.
+Verified physical presentation mapping. Configured IDs are not permissions
+granted to another checkout; GitHub names are verified independently for display.
 */
-export function configuredObservedRepositoryIds(catalog: WorkspaceCatalogRead, observedProjectIds: ReadonlySet<string>): ReadonlyMap<string, string> {
-    const candidates = new Map<string, Set<string>>();
+export function configuredObservedWorkspaceEvidence(
+    catalog: WorkspaceCatalogRead,
+    observedProjects: readonly ProjectIdentity[]
+): ReadonlyMap<string, { readonly workspaceIds: readonly string[]; readonly repositoryLabel?: string }> {
+    const candidates = new Map<string, { workspaceIds: Set<string>; aliases: Set<string> }>();
+    const observedProjectIds = new Set(observedProjects.map(({ projectId }) => projectId));
     if (catalog.status === "valid" && observedProjectIds.size > 0) {
         for (const entry of catalog.workspaces) {
-            if (!entry.localPath || !isGithubWorkspace(entry)) continue;
+            if (!entry.localPath) continue;
             try {
-                const checkout = resolveExistingPhysicalDirectory(entry.localPath);
-                const common = readRepositoryCommonDirectory(checkout);
-                if (!common || !isUserControlledProjectDirectory(checkout) || !isUserControlledProjectDirectory(common)) continue;
-                const projectId = projectIdForIdentity("git", physicalProjectDirectoryIdentity(common));
-                if (!observedProjectIds.has(projectId) || !readRepositoryRemoteIds(checkout, "github.com").includes(entry.id)) continue;
-                const aliases = candidates.get(projectId) ?? new Set<string>();
-                aliases.add(entry.id);
-                candidates.set(projectId, aliases);
+                const project = resolveProjectFromCatalog(entry.localPath, observedProjects);
+                if (
+                    !observedProjectIds.has(project.projectId) ||
+                    !isUserControlledProjectDirectory(project.checkoutRoot) ||
+                    !isUserControlledProjectDirectory(project.projectRoot)
+                )
+                    continue;
+                const evidence = candidates.get(project.projectId) ?? { workspaceIds: new Set<string>(), aliases: new Set<string>() };
+                evidence.workspaceIds.add(entry.id);
+                if (
+                    isGithubWorkspace(entry) &&
+                    project.kind === "git" &&
+                    readRepositoryRemoteIds(project.checkoutRoot, "github.com").includes(entry.id)
+                ) {
+                    evidence.aliases.add(entry.id);
+                }
+                candidates.set(project.projectId, evidence);
             } catch {
-                // No current, exact physical evidence for this configured label.
+                // No current, exact physical evidence for this configured entry.
             }
         }
     }
-    const verified = new Map<string, string>();
-    for (const [projectId, aliases] of candidates) {
-        const [id] = aliases;
-        if (id !== undefined && aliases.size === 1) verified.set(projectId, id);
-    }
-    return verified;
+    return new Map(
+        Array.from(candidates, ([projectId, evidence]) => {
+            const [label] = evidence.aliases;
+            return [
+                projectId,
+                {
+                    workspaceIds: Array.from(evidence.workspaceIds),
+                    ...(label !== undefined && evidence.aliases.size === 1 && { repositoryLabel: label })
+                }
+            ] as const;
+        })
+    );
 }

@@ -270,6 +270,10 @@ export function isProvidersReturnPath(value: string | null): value is string {
 /**
 Canonical Console URLs for Workspaces identities (owner/repository).
 */
+export function observedProjectUsageHref(projectId: string | null): string {
+    return projectId === null ? "/usage?range=24H" : `/usage?range=24H&workspace=${encodeURIComponent(projectId)}`;
+}
+
 export const WORKSPACES_PATH = "/workspaces";
 
 const WORKSPACE_ID_PATTERN = /^[^/\s]+\/[^/\s]+$/u;

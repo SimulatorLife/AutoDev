@@ -11,7 +11,6 @@ import { CALLOUT_WARNING_CLASS } from "../../components/layout/Callout.ts";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PAGE_SECTION_STACK_CLASS, PageBody } from "../../components/layout/PageBody.ts";
 import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
-import { ObservedProjectCheckoutContext } from "../../components/ObservedProjectCheckoutContext.ts";
 import { StatGrid } from "../../components/panels/DetailGrid.ts";
 import { ControlFailureNotice, type ControlFailureNoticeProperties } from "../../components/status/ControlFailureNotice.ts";
 import { countValue, scopedCount } from "../../components/status/observed-count.ts";
@@ -19,7 +18,6 @@ import { NOT_OBSERVED_STATUS, NOT_OBSERVED_VALUE } from "../../components/status
 import { DataTable, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { resolveActiveTabId, type TabDefinition, TabNav } from "../../components/tabs/Tabs.ts";
 import { MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
-import { type ObservedProjectCatalog, unavailableObservedProjectCatalog } from "../../lib/observed-project-context.ts";
 import { PROVIDERS_PATH, providersPath } from "../../lib/routes.ts";
 import { LiveActiveAgentsStatCard } from "../runtime-live/LiveActiveAgentsStatCard.ts";
 import { LiveAgentCount } from "../runtime-live/LiveAgentCount.ts";
@@ -75,7 +73,6 @@ export interface ProvidersViewProperties {
   */
     readonly cliVersions?: ProviderCliVersionState | undefined;
     readonly runtime?: ControlApiRuntimeResponse | undefined;
-    readonly observedProjectCatalog?: ObservedProjectCatalog | undefined;
     /**
   Raw `?tab=` value; unknown values fall back to the Providers tab.
   */
@@ -415,7 +412,6 @@ export function ProvidersView({
     modelDiscovery,
     cliVersions,
     runtime,
-    observedProjectCatalog = unavailableObservedProjectCatalog(),
     activeTab,
     controlFailed,
     controlRefusal
@@ -442,11 +438,6 @@ export function ProvidersView({
                   modelDiscovery,
                   cliVersions,
                   runtime
-              }),
-        React.createElement(ObservedProjectCheckoutContext, {
-            catalog: observedProjectCatalog,
-            heading: "Projects on this machine",
-            description: "Which projects exist does not depend on this provider."
-        })
+              })
     );
 }

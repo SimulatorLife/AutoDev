@@ -596,6 +596,7 @@ export {
     CONTROL_API_WORKSPACES_OPERATION_NAME,
     CONTROL_API_WORKSPACES_SCHEMA_ID
 } from "./workspace-constants.ts";
+export { observedProjectIdForWorkspace, workspaceAvailabilityForIdentity } from "./workspace-identity.ts";
 export {
     type ControlApiWorkspaceCatalogEntry,
     type ControlApiWorkspaceCatalogRemoveResponse,

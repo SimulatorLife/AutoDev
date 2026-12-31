@@ -1,7 +1,7 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 
 import { doesDocumentFitViewport } from "./acceptance-helpers.ts";
-import { WORKSPACE_USAGE_FIXTURE } from "./workspace-usage-fixture-contract.ts";
+import { FOUND_WORKSPACE_FIXTURE, WORKSPACE_USAGE_FIXTURE } from "./workspace-usage-fixture-contract.ts";
 
 const WORKSPACES_URL = "/workspaces";
 const WORKSPACE_ID = WORKSPACE_USAGE_FIXTURE.workspaceId;
@@ -22,11 +22,18 @@ function requestsState(state: string): string {
     return `[${REQUESTS_ATTRIBUTE}="${state}"]`;
 }
 
+/**
+The list row of one physical workspace.
+*/
+function workspaceRow(page: Page, projectId: string): Locator {
+    return page.locator("tr", { has: page.locator(`[data-workspace-row="${projectId}"]`) });
+}
+
 test("Workspaces reports each workspace's aggregate request count", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 844 });
     await page.goto(WORKSPACES_URL);
 
-    const requests = page.locator(REQUESTS_VALUE);
+    const requests = workspaceRow(page, WORKSPACE_USAGE_FIXTURE.projectId).locator(REQUESTS_VALUE);
     await expect(requests).toHaveCount(1);
     // The count is a measurement, so it renders as the number the Usage
     // telemetry reported for this workspace.
@@ -84,10 +91,11 @@ test("Workspaces names the reason there is no aggregate usage count", async ({ p
     await page.setViewportSize({ width: 1280, height: 844 });
     await page.goto(WORKSPACES_URL);
 
-    await expect(page.locator(REQUESTS_VALUE)).toHaveCount(1);
-    await expect(page.locator(requestsState("unavailable"))).toHaveCount(0);
-    await expect(page.locator(requestsState("not-observed"))).toHaveCount(0);
-    await expect(page.locator(REQUESTS_VALUE)).toHaveText(OBSERVED_REQUESTS);
+    const row = workspaceRow(page, WORKSPACE_USAGE_FIXTURE.projectId);
+    await expect(row.locator(REQUESTS_VALUE)).toHaveCount(1);
+    await expect(row.locator(requestsState("unavailable"))).toHaveCount(0);
+    await expect(row.locator(requestsState("not-observed"))).toHaveCount(0);
+    await expect(row.locator(REQUESTS_VALUE)).toHaveText(OBSERVED_REQUESTS);
 });
 
 test("the workspace detail shows the same aggregate usage the list shows", async ({ page }) => {
@@ -113,4 +121,24 @@ test("the workspace detail stays inside the viewport at a narrow width", async (
     await expect(value).toHaveText(OBSERVED_REQUESTS);
     await expect(value).toBeVisible();
     expect(await doesDocumentFitViewport(page)).toBe(true);
+});
+
+test("a found workspace is one row with its checkouts, no controls, and a link to its usage", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 844 });
+    await page.goto(WORKSPACES_URL);
+
+    await expect(page.locator("[data-workspace-row]")).toHaveCount(2);
+    const row = workspaceRow(page, FOUND_WORKSPACE_FIXTURE.projectId);
+    await expect(row).toContainText("Not configured");
+    await expect(row.locator("form")).toHaveCount(0);
+    await row.getByText("2 checkouts").click();
+    await Promise.all(
+        FOUND_WORKSPACE_FIXTURE.checkouts.map(({ checkoutRoot }) => expect(row.getByText(checkoutRoot, { exact: true })).toBeVisible())
+    );
+
+    await row.getByRole("link", { name: `View usage for ${FOUND_WORKSPACE_FIXTURE.repositoryId}` }).click();
+    await expect(page).toHaveURL(new RegExp(`workspace=${FOUND_WORKSPACE_FIXTURE.projectId}`, "u"));
+    // The filter names the workspace; the ID stays in the address.
+    await expect(page.locator('select[name="workspace"] option:checked')).toHaveText(FOUND_WORKSPACE_FIXTURE.repositoryId);
+    await expect(page.locator("main")).not.toContainText(/project-[0-9a-f]{16}/u);
 });

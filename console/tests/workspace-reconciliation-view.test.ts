@@ -82,8 +82,8 @@ test("an empty workspace list uses concise copy under its heading", () => {
         })
     );
 
-    assert.match(markup, /Configured Workspaces/u);
-    assert.match(markup, /No workspaces are configured\./u);
+    assert.match(markup, />Workspaces</u);
+    assert.match(markup, /No workspaces yet\./u);
 });
 
 test("a catalog the runtime has not observed is not rendered as converged", () => {

@@ -14,7 +14,6 @@ import { PageBody } from "../../components/layout/PageBody.ts";
 import { DETAIL_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { EntityLink } from "../../components/navigation/EntityLink.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
-import { ObservedProjectCheckoutContext } from "../../components/ObservedProjectCheckoutContext.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import { ControlFailureNotice } from "../../components/status/ControlFailureNotice.ts";
 import { ReconciliationSection } from "../../components/status/ConvergenceBadge.ts";
@@ -22,7 +21,6 @@ import { NOT_OBSERVED_STATUS, NOT_OBSERVED_VALUE } from "../../components/status
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { ENTITY_LINK_CLASS, MONO_VALUE_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
-import { type ObservedProjectCatalog, unavailableObservedProjectCatalog } from "../../lib/observed-project-context.ts";
 import { modelPath, providerPath } from "../../lib/routes.ts";
 import { LiveAgentCount } from "../runtime-live/LiveAgentCount.ts";
 import { CLI_VERSIONS_NOT_OBSERVED, type ProviderCliVersionState, ProviderCliVersionText, providerCliVersionView } from "./provider-cli-version.ts";
@@ -61,7 +59,6 @@ export interface ProviderDetailViewProperties {
     readonly cliVersions?: ProviderCliVersionState | undefined;
     readonly usagePanel: React.ReactNode;
     readonly runtime?: ControlApiRuntimeResponse | undefined;
-    readonly observedProjectCatalog?: ObservedProjectCatalog | undefined;
     readonly quotaExhaustion?: ProviderQuotaExhaustion | undefined;
     readonly controlFailed?: boolean | undefined;
 }
@@ -494,7 +491,6 @@ export function ProviderDetailView({
     cliVersions,
     usagePanel,
     runtime,
-    observedProjectCatalog = unavailableObservedProjectCatalog(),
     quotaExhaustion,
     controlFailed
 }: ProviderDetailViewProperties): React.JSX.Element {
@@ -574,11 +570,6 @@ export function ProviderDetailView({
         React.createElement(RoutingPanel, { provider, tiers, orchestratorTier }),
         React.createElement(RoutePanel, { provider }),
         React.createElement(HealthPanel, { provider }),
-        usagePanel,
-        React.createElement(ObservedProjectCheckoutContext, {
-            catalog: observedProjectCatalog,
-            heading: "Projects on this machine",
-            description: "Which projects exist does not depend on this provider."
-        })
+        usagePanel
     );
 }

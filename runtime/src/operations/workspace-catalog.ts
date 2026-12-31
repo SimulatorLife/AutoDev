@@ -13,9 +13,11 @@ import {
     controlApiWorkspacePatchResponseSchema,
     type ControlApiWorkspacesResponse,
     controlApiWorkspacesResponseSchema,
+    observedProjectIdForWorkspace,
     type ReconciliationDiff,
     type ReconciliationEvidence,
     type ReconciliationView,
+    workspaceAvailabilityForIdentity,
     workspaceCatalogEntryInputSchema,
     workspaceCatalogEntrySchema,
     type WorkspaceCatalogRemoveInput,
@@ -27,7 +29,7 @@ import {
 import {
     boundReconciliationError,
     ConfigRepository,
-    configuredObservedRepositoryIds,
+    configuredObservedWorkspaceEvidence,
     readObservedProjectCatalog,
     reconcileDiffSummary,
     reconcileDiffWithIdentifier,
@@ -54,12 +56,13 @@ export function workspaceCatalogEntryAuditResource(workspaceId: string): string 
     return `${WORKSPACE_CATALOG_AUDIT_RESOURCE}/${workspaceId}`;
 }
 
-function workspaceRuntimeAvailability(workspaceId: string, liveAgents: ControlApiLiveAgentCounts | null): WorkspaceRuntimeAvailability {
-    if (liveAgents === null) return { status: "not-observed" };
-    return {
-        status: "observed",
-        liveAgents: liveAgents.byWorkspace[workspaceId] ?? 0
-    };
+function workspaceRuntimeAvailability(
+    workspaceId: string,
+    liveAgents: ControlApiLiveAgentCounts | null,
+    observedCatalog: ControlApiWorkspacesResponse["observedProjectCatalog"]
+): WorkspaceRuntimeAvailability {
+    const physicalId = observedProjectIdForWorkspace(workspaceId, observedCatalog);
+    return workspaceAvailabilityForIdentity(physicalId ?? workspaceId, liveAgents, physicalId !== null);
 }
 
 function workspaceCatalogReconciliation(arguments_: {
@@ -141,13 +144,16 @@ function readObservedProjectCatalogResponse(configuredCatalog: WorkspaceCatalogR
         });
     }
     const collator = new Intl.Collator("en");
-    const configuredLabels = configuredObservedRepositoryIds(configuredCatalog, new Set(projects.keys()));
+    const configuredEvidence = configuredObservedWorkspaceEvidence(configuredCatalog, catalog.projects);
     return {
         readOnly: true,
         status: "available",
         projects: Array.from(projects, ([projectId, project]) => ({
             projectId,
-            ...(configuredLabels.has(projectId) && { configuredRepositoryId: configuredLabels.get(projectId)! }),
+            configuredWorkspaceIds: [...(configuredEvidence.get(projectId)?.workspaceIds ?? [])].sort(collator.compare),
+            ...(configuredEvidence.get(projectId)?.repositoryLabel !== undefined && {
+                configuredRepositoryId: configuredEvidence.get(projectId)!.repositoryLabel!
+            }),
             repositoryIds: Array.from(project.repositoryIds).sort((left, right) => collator.compare(left, right)),
             checkouts: project.checkouts.sort((left, right) => collator.compare(left.checkoutId, right.checkoutId))
         })).sort((left, right) => collator.compare(left.projectId, right.projectId))
@@ -158,6 +164,7 @@ export function readWorkspaceCatalog(repositoryRoot: string): ControlApiWorkspac
     const catalog = new ConfigRepository(repositoryRoot).readWorkspaceCatalog();
     const liveAgents = readControlApiLiveAgentCounts(Date.now());
     const knownRoles = Object.keys(getDefaultExecutionContract().roles ?? {});
+    const observedProjectCatalog = readObservedProjectCatalogResponse(catalog);
     return controlApiWorkspacesResponseSchema.parse({
         schema: CONTROL_API_WORKSPACES_SCHEMA_ID,
         source: "config/workspaces.json",
@@ -174,10 +181,10 @@ export function readWorkspaceCatalog(repositoryRoot: string): ControlApiWorkspac
                 ? catalog.workspaces.map((workspace) => ({
                       ...workspace,
                       configuration: workspaceConfigHealth(workspace, knownRoles),
-                      runtime: workspaceRuntimeAvailability(workspace.id, liveAgents)
+                      runtime: workspaceRuntimeAvailability(workspace.id, liveAgents, observedProjectCatalog)
                   }))
                 : [],
-        observedProjectCatalog: readObservedProjectCatalogResponse(catalog)
+        observedProjectCatalog
     });
 }
 
@@ -292,6 +299,7 @@ export function workspaceCatalogRemovalResponse(workspaceId: string, written: Re
 export function workspaceCatalogUpdateResponse(repositoryRoot: string, written: WorkspaceCatalogWrite): ControlApiWorkspacePatchResponse {
     const knownRoles = Object.keys(getDefaultExecutionContract().roles ?? {});
     const liveAgents = readControlApiLiveAgentCounts(Date.now());
+    const observedCatalog = readObservedProjectCatalogResponse(new ConfigRepository(repositoryRoot).readWorkspaceCatalog());
     return controlApiWorkspacePatchResponseSchema.parse({
         schema: "autodev-control-workspace-patch-v2",
         id: written.workspace.id,
@@ -300,7 +308,7 @@ export function workspaceCatalogUpdateResponse(repositoryRoot: string, written: 
         workspace: {
             ...written.workspace,
             configuration: workspaceConfigHealth(written.workspace, knownRoles),
-            runtime: workspaceRuntimeAvailability(written.workspace.id, liveAgents)
+            runtime: workspaceRuntimeAvailability(written.workspace.id, liveAgents, observedCatalog)
         },
         reconciliation: workspaceCatalogReconciliation({
             repositoryRoot,

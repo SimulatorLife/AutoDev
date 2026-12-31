@@ -6,6 +6,7 @@ import { RuntimeLiveProjectionProvider } from "../../src/components/runtime-live
 import { ResourceUnavailable } from "../../src/components/status/ResourceUnavailable.ts";
 import { workspaceSaveOutcomeFromQuery } from "../../src/features/workspaces/config.ts";
 import { type WorkspaceApprovalLookup, WorkspacesView } from "../../src/features/workspaces/WorkspacesView.ts";
+import { workspaceDisplayRows } from "../../src/lib/observed-project-context.ts";
 import { editorBaseRevisionFromQuery } from "../../src/lib/server/canonical-source.ts";
 import { type ControlApiConfig, controlApiFailureCode, fetchWorkspacePlaytestingGrant, fetchWorkspaces } from "../../src/lib/server/control-api.ts";
 import { readRuntimeLiveProjection } from "../../src/lib/server/runtime-live-projection.ts";
@@ -117,7 +118,10 @@ export default async function WorkspacesPage({
             // A count is published for a catalogue that was read. A count of
             // zero drawn from a catalogue nobody read is a count, and it
             // would say the operator has no workspaces.
-            counts: result.data.catalogStatus === "valid" ? { Workspaces: workspaces.length } : undefined
+            counts:
+                result.data.catalogStatus === "valid" && result.data.observedProjectCatalog.status === "available"
+                    ? { Workspaces: workspaceDisplayRows(workspaces, result.data.observedProjectCatalog).length }
+                    : undefined
         },
         React.createElement(
             RuntimeLiveProjectionProvider,

@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import type { ControlApiWorkspaceRecord } from "@simulatorlife/autodev-core";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { type ObservedProjectCatalog, ObservedProjectsSection } from "../src/features/workspaces/ObservedProjectsSection.ts";
 import { WorkspacesView } from "../src/features/workspaces/WorkspacesView.ts";
+import { type ObservedProjectCatalog, workspaceDisplayRows } from "../src/lib/observed-project-context.ts";
 
 /**
 The observed projects the Control API reports.
@@ -22,6 +23,7 @@ const OBSERVED_CATALOG: ObservedProjectCatalog = {
     projects: [
         {
             projectId: "project_0123456789abcdef",
+            configuredWorkspaceIds: ["SimulatorLife/AutoDev", "SimulatorLife/Linked"],
             repositoryIds: ["SimulatorLife/AutoDev"],
             checkouts: [
                 {
@@ -40,6 +42,7 @@ const OBSERVED_CATALOG: ObservedProjectCatalog = {
         },
         {
             projectId: "project_3333333333333333",
+            configuredWorkspaceIds: [],
             repositoryIds: [],
             checkouts: [
                 {
@@ -53,159 +56,136 @@ const OBSERVED_CATALOG: ObservedProjectCatalog = {
     ]
 };
 
-function renderSection(catalog: ObservedProjectCatalog): string {
-    return renderToStaticMarkup(React.createElement(ObservedProjectsSection, { catalog }));
-}
-
-/**
-The section on its own, without the rest of the page around it.
-*/
-function sectionOf(markup: string): string {
-    const start = markup.indexOf('data-section="observed-projects"');
-    assert.notEqual(start, -1, "the observed projects section must be rendered");
-    return markup.slice(start);
-}
-
-test("configured project label is distinct from the observed aliases and individual checkout remotes", () => {
-    const first = OBSERVED_CATALOG.projects[0]!;
-    const markup = renderSection({
-        ...OBSERVED_CATALOG,
-        projects: [
-            {
-                ...first,
-                configuredRepositoryId: "SimulatorLife/AutoDev",
-                repositoryIds: ["fork/project", "SimulatorLife/AutoDev"],
-                checkouts: first.checkouts.map((checkout, index) => ({
-                    ...checkout,
-                    remoteRepositoryId: index === 0 ? "SimulatorLife/AutoDev" : "fork/project"
-                }))
-            }
-        ]
-    });
-    assert.match(markup, /data-configured-repository="SimulatorLife\/AutoDev"/u);
-    assert.match(markup, /data-observed-project-repositories="fork\/project, SimulatorLife\/AutoDev"/u);
-    assert.match(markup, /data-observed-checkout-remote="SimulatorLife\/AutoDev"/u);
-    assert.match(markup, /data-observed-checkout-remote="fork\/project"/u);
-});
-
-test("one logical project is shown with the exact checkout instances that belong to it", () => {
-    const markup = renderSection(OBSERVED_CATALOG);
-
-    // The project is the grouping: its identity is stated once, and its
-    // checkouts are shown under it rather than as projects of their own.
-    assert.match(markup, /data-observed-project="project_0123456789abcdef"/u);
-    assert.match(markup, /data-observed-project-repositories="SimulatorLife\/AutoDev"/u);
-
-    // Both of the project's checkouts are shown, each with its own root.
-    assert.match(markup, /data-observed-checkout="checkout_1111111111111111"/u);
-    assert.match(markup, /data-observed-checkout="checkout_2222222222222222"/u);
-    assert.match(markup, /\/Users\/example\/AutoDev/u);
-    assert.match(markup, /\/Users\/example\/AutoDev-worktrees\/feature/u);
-
-    // A checkout on a branch says which branch, and a checkout with no
-    // branch is detached: those are different claims about the same field.
-    assert.match(markup, /data-observed-checkout-branch="main"/u);
-    assert.match(markup, /data-observed-checkout-branch="Detached"/u);
-
-    // The identity kind is shown as it was observed.
-    assert.match(markup, /data-observed-checkout-identity="git"/u);
-    assert.match(markup, /data-observed-checkout-identity="directory"/u);
-
-    // A directory that is not a repository has no branch, and saying it is
-    // detached would claim a repository state it does not have.
-    assert.match(markup, /data-observed-checkout-branch="No branch"/u);
-});
-
-test("the observed projects are read-only", () => {
-    const markup = sectionOf(renderSection(OBSERVED_CATALOG));
-
-    assert.doesNotMatch(markup, /<button/u, "the observed catalogue offers no control");
-    assert.doesNotMatch(markup, /<input/u, "the observed catalogue offers no control");
-    assert.doesNotMatch(markup, /<form/u, "the observed catalogue is not edited");
-    assert.match(markup, /Read-only/u);
-});
-
-test("an observed catalogue that is available and empty is empty, not missing", () => {
-    const markup = renderSection({ readOnly: true, status: "available", projects: [] });
-
-    assert.match(markup, /data-observed-project-state="empty"/u);
-    assert.match(markup, /No projects found on this machine yet\./u);
-    assert.doesNotMatch(markup, /data-observed-project="/u, "an empty catalogue names no project");
-});
-
-test("an invalid observed catalogue says it is invalid and shows no project", () => {
-    const markup = renderSection({ readOnly: true, status: "invalid", projects: [] });
-
-    assert.match(markup, /data-observed-project-state="invalid"/u);
-    assert.match(markup, /The list of found projects is invalid/u);
-    assert.doesNotMatch(markup, /data-observed-project="/u, "an invalid catalogue names no project");
-    assert.doesNotMatch(markup, /data-observed-project-state="empty"/u, "an invalid catalogue is not an empty one");
-});
-
-test("an unavailable observed catalogue says it is unavailable and shows no project", () => {
-    const markup = renderSection({ readOnly: true, status: "unavailable", projects: [] });
-
-    assert.match(markup, /data-observed-project-state="unavailable"/u);
-    assert.match(markup, /The list of found projects is unavailable/u);
-    assert.doesNotMatch(markup, /data-observed-project="/u, "an unavailable catalogue names no project");
-});
-
-test("the observed projects stay visible when the operator catalogue is invalid", () => {
-    const markup = renderToStaticMarkup(
+function renderWorkspaces(catalog: ObservedProjectCatalog, catalogStatus: "valid" | "invalid" = "valid"): string {
+    return renderToStaticMarkup(
         React.createElement(WorkspacesView, {
             workspaces: [],
             approvals: new Map(),
             revision: null,
-            catalogStatus: "invalid",
-            catalogFailure: {
-                title: "Workspace configuration is invalid",
-                code: "autodev_workspace_catalog_invalid",
-                message: "The workspace source could not be validated; no workspace count is inferred."
-            },
-            observedProjectCatalog: OBSERVED_CATALOG
+            catalogStatus,
+            ...(catalogStatus === "invalid" && {
+                catalogFailure: {
+                    title: "Workspace configuration is invalid",
+                    code: "autodev_workspace_catalog_invalid",
+                    message: "Workspace settings could not be read."
+                }
+            }),
+            observedProjectCatalog: catalog
         })
     );
+}
 
-    // The configured catalogue's own failure is shown...
-    assert.match(markup, /data-error-code="autodev_workspace_catalog_invalid"/u);
-    assert.doesNotMatch(markup, /Configured Workspaces/u, "a catalogue nobody read is not shown as an empty catalogue");
-
-    // ...and the observed projects are still there, because an invalid
-    // configuration is a fact about the configuration and not about what
-    // was observed on this machine.
-    assert.match(markup, /data-section="observed-projects"/u);
-    assert.match(markup, /data-observed-project="project_0123456789abcdef"/u);
+test("workspaces list keeps real checkout identity, branch and path without a separate project section", () => {
+    const markup = renderWorkspaces(OBSERVED_CATALOG);
+    assert.match(markup, /data-checkout-id="checkout_1111111111111111"/u);
+    assert.match(markup, /data-checkout-id="checkout_2222222222222222"/u);
+    assert.match(markup, /\/Users\/example\/AutoDev-worktrees\/feature/u);
+    assert.match(markup, />main</u);
+    assert.match(markup, />Detached</u);
+    assert.match(markup, />No branch</u);
+    assert.doesNotMatch(markup, /Projects Found|data-section="observed-projects"/u);
 });
 
-test("the observed projects are rendered beside a valid operator catalogue too", () => {
+test("empty local projects are distinct from unreadable workspaces or local projects", () => {
+    assert.match(renderWorkspaces({ readOnly: true, status: "available", projects: [] }), /No workspaces yet/u);
+    for (const status of ["invalid", "unavailable"] as const) {
+        const markup = renderWorkspaces({ readOnly: true, status, projects: [] });
+        assert.match(markup, /Some workspaces may be missing/u);
+        assert.doesNotMatch(markup, /No workspaces yet/u);
+    }
+});
+
+test("local projects remain visible when configured settings cannot be read", () => {
+    const markup = renderWorkspaces(OBSERVED_CATALOG, "invalid");
+    assert.match(markup, /data-error-code="autodev_workspace_catalog_invalid"/u);
+    assert.match(markup, /data-workspace-row="project_0123456789abcdef"/u);
+    assert.match(markup, /Settings unavailable/u);
+    assert.doesNotMatch(markup, /<form/u);
+});
+
+test("the Workspaces page passes the same catalog to the unified project projection", () => {
+    const source = readFileSync(new URL("../app/workspaces/page.tsx", import.meta.url), "utf8");
+    assert.match(source, /observedProjectCatalog: result\.data\.observedProjectCatalog/u);
+    assert.match(source, /workspaceDisplayRows\(workspaces, result\.data\.observedProjectCatalog\)\.length/u);
+});
+
+function configuredWorkspace(id: string, localPath: string): ControlApiWorkspaceRecord {
+    return {
+        id,
+        localPath,
+        baseBranch: "main",
+        enabled: true,
+        agentRoles: null,
+        configuration: { status: "configured" },
+        runtime: { status: "not-observed" }
+    };
+}
+
+test("observed-only projects appear in the main workspace table without controls", () => {
     const markup = renderToStaticMarkup(
         React.createElement(WorkspacesView, {
             workspaces: [],
             approvals: new Map(),
-            revision: null,
+            revision: "a".repeat(64),
             catalogStatus: "valid",
             observedProjectCatalog: OBSERVED_CATALOG
         })
     );
-
-    assert.match(markup, /Configured Workspaces/u);
-    assert.match(markup, /data-section="observed-projects"/u);
-    assert.match(markup, /data-observed-project="project_0123456789abcdef"/u);
+    const mainTable = markup;
+    assert.match(mainTable, /data-workspace-row="project_0123456789abcdef"/u);
+    assert.match(mainTable, /SimulatorLife\/AutoDev/u);
+    assert.match(mainTable, /2 checkouts/u);
+    assert.match(mainTable, /workspace=project_0123456789abcdef/u);
+    assert.match(mainTable, /Not configured/u);
+    assert.match(mainTable, /data-workspace-requests="pending"/u);
+    assert.doesNotMatch(mainTable, /<form/u);
+    assert.doesNotMatch(mainTable, /href="\/workspaces\/SimulatorLife\/AutoDev"/u);
 });
 
-test("the Workspaces page hands the observed catalogue to the view", () => {
-    // The page is a Next route, so it cannot be rendered by the test runner;
-    // what the page owns is the wiring, and this is the wiring.
-    const source = readFileSync(new URL("../app/workspaces/page.tsx", import.meta.url), "utf8");
+test("only verified physical identity links merge configured rows and preserve individual authority", () => {
+    const configured = [
+        configuredWorkspace("SimulatorLife/AutoDev", "/Users/example/AutoDev"),
+        configuredWorkspace("SimulatorLife/Linked", "/Users/example/AutoDev-worktrees/feature"),
+        configuredWorkspace("SimulatorLife/Near", "/other/AutoDev")
+    ];
+    const rows = workspaceDisplayRows(configured, OBSERVED_CATALOG);
+    assert.equal(rows.length, 3);
+    assert.deepEqual(
+        rows[0]?.configured.map((workspace) => workspace.id),
+        ["SimulatorLife/AutoDev", "SimulatorLife/Linked"]
+    );
+    assert.equal(rows[0]?.project?.checkouts.length, 2);
+    assert.equal(rows[1]?.configured.length, 0);
+    assert.equal(rows[2]?.project, null);
+    const unavailable = workspaceDisplayRows(configured, { readOnly: true, status: "unavailable", projects: [] });
+    assert.equal(unavailable.length, 3);
+    assert.ok(unavailable.every((row) => row.project === null));
 
-    assert.match(
-        source,
-        /observedProjectCatalog: result\.data\.observedProjectCatalog/u,
-        "the page must hand the observed catalogue it read to the view"
+    const markup = renderToStaticMarkup(
+        React.createElement(WorkspacesView, {
+            workspaces: configured,
+            approvals: new Map(),
+            revision: "a".repeat(64),
+            catalogStatus: "valid",
+            observedProjectCatalog: OBSERVED_CATALOG
+        })
     );
-    assert.doesNotMatch(
-        source,
-        /if \(result\.data\.catalogStatus !== "valid"\) \{\s*return/u,
-        "an invalid configured catalogue must not end the page before the observed projects are rendered"
-    );
+    assert.equal((markup.match(/data-workspace-row="project_0123456789abcdef"/gu) ?? []).length, 1);
+    assert.match(markup, /data-workspace-configuration="SimulatorLife\/AutoDev"/u);
+    assert.match(markup, /data-workspace-configuration="SimulatorLife\/Linked"/u);
+    assert.match(markup, /data-workspace-row="SimulatorLife\/Near"/u);
+});
+
+test("ambiguous physical identity remains separate rather than promoting a remote label", () => {
+    const first = OBSERVED_CATALOG.projects[0]!;
+    const ambiguous: ObservedProjectCatalog = {
+        readOnly: true,
+        status: "available",
+        projects: [first, { ...first, projectId: "project_aaaaaaaaaaaaaaaa" }]
+    };
+    const record = configuredWorkspace("SimulatorLife/AutoDev", first.checkouts[0]!.checkoutRoot);
+    const rows = workspaceDisplayRows([record], ambiguous);
+    assert.equal(rows.length, 3);
+    assert.equal(rows[2]?.project, null);
+    assert.ok(rows.slice(0, 2).every((row) => row.configured.length === 0));
 });

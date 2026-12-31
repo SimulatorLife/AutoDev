@@ -83,6 +83,7 @@ const controlApiObservedProjectCheckoutSchema = z
 const controlApiObservedProjectSchema = z
     .strictObject({
         projectId: z.string().min(1).max(128),
+        configuredWorkspaceIds: z.array(z.string().min(1).max(256)).readonly(),
         configuredRepositoryId: z.string().min(1).max(256).exactOptional(),
         repositoryIds: z.array(z.string().min(1).max(256)).readonly(),
         checkouts: z.array(controlApiObservedProjectCheckoutSchema).readonly()

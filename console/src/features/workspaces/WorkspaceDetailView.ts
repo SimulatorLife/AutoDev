@@ -1,6 +1,11 @@
 "use client";
 
-import type { ControlApiWorkspaceRecord, ReconciliationView, WorkspacePlaytestingGrant } from "@simulatorlife/autodev-core";
+import {
+    type ControlApiWorkspaceRecord,
+    observedProjectIdForWorkspace,
+    type ReconciliationView,
+    type WorkspacePlaytestingGrant
+} from "@simulatorlife/autodev-core";
 import React from "react";
 
 import { ENTITY_EYEBROW_CLASS, EntityTitle, SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
@@ -11,8 +16,8 @@ import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import { ControlFailureNotice } from "../../components/status/ControlFailureNotice.ts";
 import { ReconciliationPanel } from "../../components/status/ConvergenceBadge.ts";
 import { ACTION_LINK_CLASS } from "../../components/ui/text-classes.ts";
-import { type ObservedProjectCatalog, observedProjectIdForLocalPath, unavailableObservedProjectCatalog } from "../../lib/observed-project-context.ts";
-import { workspacePath } from "../../lib/routes.ts";
+import { type ObservedProjectCatalog, unavailableObservedProjectCatalog } from "../../lib/observed-project-context.ts";
+import { observedProjectUsageHref, workspacePath } from "../../lib/routes.ts";
 import { workspaceConfigSaveNotice, type WorkspaceConfigSaveOutcome } from "./config.ts";
 import { LiveWorkspaceAvailabilityBadge } from "./LiveWorkspaceAvailabilityBadge.ts";
 import { WorkspaceConfigForm } from "./WorkspaceConfigForm.ts";
@@ -78,9 +83,11 @@ function ConfigPanel({
     readonly workspace: ControlApiWorkspaceRecord;
     readonly observedProjectCatalog: ObservedProjectCatalog;
 }): React.JSX.Element {
+    const projectId = observedProjectIdForWorkspace(workspace.id, observedProjectCatalog);
     const availabilityBadge = React.createElement(LiveWorkspaceAvailabilityBadge, {
-        workspaceId: workspace.id,
-        initialAvailability: workspace.runtime
+        workspaceId: projectId ?? workspace.id,
+        initialAvailability: workspace.runtime,
+        requiresExplicitEvidence: projectId !== null
     });
     const requestCell = React.createElement(WorkspaceRequestCell, {
         workspaceId: workspace.id
@@ -96,8 +103,7 @@ function ConfigPanel({
             // by the same vocabulary, so the two surfaces cannot drift into
             // different words for the same fact.
             React.createElement(WorkspaceRequestTelemetryProvider, {
-                workspaces: [workspace],
-                observedProjectCatalog,
+                projectTargets: [[workspace.id, projectId]],
                 children: requestCell
             })
         )
@@ -117,17 +123,17 @@ export function WorkspaceDetailView({
     reconciliation,
     saveOutcome
 }: WorkspaceDetailViewProperties): React.JSX.Element {
-    const projectId = observedProjectIdForLocalPath(workspace.localPath, observedProjectCatalog);
+    const projectId = observedProjectIdForWorkspace(workspace.id, observedProjectCatalog);
     // Usage filters by observed physical project, not operator catalog ID.
     // An unmatched workspace must not silently claim a historical repository
     // label's telemetry or another checkout's project.
-    const usageHref = projectId === null ? "/usage?range=24H" : `/usage?range=24H&workspace=${encodeURIComponent(projectId)}`;
+    const usageHref = observedProjectUsageHref(projectId);
     const usageLink = React.createElement(
         NavigationLink,
         {
             href: usageHref,
             className: ACTION_LINK_CLASS,
-            ...(projectId === null && { title: "No project on this machine matches this workspace exactly." })
+            ...(projectId === null && { title: "No folder on this computer matches this workspace." })
         },
         projectId === null ? "View all usage & changes" : "View usage & changes"
     );

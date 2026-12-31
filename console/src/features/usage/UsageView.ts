@@ -26,10 +26,6 @@ import React from "react";
 
 import { StatCard } from "../../components/cards/StatCard.ts";
 import { BarChart, CHART_PALETTE } from "../../components/charts/BarChart.ts";
-import { FilterBar } from "../../components/filters/FilterBar.ts";
-import { AutoSubmitSelectField } from "../../components/forms/AutoSubmitSelectField.ts";
-import { SelectField } from "../../components/forms/SelectField.ts";
-import { TextField } from "../../components/forms/TextField.ts";
 import { CALLOUT_WARNING_CLASS } from "../../components/layout/Callout.ts";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PAGE_SECTION_STACK_CLASS, PageBody } from "../../components/layout/PageBody.ts";
@@ -51,13 +47,20 @@ import { DataTable, type DataTableFeatures, type DataTableProperties } from "../
 import { liveSessionColumns, redactedSessionLabel, type UsageActiveSessionIdentity } from "../../components/tables/live-session-columns.ts";
 import { DiffCounts, type DiffTone } from "../../components/ui/DiffCounts.ts";
 import { formatSpanDuration } from "../../components/ui/duration.ts";
-import { FIELD_GROUP_CLASS, TEXT_CONTROL_CLASS } from "../../components/ui/field-classes.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { formatCostUsd, formatLatencyMs } from "../../components/ui/metrics.ts";
 import { ACTION_LINK_CLASS, MONO_ID_LINK_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
+import {
+    type ObservedProjectCatalog,
+    unavailableObservedProjectCatalog,
+    UNKNOWN_WORKSPACE_LABEL,
+    type WorkspaceIdentityLabel,
+    workspaceIdentityLabels
+} from "../../lib/observed-project-context.ts";
 import { agentDetailHref, mcpDetailHref, mcpToolPath, modelPath, providerPath } from "../../lib/routes.ts";
 import { mcpDefaultState, McpNativeTaskEvidence, mcpNativeTasksSummaryLabel } from "../mcps/runtime-evidence.ts";
 import { ChangeAttributionPanel } from "./ChangeAttributionPanel.ts";
+import { UsageFilterBar } from "./UsageFilterBar.ts";
 import { UsageFreshnessControls, type UsageFreshnessProperties } from "./UsageFreshnessControls.ts";
 
 /**
@@ -75,6 +78,7 @@ requests or infers filter values.
 export interface UsageViewProperties {
     readonly metrics?: UsageMetricsData | undefined;
     readonly filterOptions?: UsageFilterOptions | undefined;
+    readonly observedProjectCatalog?: ObservedProjectCatalog | undefined;
     readonly traceList?: UsageTraceList | undefined;
     /**
   The recent attempt the shown trace was opened from.
@@ -383,146 +387,6 @@ const DEFAULT_SELECTION: UsageFilterSelection = {
 const USAGE_TRACE_DETAIL_FEATURE = "usage-trace-detail";
 const USAGE_TRACE_DETAIL_HEADING_ID = "usage-trace-detail-heading";
 const USAGE_TRACE_DETAIL_TITLE = "Trace detail";
-
-function renderFilterSelect(
-    name: "workspace" | "provider" | "model" | "agent" | "skill",
-    label: string,
-    // `undefined` while the telemetry read is still in flight; `null` once the
-    // read returned without reporting this dimension.
-    options: readonly string[] | null | undefined,
-    selected: readonly string[]
-): React.JSX.Element {
-    if (options === null || options === undefined) {
-        const isPending = options === undefined;
-        return React.createElement(
-            "div",
-            { className: FIELD_GROUP_CLASS },
-            React.createElement(SelectField, {
-                name: `${name}-unobserved`,
-                label: `${label}:`,
-                options: [{ value: "", label: isPending ? "Loading" : NOT_OBSERVED_LABEL }],
-                disabled: true,
-                // The control is not broken, so it says why it is unusable: either
-                // the telemetry read has not returned yet, or it returned without
-                // reporting this dimension.
-                disabledReason: isPending
-                    ? `The telemetry read is still loading, so ${label.toLowerCase()} options are not available yet.`
-                    : `No ${label.toLowerCase()} options were found, so this filter cannot narrow the results. The telemetry source has not reported this dimension.`,
-                dataAttributes: { "data-filter-options-observed": isPending ? "pending" : "false" }
-            }),
-            ...selected.map((value) =>
-                React.createElement("input", {
-                    key: value,
-                    type: "hidden",
-                    name,
-                    value
-                })
-            ),
-            React.createElement(
-                "span",
-                { className: MUTED_META_CLASS },
-                selected.length > 0 ? `Selected: ${selected.join(", ")}` : "No selection is active."
-            )
-        );
-    }
-
-    const values = [...new Set([...options, ...selected])];
-    const selectedValues = selected.length === 0 ? [""] : selected;
-    return React.createElement(
-        "div",
-        { className: FIELD_GROUP_CLASS },
-        React.createElement(SelectField, {
-            name,
-            label: `${label}:`,
-            multiple: true,
-            defaultValue: selectedValues,
-            options: [{ value: "", label: "All" }, ...values.map((value) => ({ value, label: value }))],
-            dataAttributes: { "data-filter-options-observed": "true" }
-        })
-    );
-}
-
-/**
-Render the non-Active-Sessions scope controls: the custom-date disclosure
-when the scope's own meta line otherwise. Split out of `UsageView` so the
-scope ternary's internal branching (open state, date bounds) does not add
-to that function's cognitive complexity.
-*/
-function renderScopeMeta(selection: UsageFilterSelection, isActiveSessions: boolean, todayUtc: string): React.JSX.Element {
-    if (isActiveSessions) {
-        return React.createElement("span", { className: MUTED_META_CLASS }, "Live Runtime state, not a time range.");
-    }
-
-    return React.createElement(
-        "details",
-        {
-            className: `flex min-w-0 flex-wrap items-center gap-2 ${MUTED_META_CLASS}`,
-            open: selection.range === "CUSTOM"
-        },
-        React.createElement("summary", { className: "cursor-pointer" }, "Custom dates"),
-        React.createElement(
-            "label",
-            { className: FIELD_GROUP_CLASS },
-            React.createElement("span", null, "From (UTC):"),
-            React.createElement("input", {
-                type: "date",
-                name: "startDate",
-                defaultValue: selection.customRange?.startDate ?? "",
-                max: selection.customRange?.endDate ?? todayUtc,
-                "aria-label": "Custom range start date",
-                className: TEXT_CONTROL_CLASS
-            })
-        ),
-        React.createElement(
-            "label",
-            { className: FIELD_GROUP_CLASS },
-            React.createElement("span", null, "To (UTC):"),
-            React.createElement("input", {
-                type: "date",
-                name: "endDate",
-                defaultValue: selection.customRange?.endDate ?? "",
-                min: selection.customRange?.startDate,
-                max: todayUtc,
-                "aria-label": "Custom range end date",
-                className: TEXT_CONTROL_CLASS
-            })
-        ),
-        React.createElement("span", null, "Custom range accepts up to 90 days; current telemetry retention is about 30 days.")
-    );
-}
-
-/**
-Render the historical filter controls (workspace/provider/model/agent/skill)
-or the Active-Sessions explainer in their place. Split out of `UsageView`
-so the five `renderFilterSelect` call sites do not add to that function's
-cognitive complexity.
-*/
-function renderFilterControls(
-    isActiveSessions: boolean,
-    filterOptions: UsageFilterOptions | undefined,
-    selectedValues: UsageFilterSelection["values"]
-): React.JSX.Element {
-    if (isActiveSessions) {
-        // These dimensions narrow a historical telemetry query. The Runtime's live
-        // projection knows none of them, so offering the controls here would be
-        // offering filters that cannot change the reading below them.
-        return React.createElement(
-            "span",
-            { className: MUTED_META_CLASS },
-            "Project, provider, model, role, and skill filters do not narrow live session state."
-        );
-    }
-
-    return React.createElement(
-        "div",
-        { className: "contents" },
-        renderFilterSelect("workspace", "Project", filterOptions?.workspace, selectedValues.workspace ?? []),
-        renderFilterSelect("provider", "Provider", filterOptions?.provider, selectedValues.provider ?? []),
-        renderFilterSelect("model", "Requested model", filterOptions?.model, selectedValues.model ?? []),
-        renderFilterSelect("agent", "Agent / role", filterOptions?.agent, selectedValues.agent ?? []),
-        renderFilterSelect("skill", "Skill", filterOptions?.skill, selectedValues.skill ?? [])
-    );
-}
 
 /**
 The recent attempt a trace was opened from, carried while its other spans are
@@ -1216,7 +1080,11 @@ function renderGitChangeSummaryCards(metrics: UsageGitChangeMetrics): React.JSX.
     );
 }
 
-function renderGitChangeMetrics(metrics: UsageGitChangeMetrics): React.JSX.Element {
+function renderGitChangeMetrics(
+    metrics: UsageGitChangeMetrics,
+    workspaceLabels: ReadonlyMap<string, WorkspaceIdentityLabel>,
+    selection: UsageFilterSelection
+): React.JSX.Element {
     if (metrics.status === NOT_APPLICABLE_STATUS) {
         const reason =
             metrics.notApplicableReason === "active-sessions"
@@ -1297,34 +1165,39 @@ function renderGitChangeMetrics(metrics: UsageGitChangeMetrics): React.JSX.Eleme
             { className: gridRowClass(3, "gap-6") },
             ...[
                 {
-                    title: "Commits by project",
-                    data: metrics.commitsByWorkspace,
-                    label: "Source-confirmed agent commits by project",
-                    notObservedMessage: "Project commit telemetry unavailable.",
-                    emptyMessage: "No project-attributed commits were recorded.",
+                    title: "Commits by workspace",
+                    data: workspaceBreakdownData(metrics.commitsByWorkspace, workspaceLabels, selection),
+                    label: "Agent commits by workspace",
+                    notObservedMessage: "Workspace commit data unavailable.",
+                    emptyMessage: "No workspace-attributed commits were recorded.",
                     barClass: CHART_PALETTE.series1.bar,
-                    valueClass: CHART_PALETTE.series1.value,
-                    hrefForName: undefined
+                    valueClass: CHART_PALETTE.series1.value
                 },
                 {
                     title: "Commits by provider",
-                    data: metrics.commitsByProvider,
+                    data: usageBreakdownData(
+                        metrics.commitsByProvider,
+                        (item) => item.name,
+                        (item) => (item.name.length > 0 ? providerPath(item.name) : undefined)
+                    ),
                     label: "Source-confirmed agent commits by provider",
                     notObservedMessage: "Provider commit telemetry unavailable.",
                     emptyMessage: "No provider-attributed commits were recorded.",
                     barClass: CHART_PALETTE.series2.bar,
-                    valueClass: CHART_PALETTE.series2.value,
-                    hrefForName: (name: string) => (name.length > 0 ? providerPath(name) : undefined)
+                    valueClass: CHART_PALETTE.series2.value
                 },
                 {
                     title: "Commits by agent role",
-                    data: metrics.commitsByAgent,
+                    data: usageBreakdownData(
+                        metrics.commitsByAgent,
+                        (item) => item.name,
+                        (item) => (item.name.length > 0 ? agentDetailHref(item.name) : undefined)
+                    ),
                     label: "Source-confirmed agent commits by role",
                     notObservedMessage: "Agent-role commit telemetry unavailable.",
                     emptyMessage: "No agent-attributed commits were recorded.",
                     barClass: CHART_PALETTE.series4.bar,
-                    valueClass: CHART_PALETTE.series4.value,
-                    hrefForName: (name: string) => (name.length > 0 ? agentDetailHref(name) : undefined)
+                    valueClass: CHART_PALETTE.series4.value
                 }
             ].map((chart) =>
                 React.createElement(
@@ -1332,21 +1205,7 @@ function renderGitChangeMetrics(metrics: UsageGitChangeMetrics): React.JSX.Eleme
                     { key: chart.title, className: LIST_PANEL_CLASS },
                     React.createElement("h3", { className: SECTION_HEADING_CLASS }, chart.title),
                     React.createElement(BarChart, {
-                        data:
-                            chart.data === null
-                                ? null
-                                : chart.data.map((item) => {
-                                      const label = formatDimension(item.name);
-                                      const href = chart.hrefForName?.(item.name);
-                                      return {
-                                          label,
-                                          ...(href !== undefined && {
-                                              displayLabel: React.createElement(EntityLink, { href }, label)
-                                          }),
-                                          value: item.count,
-                                          valueText: formatCount(item.count)
-                                      };
-                                  }),
+                        data: chart.data,
                         label: chart.label,
                         notObservedMessage: chart.notObservedMessage,
                         emptyMessage: chart.emptyMessage,
@@ -1841,6 +1700,19 @@ function usageBreakdownData<Item extends Readonly<{ count: number }>>(
     });
 }
 
+function workspaceBreakdownData(
+    rows: readonly Readonly<{ name: string; count: number }>[] | null | undefined,
+    labels: ReadonlyMap<string, WorkspaceIdentityLabel>,
+    selection: UsageFilterSelection
+): readonly UsageChartDatum[] | null {
+    return usageBreakdownData(
+        rows,
+        (item) => labels.get(item.name)?.label ?? UNKNOWN_WORKSPACE_LABEL,
+        (item) =>
+            labels.get(item.name)?.identified ? usageHref({ ...selection, values: { ...selection.values, workspace: [item.name] } }) : undefined
+    );
+}
+
 function usageTimeBucketData(rows: readonly Readonly<{ bucket: string; count: number }>[] | null, label: string): readonly UsageChartDatum[] | null {
     if (rows === null) return null;
     return rows.map((item) => ({
@@ -2041,7 +1913,11 @@ function contextCompactionSummary(metrics: UsageMetricsData): React.JSX.Element 
     return React.createElement(StatGrid, { columns: 4 }, attempts, failures, compactions, compactionRate);
 }
 
-function contextCompactionCharts(metrics: UsageMetricsData): React.JSX.Element {
+function contextCompactionCharts(
+    metrics: UsageMetricsData,
+    workspaceLabels: ReadonlyMap<string, WorkspaceIdentityLabel>,
+    selection: UsageFilterSelection
+): React.JSX.Element {
     const unsupportedFilters = metrics.contextCompactionsUnsupportedFilters;
     const overTimeData = usageTimeBucketData(metrics.contextCompactionsOverTime, "Context compaction time bucket");
     const overTimeChart = usageBarChartPanel(
@@ -2052,7 +1928,7 @@ function contextCompactionCharts(metrics: UsageMetricsData): React.JSX.Element {
         CONTEXT_COMPACTION_EMPTY_MESSAGE,
         CHART_PALETTE.series3
     );
-    const projectData = usageBreakdownData(metrics.contextCompactionsByWorkspace, (item) => item.name);
+    const workspaceData = workspaceBreakdownData(metrics.contextCompactionsByWorkspace, workspaceLabels, selection);
     const modelData = usageBreakdownData(metrics.contextCompactionsByModel, (item) => item.name);
     const agentData = usageBreakdownData(
         metrics.contextCompactionsByAgent,
@@ -2064,11 +1940,11 @@ function contextCompactionCharts(metrics: UsageMetricsData): React.JSX.Element {
         (item) => item.name,
         (item) => (item.name.length > 0 ? providerPath(item.name) : undefined)
     );
-    const projectChart = usageBarChartPanel(
-        "Context Compactions by Project",
-        projectData,
-        "Source-confirmed context compactions by project",
-        panelUnavailableMessage("Project compaction breakdown", unsupportedFilters),
+    const workspaceChart = usageBarChartPanel(
+        "Context Compactions by Workspace",
+        workspaceData,
+        "Context compactions by workspace",
+        panelUnavailableMessage("Workspace compaction breakdown", unsupportedFilters),
         CONTEXT_COMPACTION_EMPTY_MESSAGE,
         CHART_PALETTE.series1
     );
@@ -2096,7 +1972,7 @@ function contextCompactionCharts(metrics: UsageMetricsData): React.JSX.Element {
         CONTEXT_COMPACTION_EMPTY_MESSAGE,
         CHART_PALETTE.series5
     );
-    const breakdownRow = React.createElement("div", { className: gridRowClass(2, "gap-6") }, projectChart, modelChart, agentChart, providerChart);
+    const breakdownRow = React.createElement("div", { className: gridRowClass(2, "gap-6") }, workspaceChart, modelChart, agentChart, providerChart);
     const attemptErrorsData = usageBreakdownData(
         metrics.attemptErrorsByProvider,
         (item) => item.provider,
@@ -2113,11 +1989,15 @@ function contextCompactionCharts(metrics: UsageMetricsData): React.JSX.Element {
     return React.createElement(React.Fragment, null, overTimeChart, breakdownRow, failedAttemptsChart);
 }
 
-function renderReliabilityAndContextMetrics(metrics: UsageMetricsData): React.JSX.Element {
+function renderReliabilityAndContextMetrics(
+    metrics: UsageMetricsData,
+    workspaceLabels: ReadonlyMap<string, WorkspaceIdentityLabel>,
+    selection: UsageFilterSelection
+): React.JSX.Element {
     const heading = React.createElement("h2", { className: SECTION_HEADING_CLASS }, "Reliability & context");
     const notices = contextCompactionNotices(metrics);
     const summary = contextCompactionSummary(metrics);
-    const charts = contextCompactionCharts(metrics);
+    const charts = contextCompactionCharts(metrics, workspaceLabels, selection);
     const content = React.createElement("div", { className: PAGE_SECTION_STACK_CLASS }, notices, summary, charts);
     return React.createElement("div", null, heading, content);
 }
@@ -2317,17 +2197,18 @@ function renderMcpToolActivity(metrics: UsageMetricsData, mcpInventory: UsageMcp
 function renderHistoricalMetrics(
     metrics: UsageMetricsData,
     mcpInventory: UsageMcpInventory | undefined,
-    changeAttribution?: UsageViewProperties["changeAttribution"],
-    selection?: UsageFilterSelection
+    workspaceLabels: ReadonlyMap<string, WorkspaceIdentityLabel>,
+    changeAttribution: UsageViewProperties["changeAttribution"],
+    selection: UsageFilterSelection
 ): React.JSX.Element {
     const requestSummary = usageRequestSummary(metrics);
     const latencySummary = usageAttemptLatencySummary(metrics);
     const requestCharts = usageRequestBreakdownCharts(metrics, selection);
-    const reliability = renderReliabilityAndContextMetrics(metrics);
+    const reliability = renderReliabilityAndContextMetrics(metrics, workspaceLabels, selection);
     const skillActivity = renderSkillActivity(metrics);
     const mcpActivity = renderMcpToolActivity(metrics, mcpInventory);
     const agentLaunches = renderAgentLaunchMetrics(metrics.agentLaunches);
-    const gitChanges = renderGitChangeMetrics(metrics.gitChanges);
+    const gitChanges = renderGitChangeMetrics(metrics.gitChanges, workspaceLabels, selection);
     const fileAttribution =
         changeAttribution === undefined
             ? null
@@ -2445,82 +2326,8 @@ type UsageBodyProperties = Omit<
     readonly selection: UsageFilterSelection;
     readonly isActiveSessions: boolean;
     readonly isDetailScoped: boolean;
+    readonly workspaceLabels: ReadonlyMap<string, WorkspaceIdentityLabel>;
 };
-
-function renderUsageFilterBar(
-    selection: UsageFilterSelection,
-    filterOptions: UsageFilterOptions | undefined,
-    selectedValues: UsageFilterSelection["values"],
-    isActiveSessions: boolean,
-    isDetailScoped: boolean,
-    executionScope: UsageViewProperties["executionScope"],
-    sessionScope: UsageViewProperties["sessionScope"],
-    todayUtc: string
-): React.JSX.Element {
-    const scopeSelect = React.createElement(isActiveSessions ? AutoSubmitSelectField : SelectField, {
-        name: "range",
-        // Not "Time range": this control now holds a selection that is
-        // not a time range, and a label that promises only a window
-        // would misdescribe one of its own options.
-        label: "Usage scope:",
-        defaultValue: selection.range,
-        options: [
-            { value: "ACTIVE_SESSIONS", label: "Active sessions" },
-            { value: "24H", label: "Last 24 hours" },
-            { value: "7D", label: "Last 7 days" },
-            { value: "1M", label: "Last 30 days" },
-            { value: "3M", label: "Last 90 days" },
-            { value: "CUSTOM", label: "Custom range" }
-        ]
-    });
-    const rangeField = React.createElement("div", { className: FIELD_GROUP_CLASS }, scopeSelect);
-    const rangeAndMeta = React.createElement(
-        "div",
-        { className: "flex min-w-0 flex-wrap gap-3 items-center" },
-        rangeField,
-        renderScopeMeta(selection, isActiveSessions, todayUtc)
-    );
-    const searchInput = React.createElement(TextField, {
-        id: "usage-session-id",
-        name: "sessionId",
-        label: "Search:",
-        hideLabel: true,
-        defaultValue: executionScope?.id ?? sessionScope?.rawSessionId ?? "",
-        placeholder: "Search session, goal, task, project, provider, model, role…",
-        maxLength: 128,
-        className: "min-w-48 basis-56",
-        testId: "usage-session-id"
-    });
-    const clearHref = isDetailScoped ? usageHref(selection) : undefined;
-    const clearSessionLink =
-        clearHref === undefined
-            ? null
-            : React.createElement(
-                  NavigationLink,
-                  {
-                      href: clearHref,
-                      className: ACTION_LINK_CLASS,
-                      dataAttributes: { "data-usage-clear-session": "true" }
-                  },
-                  executionScope ? "Clear search" : "Clear session"
-              );
-    const additionalFilters = isDetailScoped ? null : renderFilterControls(isActiveSessions, filterOptions, selectedValues);
-
-    return React.createElement(
-        FilterBar,
-        {
-            label: "Usage filters",
-            action: "/usage",
-            submitTestId: "usage-apply",
-            submitMode: isActiveSessions ? "on-change" : "explicit"
-        },
-        rangeAndMeta,
-        React.createElement("input", { type: "hidden", name: "lookup", value: "1" }),
-        searchInput,
-        clearSessionLink,
-        additionalFilters
-    );
-}
 
 function renderSessionFleetFilterNotice(selection: UsageFilterSelection, isSessionScoped: boolean): React.ReactNode {
     if (!isSessionScoped) return null;
@@ -2550,7 +2357,8 @@ function renderUsageBody({
     sessionView,
     traceList,
     traceLookup,
-    traceOriginSpanId
+    traceOriginSpanId,
+    workspaceLabels
 }: UsageBodyProperties & { readonly changeAttribution?: UsageViewProperties["changeAttribution"] }): React.ReactNode {
     if (isDetailScoped) return executionScope ? executionView : sessionView;
 
@@ -2561,7 +2369,7 @@ function renderUsageBody({
         : React.createElement(
               React.Fragment,
               null,
-              metrics === undefined ? null : renderHistoricalMetrics(metrics, mcpInventory, changeAttribution, selection),
+              metrics === undefined ? null : renderHistoricalMetrics(metrics, mcpInventory, workspaceLabels, changeAttribution, selection),
               renderRecentAttempts(traceList, selection)
           );
 
@@ -2571,6 +2379,7 @@ function renderUsageBody({
 export function UsageView({
     metrics,
     filterOptions,
+    observedProjectCatalog = unavailableObservedProjectCatalog(),
     traceList,
     traceLookup,
     traceOriginSpanId,
@@ -2587,6 +2396,12 @@ export function UsageView({
     freshness
 }: UsageViewProperties): React.JSX.Element {
     const selectedValues = selection.values;
+    const workspaceLabels = workspaceIdentityLabels(observedProjectCatalog, [
+        ...(filterOptions?.workspace ?? []),
+        ...(selectedValues.workspace ?? []),
+        ...(metrics?.contextCompactionsByWorkspace ?? []).map((item) => item.name),
+        ...(metrics?.gitChanges.commitsByWorkspace ?? []).map((item) => item.name)
+    ]);
     const todayUtc = new Date().toISOString().slice(0, 10);
     // The live scope has no interval, so the custom bounds do not describe
     // anything here. Rendering them would offer an operator a control that cannot
@@ -2599,16 +2414,15 @@ export function UsageView({
     const isSessionScoped = sessionScope !== undefined;
     const isDetailScoped = isSessionScoped || executionScope !== undefined;
 
-    const filterBar = renderUsageFilterBar(
+    const filterBar = React.createElement(UsageFilterBar, {
         selection,
         filterOptions,
-        selectedValues,
         isActiveSessions,
-        isDetailScoped,
-        executionScope,
-        sessionScope,
-        todayUtc
-    );
+        searchValue: executionScope?.id ?? sessionScope?.rawSessionId ?? "",
+        clearSearch: isDetailScoped ? { href: usageHref(selection), label: executionScope ? "Clear search" : "Clear session" } : null,
+        todayUtc,
+        workspaceLabels
+    });
     const sessionFilterNotice = renderSessionFleetFilterNotice(selection, isSessionScoped);
     const freshnessControls = isDetailScoped || freshness === undefined ? null : React.createElement(UsageFreshnessControls, freshness);
     const usageBody = renderUsageBody({
@@ -2626,7 +2440,8 @@ export function UsageView({
         sessionView,
         traceList,
         traceLookup,
-        traceOriginSpanId
+        traceOriginSpanId,
+        workspaceLabels
     });
 
     return React.createElement(

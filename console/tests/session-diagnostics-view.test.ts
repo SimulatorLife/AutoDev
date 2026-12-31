@@ -78,6 +78,7 @@ test("session details show exact observed project and checkout context", () => {
         projects: [
             {
                 projectId: "project_session_context",
+                configuredWorkspaceIds: [],
                 repositoryIds: [],
                 checkouts: [
                     {
@@ -117,7 +118,7 @@ test("session details show exact observed project and checkout context", () => {
     const unknownMarkup = render("overview", undefined, unknown, undefined, null, undefined, catalog);
     assert.match(unknownMarkup, /data-observed-project-state="unobserved"/u);
     assert.doesNotMatch(unknownMarkup, /data-observed-project="project_session_context"/u);
-    assert.match(unknownMarkup, /The current project is unknown/u);
+    assert.match(unknownMarkup, /The workspace is unknown/u);
 });
 
 test("session overview labels unavailable chart evidence separately from observed empty series", () => {

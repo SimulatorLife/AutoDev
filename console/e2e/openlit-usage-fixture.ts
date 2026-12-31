@@ -20,7 +20,7 @@ import { USAGE_WIDGET_IDS } from "@simulatorlife/autodev-data/usage";
 import { WORKSPACE_USAGE_FIXTURE } from "./workspace-usage-fixture-contract.ts";
 
 const PORT = Number(process.env.AUTODEV_OPENLIT_USAGE_FIXTURE_PORT ?? 4312);
-const WORKSPACE_ID = WORKSPACE_USAGE_FIXTURE.workspaceId;
+const WORKSPACE_ID = WORKSPACE_USAGE_FIXTURE.projectId;
 const LOGICAL_REQUESTS = 12;
 
 /**
@@ -130,7 +130,7 @@ function observedWidgets(): readonly UsageWidget[] {
             querySucceeded: true,
             observed: true,
             partial: false,
-            rows: [{ g0: WORKSPACE_USAGE_FIXTURE.projectId, requests: String(LOGICAL_REQUESTS) }],
+            rows: [{ g0: WORKSPACE_ID, requests: String(LOGICAL_REQUESTS) }],
             xAxis: "g0",
             yAxis: "requests"
         },

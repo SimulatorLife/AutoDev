@@ -263,7 +263,7 @@ test("pending RPC display distinguishes first activity, zero, partial and unavai
     assert.match(html, /Pending RPCs: At least 2/u);
     assert.match(html, /Partial coverage: 3 gateway calls/u);
     assert.match(html, /lsp_hover/u);
-    assert.match(visibleText(html), /role: explorer; project: owner\/repository; session: Unknown/u);
+    assert.match(visibleText(html), /role: explorer; workspace: owner\/repository; session: Unknown/u);
     assert.ok(html.includes('href="/agents/explorer"'));
     assert.ok(!html.includes('href="/workspaces/owner/repository"'));
     assert.match(html, /datetime="2026-11-28T12:00:00.000Z"/iu);
@@ -329,9 +329,9 @@ test("native Task evidence distinguishes unavailable, observed zero, scoped attr
     assert.match(partial, /Partial coverage: uncertain creation/u);
     assert.match(partial, /Partial scope coverage: 1 retained Task lacked a retained scope/u);
     const partialText = visibleText(partial);
-    assert.match(partialText, /commands \/ test — 2 working \(last reported\); role: validator; project: owner\/repository; session: session-1/u);
-    assert.match(partialText, /commands \/ lint — 2 completed \(retained\); role: Unknown; project: Unknown; session: Unknown/u);
-    assert.match(partialText, /lsp \/ hover — 1 terminal, outcome unknown \(retained\); role: explorer; project: AutoDev; session: Unknown/u);
+    assert.match(partialText, /commands \/ test — 2 working \(last reported\); role: validator; workspace: owner\/repository; session: session-1/u);
+    assert.match(partialText, /commands \/ lint — 2 completed \(retained\); role: Unknown; workspace: Unknown; session: Unknown/u);
+    assert.match(partialText, /lsp \/ hover — 1 terminal, outcome unknown \(retained\); role: explorer; workspace: AutoDev; session: Unknown/u);
     assert.equal(partial.includes('href="/workspaces/AutoDev"'), false);
     assert.ok(partial.includes('href="/mcps/commands"'));
     assert.ok(partial.includes('href="/tools/mcp__commands__test"'));
@@ -382,7 +382,7 @@ test("native Task evidence distinguishes unavailable, observed zero, scoped attr
         })
     );
     assert.match(detailHtml, /Native Tasks: 2 active, 2 retained/u);
-    assert.match(visibleText(detailHtml), /test — 2 working \(last reported\); role: validator; project: owner\/repository; session: session-1/u);
+    assert.match(visibleText(detailHtml), /test — 2 working \(last reported\); role: validator; workspace: owner\/repository; session: session-1/u);
     assert.ok(detailHtml.includes('href="/tools/mcp__commands__test"'));
     assert.ok(detailHtml.includes('href="/usage?sessionId=session-1"'));
     assert.doesNotMatch(detailHtml, /href="\/tools\/mcp__lsp__hover"/u);

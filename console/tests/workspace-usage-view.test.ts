@@ -7,10 +7,11 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import type { UsageTelemetryState } from "../src/features/usage/use-usage-telemetry.ts";
-import { type WorkspaceRequestLookup, workspaceRequestLookup, workspaceRequestValue } from "../src/features/workspaces/workspace-usage.ts";
+import { projectRequestLookup, type WorkspaceRequestLookup, workspaceRequestValue } from "../src/features/workspaces/workspace-usage.ts";
 import { WorkspaceDetailView } from "../src/features/workspaces/WorkspaceDetailView.ts";
 import { WorkspaceRequestCell, WorkspaceRequestTelemetryProvider } from "../src/features/workspaces/WorkspaceRequestTelemetry.ts";
 import { WorkspacesView } from "../src/features/workspaces/WorkspacesView.ts";
+import { configuredWorkspaceProjectIds } from "../src/lib/observed-project-context.ts";
 
 const WORKSPACE_ID = "SimulatorLife/FixtureGame";
 const OTHER_WORKSPACE_ID = "SimulatorLife/OtherGame";
@@ -29,6 +30,7 @@ const OBSERVED_PROJECT_CATALOG = {
     projects: [
         {
             projectId: PROJECT_ID,
+            configuredWorkspaceIds: [WORKSPACE_ID],
             repositoryIds: ["SimulatorLife/RemoteFixture"],
             checkouts: [
                 {
@@ -41,6 +43,7 @@ const OBSERVED_PROJECT_CATALOG = {
         },
         {
             projectId: OTHER_PROJECT_ID,
+            configuredWorkspaceIds: [OTHER_WORKSPACE_ID],
             repositoryIds: [],
             checkouts: [
                 {
@@ -60,8 +63,8 @@ function breakdown(rows: ObservedWorkspaceRequestBreakdown["rows"], isPartial = 
     return { rows, partial: isPartial };
 }
 
-function lookup(source: Parameters<typeof workspaceRequestLookup>[0]): WorkspaceRequestLookup {
-    return workspaceRequestLookup(source, REQUEST_WORKSPACES, OBSERVED_PROJECT_CATALOG);
+function lookup(source: Parameters<typeof projectRequestLookup>[0]): WorkspaceRequestLookup {
+    return projectRequestLookup(source, configuredWorkspaceProjectIds(REQUEST_WORKSPACES, OBSERVED_PROJECT_CATALOG));
 }
 
 /**
@@ -77,15 +80,14 @@ function renderRequestRows(initialState: UsageTelemetryState): string {
         React.createElement(WorkspaceRequestCell, { key: OTHER_WORKSPACE_ID, workspaceId: OTHER_WORKSPACE_ID })
     ]);
     const rows = React.createElement(WorkspaceRequestTelemetryProvider, {
-        workspaces: REQUEST_WORKSPACES,
-        observedProjectCatalog: OBSERVED_PROJECT_CATALOG,
+        projectTargets: [...configuredWorkspaceProjectIds(REQUEST_WORKSPACES, OBSERVED_PROJECT_CATALOG)],
         initialState,
         children: cells
     });
     return renderToStaticMarkup(rows);
 }
 
-function readyTelemetry(source: Parameters<typeof workspaceRequestLookup>[0]): string {
+function readyTelemetry(source: Parameters<typeof projectRequestLookup>[0]): string {
     return renderRequestRows({
         status: "ready",
         payload: {
@@ -302,7 +304,11 @@ test("a near path, same basename, or remote repository ID does not map request c
         { id: OTHER_WORKSPACE_ID, localPath: "/other/fixture" },
         { id: "SimulatorLife/RemoteFixture" }
     ];
-    const readings = workspaceRequestLookup(source, nonmatchingWorkspaces, OBSERVED_PROJECT_CATALOG);
+    const unmappedCatalog = {
+        ...OBSERVED_PROJECT_CATALOG,
+        projects: OBSERVED_PROJECT_CATALOG.projects.map((project) => ({ ...project, configuredWorkspaceIds: [] }))
+    };
+    const readings = projectRequestLookup(source, configuredWorkspaceProjectIds(nonmatchingWorkspaces, unmappedCatalog));
 
     assert.deepEqual(readings.get(WORKSPACE_ID), { kind: "not-observed" });
     assert.deepEqual(readings.get(OTHER_WORKSPACE_ID), { kind: "not-observed" });
@@ -356,4 +362,26 @@ test("the workspace detail nests its sections as h3 headings under the workspace
     assert.doesNotMatch(markup, /<h2[^>]*>Configuration<\/h2>/u);
     assert.match(markup, /<h3[^>]*>Playtesting grant<\/h3>/u);
     assert.doesNotMatch(markup, /<h2[^>]*>Playtesting grant<\/h2>/u);
+});
+
+test("observed-only project rows consume their exact physical request count", () => {
+    const targets = new Map([
+        [PROJECT_ID, PROJECT_ID],
+        [OTHER_PROJECT_ID, OTHER_PROJECT_ID]
+    ]);
+    const readings = projectRequestLookup(
+        {
+            kind: "observed",
+            breakdown: breakdown(
+                [
+                    { workspace: PROJECT_ID, count: 7 },
+                    { workspace: WORKSPACE_ID, count: 50 }
+                ],
+                true
+            )
+        },
+        targets
+    );
+    assert.deepEqual(readings.get(PROJECT_ID), { kind: "observed", count: 7 });
+    assert.deepEqual(readings.get(OTHER_PROJECT_ID), { kind: "not-observed" });
 });

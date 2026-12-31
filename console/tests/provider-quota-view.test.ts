@@ -9,7 +9,6 @@ import type { ProviderModelDiscoveryState } from "../src/features/providers/prov
 import { ProviderDetailView } from "../src/features/providers/ProviderDetailView.ts";
 import { providerQuotaView } from "../src/features/providers/ProviderQuota.ts";
 import { ProvidersView } from "../src/features/providers/ProvidersView.ts";
-import type { ObservedProjectCatalog } from "../src/lib/observed-project-context.ts";
 import { fetchProviders } from "../src/lib/server/control-api.ts";
 
 const emptyDiscovery: ProviderModelDiscoveryState = {
@@ -18,8 +17,6 @@ const emptyDiscovery: ProviderModelDiscoveryState = {
 };
 
 const ANTIGRAVITY_ROW_IDS = ["antigravity-gemini", "antigravity-claude-gpt"] as const;
-
-const EMPTY_OBSERVED_PROJECT_CATALOG: ObservedProjectCatalog = { readOnly: true, status: "available", projects: [] };
 
 type QuotaAxiProvider = NonNullable<ControlApiProvidersResponse["quotaAxi"]>["providers"][number];
 
@@ -133,68 +130,10 @@ function renderProvidersView(
         React.createElement(ProvidersView, {
             providers: response,
             models: { status: "unavailable", message: "Unknown" },
-            modelDiscovery: emptyDiscovery,
-            observedProjectCatalog: EMPTY_OBSERVED_PROJECT_CATALOG
+            modelDiscovery: emptyDiscovery
         })
     );
 }
-
-test("Providers surfaces observed projects separately without associating them with a provider", () => {
-    const catalog: ObservedProjectCatalog = {
-        readOnly: true,
-        status: "available",
-        projects: [
-            {
-                projectId: "project_provider_context",
-                repositoryIds: ["provider-alpha"],
-                checkouts: [
-                    {
-                        checkoutId: "checkout_provider_context",
-                        checkoutRoot: "/workspaces/provider-context",
-                        branch: "main",
-                        identityKind: "git"
-                    }
-                ]
-            }
-        ]
-    };
-    const providers = {
-        schema: "autodev-control-providers-v5",
-        orchestratorTier: "orchestrator",
-        tiers: [],
-        providers: [providerRecord("provider-alpha")],
-        quotaAxi: null
-    } as unknown as ControlApiProvidersResponse;
-    const markup = renderToStaticMarkup(
-        React.createElement(ProvidersView, {
-            providers,
-            models: { status: "unavailable", message: "Unknown" },
-            modelDiscovery: emptyDiscovery,
-            observedProjectCatalog: catalog
-        })
-    );
-    const context = markup.slice(markup.indexOf('data-section="observed-project-context"'));
-
-    assert.match(context, /project_provider_context/u);
-    assert.match(context, /checkout_provider_context/u);
-    assert.match(context, /Which projects exist does not depend on this provider/u);
-    assert.ok(!context.includes('href="/providers/provider-alpha"'));
-
-    const detailMarkup = renderToStaticMarkup(
-        React.createElement(ProviderDetailView, {
-            provider: providerRecord("provider-alpha"),
-            tiers: [],
-            orchestratorTier: "orchestrator",
-            models: [],
-            modelDiscovery: emptyDiscovery,
-            usagePanel: null,
-            observedProjectCatalog: catalog
-        })
-    );
-    const detailContext = detailMarkup.slice(detailMarkup.indexOf('data-section="observed-project-context"'));
-    assert.match(detailContext, /project_provider_context/u);
-    assert.ok(!detailContext.includes('href="/providers/provider-alpha"'));
-});
 
 test("a fresh exhausted collector report does not establish managed readiness", () => {
     const markup = renderProvidersView(quotaReport([exhaustedQuotaProvider()]), ["claude"], [healthyProviderRecord("claude")]);
@@ -1382,8 +1321,7 @@ test("provider detail visibly distinguishes a retained quota hold from absent ex
                 orchestratorTier: "orchestrator",
                 models: [],
                 modelDiscovery: emptyDiscovery,
-                usagePanel: null,
-                observedProjectCatalog: EMPTY_OBSERVED_PROJECT_CATALOG
+                usagePanel: null
             })
         );
     const explanation = (markup: string) => /<p[^>]*data-quota-cooldown-explanation="true"[^>]*>([^<]+)<\/p>/u.exec(markup)?.[1];

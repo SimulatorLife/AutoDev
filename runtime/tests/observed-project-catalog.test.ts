@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempDisposableSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempDisposableSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -8,7 +8,8 @@ import test from "node:test";
 import type { ControlApiWorkspacesResponse } from "@simulatorlife/autodev-core";
 import { recordProjectObservation } from "@simulatorlife/autodev-data/workspaces";
 
-import { readWorkspaceCatalog } from "../src/operations/workspace-catalog.ts";
+import { setControlApiLiveAgentCountsSource } from "../src/control-api/live-agent-source.ts";
+import { applyWorkspaceCatalogUpdate, readWorkspaceCatalog, workspaceCatalogUpdateResponse } from "../src/operations/workspace-catalog.ts";
 
 function setEnvironmentValue(name: string, value: string | undefined): void {
     if (value === undefined) delete process.env[name];
@@ -68,6 +69,7 @@ test("the Workspaces read groups observed checkouts by physical project without 
         assert.ok(project);
         assert.equal(project.checkouts.length, 2);
         assert.deepEqual(project.repositoryIds, ["fixture/project"]);
+        assert.deepEqual(project.configuredWorkspaceIds, []);
         assert.deepEqual(
             project.checkouts
                 .map((checkout) => ({ root: checkout.checkoutRoot, branch: checkout.branch }))
@@ -107,6 +109,38 @@ test("the Workspaces read groups observed checkouts by physical project without 
         const same = configured.projects.find((candidate) => candidate.projectId === project.projectId);
         assert.ok(same);
         assert.equal(same.configuredRepositoryId, "fixture/project");
+        // Runtime read must attribute live counts by verified physical project,
+        // not by a configured remote label or an independent clone.
+        const publishCounts = (byWorkspace: Record<string, number>) =>
+            setControlApiLiveAgentCountsSource(() => ({
+                count: Object.values(byWorkspace).reduce((sum, count) => sum + count, 0),
+                byRole: {},
+                byProvider: {},
+                byModel: {},
+                byWorkspace,
+                byProviderRole: {},
+                byModelRole: {},
+                missingProvider: 0,
+                missingModel: 0
+            }));
+        publishCounts({ [project.projectId]: 2, [unrelatedProject.project.projectId]: 4, [entry.id]: 3 });
+        const beforeUpdate = readWorkspaceCatalog(repositoryRoot);
+        assert.deepEqual(beforeUpdate.workspaces[0]?.runtime, { status: "observed", liveAgents: 2 });
+        assert.ok(beforeUpdate.revision);
+        const written = applyWorkspaceCatalogUpdate(repositoryRoot, {
+            workspaceId: entry.id,
+            expectedRevision: beforeUpdate.revision,
+            enabled: true
+        });
+        assert.deepEqual(workspaceCatalogUpdateResponse(repositoryRoot, written).workspace.runtime, { status: "observed", liveAgents: 2 });
+        writeFileSync(catalogPath, JSON.stringify({ schema: "autodev-workspaces-v1", workspaces: [entry] }));
+        publishCounts({ [entry.id]: 3 });
+        assert.deepEqual(readWorkspaceCatalog(repositoryRoot).workspaces[0]?.runtime, { status: "not-observed" });
+        publishCounts({ [project.projectId]: 0, [entry.id]: 3 });
+        assert.deepEqual(readWorkspaceCatalog(repositoryRoot).workspaces[0]?.runtime, { status: "observed", liveAgents: 0 });
+        setControlApiLiveAgentCountsSource(null);
+
+        assert.deepEqual(same.configuredWorkspaceIds, [entry.id]);
         assert.deepEqual(same.repositoryIds, ["fixture/project", "fork/project"]);
         assert.equal(same.checkouts.find((checkout) => checkout.checkoutRoot === realpathSync(primary))?.remoteRepositoryId, "fixture/project");
         assert.equal(same.checkouts.find((checkout) => checkout.checkoutRoot === realpathSync(linked))?.remoteRepositoryId, "fork/project");
@@ -114,6 +148,28 @@ test("the Workspaces read groups observed checkouts by physical project without 
             configured.projects.find((candidate) => candidate.projectId === unrelatedProject.project.projectId)?.configuredRepositoryId,
             undefined
         );
+        // Runtime verifies a configured symlink and links its stable ID to the
+        // physical checkout without rewriting the configured path or guessing a remote match.
+        const alias = path.join(root, "selected-workspace-alias");
+        symlinkSync(primary, alias, "dir");
+        const localAlias = path.join(root, "selected-local-alias");
+        symlinkSync(unrelated, localAlias, "dir");
+        const localEntry = { ...entry, id: "local/unrelated", kind: "local", localPath: localAlias };
+        writeFileSync(catalogPath, JSON.stringify({ schema: "autodev-workspaces-v1", workspaces: [{ ...entry, localPath: alias }, localEntry] }));
+        const aliased = readWorkspaceCatalog(repositoryRoot);
+        assert.equal(aliased.observedProjectCatalog.projects.length, 2);
+        assert.deepEqual(
+            aliased.observedProjectCatalog.projects.find((candidate) => candidate.projectId === project.projectId)?.configuredWorkspaceIds,
+            [entry.id]
+        );
+        assert.deepEqual(
+            aliased.observedProjectCatalog.projects.find((candidate) => candidate.projectId === unrelatedProject.project.projectId)
+                ?.configuredWorkspaceIds,
+            [localEntry.id]
+        );
+        assert.equal(aliased.workspaces.find((workspace) => workspace.id === entry.id)?.localPath, alias);
+        assert.equal(aliased.workspaces.find((workspace) => workspace.id === localEntry.id)?.localPath, localAlias);
+        assert.ok(aliased.workspaces.every((workspace) => !workspace.enabled));
         // A configured label that is not an actual alias cannot be guessed,
         // and two exact physical configured aliases are not a unique label.
         for (const entries of [[{ ...entry, id: "unrelated/label" }], [entry, { ...entry, id: "fork/project", localPath: linked }]]) {
@@ -122,6 +178,7 @@ test("the Workspaces read groups observed checkouts by physical project without 
                 repositoryRoot
             ).observedProjectCatalog.projects.find((candidate) => candidate.projectId === project.projectId);
             assert.equal(ambiguous?.configuredRepositoryId, undefined);
+            assert.deepEqual(ambiguous?.configuredWorkspaceIds, entries.map(({ id }) => id).sort(collator.compare));
             assert.deepEqual(ambiguous?.repositoryIds, ["fixture/project", "fork/project"]);
         }
         execFileSync("git", ["-C", primary, "remote", "set-url", "origin", "https://gitlab.example.invalid/fixture/project.git"]);
@@ -131,7 +188,29 @@ test("the Workspaces read groups observed checkouts by physical project without 
         );
         assert.equal(otherHost?.configuredRepositoryId, undefined, "same owner/repository at another host is not GitHub evidence");
         assert.deepEqual(otherHost?.repositoryIds, ["fixture/project", "fork/project"]);
+        // A local folder nested in an observed non-Git project uses the same
+        // recorded resolver as telemetry; a separate nested Git repo is not merged.
+        const notes = path.join(root, "notes");
+        const child = path.join(notes, "child");
+        mkdirSync(child, { recursive: true });
+        const notesIdentity = recordProjectObservation(notes, { environment, home: root });
+        const childAlias = path.join(root, "notes-alias");
+        symlinkSync(child, childAlias, "dir");
+        const notesEntry = { ...entry, id: "local/notes", kind: "local", localPath: childAlias };
+        writeFileSync(catalogPath, JSON.stringify({ schema: "autodev-workspaces-v1", workspaces: [notesEntry] }));
+        const notesResponse = readWorkspaceCatalog(repositoryRoot).observedProjectCatalog;
+        assert.deepEqual(
+            notesResponse.projects.find((candidate) => candidate.projectId === notesIdentity.project.projectId)?.configuredWorkspaceIds,
+            [notesEntry.id]
+        );
+        execFileSync("git", ["init", "--quiet", "--initial-branch=main", child]);
+        const independent = readWorkspaceCatalog(repositoryRoot).observedProjectCatalog;
+        assert.deepEqual(
+            independent.projects.find((candidate) => candidate.projectId === notesIdentity.project.projectId)?.configuredWorkspaceIds,
+            []
+        );
     } finally {
+        setControlApiLiveAgentCountsSource(null);
         setEnvironmentValue("HOME", previous.HOME);
         setEnvironmentValue("AUTODEV_CONFIG_DIR", previous.AUTODEV_CONFIG_DIR);
         setEnvironmentValue("AUTODEV_WORKSPACES_FILE", previous.AUTODEV_WORKSPACES_FILE);

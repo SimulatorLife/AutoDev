@@ -12982,6 +12982,7 @@ export interface operations {
                                 status: "available" | "invalid" | "unavailable";
                                 readonly projects: {
                                     projectId: string;
+                                    readonly configuredWorkspaceIds: string[];
                                     configuredRepositoryId?: string;
                                     readonly repositoryIds: string[];
                                     readonly checkouts: {

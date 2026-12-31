@@ -539,11 +539,17 @@ export function resolveProjectIdentities(checkoutPaths: readonly string[], optio
     if (checkoutPaths.length > MAX_PROJECT_RESOLUTION_PATHS) throw new ObservedProjectCatalogError("Project selection exceeds its resolution limit.");
     const catalog = readProjectCatalog(options, false);
     if (catalog.status === "invalid") throw new ObservedProjectCatalogError(catalog.reason);
-    return checkoutPaths.map((checkoutPath) => {
-        const selection = physicalSelectionRoot(checkoutPath);
-        const containing = catalog.status === "valid" ? containingObservedDirectory(selection, catalog.projects) : null;
-        return containing ?? identifyProject(selection);
-    });
+    const projects = catalog.status === "valid" ? catalog.projects : [];
+    return checkoutPaths.map((checkoutPath) => resolveProjectFromCatalog(checkoutPath, projects));
+}
+
+/**
+Resolve a selected path against an already read observation snapshot, without
+re-reading the catalogue or recording a new observation.
+*/
+export function resolveProjectFromCatalog(checkoutPath: string, projects: readonly ProjectIdentity[]): ProjectIdentity {
+    const selection = physicalSelectionRoot(checkoutPath);
+    return containingObservedDirectory(selection, projects) ?? identifyProject(selection);
 }
 
 function ensureSnapshotPath(directory: string, checkoutId: string): string {

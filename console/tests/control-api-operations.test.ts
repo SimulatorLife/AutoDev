@@ -437,6 +437,7 @@ test("workspace catalog reads and writes use their generated Incur operations", 
             projects: [
                 {
                     projectId: "project_0123456789abcdef",
+                    configuredWorkspaceIds: [],
                     repositoryIds: ["SimulatorLife/AutoDev"],
                     checkouts: [
                         {

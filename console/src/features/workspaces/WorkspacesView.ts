@@ -10,12 +10,19 @@ import { StatGrid } from "../../components/panels/DetailGrid.ts";
 import { ReconciliationNotice } from "../../components/status/ConvergenceBadge.ts";
 import { countValue, scopedCount } from "../../components/status/observed-count.ts";
 import { ResourceUnavailable } from "../../components/status/ResourceUnavailable.ts";
-import { StatusBadge } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { PathText } from "../../components/tables/PathText.ts";
 import { namedAfterVisible } from "../../components/ui/accessible-name.ts";
 import { ACTION_LINK_CLASS, ENTITY_LINK_CLASS, MONO_ID_CLASS, MONO_VALUE_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
-import { workspacePath, WORKSPACES_PATH } from "../../lib/routes.ts";
+import {
+    type ObservedProject,
+    type ObservedProjectCatalog,
+    workspaceDisplayLabel,
+    type WorkspaceDisplayRow,
+    workspaceDisplayRows
+} from "../../lib/observed-project-context.ts";
+import { observedProjectUsageHref, workspacePath, WORKSPACES_PATH } from "../../lib/routes.ts";
 import {
     workspaceApprovalBadgeLabel,
     workspaceApprovalBadgeVariant,
@@ -24,7 +31,6 @@ import {
 } from "./approval-status.ts";
 import { FINISHED_WORK_LABEL, WORKSPACE_DELIVERY_LABELS, workspaceConfigSaveNotice, type WorkspaceConfigSaveOutcome } from "./config.ts";
 import { LiveWorkspaceAvailabilityBadge } from "./LiveWorkspaceAvailabilityBadge.ts";
-import { type ObservedProjectCatalog, ObservedProjectsSection } from "./ObservedProjectsSection.ts";
 import { workspaceConfigBadgeLabel, workspaceConfigBadgeVariant } from "./workspace-health.ts";
 import { WorkspaceConfigForm } from "./WorkspaceConfigForm.ts";
 import { WorkspaceEnablementControl } from "./WorkspaceEnablementControl.ts";
@@ -97,13 +103,10 @@ it has no place on the path that renders the catalogue: the rows are on
 screen with their numbers still to come, and each one says so until the
 breakdown arrives.
 
-The observed projects are a fifth fact, and a read-only one: they are the
-checkouts this machine has seen, grouped by the logical project each of
-them belongs to. They come from a different authority than the configured
-catalogue, so they are rendered as their own section with their own state
--- and they stay visible when the configured catalogue cannot be read,
-because an invalid catalogue is a fact about the configuration and not
-about what was observed.
+Every workspace is one row, whether an operator configured it, the Runtime
+found it on this computer, or both. The Runtime decides which configured
+entries belong to a found folder. A row nobody configured carries no control.
+Either list can fail to load, and the page then still shows the other.
 */
 
 export interface WorkspacesViewProperties {
@@ -134,9 +137,7 @@ export interface WorkspacesViewProperties {
     /**
   The projects this machine has observed, read-only.
 
-  They are a different fact from the configured workspaces, from a
-  different authority, so they are rendered as their own section rather
-  than as another column of the configured table.
+  They retain independent authority and status even in the unified table.
   */
     readonly observedProjectCatalog: ObservedProjectCatalog;
     /**
@@ -207,6 +208,79 @@ function WorkspaceConfigCell({
     );
 }
 
+/**
+What a row says about the settings of the workspaces configured for it. A
+found folder nobody configured has none, and one folder can hold several.
+*/
+function configuredCells(
+    row: WorkspaceDisplayRow,
+    render: (workspace: ControlApiWorkspaceRecord) => React.ReactNode,
+    unconfiguredLabel: string
+): React.ReactNode {
+    if (row.configured.length === 0) return React.createElement("span", { className: MUTED_META_CLASS }, unconfiguredLabel);
+    return React.createElement(
+        "div",
+        { className: "flex flex-col gap-4" },
+        ...row.configured.map((workspace) => React.createElement(React.Fragment, { key: workspace.id }, render(workspace)))
+    );
+}
+
+function workspaceCheckout(checkout: ObservedProject["checkouts"][number]): React.ReactNode {
+    const branch = checkout.branch ?? (checkout.identityKind === "git" ? "Detached" : "No branch");
+    return React.createElement(
+        "li",
+        { key: checkout.checkoutId, className: MUTED_META_CLASS, "data-checkout-id": checkout.checkoutId },
+        React.createElement(PathText, { path: checkout.checkoutRoot }),
+        " · ",
+        React.createElement("span", null, branch)
+    );
+}
+
+function workspaceCheckouts(project: ObservedProject): React.ReactNode {
+    const list = React.createElement("ul", { className: "m-0 flex list-none flex-col gap-1 p-0" }, ...project.checkouts.map(workspaceCheckout));
+    if (project.checkouts.length <= 1) return list;
+    return React.createElement(
+        "details",
+        null,
+        React.createElement("summary", { className: `cursor-pointer ${MUTED_META_CLASS}` }, `${project.checkouts.length} checkouts`),
+        list
+    );
+}
+
+/**
+A configured workspace links to its own page. A found one has no page of its
+own, so its name links to its usage.
+*/
+function workspaceNames(row: WorkspaceDisplayRow): React.ReactNode {
+    if (row.project !== null && row.configured.length === 0) {
+        const name = workspaceDisplayLabel(row.project);
+        return React.createElement(
+            NavigationLink,
+            { href: observedProjectUsageHref(row.project.projectId), className: ENTITY_LINK_CLASS, "aria-label": `View usage for ${name}` },
+            React.createElement(PathText, { path: name, className: MONO_ID_CLASS })
+        );
+    }
+    return configuredCells(
+        row,
+        (workspace) =>
+            React.createElement(
+                NavigationLink,
+                { href: workspacePath(workspace.id), className: ENTITY_LINK_CLASS, "aria-label": `Open workspace ${workspace.id}` },
+                React.createElement(PathText, { path: workspace.id, className: MONO_ID_CLASS })
+            ),
+        ""
+    );
+}
+
+function workspaceIdentityCell(row: WorkspaceDisplayRow): React.ReactNode {
+    return React.createElement(
+        "div",
+        { className: "flex flex-col gap-1", "data-workspace-row": row.key },
+        workspaceNames(row),
+        row.project === null ? null : workspaceCheckouts(row.project)
+    );
+}
+
 export function WorkspacesView({
     workspaces,
     approvals,
@@ -218,6 +292,8 @@ export function WorkspacesView({
     saveOutcome,
     savedWorkspace
 }: WorkspacesViewProperties): React.JSX.Element {
+    const rows = workspaceDisplayRows(catalogFailure === undefined ? workspaces : [], observedProjectCatalog);
+    const unconfiguredLabel = catalogStatus === "valid" ? "Not configured" : "Settings unavailable";
     const enabledCount = workspaces.filter((w) => w.enabled).length;
     // An approval the Control API could not read is not an approval that was
     // refused: the row's badge says "Unavailable", and the card below the table
@@ -230,25 +306,13 @@ export function WorkspacesView({
         (status) => status === "active"
     );
     const approvedValue = countValue(approvedCount);
-    const columns: ColumnDef<DataTableFeatures, ControlApiWorkspaceRecord>[] = [
+    const columns: ColumnDef<DataTableFeatures, WorkspaceDisplayRow>[] = [
         {
             id: "id",
             header: "Workspace",
             // Wraps between `owner` and `name` instead of cutting cleanly at `/`
             // when narrow column widths require multi-line repository paths.
-            cell: ({ row: { original: ws } }) =>
-                React.createElement(
-                    NavigationLink,
-                    {
-                        href: workspacePath(ws.id),
-                        className: ENTITY_LINK_CLASS,
-                        "aria-label": `Open workspace ${ws.id}`
-                    },
-                    React.createElement(PathText, {
-                        path: ws.id,
-                        className: MONO_ID_CLASS
-                    })
-                ),
+            cell: ({ row: { original } }) => workspaceIdentityCell(original),
             meta: {
                 align: "path",
                 // The header needs 117px and the path wraps between `owner` and `name`,
@@ -262,7 +326,12 @@ export function WorkspacesView({
         {
             id: "configuration",
             header: "Configuration",
-            cell: ({ row: { original: ws } }) => React.createElement(WorkspaceConfigCell, { workspace: ws, revision, catalogStatus }),
+            cell: ({ row: { original } }) =>
+                configuredCells(
+                    original,
+                    (ws) => React.createElement(WorkspaceConfigCell, { workspace: ws, revision, catalogStatus }),
+                    unconfiguredLabel
+                ),
             meta: {
                 weight: 392
             }
@@ -270,26 +339,31 @@ export function WorkspacesView({
         {
             id: "playtestingApproval",
             header: "Playtesting Approval",
-            cell: ({ row: { original: ws } }) => {
-                const status = workspaceApprovalOf(approvals, ws.id);
-                return React.createElement(
-                    NavigationLink,
-                    {
-                        href: workspacePath(ws.id),
-                        // The name begins with the state the badge shows.
-                        //
-                        // The link's content is the approval's state, and a stated name
-                        // replaces the content: "Open playtesting approval for <workspace>"
-                        // said what the link did and never said whether the workspace was
-                        // approved, so the state was reachable by sight alone.
-                        "aria-label": namedAfterVisible(workspaceApprovalBadgeLabel(status), `Open playtesting approval for ${ws.id}`)
+            cell: ({ row: { original } }) =>
+                configuredCells(
+                    original,
+                    (ws) => {
+                        const status = workspaceApprovalOf(approvals, ws.id);
+                        return React.createElement(
+                            NavigationLink,
+                            {
+                                href: workspacePath(ws.id),
+                                // The name begins with the state the badge shows.
+                                //
+                                // The link's content is the approval's state, and a stated name
+                                // replaces the content: "Open playtesting approval for <workspace>"
+                                // said what the link did and never said whether the workspace was
+                                // approved, so the state was reachable by sight alone.
+                                "aria-label": namedAfterVisible(workspaceApprovalBadgeLabel(status), `Open playtesting approval for ${ws.id}`)
+                            },
+                            React.createElement(StatusBadge, {
+                                status: workspaceApprovalBadgeVariant(status),
+                                label: workspaceApprovalBadgeLabel(status)
+                            })
+                        );
                     },
-                    React.createElement(StatusBadge, {
-                        status: workspaceApprovalBadgeVariant(status),
-                        label: workspaceApprovalBadgeLabel(status)
-                    })
-                );
-            },
+                    unconfiguredLabel
+                ),
             meta: {
                 weight: 206
             }
@@ -297,11 +371,22 @@ export function WorkspacesView({
         {
             id: "availability",
             header: "Availability",
-            cell: ({ row: { original: ws } }) =>
-                React.createElement(LiveWorkspaceAvailabilityBadge, {
-                    workspaceId: ws.id,
-                    initialAvailability: ws.runtime
-                }),
+            cell: ({ row: { original } }) =>
+                original.project === null
+                    ? configuredCells(
+                          original,
+                          (ws) =>
+                              React.createElement(LiveWorkspaceAvailabilityBadge, {
+                                  workspaceId: ws.id,
+                                  initialAvailability: ws.runtime
+                              }),
+                          NOT_OBSERVED_LABEL
+                      )
+                    : React.createElement(LiveWorkspaceAvailabilityBadge, {
+                          workspaceId: original.project.projectId,
+                          initialAvailability: original.configured[0]?.runtime ?? { status: NOT_OBSERVED_STATUS },
+                          requiresExplicitEvidence: true
+                      }),
             meta: {
                 // The badge needs 78px for "Unknown" and 34px more for the badge's
                 // own chrome -- the padding, the border and the state dot -- and the cell
@@ -320,10 +405,10 @@ export function WorkspacesView({
             // row asks the shared reading for its own number. The cell starts in
             // the pending state rather than in a zero: a number that has not
             // arrived is not a measurement of no requests.
-            cell: ({ row: { original: ws } }) => React.createElement(WorkspaceRequestCell, { workspaceId: ws.id }),
+            cell: ({ row: { original } }) => React.createElement(WorkspaceRequestCell, { workspaceId: original.key }),
             meta: {
                 headerHelp:
-                    "Requests from the project whose checkout root exactly matches this workspace’s configured local path, in the last 24 hours. Requests without that exact match are not attributed to this row.",
+                    "Requests from this workspace's folder in the last 24 hours. Unknown when no folder on this computer matches the workspace.",
                 // The label needs 71px and its help marker 16px more, and the cell adds
                 // 32px of shared inset, so 125px is the floor. At 118 the marker fell to
                 // a line of its own under the label it explains, and the header row grew
@@ -335,19 +420,19 @@ export function WorkspacesView({
     ];
 
     const workspaceTable = React.createElement(WorkspaceRequestTelemetryProvider, {
-        workspaces,
-        observedProjectCatalog,
-        children: React.createElement<DataTableProperties<ControlApiWorkspaceRecord>>(DataTable, {
-            data: workspaces,
+        projectTargets: rows.map((row) => [row.key, row.project?.projectId ?? null] as const),
+        children: React.createElement<DataTableProperties<WorkspaceDisplayRow>>(DataTable, {
+            data: rows,
             columns,
-            keyExtractor: (w: ControlApiWorkspaceRecord) => w.id,
-            emptyMessage: "No workspaces are configured."
+            keyExtractor: (row: WorkspaceDisplayRow) => row.key,
+            emptyMessage:
+                catalogStatus === "valid" && observedProjectCatalog.status === "available" ? "No workspaces yet." : "No workspaces could be read."
         })
     });
 
     const statGrid = React.createElement(
         StatGrid,
-        { columns: 3 },
+        { columns: 2 },
         React.createElement(StatCard, {
             title: "Enabled Workspaces",
             value: enabledCount,
@@ -357,10 +442,6 @@ export function WorkspacesView({
             title: "Approved for Playtesting",
             value: approvedValue,
             subtitle: approvedCount.observed ? "Workspaces with a grant in force" : "Approval state unavailable"
-        }),
-        React.createElement(StatCard, {
-            title: "Tenancy Model",
-            value: "Single-user"
         })
     );
     const configuredWorkspaces = React.createElement(
@@ -373,8 +454,9 @@ export function WorkspacesView({
             {
                 className: SECTION_HEADING_CLASS
             },
-            "Configured Workspaces"
+            "Workspaces"
         ),
+
         workspaceTable
     );
     // A catalogue nobody read is shown as the failure it is, rather than as
@@ -382,7 +464,12 @@ export function WorkspacesView({
     const operatorContent =
         catalogFailure === undefined
             ? React.createElement(React.Fragment, null, statGrid, configuredWorkspaces)
-            : React.createElement(ResourceUnavailable, catalogFailure);
+            : React.createElement(
+                  React.Fragment,
+                  null,
+                  React.createElement(ResourceUnavailable, catalogFailure),
+                  rows.length > 0 ? workspaceTable : null
+              );
 
     return React.createElement(
         PageBody,
@@ -396,10 +483,15 @@ export function WorkspacesView({
             }
         },
         operatorContent,
-        // The observed projects are their own section, and they are rendered
-        // whatever the configured catalogue says: an invalid configured
-        // catalogue is a fact about the configuration, not about what was
-        // observed on this machine.
-        React.createElement(ObservedProjectsSection, { catalog: observedProjectCatalog })
+        observedProjectCatalog.status === "available"
+            ? null
+            : React.createElement(ResourceUnavailable, {
+                  title: "Some workspaces may be missing",
+                  code: "project_list_" + observedProjectCatalog.status,
+                  message:
+                      observedProjectCatalog.status === "invalid"
+                          ? "The list of folders found on this computer contains invalid data."
+                          : "The list of folders found on this computer could not be read."
+              })
     );
 }

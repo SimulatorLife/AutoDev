@@ -165,6 +165,7 @@ test("the task page is the session page with the task's record and its parent se
                 projects: [
                     {
                         projectId: "historical_task_project",
+                        configuredWorkspaceIds: [],
                         repositoryIds: [],
                         checkouts: [
                             {

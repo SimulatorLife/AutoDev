@@ -4405,7 +4405,7 @@ test("UsageView auto-submits the single Active Sessions scope and stages histori
     assert.match(activeSessions, /name="range"/);
     assert.match(activeSessions, /data-submit-on-change="true"/);
     assert.doesNotMatch(activeSessions, /<button\b/);
-    assert.match(activeSessions, /Project, provider, model, role, and skill filters do not narrow live session state\./);
+    assert.match(activeSessions, /Workspace, provider, model, role, and skill filters do not narrow live session state\./);
 
     const historical = renderToStaticMarkup(
         React.createElement(UsageView, {
@@ -12244,6 +12244,7 @@ test("the workspace catalog fetcher returns the canonical Incur operation result
             projects: [
                 {
                     projectId: "project_0123456789abcdef",
+                    configuredWorkspaceIds: [],
                     repositoryIds: ["SimulatorLife/AutoDev"],
                     checkouts: [
                         {

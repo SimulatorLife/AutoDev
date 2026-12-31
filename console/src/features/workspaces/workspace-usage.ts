@@ -1,10 +1,9 @@
-import type { ControlApiWorkspaceRecord, UsageWorkspaceRequestSource } from "@simulatorlife/autodev-core";
+import type { UsageWorkspaceRequestSource } from "@simulatorlife/autodev-core";
 import React from "react";
 
 import { LoadingSpinner } from "../../components/status/LoadingSpinner.ts";
 import { NOT_OBSERVED_VALUE } from "../../components/status/StatusBadge.ts";
 import { MUTED_META_CLASS, NUMERIC_VALUE_CLASS } from "../../components/ui/text-classes.ts";
-import { configuredWorkspaceProjectIds, type ObservedProjectCatalog } from "../../lib/observed-project-context.ts";
 
 /**
 What the Usage telemetry says about one workspace's logical requests.
@@ -72,17 +71,8 @@ The breakdown is the whole-product one, read once for the page rather than
 per workspace: one query answers every workspace, which is what keeps this
 surface affordable.
 */
-export function workspaceRequestLookup(
-    source: UsageWorkspaceRequestSource,
-    workspaces: readonly Pick<ControlApiWorkspaceRecord, "id" | "localPath">[],
-    catalog: ObservedProjectCatalog
-): WorkspaceRequestLookup {
-    const readings = new Map<string, WorkspaceRequestReading>();
-    const projectIds = configuredWorkspaceProjectIds(workspaces, catalog);
-    for (const workspace of workspaces) {
-        readings.set(workspace.id, workspaceRequestReading(source, projectIds.get(workspace.id) ?? null));
-    }
-    return readings;
+export function projectRequestLookup(source: UsageWorkspaceRequestSource, targets: ReadonlyMap<string, string | null>): WorkspaceRequestLookup {
+    return new Map(Array.from(targets, ([id, projectId]) => [id, workspaceRequestReading(source, projectId)]));
 }
 
 /**

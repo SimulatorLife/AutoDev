@@ -1027,7 +1027,7 @@ test("native ChatGPT session renders direct MCP activity, measured child usage, 
                 endDate: "2026-12-07"
             })
         );
-        assert.match(overviewMarkup, /ProjectA → ProjectB/u);
+        assert.match(overviewText, /ProjectA → ProjectB/u);
         assert.match(overviewMarkup, /startDate=2026-12-01/u);
         assert.doesNotMatch(overviewMarkup, /Session tokens/u);
 
@@ -1317,7 +1317,7 @@ test("UsagePage Active Sessions loads nativeTaskScopes and degrades independentl
         assert.match(observedMarkup, /data-session-native-tasks="sess-liv…4455">1 active<\/span>/u);
         assert.match(
             observedMarkup.replaceAll(/<[^>]+>/gu, ""),
-            /commands \/ test — 1 working \(last reported\); role: validator; project: owner\/repository; session: sess-liv…4455/u
+            /commands \/ test — 1 working \(last reported\); role: validator; workspace: owner\/repository; session: sess-liv…4455/u
         );
 
         fetchMock.mock.mockImplementation(async (input: RequestInfo | URL) => {

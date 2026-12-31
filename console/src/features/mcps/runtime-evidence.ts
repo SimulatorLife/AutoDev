@@ -61,7 +61,7 @@ function scopeAttributionLinks(
         null,
         "role: ",
         role === null || role.length === 0 ? NOT_OBSERVED_LABEL : React.createElement(EntityLink, { href: agentDetailHref(role) }, role),
-        "; project: ",
+        "; workspace: ",
         workspace === null ? NOT_OBSERVED_LABEL : workspace,
         "; session: ",
         sessionId === null ? NOT_OBSERVED_LABEL : React.createElement(EntityLink, { href: sessionHref }, sessionLabel)
@@ -235,7 +235,7 @@ export function McpNativeTaskEvidence({
         React.createElement(
             "p",
             { className: MUTED_META_CLASS },
-            "Gateway-wide retained Task status, not confirmed execution or historical totals. Backend loss can remove retained evidence without proving completion. Scoped counts reflect the original admitted invocation's verified server, tool, role, project and Runtime session."
+            "Gateway-wide retained Task status, not confirmed execution or historical totals. Backend loss can remove retained evidence without proving completion. Scoped counts reflect the original admitted invocation's verified server, tool, role, workspace and Runtime session."
         ),
         counts && taskScopes
             ? React.createElement(

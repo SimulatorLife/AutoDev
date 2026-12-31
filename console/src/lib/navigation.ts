@@ -73,7 +73,7 @@ const CANONICAL_SECTION_PURPOSE = {
     Usage: "Active runtime sessions and OpenTelemetry request, token, cost, latency, and trace telemetry.",
     Evaluations: "Retained evaluation results, metric breakdowns, and linked OpenTelemetry traces.",
     Playtesting: "Workspace-scoped playtest sessions, recorded episodes, analyst findings, and matched comparisons.",
-    Workspaces: "Configured repository workspaces, execution scope, playtesting target approvals, and aggregate request usage.",
+    Workspaces: "The repositories and folders agents work in, their settings, playtesting approvals and recent requests.",
     GitHub: "Repository workflow definitions, cron schedules, and GitHub Actions runs."
 } as const satisfies Record<CanonicalNavSection, string>;
 

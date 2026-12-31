@@ -1,6 +1,7 @@
 import { type APIRequestContext, expect, type Locator, type Page, test } from "@playwright/test";
 
 import { expectNotObserved, waitForPageContent } from "./acceptance-helpers.ts";
+import { WORKSPACE_USAGE_FIXTURE } from "./workspace-usage-fixture-contract.ts";
 
 const NOT_OBSERVED = "Unknown";
 const FIXTURE_BASE_URL = `http://127.0.0.1:${process.env.AUTODEV_PLAYTEST_FIXTURE_PORT ?? "4311"}`;
@@ -8,7 +9,6 @@ const USAGE_FIXTURE_BASE_URL = `http://127.0.0.1:${process.env.AUTODEV_OPENLIT_U
 const SCOPE_LABEL = "Usage scope";
 const TIME_RANGE_LABEL = "Time range";
 const SCOPE_OPTIONS = ["Active sessions", "Last 24 hours", "Last 7 days", "Last 30 days", "Last 90 days", "Custom range"];
-const OBSERVED_WORKSPACE = "fixture/game";
 const LISTED_ATTEMPT_WORKSPACE = "fixture/listed-attempt";
 const LISTED_ATTEMPT_SPAN_ID = "a1a1a1a100000001";
 const LOGICAL_REQUESTS = "12";
@@ -218,7 +218,9 @@ test("the filters tell an observed dimension from an unobserved one", async ({ p
     // observed and is usable.
     const workspace = page.locator('select[name="workspace"]');
     await expect(workspace).toHaveAttribute("data-filter-options-observed", "true");
-    await expect(workspace.locator("option")).toHaveText(["All", OBSERVED_WORKSPACE]);
+    await expect(workspace.locator("option")).toHaveText(["All", WORKSPACE_USAGE_FIXTURE.workspaceId]);
+    // The control shows the name and submits the exact ID the source uses.
+    await expect(workspace.locator("option").nth(1)).toHaveAttribute("value", WORKSPACE_USAGE_FIXTURE.projectId);
 
     // The other dimensions were not reported. Their controls say which of the
     // two they are and cannot be used, instead of offering an empty list that

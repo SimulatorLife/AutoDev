@@ -104,7 +104,7 @@ import {
     recentSessionsResponse,
     sessionDiagnosticsReport
 } from "./session-diagnostics-fixture.ts";
-import { WORKSPACE_USAGE_FIXTURE } from "./workspace-usage-fixture-contract.ts";
+import { FOUND_WORKSPACE_FIXTURE, WORKSPACE_USAGE_FIXTURE } from "./workspace-usage-fixture-contract.ts";
 
 /**
 The vocabulary the fixture speaks in.
@@ -4861,6 +4861,7 @@ const server = createServer(async (request: IncomingMessage, response: ServerRes
                 projects: [
                     {
                         projectId: WORKSPACE_USAGE_FIXTURE.projectId,
+                        configuredWorkspaceIds: [workspaceConfig.id],
                         repositoryIds: [workspaceConfig.id],
                         checkouts: [
                             {
@@ -4870,6 +4871,12 @@ const server = createServer(async (request: IncomingMessage, response: ServerRes
                                 identityKind: "git"
                             }
                         ]
+                    },
+                    {
+                        projectId: FOUND_WORKSPACE_FIXTURE.projectId,
+                        configuredWorkspaceIds: [],
+                        repositoryIds: [FOUND_WORKSPACE_FIXTURE.repositoryId],
+                        checkouts: FOUND_WORKSPACE_FIXTURE.checkouts
                     }
                 ]
             }

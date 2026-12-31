@@ -70,10 +70,10 @@ export type WorkspaceConfigHealth = z.infer<typeof workspaceConfigHealthSchema>;
 /**
 What the runtime currently reports for one workspace.
 
-`not-observed` means the runtime reported no live-agent source at all, so
-the workspace's activity is unknown. `observed` means the source answered:
-`liveAgents` is then a measured count, and a workspace the source did not
-list has zero live agents rather than an unknown state. This is the same
+`not-observed` means the live-agent source or the evidence for a verified
+physical workspace's activity is absent. `observed` means the source answered
+with a measured count. A configured identity without a physical association
+retains the configured-source count semantics, including zero. This is the same
 distinction the Agents and Providers surfaces make, and it is the only
 honest one: an idle workspace and an unobserved workspace are different
 facts.

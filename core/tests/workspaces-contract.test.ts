@@ -72,6 +72,7 @@ test("workspaces contract validates configuration health and strict not-observed
             projects: [
                 {
                     projectId: "project_0123456789abcdef",
+                    configuredWorkspaceIds: [],
                     repositoryIds: ["owner/repo"],
                     checkouts: [
                         {
