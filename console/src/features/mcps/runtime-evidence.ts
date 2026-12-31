@@ -299,7 +299,7 @@ export function McpServerNativeTaskActivity({
             ? renderNativeTaskScopeList(serverScopes, false, "Retained native Task scopes")
             : isPartial
               ? null
-              : React.createElement("p", { className: MUTED_META_CLASS }, "No retained native Tasks observed for this server.");
+              : React.createElement("p", { className: MUTED_META_CLASS }, "No background tasks recorded for this server.");
     return React.createElement(
         "div",
         {
@@ -328,7 +328,7 @@ export function McpServerNativeTaskActivity({
                       : null,
                   serverScopeContent
               )
-            : React.createElement("p", { className: MUTED_META_CLASS }, "Retained native Task evidence is not observed for this gateway publication.")
+            : React.createElement("p", { className: MUTED_META_CLASS }, "Background task records are unavailable from this gateway.")
     );
 }
 
@@ -468,7 +468,7 @@ The Runtime's own evidence about one server.
 
 Every number here is a count the Runtime recorded. The page does not derive
 a verdict from the declaration and does not present the declaration as
-evidence: a server that was declared but never reached says "Not observed",
+evidence: a server that was declared but never reached says "Unknown",
 and only a server the Runtime has seen reports counts.
 
 `observationAvailable` separates the two ways there can be no evidence: the
@@ -489,13 +489,9 @@ export function McpRuntimeEvidence({
             { className: FLEX_COLUMN_DETAILS_CLASS },
             React.createElement(StatusBadge, {
                 status: NOT_OBSERVED_STATUS,
-                label: "Runtime evidence: Not observed"
+                label: "Server activity: Unknown"
             }),
-            React.createElement(
-                "p",
-                { className: MUTED_META_CLASS },
-                "The Runtime's observation could not be read. Nothing is claimed about this server until the Runtime reports what it has seen."
-            )
+            React.createElement("p", { className: MUTED_META_CLASS }, "This server's status could not be read, so nothing is claimed about it.")
         );
     }
     if (!evidence) {
@@ -504,13 +500,9 @@ export function McpRuntimeEvidence({
             { className: FLEX_COLUMN_DETAILS_CLASS },
             React.createElement(StatusBadge, {
                 status: NOT_OBSERVED_STATUS,
-                label: "Runtime evidence: Not observed"
+                label: "Server activity: Unknown"
             }),
-            React.createElement(
-                "p",
-                { className: MUTED_META_CLASS },
-                "The Runtime has not observed this server. A declaration is not a reached server: the runtime evidence appears once the server has been seen in a session."
-            )
+            React.createElement("p", { className: MUTED_META_CLASS }, "No session has used this server yet. Its activity appears here once one does.")
         );
     }
     const initAttempts = evidence.initAttempts === null ? NOT_OBSERVED_VALUE : String(evidence.initAttempts);
@@ -553,12 +545,8 @@ export function McpObservedTools({
     return React.createElement(
         "div",
         { className: "mt-4" },
-        React.createElement("h4", { className: SECTION_HEADING_CLASS }, "Observed tool calls"),
-        React.createElement(
-            "p",
-            { className: `mb-2 ${MUTED_META_CLASS}` },
-            "Tools the Runtime has observed being called on this server. This is what was seen in use, not the server's full tool inventory."
-        ),
+        React.createElement("h4", { className: SECTION_HEADING_CLASS }, "Tools used"),
+        React.createElement("p", { className: `mb-2 ${MUTED_META_CLASS}` }, "Tools that have been called on this server, not everything it offers."),
         React.createElement(
             "dl",
             { className: "grid grid-cols-1 gap-2 sm:grid-cols-2" },

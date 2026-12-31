@@ -12,7 +12,7 @@ const LSP_SERVER = "lsp";
 const ANTIGRAVITY_SERVER = "antigravity-cli";
 const DOCS_SERVER = "openaiDeveloperDocs";
 const FIXTURE_BASE_URL = `http://127.0.0.1:${process.env.AUTODEV_PLAYTEST_FIXTURE_PORT ?? "4311"}`;
-const NOT_OBSERVED = "Not observed";
+const NOT_OBSERVED = "Unknown";
 const NOT_CALLED_SINCE_GATEWAY_START = "Not called since gateway start";
 const CONNECTED_CLAIM = /^Connected$/u;
 
@@ -183,7 +183,7 @@ test("MCPs keeps the declared default state, the missing declaration and the con
     const observedSummary = page
         .locator("[data-stat-grid]")
         .locator("dl")
-        .filter({ has: page.getByText("Observed Servers", { exact: true }) });
+        .filter({ has: page.getByText("Servers Reached", { exact: true }) });
     await expect(observedSummary).toContainText("1");
     const healthSummary = page
         .locator("[data-stat-grid]")
@@ -297,11 +297,11 @@ test("the MCP tabs that need a live session or runtime evidence say that they ha
 
     // This server has never been seen in a session, so the Runtime has no
     // evidence for it and the tabs say so instead of inventing a connection.
-    await assertTabIsUnobserved(page, "connection-health", "Runtime evidence: Not observed");
-    await assertTabIsUnobserved(page, "resources", "Resources inventory: Not observed");
-    await assertTabIsUnobserved(page, "prompts", "Prompts inventory: Not observed");
-    await assertTabIsUnobserved(page, "activity", "Runtime evidence: Not observed");
-    await assertTabIsUnobserved(page, "errors-logs", "Runtime evidence: Not observed");
+    await assertTabIsUnobserved(page, "connection-health", "Server activity: Unknown");
+    await assertTabIsUnobserved(page, "resources", "Resources inventory: Unknown");
+    await assertTabIsUnobserved(page, "prompts", "Prompts inventory: Unknown");
+    await assertTabIsUnobserved(page, "activity", "Server activity: Unknown");
+    await assertTabIsUnobserved(page, "errors-logs", "Server activity: Unknown");
 
     // The Tools tab projects an allowlist, never a live inventory, and the
     // projection it has is not observed either -- so it says so instead of
@@ -309,7 +309,7 @@ test("the MCP tabs that need a live session or runtime evidence say that they ha
     await page.goto(`/mcps/${LSP_SERVER}?tab=tools`);
     await expect(page.locator('[data-section="mcp-tools"]')).toBeVisible();
     await expect(page.locator('[data-tool-allowlist-projection="unknown"]')).toBeVisible();
-    await expect(page.getByText("The Tools capability projection was not observed; the configured tool allowlist cannot be read.")).toBeVisible();
+    await expect(page.getByText("The configured tool allowlist could not be read.")).toBeVisible();
     await expect(page.locator("[data-enumerated-tool-count]")).toHaveCount(0);
     await expect(page.getByRole("link", { name: "lsp_goto_definition" })).toHaveCount(0);
 });
@@ -431,12 +431,12 @@ test("the MCP detail reports the runtime's evidence for a server it has observed
     await expect(page.getByText("Runtime health: ready")).toBeVisible();
     await expect(page.getByText("2026-10-22T12:00:00.000Z")).toBeVisible();
     await expect(page.getByText("Initialization attempts")).toBeVisible();
-    await expect(page.getByText("Runtime evidence: Not observed")).toHaveCount(0);
+    await expect(page.getByText("Server activity: Unknown")).toHaveCount(0);
 
     // The activity is the Runtime's own count of what it saw.
     await page.goto(`/mcps/${DOCS_SERVER}?tab=activity`);
     await expect(page.locator('[data-section="mcp-activity"]')).toBeVisible();
-    await expect(page.getByText("Observed calls")).toBeVisible();
+    await expect(page.getByText("Calls")).toBeVisible();
     // The role the server was seen in, both as the summary and as its own row.
     await expect(page.locator('[data-section="mcp-activity"]').locator("dd", { hasText: "orchestrator" })).toBeVisible();
     await expect(page.locator('[data-section="mcp-activity"]').locator("dt", { hasText: "orchestrator" })).toBeVisible();
@@ -445,7 +445,7 @@ test("the MCP detail reports the runtime's evidence for a server it has observed
     // the page keeps them apart from the configured allowlist.
     await page.goto(`/mcps/${DOCS_SERVER}?tab=tools`);
     await expect(page.locator('[data-section="mcp-tools"]')).toBeVisible();
-    await expect(page.getByText("Observed tool calls")).toBeVisible();
+    await expect(page.getByText("Tools used")).toBeVisible();
     await expect(page.getByText("search_docs")).toBeVisible();
     await expect(page.getByRole("heading", { name: "Configured tool allowlist" })).toBeVisible();
 });
@@ -466,8 +466,9 @@ test("the MCP detail shows the applied configuration and the runtime's verdict o
     // reconciliation panel, with both generations on it. The labels are matched
     // exactly, because the panel's explanation names the desired generation too.
     await expect(page.locator('[data-feature="reconciliation"]')).toBeVisible();
-    await expect(page.getByText("Desired generation", { exact: true })).toBeVisible();
-    await expect(page.getByText("Observed generation", { exact: true })).toBeVisible();
+    await page.getByText("Versions and history", { exact: true }).click();
+    await expect(page.getByText("Saved version", { exact: true })).toBeVisible();
+    await expect(page.getByText("Version in use", { exact: true })).toBeVisible();
 
     // A server the Runtime did not publish says so, rather than borrowing the
     // configuration of the server that was published.
@@ -501,7 +502,8 @@ test("the MCP configuration tab edits the canonical declaration and reports what
     // projection and reported what it published.
     await expect(page.getByText(EDITED_DOCS_URL)).toBeVisible();
     await expect(page.locator('[data-feature="reconciliation"]')).toBeVisible();
-    await expect(page.getByText("Desired generation", { exact: true })).toBeVisible();
+    await page.getByText("Versions and history", { exact: true }).click();
+    await expect(page.getByText("Saved version", { exact: true })).toBeVisible();
 });
 
 test("the MCP configuration tab refuses a write against a declaration that moved under it", async ({ page, request }) => {

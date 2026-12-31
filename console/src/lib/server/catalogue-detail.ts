@@ -120,7 +120,7 @@ export function catalogueDetailOutcome(options: {
         kind: "unavailable",
         title,
         code: options.unobservedCode,
-        message: options.observation.reason ?? `The ${options.source} was not observed, so its contents could not be read.`,
+        message: options.observation.reason ?? `The ${options.source} is unavailable, so its contents could not be read.`,
         hint: `Nothing was read, so nothing is known about the ${options.source}. The read has to answer before the Console can say what it holds.`
     };
 }

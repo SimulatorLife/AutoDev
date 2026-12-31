@@ -10,10 +10,10 @@ The live agent count, read as the label and the value it carries.
 
 The list page renders the pair as one string ("Active instances: Not
 observed") and the detail page as a definition list -- an "Active instances"
-term beside a "Not observed" value -- so the assertion has to accept both
+term beside a "Unknown" value -- so the assertion has to accept both
 shapes rather than one of them.
 */
-const ACTIVE_INSTANCES_NOT_OBSERVED = /Active instances:? ?\u{2013}Not observed/u;
+const ACTIVE_INSTANCES_NOT_OBSERVED = /Active instances:? ?\u{2013}Unknown/u;
 const SKILL_SOURCE_PATTERN = /Review a diff for defects\./u;
 const PROMPT_SOURCE_PATTERN = /Review the pending diff and report what changed\./u;
 
@@ -35,7 +35,6 @@ test("the Agents list keeps the enabled agent apart from the one the Runtime cou
 
     const agentStats = page.locator(STAT_GRID);
     await expect(agentStats.getByText("Ready Agents", { exact: true })).toBeVisible();
-    await expect(agentStats.getByText("Converged Agents", { exact: true })).toBeVisible();
     await expect(agentStats.getByText("In-Flight Requests", { exact: true })).toBeVisible();
     await expect(agentStats.getByText("Active Agent Instances", { exact: true })).toBeVisible();
 
@@ -104,7 +103,7 @@ test("the Prompts list shows the canonical commands and the role prompts", async
     expect(await doesDocumentFitViewport(page)).toBe(true);
 });
 
-test("the agent detail shows the agent's own configuration and its convergence", async ({ page }) => {
+test("the agent detail shows the agent's own configuration and applied settings", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/agents/default");
 
@@ -117,12 +116,11 @@ test("the agent detail shows the agent's own configuration and its convergence",
     await expectNotObserved(page.locator('[data-live-agent-role="default"]'));
 
     await expect(page.locator('[data-section="agent-reconciliation"]')).toBeVisible();
-    await expect(page.getByText("Convergence", { exact: true })).toBeVisible();
     // The reconciliation is the Runtime's own verdict on this agent, and the
     // generations behind it -- not a restatement of the configuration.
     await expect(page.getByText("The agent matches the canonical source.")).toBeVisible();
-    await expect(page.locator('[data-field="desired-generation"]')).toHaveText("agent-default");
-    await expect(page.locator('[data-field="observed-generation"]')).toHaveText("agent-default");
+    await expect(page.locator('[data-field="saved-version"]')).toHaveText("agent-default");
+    await expect(page.locator('[data-field="version-in-use"]')).toHaveText("agent-default");
     // The role prompt is the agent's own source, under its own heading and in
     // a block that names itself.
     await expect(page.getByRole("heading", { name: "System prompt", exact: true })).toBeVisible();

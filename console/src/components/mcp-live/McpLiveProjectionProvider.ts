@@ -85,7 +85,7 @@ export function McpLiveProjectionProvider({ initial, children }: McpLiveProjecti
                       className: "text-sm text-warning",
                       "data-live-projection-state": "stale"
                   },
-                  `MCP activity is stale: ${reading.message} Last observed ${reading.projection.observedAt}.`
+                  `MCP activity is stale: ${reading.message} Last updated ${reading.projection.observedAt}.`
               )
             : null,
         children

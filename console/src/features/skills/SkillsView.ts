@@ -45,7 +45,7 @@ export interface SkillTelemetry {
   */
     readonly observed: boolean;
     /**
-  What was observed for each skill, by name.
+  What happened for each skill, by name.
   */
     readonly bySkill: ReadonlyMap<string, SkillObservation>;
 }
@@ -133,7 +133,7 @@ function skillEmptyMessage(sourceValidity: boolean | null, isNarrowed: boolean):
         return "RuleSync `.rulesync/skills/` is invalid; no catalog was projected.";
     }
     if (sourceValidity === null) {
-        return "RuleSync `.rulesync/skills/` was not observed.";
+        return "The skills folder `.rulesync/skills/` could not be read.";
     }
     if (isNarrowed) {
         // Not "no skills configured": the catalogue holds them, and the role is
@@ -159,7 +159,7 @@ function observedCountLabel(count: number | null, noun: string): string {
 What the Runtime has observed about one skill.
 
 A skill with no observation says so once, rather than twice: "Not
-observed · Not observed" reads like two facts where there is one.
+observed · Unknown" reads like two facts where there is one.
 
 The failure count is stated beside the uses because they are different
 facts: a skill whose reads all failed was tried and did not work, which is
@@ -312,7 +312,7 @@ function observedStatCards(isObserved: boolean, use: number | null, failures: nu
             subtitle: use !== null && isObserved ? "SKILL.md reads delivered to an agent" : "Awaiting OTel evidence"
         }),
         React.createElement(StatCard, {
-            title: "Observed Failures",
+            title: "Failures",
             value: failures !== null && isObserved ? failures : NOT_OBSERVED_VALUE,
             subtitle: failures !== null && isObserved ? "SKILL.md reads that failed" : "Awaiting OTel evidence"
         })
@@ -503,7 +503,7 @@ export function SkillsView({
                         className: CALLOUT_WARNING_CLASS,
                         role: "status"
                     },
-                    "RuleSync `.rulesync/skills/` has not been observed."
+                    "The skills folder `.rulesync/skills/` has not been read."
                 )
               : null,
         React.createElement(

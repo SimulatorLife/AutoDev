@@ -233,10 +233,10 @@ const TOKEN_FORMATTER = new Intl.NumberFormat("en-US", {
     notation: "compact",
     maximumFractionDigits: 1
 });
-const NO_FAILURES_MESSAGE = "No tool call failed in this session's observed rollouts.";
-const NO_EVENTS_MESSAGE = "No router event was observed for this session in the router logs.";
-const NO_ITEMS_MESSAGE = "No rollout item was observed for this session.";
-const NO_SPANS_MESSAGE = "No span was observed for this session in the telemetry store.";
+const NO_FAILURES_MESSAGE = "No tool call failed in this session.";
+const NO_EVENTS_MESSAGE = "No router event was recorded for this session in the router logs.";
+const NO_ITEMS_MESSAGE = "No rollout item was recorded for this session.";
+const NO_SPANS_MESSAGE = "No span was recorded for this session in the telemetry store.";
 
 function count(value: number | null): string {
     return value === null ? NOT_OBSERVED_LABEL : COUNT_FORMATTER.format(value);
@@ -522,10 +522,10 @@ has: an open rollout turn, or a native session's last observed event.
 */
 function liveState(report: SessionDiagnosticsReport, rootId: string | undefined, now: number): string {
     const pin = scopedSessionPin(report);
-    if (pin && report.threads.length === 0) return pin.closedAt ? "End observed" : NOT_OBSERVED_LABEL;
+    if (pin && report.threads.length === 0) return pin.closedAt ? "Ended" : NOT_OBSERVED_LABEL;
     const native = ownNativeSession(report);
     if (!native) return report.live?.openThreads.some((thread) => thread.id === rootId) === true ? "Open turn" : "Not running";
-    if (native.endedAt) return "End observed";
+    if (native.endedAt) return "Ended";
     if (isNativeToolCallInFlight(native.lastEvent, native.lastObservedAt, now)) return "Tool call in flight";
     if (native.lastEvent === "tool_start" || native.lastEvent === "tool_stop") return "No tool call in flight";
     return NOT_OBSERVED_LABEL;
@@ -633,13 +633,13 @@ function renderContextHeader(report: SessionDiagnosticsReport, now: number, stat
         React.createElement(
             DetailValue,
             { label: "Started" },
-            lifecycleInstant("Started", started, { value: native?.firstObservedAt, note: "First observed activity" })
+            lifecycleInstant("Started", started, { value: native?.firstObservedAt, note: "First activity" })
         ),
         React.createElement(
             DetailValue,
             { label: "Ended" },
             ended === undefined && lastActivity !== undefined
-                ? lifecycleInstant("Ended", undefined, { value: lastActivity, note: "Last observed activity; no end reported" })
+                ? lifecycleInstant("Ended", undefined, { value: lastActivity, note: "Last activity; no end reported" })
                 : React.createElement(InstantDisplay, { value: ended, label: "Ended" })
         ),
         ...renderHostVersionFields(report, transcript, root?.cliVersion),
@@ -763,13 +763,7 @@ function renderAlerts(report: SessionDiagnosticsReport): React.JSX.Element[] {
         // The session page renders this only when the session has usage to
         // show, so the note explains the empty session metrics rather than
         // announcing that nothing was ever recorded.
-        alerts.push(
-            React.createElement(
-                "p",
-                { className: MUTED_BODY_CLASS, role: "status" },
-                "No rollout or retained native lifecycle observation was recorded for this session ID."
-            )
-        );
+        alerts.push(React.createElement("p", { className: MUTED_BODY_CLASS, role: "status" }, "Nothing was recorded for this session ID."));
     }
     const drift = report.live?.drift ?? null;
     if (drift && drift.differing.length > 0) {
@@ -1042,7 +1036,7 @@ function routerTurnStats(aggregates: SessionDiagnosticsReport["aggregates"], est
         React.createElement(StatCard, {
             title: "Turns",
             value: count(aggregates.threadCount === 0 ? null : aggregates.turnsTotal),
-            subtitle: aggregates.threadCount === 0 ? "No session rollout was observed" : `${count(aggregates.gapsCount)} gap(s) of 60s or more`
+            subtitle: aggregates.threadCount === 0 ? "No transcript found" : `${count(aggregates.gapsCount)} gap(s) of 60s or more`
         }),
         React.createElement(StatCard, {
             title: "Estimated cost",
@@ -1122,8 +1116,8 @@ function childSessionHref(state: SessionDiagnosticsViewState, childSessionId: st
     return usageScopeHref({ kind: "session", sessionId: childSessionId }, state, { tab, spanOffset: 0, eventsOffset: 0, itemsOffset: 0 });
 }
 
-const FIRST_OBSERVED_LABEL = "First observed";
-const LAST_OBSERVED_LABEL = "Last observed";
+const FIRST_OBSERVED_LABEL = "First seen";
+const LAST_OBSERVED_LABEL = "Last seen";
 
 function renderNativeSummaryGrid(
     native: NonNullable<SessionDiagnosticsReport["nativeSession"]>,
@@ -1214,8 +1208,8 @@ function renderNativeUsageAggregateGrid(nativeUsage: SessionNativeUsageAggregate
 }
 
 const INVOCATION_BOUNDARY_LABELS: Readonly<Record<NativeInvocationEvidence["segments"][number]["boundary"], string>> = {
-    ended_by_post_invocation: "PostInvocation observed",
-    ended_by_next_invocation: "Next invocation observed",
+    ended_by_post_invocation: "PostInvocation received",
+    ended_by_next_invocation: "Next invocation started",
     open: "Still open",
     unknown: NOT_OBSERVED_LABEL
 };
@@ -1226,7 +1220,7 @@ function invocationBoundaryLabel(boundary: NativeInvocationEvidence["segments"][
 
 const INVOCATION_COVERAGE_COPY: Readonly<Record<NativeInvocationEvidence["coverage"], string>> = {
     observed:
-        "Observed Antigravity model invocation boundaries. Tool counts are session-level because the hook contract does not link tool events to a model invocation.",
+        "Antigravity model invocations. Tool counts are session-level because the hook contract does not link tool events to a model invocation.",
     partial: "Partial hook evidence. Missing, unmatched, duplicate or bounded rows may hide invocations or tool events.",
     unavailable: "No complete Antigravity invocation snapshot is available."
 };
@@ -1234,7 +1228,7 @@ const INVOCATION_COVERAGE_COPY: Readonly<Record<NativeInvocationEvidence["covera
 const INVOCATION_OPERATION_COVERAGE_LABELS: Readonly<Record<NativeInvocationEvidence["operations"]["coverage"], string>> = {
     unavailable: "Tool operation coverage unavailable",
     partial: "Partial tool operation coverage",
-    observed: "Observed tool operation starts"
+    observed: "Tool operations started"
 };
 
 function renderNativeInvocationMetricGrid(evidence: NativeInvocationEvidence, operationCoverageLabel: string): React.JSX.Element {
@@ -1279,7 +1273,7 @@ function renderNativeInvocationEvidencePanel(evidence: NativeInvocationEvidence 
         Object.entries(evidence.operations.byCategory)
             .filter(([, value]) => value > 0)
             .map(([category, value]) => `${category}: ${count(value)}`)
-            .join(", ") || "No categorized tool starts observed";
+            .join(", ") || "No categorized tool starts recorded";
     const operationCoverageLabel = INVOCATION_OPERATION_COVERAGE_LABELS[evidence.operations.coverage];
     const content: React.ReactNode[] = [
         React.createElement(
@@ -1307,10 +1301,10 @@ function renderNativeUsageAggregatePanel(nativeUsage: SessionNativeUsageAggregat
     if (nativeUsage === undefined || nativeUsage.coverage === "unavailable") return null;
     const scopeLabel =
         nativeUsage.coverage === "partial"
-            ? "Partial observed native usage snapshot; unknown fields are not counted as zero and charges are not inferred."
-            : "Observed native usage from host evidence; kept separate from managed Router usage and billing.";
+            ? "Partial usage reported by the host; unknown fields are not counted as zero and charges are not inferred."
+            : "Usage the host reported; kept separate from Router usage and billing.";
     return panel(
-        "Observed native usage",
+        "Host usage",
         React.createElement(
             "div",
             { className: PANEL_CONTENT_STACK_CLASS },
@@ -1540,7 +1534,7 @@ function renderNativeTranscriptTurnsSection(turns: NativeTranscriptTurnsEvidence
             ? "Per-turn breakdown is unavailable for this incomplete transcript snapshot."
             : turns.coverage === "partial"
               ? `Partial per-turn breakdown (${count(turns.segments.length)} of ${count(turns.totalStarts)} explicit starts${turns.truncated ? ", truncated at bound" : ""}${turns.unattributedRequests > 0 ? `, ${count(turns.unattributedRequests)} unattributed requests` : ""}). Boundaries reflect explicit starts, never inferred human turn completion.`
-              : `Observed per-turn breakdown (${count(turns.totalStarts)} explicit starts). Boundaries reflect explicit starts, never inferred human turn completion.`;
+              : `Per-turn breakdown (${count(turns.totalStarts)} explicit starts). Boundaries reflect explicit starts, never inferred human turn completion.`;
     return React.createElement(
         "section",
         { "aria-labelledby": "native-transcript-turns-heading", className: PANEL_CONTENT_STACK_CLASS },
@@ -1593,7 +1587,7 @@ function renderNativeTranscriptPanel(transcript: NativeTranscriptEvidence | unde
                 },
                 transcript.status === "partial"
                     ? "Partial transcript snapshot. Values marked ≥ are recorded lower bounds; complete totals may be unavailable."
-                    : "Observed transcript snapshot. Provider requests, tool-result continuations and user starts are separate events, not completed human turns."
+                    : "Transcript snapshot. Provider requests, tool-result continuations and user starts are separate events, not completed human turns."
             ),
             renderNativeEventGrid(requests, userEvents),
             renderNativeTokenGrid(requests),
@@ -1817,8 +1811,8 @@ function renderMcpActivityPanel(
                               : React.createElement(EntityLink, { href: mcpDetailHref(datum.label) }, datum.label)
                   })),
                   label: "MCP tool calls by server",
-                  notObservedMessage: "No MCP tool call was observed.",
-                  emptyMessage: "No MCP tool call was observed.",
+                  notObservedMessage: "No MCP tool call was recorded.",
+                  emptyMessage: "No MCP tool call was recorded.",
                   barClass: CHART_PALETTE.series3.bar
               })
             : null;
@@ -1897,11 +1891,11 @@ function renderChildUsagePanel(childUsage: SessionChildUsageSummary | null | und
     if (!childUsage || childUsage.totalChildren === 0) return null;
     const scopeNote =
         childUsage.unavailableChildren > 0 || childUsage.partial
-            ? `Observed ${childUsage.observedChildren}/${childUsage.totalChildren} delegated child session(s) in the selected date range${childUsage.partial ? " (partial)" : ""}. Native ChatGPT host tokens and cost remain unobserved.`
-            : `Measured across ${childUsage.observedChildren} delegated child session(s) in the selected date range. Native ChatGPT host tokens and cost remain unobserved.`;
+            ? `Observed ${childUsage.observedChildren}/${childUsage.totalChildren} delegated child session(s) in the selected date range${childUsage.partial ? " (partial)" : ""}. Tokens and cost of the ChatGPT conversation itself are unknown.`
+            : `Measured across ${childUsage.observedChildren} delegated child session(s) in the selected date range. Tokens and cost of the ChatGPT conversation itself are unknown.`;
     const isTotalTokensObserved = childUsage.inputTokens !== null || childUsage.outputTokens !== null;
     const totalTokens = isTotalTokensObserved ? (childUsage.inputTokens ?? 0) + (childUsage.outputTokens ?? 0) : null;
-    const cacheSubtitle = childUsage.cacheReadInputTokens === null ? "Cache reads not observed" : `${tokens(childUsage.cacheReadInputTokens)} cached`;
+    const cacheSubtitle = childUsage.cacheReadInputTokens === null ? "Cache reads unknown" : `${tokens(childUsage.cacheReadInputTokens)} cached`;
     const totalSubtitle = totalTokens === null ? NOT_OBSERVED_VALUE : `${tokens(totalTokens)} total`;
     // A browser transport reports no tokens or cost, so their absence is a fact of the transport.
     const unreported = <T>(value: T): T | string => (childUsage.isBrowserTransportOnly ? BROWSER_TRANSPORT_UNREPORTED_LABEL : value);
@@ -2031,7 +2025,7 @@ function renderDelegatedTasksPanel(
                       }
                   ],
                   keyExtractor: (task) => task.taskId,
-                  emptyMessage: "No delegated task was observed.",
+                  emptyMessage: "No delegated task was recorded.",
                   label: "Delegated tasks"
               })
           )
@@ -2077,7 +2071,7 @@ function renderPeerRequestsPanel(peerRequests: readonly SessionPeerRequestEviden
                       }
                   ],
                   keyExtractor: (peer) => peer.requestId,
-                  emptyMessage: "No peer request was observed.",
+                  emptyMessage: "No peer request was recorded.",
                   label: "Peer requests"
               })
           )
@@ -2085,7 +2079,7 @@ function renderPeerRequestsPanel(peerRequests: readonly SessionPeerRequestEviden
 }
 
 function renderLinkedGoalLiveness(liveness: SessionLinkedGoalEvidence["liveness"]): React.JSX.Element {
-    if (!liveness) return React.createElement("span", { className: MUTED_META_CLASS }, "Continuation liveness: Not observed");
+    if (!liveness) return React.createElement("span", { className: MUTED_META_CLASS }, "Continuation status: Unknown");
     const wait = liveness.waitReason?.replaceAll("_", " ") ?? "No wait recorded";
     const next = liveness.nextRecoveryAction?.replaceAll("_", " ");
     return React.createElement(
@@ -2095,7 +2089,7 @@ function renderLinkedGoalLiveness(liveness: SessionLinkedGoalEvidence["liveness"
         next && React.createElement("span", { className: MUTED_META_CLASS }, `Next recovery: ${next}`),
         liveness.overdue && React.createElement(Tag, { children: "Overdue" }),
         liveness.pendingSince && React.createElement(InstantDisplay, { value: liveness.pendingSince, label: "Continuation pending since" }),
-        liveness.lastObservedAt && React.createElement(InstantDisplay, { value: liveness.lastObservedAt, label: "Continuation last observed" }),
+        liveness.lastObservedAt && React.createElement(InstantDisplay, { value: liveness.lastObservedAt, label: "Continuation last seen" }),
         liveness.lastSettlementAt && React.createElement(InstantDisplay, { value: liveness.lastSettlementAt, label: "Continuation last settled" })
     );
 }
@@ -2209,7 +2203,7 @@ function renderLinkedGoalsPanel(
                         cell: ({ row: { original: goal } }) => {
                             if (goal.latestAttemptObserved !== true) return NOT_OBSERVED_VALUE;
                             const attempt = goal.latestAttempt;
-                            if (!attempt) return "No continuation attempt was observed.";
+                            if (!attempt) return "No continuation attempt was recorded.";
                             return React.createElement(
                                 "div",
                                 { className: "space-y-1" },
@@ -2397,7 +2391,7 @@ function renderAcpPinsPanel(
                       }
                   ],
                   keyExtractor: (pin) => pin.sessionId,
-                  emptyMessage: "No ACP session pins were observed."
+                  emptyMessage: "No ACP session pins were recorded."
               })
           )
         : null;
@@ -2415,8 +2409,8 @@ function renderOverviewCharts(report: SessionDiagnosticsReport, isWithoutRollout
     const tools = report.found && aggregates.toolCallsCoverage === "observed" ? chartData(aggregates.toolCallsByName) : null;
     const retainedTools = tools ?? [];
     const topTools = retainedTools.slice(0, 10);
-    const toolCallsNotObservedMessage = "Tool call evidence is unavailable because no session rollout was observed.";
-    const toolCallsEmptyMessage = "No tool calls were recorded in observed session rollouts.";
+    const toolCallsNotObservedMessage = "Tool call evidence is unavailable because no transcript of this session was found.";
+    const toolCallsEmptyMessage = "No tool calls were recorded in this session.";
     const turns = hasRolloutEvidence ? chartData(aggregates.turnsByOutcome) : null;
     const allToolsChart =
         retainedTools.length > topTools.length
@@ -2469,7 +2463,7 @@ function renderOverviewCharts(report: SessionDiagnosticsReport, isWithoutRollout
                 data: byProvider,
                 label: "Requests by provider",
                 notObservedMessage: "Router request evidence is unavailable for this session.",
-                emptyMessage: "No requests were recorded in observed router evidence for this session.",
+                emptyMessage: "No requests were recorded for this session.",
                 barClass: CHART_PALETTE.series1.bar
             })
         ),
@@ -2480,8 +2474,8 @@ function renderOverviewCharts(report: SessionDiagnosticsReport, isWithoutRollout
                   React.createElement(BarChart, {
                       data: turns,
                       label: "Turns by outcome",
-                      notObservedMessage: "Turn outcome evidence is unavailable because no session rollout was observed.",
-                      emptyMessage: "No turn outcomes were recorded in observed session rollouts.",
+                      notObservedMessage: "Turn outcome evidence is unavailable because no transcript of this session was found.",
+                      emptyMessage: "No turn outcomes were recorded in this session.",
                       barClass: CHART_PALETTE.series2.bar
                   })
               ),
@@ -2493,8 +2487,8 @@ function renderOverviewCharts(report: SessionDiagnosticsReport, isWithoutRollout
                   React.createElement(BarChart, {
                       data: failuresByCategory,
                       label: "Tool failures by category",
-                      notObservedMessage: "Tool failure evidence is unavailable because no session rollout was observed.",
-                      emptyMessage: "No tool failures were recorded in observed session rollouts.",
+                      notObservedMessage: "Tool failure evidence is unavailable because no transcript of this session was found.",
+                      emptyMessage: "No tool failures were recorded in this session.",
                       barClass: CHART_PALETTE.series4.bar
                   })
               ),
@@ -2551,8 +2545,8 @@ function renderOverview(
                             "p",
                             { className: MUTED_BODY_CLASS },
                             report.nativeSession?.invocationEvidence
-                                ? "Native transcript, token usage and human turn completion are not observed. Host invocations and session-level operation categories are shown separately."
-                                : "Native session transcript, host model usage and turn completion are not observed for this scope. The session's MCP tool calls and linked delegated child sessions are reported separately below."
+                                ? "The host transcript, token usage and turn completion are unavailable. Host invocations and session-level operation categories are shown separately."
+                                : "The host transcript, model usage and turn completion are unavailable. The session's MCP tool calls and linked delegated child sessions are reported separately below."
                         )
                       : null
               )
@@ -2604,7 +2598,7 @@ function renderOverview(
                           data: report.threads,
                           columns: sessionThreadColumns,
                           keyExtractor: (thread) => thread.id,
-                          emptyMessage: "No thread was observed for this session.",
+                          emptyMessage: "No thread was recorded for this session.",
                           label: "Session threads"
                       })
                   ),
@@ -2807,7 +2801,7 @@ function renderSelectedThreadPanels(
             data: thread.turns,
             columns: turnColumns(),
             keyExtractor: (turn) => `${thread.id}:${turn.turnId}:${turn.started ?? ""}`,
-            emptyMessage: "No turn was observed for this thread.",
+            emptyMessage: "No turn was recorded for this thread.",
             label: "Thread turns"
         })
     );
@@ -2817,7 +2811,7 @@ function renderSelectedThreadPanels(
             data: thread.gaps,
             columns: gapColumns(),
             keyExtractor: (gap) => `${thread.id}:${gap.at}:${gap.before}`,
-            emptyMessage: "No silence of a minute or more was observed.",
+            emptyMessage: "No silence of a minute or more was recorded.",
             label: "Thread gaps"
         })
     );
@@ -2880,10 +2874,10 @@ function renderNativeObservedTurnsPanel(
     if (!turns || turns.length === 0) {
         const message =
             status === "observed"
-                ? "No browser-observed native assistant turn was recorded for this session."
+                ? "No assistant turn was recorded in the browser for this session."
                 : status === "partial"
-                  ? "The browser-observed native turn history is partial; some records could not be read."
-                  : "Native turn history is unavailable. Turn timing is recorded only when an authorized browser lifecycle observer is active; MCP tool calls are not equated to assistant turns.";
+                  ? "The turn history from the browser is partial; some records could not be read."
+                  : "Native turn history is unavailable. Turn timing is recorded only while browser tracking is on; MCP tool calls are not equated to assistant turns.";
         return panel(
             "Native turns",
             React.createElement(
@@ -2894,7 +2888,7 @@ function renderNativeObservedTurnsPanel(
         );
     }
     return panel(
-        "Browser-observed native turns",
+        "Turns seen in the browser",
         React.createElement(
             "div",
             { className: PANEL_CONTENT_STACK_CLASS },
@@ -2902,7 +2896,7 @@ function renderNativeObservedTurnsPanel(
                 React.createElement(
                     "p",
                     { className: CALLOUT_WARNING_CLASS, role: "status" },
-                    "Some browser-observed turn records could not be read."
+                    "Some turn records from the browser could not be read."
                 ),
             React.createElement<DataTableProperties<NativeObservedTurn>>(DataTable, {
                 data: turns,
@@ -2953,8 +2947,8 @@ function renderNativeObservedTurnsPanel(
                     }
                 ],
                 keyExtractor: (turn) => turn.turnKey,
-                emptyMessage: "No browser-observed native turn was recorded.",
-                label: "Browser-observed native turns"
+                emptyMessage: "No turn was recorded in the browser.",
+                label: "Turns seen in the browser"
             })
         )
     );
@@ -2969,8 +2963,8 @@ function renderThreads(report: SessionDiagnosticsReport, state: SessionDiagnosti
                   "p",
                   { className: MUTED_BODY_CLASS },
                   report.acpPins && report.acpPins.length > 0
-                      ? "No Codex rollout thread was observed; delegated ACP child sessions are listed on Overview and Router Requests."
-                      : "No thread was observed for this session."
+                      ? "No Codex rollout thread was recorded; delegated ACP child sessions are listed on Overview and Router Requests."
+                      : "No thread was recorded for this session."
               )
             : renderSelectedThreadPanels(thread, report, state);
     return React.createElement(
@@ -3367,7 +3361,7 @@ function renderRequests(report: SessionDiagnosticsReport, state: SessionDiagnost
                     }
                 ],
                 keyExtractor: (summary) => summary.thread,
-                emptyMessage: "No router request was observed for this session.",
+                emptyMessage: "No router request was recorded for this session.",
                 label: "Router summary"
             })
         ),
@@ -3589,7 +3583,7 @@ export function SessionDiagnosticsView({
                     ? React.createElement(
                           "p",
                           { className: MUTED_BODY_CLASS },
-                          "Native session lifecycle was observed. Transcript, per-turn usage and managed router diagnostics are not observed for this scope."
+                          "AutoDev knows when this session started and ended. Its transcript, per-turn usage and Router diagnostics are unavailable."
                       )
                     : renderNativeTranscriptPanel(transcript)
             );
@@ -3646,7 +3640,7 @@ export function SessionDiagnosticsView({
             identityValue: projectIdentity,
             heading: "Project and checkout context",
             headingLevel: 3,
-            description: "Read-only physical project and checkout observations for this session."
+            description: "The project and checkouts this session worked in. Read-only."
         }),
         task === null || task === undefined ? null : renderTaskScopePanel(task, state),
         report === null

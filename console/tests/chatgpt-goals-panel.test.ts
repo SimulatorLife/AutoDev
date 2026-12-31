@@ -16,8 +16,8 @@ test("ChatgptGoalsPanel renders active goals, budgets, gateway-observed checks, 
     assert.match(html, /Harden ChatGPT goal lifecycle/u);
     assert.match(html, /Original objective/u);
     assert.match(html, /Preserve workspace ownership while verifying goal completion/u);
-    assert.match(html, /Observed: 1 outstanding/u);
-    assert.match(html, /Gateway-observed checks/u);
+    assert.match(html, /1 outstanding/u);
+    assert.match(html, /Checks/u);
     assert.match(html, /outstanding: test failed/u);
     assert.match(html, /passed: typecheck \(workspaces=runtime\)/u);
     assert.match(html, /User requirements/u);
@@ -30,7 +30,7 @@ test("ChatgptGoalsPanel renders active goals, budgets, gateway-observed checks, 
     assert.match(html, /<a[^>]*href="\/agents\/explorer"[^>]*>explorer<\/a> · waiting for human · /u);
     assert.match(html, /href="\/usage\?taskId=task-9"/u);
     assert.match(html, /Peer → reviewer · needs confirmation · peer-3/u);
-    assert.match(html, /1 peer request\(s\) have no observed goal association/u);
+    assert.match(html, /1 peer request\(s\) are not linked to a goal/u);
     assert.match(html, /1 more peer request\(s\) in the coordinator journal/u);
     assert.match(html, /action="\/api\/mcp-gateway\/goals"/u);
     assert.match(html, /Reconcile as delivered/u);
@@ -365,7 +365,7 @@ test("ChatgptGoalsPanel shows probe acknowledgment separately from delivery evid
     assert.match(html, /Host acknowledgment reported/u);
     assert.match(html, /Widget-reported reason.*Host RPC error -32001/u);
     assert.match(html, /Widget-reported reason.*Host reported a send failure/u);
-    assert.match(html, /Ordinary Chat delivery.*Not observed/u);
+    assert.match(html, /Ordinary Chat delivery.*Unknown/u);
 
     const unavailable = renderToStaticMarkup(
         React.createElement(ChatgptGoalsPanel, {
@@ -378,7 +378,7 @@ test("ChatgptGoalsPanel shows probe acknowledgment separately from delivery evid
 
 test("ChatgptGoalsPanel renders unavailable state truthfully", () => {
     const html = renderToStaticMarkup(React.createElement(ChatgptGoalsPanel, { goals: null }));
-    assert.match(html, /data-chatgpt-goals-status="Not observed"/u);
+    assert.match(html, /data-chatgpt-goals-status="Unknown"/u);
     assert.match(html, /ChatGPT goal state is unavailable\./u);
 });
 

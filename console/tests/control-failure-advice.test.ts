@@ -125,7 +125,7 @@ test("a catalogue nobody read is not a missing integration either", () => {
         React.createElement(ResourceUnavailable, {
             title: "Hook event could not be read",
             code: "autodev_console_hooks_catalogue_not_observed",
-            message: "The canonical hook declaration was not observed."
+            message: "The canonical hook declaration is unavailable."
         })
     );
     assert.doesNotMatch(

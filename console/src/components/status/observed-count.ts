@@ -62,7 +62,7 @@ export function scopedCount<T>(scope: readonly T[], isObserved: (item: T) => boo
 
 /**
 The value a count renders as: the number when it was observed, and the shared
-"Not observed" label when it was not.
+"Unknown" label when it was not.
 */
 export function countValue(count: ObservedCount): string | number {
     return count.observed && count.value !== null ? count.value : NOT_OBSERVED_LABEL;

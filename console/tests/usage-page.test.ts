@@ -178,7 +178,7 @@ test("UsagePage reads its historical snapshot through the canonical Runtime oper
         assert.match(markup, /data-usage-freshness="pending"/u);
         assert.match(markup, /data-usage-telemetry="pending"/u);
         assert.match(markup, /Selected: openai/u);
-        assert.doesNotMatch(markup, /Requests &amp; model usage|No attempts were observed/u);
+        assert.doesNotMatch(markup, /Requests &amp; model usage|No attempts were recorded/u);
         assert.match(markup, /data-trace-list-state="pending"/u);
         const snapshotRequests = requests.filter((request) =>
             isControlOperationRequest(request.url, "get-usage", { scope: "snapshot", range: "7D" })
@@ -618,8 +618,8 @@ test("a host session id with no observed evidence says no session matched", asyn
         // The page states the session lookup's own answer first: nothing was
         // observed under this id. The ChatGPT mapping is offered as what else
         // the id could name, not asserted to be what it is.
-        assert.match(markup, /No observed AutoDev session matches this id\./u);
-        assert.match(markup, /A host-native session is observed only where the host/u);
+        assert.match(markup, /No AutoDev session matches this id\./u);
+        assert.match(markup, /A host session is listed only if the host reported it/u);
         assert.match(markup, /No retained verified ChatGPT conversation mapping/u);
         assert.match(markup, /Verify conversation identity/u);
     } finally {
@@ -755,7 +755,7 @@ test("native ChatGPT session with delegated ACP child pins renders full diagnost
         assert.match(markup, /ACP session pins/u);
         assert.match(markup, /child-worker-e5403b0b/u);
         assert.match(markup, /antigravity-gemini/u);
-        assert.match(markup, /Native session transcript, host model usage and turn completion are not observed/u);
+        assert.match(markup, /The host transcript, model usage and turn completion are unavailable/u);
     } finally {
         restoreControl();
     }
@@ -1040,7 +1040,7 @@ test("native ChatGPT session renders direct MCP activity, measured child usage, 
                 })
             })
         );
-        assert.match(threadsMarkup, /Browser-observed native turns/u);
+        assert.match(threadsMarkup, /Turns seen in the browser/u);
         assert.match(threadsMarkup, /inst-1:1:prompt-1/u);
         assert.equal((threadsMarkup.match(/aria-label="Copy exact goal ID"/gu) ?? []).length, 1);
         assert.equal((threadsMarkup.match(/aria-label="Copy exact goal link"/gu) ?? []).length, 1);
@@ -1337,7 +1337,7 @@ test("UsagePage Active Sessions loads nativeTaskScopes and degrades independentl
             })
         );
         assert.match(degradedMarkup, /Active Sessions/u);
-        assert.match(degradedMarkup, /data-session-native-tasks="sess-liv…4455">Not observed<\/span>/u);
+        assert.match(degradedMarkup, /data-session-native-tasks="sess-liv…4455">Unknown<\/span>/u);
         assert.doesNotMatch(degradedMarkup, /Working \(last reported\)/u);
     } finally {
         restoreControl();

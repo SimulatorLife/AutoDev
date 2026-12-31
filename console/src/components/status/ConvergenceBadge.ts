@@ -1,66 +1,49 @@
-import type { ConvergenceStatus, OperationHistoryEntry, ReconciliationDiff, ReconciliationStatus } from "@simulatorlife/autodev-core";
+import type {
+    ConvergenceStatus,
+    OperationHistoryEntry,
+    ReconciliationDiff,
+    ReconciliationStatus,
+    ReconciliationView
+} from "@simulatorlife/autodev-core";
 import React from "react";
 
+import { SECTION_HEADING_CLASS } from "../layout/Heading.ts";
+import { DETAIL_PANEL_CLASS } from "../layout/Panel.ts";
 import { InstantDisplay } from "../ui/InstantDisplay.ts";
 import { MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../ui/text-classes.ts";
-import { NOT_OBSERVED_VALUE, StatusBadge, type StatusBadgeVariant } from "./StatusBadge.ts";
+import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, NOT_OBSERVED_VALUE, StatusBadge, type StatusBadgeVariant } from "./StatusBadge.ts";
 
 /**
-Convergence verdict as the shared status vocabulary.
-
-`pending` and `converged` map onto the badge variants that already mean
-"awaiting observation" and "observed correct", so one component speaks one
-language for health and for desired-vs-actual state.
+How a saved setting compares with the one in use, in an operator's words.
 */
-export function convergenceBadgeVariant(convergence: ConvergenceStatus): StatusBadgeVariant {
-    if (convergence === "converged") return "converged";
-    if (convergence === "pending") return "pending";
-    if (convergence === "error") return "error";
-    return "not-observed";
-}
+const SETTING_STATE = {
+    converged: { status: "converged", label: "Up to date" },
+    pending: { status: "pending", label: "Settings differ" },
+    error: { status: "error", label: "Failed" },
+    "not-observed": { status: NOT_OBSERVED_STATUS, label: NOT_OBSERVED_LABEL }
+} as const satisfies Record<ConvergenceStatus, { readonly status: StatusBadgeVariant; readonly label: string }>;
 
 /**
-Desired-vs-actual state for one mutable item.
-
-The verdict is a badge; the Runtime-derived explanation and the desired /
-observed generations are the hover title, so an operator can see why an item
-is still converging without opening a second page. Nothing here is inferred
-from configuration: an unobserved item stays `Not observed`.
+Whether one saved setting is the one in use. The hover title says why.
 */
 export function ConvergenceBadge({
     convergence,
     explanation,
-    desiredGeneration,
-    observedGeneration,
-    lastError
+    lastError = null
 }: {
     readonly convergence: ConvergenceStatus;
-    readonly explanation: string;
-    readonly desiredGeneration: string | null;
-    readonly observedGeneration: string | null;
-    readonly lastError: string | null;
+    readonly explanation?: string | undefined;
+    readonly lastError?: string | null | undefined;
 }): React.JSX.Element {
-    const lines = [explanation];
-    if (desiredGeneration !== null) lines.push(`Desired: ${desiredGeneration}`);
-    if (observedGeneration !== null) lines.push(`Observed: ${observedGeneration}`);
-    if (lastError !== null) lines.push(`Last error: ${lastError}`);
-    return React.createElement(StatusBadge, {
-        status: convergenceBadgeVariant(convergence),
-        // No `label`: the badge already names the state in the shared vocabulary.
-        // Passing `convergence` through as the label rendered the raw wire key, so a
-        // verdict read "converged" in lowercase here while every other badge read
-        // "Converged" — and the one value that genuinely needed mapping,
-        // `not-observed`, needed a hand-written special case that existed only
-        // because this label was handed a string it should never have been given.
-        ...(lines.length !== 1 && { title: lines.join("\n") })
-    });
+    const title = [explanation, lastError].filter(Boolean).join("\n");
+    return React.createElement(StatusBadge, { ...SETTING_STATE[convergence], ...(title !== "" && { title }) });
 }
 
 const HISTORY_PANEL_CLASS = "mt-3 flex flex-col gap-2";
 const HISTORY_ROW_CLASS = "flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs text-fg-muted";
 
 /**
-Render one reconciliation field. `null` means the Runtime has not observed it,
+Render one reconciliation field. `null` means nobody knows it,
 which must never render as an empty value that could read as "none".
 */
 function fieldValue(value: React.ReactNode): React.ReactNode {
@@ -103,13 +86,52 @@ function historyRow(entry: OperationHistoryEntry): React.JSX.Element {
     );
 }
 
-/**
-Full desired-vs-actual panel for a mutable resource: the verdict, the
-generations behind it, when the apply and observation happened, and the
-bounded operation history for that resource.
+function settingVersions(status: ReconciliationStatus): React.JSX.Element {
+    const rows = [
+        ["Saved version", status.desiredGeneration],
+        ["Version in use", status.observedGeneration],
+        ["Last applied", instantField(status.lastApplyAt, "Last applied")],
+        ["Last checked", instantField(status.lastObservationAt, "Last checked")],
+        // A check that recorded no error is a known "none".
+        ["Last error", status.lastError ?? (status.lastObservationAt === null ? null : "None")]
+    ] as const;
+    return React.createElement(
+        "dl",
+        {
+            // The labels are short and the versions are long hashes, so the
+            // label column takes only the width it needs.
+            className: "mt-2 grid grid-cols-1 gap-x-3 gap-y-1 text-xs text-fg-muted sm:grid-cols-[max-content_1fr]"
+        },
+        ...rows.flatMap(([label, value]) => [
+            React.createElement("dt", { key: `${label}-label`, className: MUTED_TEXT_CLASS }, label),
+            React.createElement(
+                "dd",
+                {
+                    key: `${label}-value`,
+                    className: "font-mono text-fg-secondary break-all",
+                    "data-field": label.toLowerCase().replaceAll(/\s+/gu, "-")
+                },
+                fieldValue(value)
+            )
+        ])
+    );
+}
 
-Everything here is Runtime-derived evidence. Absent evidence renders as
-`Not observed`, never as an empty string or a zero.
+function settingHistory(history: readonly OperationHistoryEntry[]): React.JSX.Element {
+    if (history.length === 0) return React.createElement("p", { className: `mt-2 ${MUTED_META_CLASS}` }, "No changes recorded.");
+    return React.createElement(
+        "ul",
+        { className: "m-0 mt-2 flex list-none flex-col gap-1 p-0" },
+        ...history.slice(0, 10).map((entry) => historyRow(entry))
+    );
+}
+
+/**
+Whether a resource's saved settings are the ones in use. A failure shows its
+error; the versions, times and past changes behind the verdict open on demand.
+
+Absent evidence renders as the shared placeholder, never as an empty string
+or a zero.
 */
 export function ReconciliationPanel({
     status,
@@ -126,76 +148,45 @@ export function ReconciliationPanel({
         React.createElement(
             "div",
             { className: "flex flex-wrap items-center gap-2" },
-            React.createElement(ConvergenceBadge, {
-                convergence: status.convergence,
-                explanation: status.explanation,
-                desiredGeneration: status.desiredGeneration,
-                observedGeneration: status.observedGeneration,
-                lastError: status.lastError
-            })
+            React.createElement(ConvergenceBadge, { convergence: status.convergence }),
+            React.createElement("p", { className: MUTED_META_CLASS }, status.explanation)
         ),
-        React.createElement("p", { className: MUTED_META_CLASS }, status.explanation),
+        status.lastError === null ? null : React.createElement("p", { className: "text-xs text-error", role: "status" }, status.lastError),
+        diff === undefined ? null : React.createElement("p", { className: MUTED_META_CLASS, "data-field": "diff" }, diff.summary),
         React.createElement(
-            "dl",
-            {
-                className:
-                    // `max-content_1fr`, not `1fr 1fr`: the labels are short and the
-                    // values are identifiers. A 50/50 split gave "Desired generation"
-                    // half the row to render in about a third of it, and starved the
-                    // 64-character generation hash of the width it needs -- so the
-                    // longest, most-worth-comparing value on the panel was the one that
-                    // wrapped, while the space beside every label went unused.
-                    //
-                    // The column gap is 12px rather than 4px because `max-content` sizes
-                    // that column to its *widest* label. "Observed generation" is one
-                    // character wider than "Desired generation", so it fills the column
-                    // exactly while the other four labels end early -- and at a 4px gap
-                    // the widest label ran straight into its value, reading as
-                    // "Observed generationNot observed" while the row above it looked
-                    // separated. The row gap stays at 4px so the pairs stay grouped.
-                    "grid grid-cols-1 gap-y-1 gap-x-3 text-xs text-fg-muted sm:grid-cols-[max-content_1fr]"
-            },
-            ...(
-                [
-                    ["Desired generation", status.desiredGeneration],
-                    ["Observed generation", status.observedGeneration],
-                    ["Last apply", instantField(status.lastApplyAt, "Last apply")],
-                    ["Last observation", instantField(status.lastObservationAt, "Last observation")],
-                    // An observation that recorded no error is an observed "none".
-                    ["Last error", status.lastError ?? (status.lastObservationAt === null ? null : "None")]
-                ] as const
-            ).flatMap(([label, value]) => [
-                React.createElement("dt", { key: `${label}-label`, className: MUTED_TEXT_CLASS }, label),
-                React.createElement(
-                    "dd",
-                    {
-                        key: `${label}-value`,
-                        className: "font-mono text-fg-secondary break-all",
-                        "data-field": label.toLowerCase().replaceAll(/\s+/gu, "-")
-                    },
-                    fieldValue(value)
-                )
-            ])
-        ),
-        ...(diff === undefined
-            ? []
-            : [
-                  React.createElement(
-                      "p",
-                      {
-                          key: "diff",
-                          className: MUTED_META_CLASS,
-                          "data-field": "diff"
-                      },
-                      diff.summary
-                  )
-              ]),
-        history.length === 0
-            ? React.createElement("p", { className: MUTED_META_CLASS }, "No recorded operations for this resource.")
-            : React.createElement(
-                  "ul",
-                  { className: "m-0 flex list-none flex-col gap-1 p-0" },
-                  ...history.slice(0, 10).map((entry) => historyRow(entry))
-              )
+            "details",
+            null,
+            React.createElement("summary", { className: `cursor-pointer ${MUTED_META_CLASS}` }, "Versions and history"),
+            settingVersions(status),
+            settingHistory(history)
+        )
+    );
+}
+
+/**
+A list page's use of {@link ReconciliationPanel}: nothing while the saved
+settings are the ones in use, since each item's own page shows that.
+*/
+export function ReconciliationNotice({ reconciliation }: { readonly reconciliation: ReconciliationView }): React.JSX.Element | null {
+    if (reconciliation.status.convergence === "converged") return null;
+    return React.createElement(ReconciliationPanel, { status: reconciliation.status, history: reconciliation.history });
+}
+
+/**
+A detail page's own section for {@link ReconciliationPanel}.
+*/
+export function ReconciliationSection({
+    resource,
+    reconciliation
+}: {
+    readonly resource: string;
+    readonly reconciliation: ReconciliationView;
+}): React.JSX.Element {
+    const heading = "Applied settings";
+    return React.createElement(
+        "section",
+        { className: DETAIL_PANEL_CLASS, "aria-label": heading, "data-section": `${resource}-reconciliation` },
+        React.createElement("h3", { className: SECTION_HEADING_CLASS }, heading),
+        React.createElement(ReconciliationPanel, { status: reconciliation.status, history: reconciliation.history })
     );
 }

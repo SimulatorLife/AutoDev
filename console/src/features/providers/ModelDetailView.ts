@@ -87,18 +87,13 @@ export function ModelDetailView({ model, provider, modelDiscovery, runtime, cont
         enablement: model.enablement,
         returnTo: modelPath(model.provider, model.id)
     });
-    const convergenceBadge = React.createElement(ConvergenceBadge, {
-        convergence: model.enablement.convergence.convergence,
-        explanation: model.enablement.convergence.explanation,
-        desiredGeneration: model.enablement.convergence.desiredGeneration,
-        observedGeneration: model.enablement.convergence.observedGeneration,
-        lastError: model.enablement.convergence.lastError
-    });
-    // Desired-vs-actual state for the toggle above, kept separate from the
-    // toggle itself so "the model is enabled" and "we have observed that
-    // enablement converge" stay two independently evidenced statements.
-    const convergenceValue = React.createElement(DetailValue, { label: "Convergence" }, convergenceBadge);
-    const enablementGrid = React.createElement(DetailGrid, { columns: 2, className: "mt-4" }, convergenceValue);
+    const { convergence, explanation, lastError } = model.enablement.convergence;
+    const settingValue = React.createElement(
+        DetailValue,
+        { label: "Setting" },
+        React.createElement(ConvergenceBadge, { convergence, explanation, lastError })
+    );
+    const enablementGrid = React.createElement(DetailGrid, { columns: 2, className: "mt-4" }, settingValue);
     const providerLink = React.createElement(
         NavigationLink,
         {

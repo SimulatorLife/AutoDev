@@ -213,18 +213,18 @@ test("the observed counts are reported, and an unobserved skill is not a zero", 
     };
     const markup = renderSkills([REPO_SKILL, USER_SKILL, UNINSTALLED_SKILL], telemetry);
     assert.match(markup, /data-skill-runtime-observed="true"/);
-    // "0 used" is an observation; "Not observed" is the absence of one.
+    // "0 used" is an observation; "Unknown" is the absence of one.
     assert.match(markup, /1 used · 2 failed/);
     assert.match(markup, /0 used · 0 failed/);
     assert.doesNotMatch(markup, /exposed ·/u);
-    assert.match(markup, /Not observed/);
+    assert.match(markup, /Unknown/);
     // The cards sum what was observed, and they do not count a skill that was
     // never seen as a skill that was seen and never used.
     assert.doesNotMatch(markup, /Observed Exposure/u);
     assert.match(markup, /Usage Evidence<\/dt>[\s\S]*?>1</u);
     // A skill whose reads failed is a fact of its own: it is not folded into
     // the uses, so a broken skill cannot read as an unused one.
-    assert.match(markup, /Observed Failures<\/dt>[\s\S]*?>2</u);
+    assert.match(markup, /Failures<\/dt>[\s\S]*?>2</u);
 });
 
 test("the runtime telemetry is reported as observed only when it was", () => {
@@ -233,8 +233,8 @@ test("the runtime telemetry is reported as observed only when it was", () => {
         bySkill: new Map([["opentelemetry", { observedUse: null, observedError: null }]])
     });
     assert.match(markup, /data-skill-runtime-observed="false"/);
-    assert.match(markup, /Usage Evidence<\/dt>[\s\S]*?>Not observed</u);
-    assert.match(markup, /Observed Failures<\/dt>[\s\S]*?>Not observed</u);
+    assert.match(markup, /Usage Evidence<\/dt>[\s\S]*?>Unknown</u);
+    assert.match(markup, /Failures<\/dt>[\s\S]*?>Unknown</u);
 });
 
 test("observed skill use renders its count while an unobserved failure card stays Not observed", () => {
@@ -244,7 +244,7 @@ test("observed skill use renders its count while an unobserved failure card stay
     });
     assert.match(markup, /data-skill-runtime-observed="true"/);
     assert.match(markup, /Usage Evidence<\/dt>[\s\S]*?>3</u);
-    assert.match(markup, /Observed Failures<\/dt>[\s\S]*?>Not observed</u);
+    assert.match(markup, /Failures<\/dt>[\s\S]*?>Unknown</u);
 });
 
 test("the telemetry mapping keeps a null apart from a zero", () => {
@@ -348,6 +348,6 @@ test("the detail page says a skill installed nowhere cannot be invoked", () => {
 
 test("the detail page says the scope was not observed when the catalogue could not be read", () => {
     const markup = renderToStaticMarkup(React.createElement(SkillDetailView, { source: DETAIL_SOURCE }));
-    assert.match(markup, /Not observed/);
+    assert.match(markup, /Unknown/);
     assert.match(markup, /data-skill-scope="not-observed"/u);
 });

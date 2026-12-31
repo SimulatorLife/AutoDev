@@ -344,7 +344,7 @@ seen no MCP server.
 This is a finding, not a gap, and the page renders it differently from an
 unreadable read (`runtime: null`). Most MCP renders want it: a server the
 Runtime has never reached is the interesting case, and it is the one that
-has to read `Not observed` rather than blank.
+has to read `Unknown` rather than blank.
 */
 const NO_MCP_OBSERVATIONS: ControlApiMcpRuntimeResponse = {
     schema: "autodev-control-mcp-runtime-v4",
@@ -362,7 +362,7 @@ const NO_MCP_OBSERVATIONS: ControlApiMcpRuntimeResponse = {
 Desired-vs-actual evidence for an agent. The detail response guard treats this
 as a precondition of the page, so every `AgentDetailView` call supplies it.
 It is unobserved on purpose: an agent the Runtime has not reconciled against
-is the interesting case, and it is the one that has to read `Not observed`
+is the interesting case, and it is the one that has to read `Unknown`
 rather than blank.
 */
 const AGENT_RECONCILIATION: ControlApiAgentDetailResponse["reconciliation"] = {
@@ -609,30 +609,8 @@ test("the Console UI contains no emojis", () => {
 });
 
 test("missing evidence is reported in one word, from one constant", () => {
-    // `NOT_OBSERVED_LABEL` exists so the one word that must never drift cannot.
-    // It did not: eight sites spelled the same state as "Unknown" and one as
-    // "N/A", and 18 more hard-coded the right word as a bare literal, which
-    // leaves the constant decorative -- changing it would have moved the 24
-    // constant sites and left the literals behind.
-    //
-    // The visible symptom was one page contradicting itself. `/mcps` renders two
-    // stat cards about the same missing runtime probe: "Active Shims" read
-    // "Not observed" and the card beside it, "Health", read "Unknown". An
-    // operator cannot tell from that whether the Console disagrees with itself or
-    // the probe answered two different questions, and a badge whose `status` is
-    // `not-observed` while its `label` is "Unknown" splits the same fact in two.
-    //
-    // Scoped to the three literals that had drifted, because a broader rule is
-    // where this class of guard dies: "a string that means missing" cannot be
-    // distinguished from data by reading the source. `StatusBadge.ts` is skipped
-    // because it declares the constant and documents the failure in prose.
-    //
-    // `memory-status.ts` is skipped for the same reason: it is the Memory
-    // vocabulary declaration, where `unknown` is a value Core reports as an
-    // outcome (`ExperienceOutcome` carries it beside success/partial/failure) and
-    // not a stand-in for missing evidence. A view is not allowed to invent the
-    // word; the table that declares the vocabulary has to contain it, or the
-    // honest fix is to change what the Runtime reports rather than to reword it.
+    // Pages take the word from `NOT_OBSERVED_LABEL`; a literal copy, or another
+    // word for the same state, would let one page contradict the next.
     const consoleRoot = join(import.meta.dirname, "..");
     const offenders = ["src", "app"].flatMap((directory) => missingEvidenceOffendersInDirectory(consoleRoot, directory));
     assert.deepEqual(offenders, [], `Report missing evidence as NOT_OBSERVED_LABEL, not as a literal: ${offenders.join(" | ")}`);
@@ -652,7 +630,6 @@ test("missing evidence is reported in one word, from one constant", () => {
         })
     );
     assert.ok(unobserved.includes(NOT_OBSERVED_LABEL), `the mcps page must render the canonical word, got: ${unobserved}`);
-    assert.ok(!unobserved.includes("Unknown"), `the mcps page must not drift to another word, got: ${unobserved}`);
 });
 
 /**
@@ -910,7 +887,7 @@ test("a disabled control states why it is disabled", () => {
     // The target state requires an unobserved or immutable control to stay in
     // place, disabled, "with the reason available". Measured across all 20 routes,
     // four controls were disabled and all four said nothing: the `/usage`
-    // dimension filters. Their visible label already read "Not observed", so each
+    // dimension filters. Their visible label already read "Unknown", so each
     // site looked finished -- the reason has to be a separate thing to be visible
     // as a separate thing.
     //
@@ -966,7 +943,7 @@ test("a disabled control states why it is disabled", () => {
 });
 
 test("the Tools summary row counts one collection once, not twice", () => {
-    // The row held two authorities for the same question. "Composite catalog"
+    // The row held two authorities for the same question. "Tools listed"
     // read the envelope's `totalTools`; "Native / MCP / Plugin entries" counted
     // the entries that actually arrived. A payload with two tools under a
     // `totalTools` of 1 rendered a composite of 1 above 0 + 2 + 0, and the same
@@ -1014,7 +991,7 @@ test("the Tools summary row counts one collection once, not twice", () => {
     );
 
     // Composite must be the sum of the three source counts: 1 + 2 = 3.
-    assert.match(markup, /Composite catalog<\/dt>[\s\S]*?>3</, "the composite total must equal the sum of the source counts");
+    assert.match(markup, /Tools listed<\/dt>[\s\S]*?>3</, "the composite total must equal the sum of the source counts");
     assert.match(markup, /MCP entries<\/dt>[\s\S]*?>2</);
     assert.match(markup, /Native entries<\/dt>[\s\S]*?>1</);
     assert.match(markup, /Plugin entries<\/dt>[\s\S]*?>0</);
@@ -1030,7 +1007,7 @@ test("the Tools summary row counts one collection once, not twice", () => {
             tools: []
         })
     );
-    assert.match(empty, /Composite catalog<\/dt>[\s\S]*?>0</);
+    assert.match(empty, /Tools listed<\/dt>[\s\S]*?>0</);
 });
 
 test("the Tools cell does not repeat the server name its own Source column states", () => {
@@ -1098,11 +1075,11 @@ test("the Tools cell does not repeat the server name its own Source column state
 });
 
 test("an unobserved stat reads as an absence, not as a large measurement", () => {
-    // Rendering "Not observed" in the value slot at `text-2xl` bold broke two
+    // Rendering "Unknown" in the value slot at `text-2xl` bold broke two
     // things at once. It is two words where a number is three or four glyphs, so
     // it wrapped inside a 200px card and dropped the value below its siblings'
     // baseline; and the callers that pass both a value and a subtitle said the
-    // same thing twice, so the row read "Not observed" over "Not observed".
+    // same thing twice, so the row read "Unknown" over "Unknown".
     const repeated = renderToStaticMarkup(
         React.createElement(StatCard, {
             title: "Cohort sessions",
@@ -1153,7 +1130,7 @@ test("an unobserved stat reads as an absence, not as a large measurement", () =>
 
     // A value built from two measurements is the case `value === LABEL` misses:
     // `/usage` composes input and output tokens, and with neither reported the
-    // card said "Not observed / Not observed" at the value scale -- the row's one
+    // card said "Unknown / Unknown" at the value scale -- the row's one
     // confident measurement, beside three correctly quiet ones.
     const compositeUnobserved = renderToStaticMarkup(
         React.createElement(StatCard, {
@@ -1690,7 +1667,7 @@ test("StatusBadge renders valid variants", () => {
         invalid: "Invalid",
         ready: "Ready",
         unavailable: "Unavailable",
-        converged: "Converged",
+        converged: "Up to date",
         pending: "Pending",
         error: "Error",
         "not-observed": NOT_OBSERVED_LABEL
@@ -1706,7 +1683,7 @@ test("a status word is never spelled from its own variant key", () => {
     // `charAt(0).toUpperCase() + slice(1)` is a default that looks safe and is
     // not: it passes through whatever punctuation the key happens to use. The one
     // hyphenated variant therefore rendered "Not-observed", which is a different
-    // word from the product's "Not observed" and appeared on `/agents` beside
+    // word from the product's "Unknown" and appeared on `/agents` beside
     // badges reading the canonical spelling.
     const markup = renderToStaticMarkup(React.createElement(StatusBadge, { status: "not-observed" }));
     assert.ok(!markup.includes("Not-observed"));
@@ -1718,21 +1695,16 @@ test("a status word is never spelled from its own variant key", () => {
 });
 
 test("ConvergenceBadge names a verdict in the shared vocabulary", () => {
-    // It used to hand the raw wire key to the badge as its label, so a converged
-    // resource read "converged" in lowercase on `/providers/[id]/models/[model]`
-    // while every other badge on the Console read "Converged".
     for (const [convergence, word] of [
-        ["converged", "Converged"],
-        ["pending", "Pending"],
-        ["error", "Error"],
+        ["converged", "Up to date"],
+        ["pending", "Settings differ"],
+        ["error", "Failed"],
         ["not-observed", NOT_OBSERVED_LABEL]
     ] as const) {
         const markup = renderToStaticMarkup(
             React.createElement(ConvergenceBadge, {
                 convergence,
-                explanation: "Observed by the Runtime.",
-                desiredGeneration: null,
-                observedGeneration: null,
+                explanation: "Read from the Runtime.",
                 lastError: null
             })
         );
@@ -1792,7 +1764,7 @@ test("AgentsView keeps readiness and convergence unknown without observations", 
     assert.equal(markup.includes("Runtime healthy"), false);
     assert.equal(markup.includes("Desired vs actual in sync"), false);
     assert.match(markup, /data-status="not-observed"/);
-    assert.equal(markup.includes(">Not observed<"), true);
+    assert.equal(markup.includes(">Unknown<"), true);
     assert.match(markup, /href="\/agents\/orchestrator"/);
     assert.match(markup, /aria-label="Open agent orchestrator"/);
     assert.match(markup, /title="orchestrator"/);
@@ -1843,7 +1815,7 @@ test("Agent detail separates configuration from unobserved runtime state", () =>
     assert.match(markup, /orchestrator/);
     assert.match(markup, /data-status="not-observed"/);
     assert.equal(markup.includes("Runtime healthy"), false);
-    assert.equal(markup.includes("Converged"), false);
+    assert.equal(markup.includes("Up to date"), false);
 
     // The name lists are the shared chip list, so the hand-typed copy that
     // carried its own geometry -- and with it neither `truncate` nor a cap the
@@ -1873,14 +1845,10 @@ test("Agent detail renders the reconciliation its own response requires of it", 
     );
     assert.match(unobserved, /data-section="agent-reconciliation"/, "the page must render the reconciliation it requires");
     assert.match(unobserved, /data-feature="reconciliation"/);
-    assert.match(unobserved, /aria-label="Reconciliation state"/);
+    assert.match(unobserved, /aria-label="Applied settings"/);
     // Absent evidence is an absence, not an empty value that reads as "none".
     assert.match(unobserved, /The Runtime has not observed this agent&#x27;s applied state/);
-    assert.match(
-        unobserved,
-        /data-field="desired-generation"><span[^>]*data-not-observed="true"/,
-        "an unobserved generation must read as not observed"
-    );
+    assert.match(unobserved, /data-field="saved-version"><span[^>]*data-not-observed="true"/, "an unobserved generation must read as not observed");
     assert.equal(/data-field="last-error"><\/dd>/.test(unobserved), false, "an absent last error must not render as an empty value");
 
     // Observed evidence reaches the page too: a status that is only ever
@@ -1916,9 +1884,9 @@ test("Agent detail renders the reconciliation its own response requires of it", 
             }
         })
     );
-    assert.match(converged, /data-field="desired-generation">gen-7</);
-    assert.match(converged, /data-field="observed-generation">gen-7</);
-    assert.match(converged, /data-field="last-apply"><time dateTime="2026-10-07T00:00:00Z">2026-10-07 00:00:00 UTC<\/time>/);
+    assert.match(converged, /data-field="saved-version">gen-7</);
+    assert.match(converged, /data-field="version-in-use">gen-7</);
+    assert.match(converged, /data-field="last-applied"><time dateTime="2026-10-07T00:00:00Z">2026-10-07 00:00:00 UTC<\/time>/);
     assert.match(converged, /data-history-outcome="ok"/, "the bounded operation history must reach the page");
     assert.match(converged, /The applied configuration matches the desired state/);
 });
@@ -1985,8 +1953,8 @@ test("PromptsView distinguishes an unavailable command source from a valid empty
         })
     );
     assert.match(missing, /data-prompt-command-source="not-observed"/);
-    assert.match(missing, /RuleSync `.rulesync\/commands\/` was not observed/);
-    assert.match(missing, /Not observed/);
+    assert.match(missing, /The commands folder `.rulesync\/commands\/` could not be read/);
+    assert.match(missing, /Unknown/);
 });
 
 /**
@@ -2000,7 +1968,7 @@ const unobservedPromptReconciliation: ControlApiPromptDetailResponse["reconcilia
         lastApplyAt: null,
         lastObservationAt: null,
         lastError: null,
-        explanation: "No applied generation has been observed."
+        explanation: "No applied generation has been recorded."
     },
     history: []
 };
@@ -2026,7 +1994,7 @@ test("Prompt detail surfaces the Runtime-derived reconciliation for the resource
                 lastApplyAt: "2026-02-03T04:05:06Z",
                 lastObservationAt: null,
                 lastError: null,
-                explanation: "Applied generation gen-2 is not observed yet."
+                explanation: "Applied generation gen-2 is unavailable yet."
             },
             history: [
                 {
@@ -2056,7 +2024,7 @@ test("Prompt detail surfaces the Runtime-derived reconciliation for the resource
                     lastApplyAt: "2026-02-03T04:05:06Z",
                     lastObservationAt: null,
                     lastError: null,
-                    explanation: "Applied generation gen-2 is not observed yet."
+                    explanation: "Applied generation gen-2 is unavailable yet."
                 },
                 history: [
                     {
@@ -2082,10 +2050,10 @@ test("Prompt detail surfaces the Runtime-derived reconciliation for the resource
     // The verdict, the generations behind it, and the operation that produced
     // them all come from Runtime evidence, not from the page's own state.
     assert.match(markup, /data-status="pending"/);
-    assert.match(markup, /Applied generation gen-2 is not observed yet\./);
-    assert.match(markup, /data-field="desired-generation"[^>]*>gen-2</);
+    assert.match(markup, /Applied generation gen-2 is unavailable yet\./);
+    assert.match(markup, /data-field="saved-version"[^>]*>gen-2</);
     // An unobserved generation must never render as an empty value.
-    assert.match(markup, /data-field="observed-generation"[^>]*><span[^>]*data-not-observed="true"/);
+    assert.match(markup, /data-field="version-in-use"[^>]*><span[^>]*data-not-observed="true"/);
 
     // The labelled facts must give the value the room, not split the row evenly.
     // At `1fr 1fr` the label "Desired generation" occupied half a wide panel to
@@ -2124,7 +2092,7 @@ test("Prompt detail reports an empty operation history instead of implying one",
         })
     );
     assert.match(markup, /data-status="not-observed"/);
-    assert.match(markup, /No recorded operations for this resource\./);
+    assert.match(markup, /No changes recorded\./);
 });
 
 test("Prompt version history pages as a window onto the committed history", () => {
@@ -2244,7 +2212,7 @@ test("Prompt detail renders canonical text and reports an actually empty source"
                 lastApplyAt: null,
                 lastObservationAt: null,
                 lastError: null,
-                explanation: "Not observed."
+                explanation: "Unknown."
             },
             history: []
         }
@@ -2807,7 +2775,6 @@ test("no column is narrower than its own header", () => {
         "Role enablement": 122,
         Description: 123,
         Availability: 124,
-        Convergence: 133,
         "Playtesting Approval": 199,
         // Measured in Chromium against the Providers table rendered with the longest
         // names the product shows ("gemini-3.8-flash-high"), as the width of each
@@ -2998,7 +2965,7 @@ test("no column is narrower than its own header", () => {
         }
     }
 
-    assert.ok(seen.length >= 47, `the guard must cover every column it is about, got ${seen.length}: ${seen.join(" | ")}`);
+    assert.ok(seen.length >= 46, `the guard must cover every column it is about, got ${seen.length}: ${seen.join(" | ")}`);
     assert.deepEqual(offenders, [], `These columns are narrower than their own header at the table floor:\n${offenders.join("\n")}`);
 });
 
@@ -3181,7 +3148,7 @@ test("provider readiness never turns configuration without a success into Ready"
             health
         }) as unknown as Parameters<typeof resolveProviderStatus>[0];
 
-    assert.equal(resolveProviderStatus(provider(null)).label, "Not observed");
+    assert.equal(resolveProviderStatus(provider(null)).label, "Unknown");
     assert.equal(
         resolveProviderStatus(
             provider({
@@ -3198,7 +3165,7 @@ test("provider readiness never turns configuration without a success into Ready"
                 lastFailure: null
             })
         ).label,
-        "Not observed"
+        "Unknown"
     );
     assert.equal(
         resolveProviderStatus(
@@ -3467,7 +3434,7 @@ test("every provider verdict carries a re-check control that spins while it runs
 
     const providersByVerdict = Object.entries({
         Ready: ready,
-        "Not observed": notObserved,
+        Unknown: notObserved,
         "Cooling down": coolingDown,
         Disabled: disabled,
         "Missing CODEX_ROUTE": missingRoute,
@@ -3932,7 +3899,7 @@ test("readControlApiConfig falls back to the canonical secret file when its toke
 /**
 Regression suite: missing data must NOT render green/optimistic state.
 
-Each view must report `Not observed` -- and only that word -- rather than
+Each view must report `Unknown` -- and only that word -- rather than
 fabricated `100%`, `Connected`, `Active`, `Recorded`, or `Available`.
 */
 
@@ -4016,7 +3983,7 @@ test("Usage values stay readable at large scales and keep unattributed groups ex
     assert.equal(formatTokenCount(3_561_000), "3.6M");
     assert.equal(formatLatencyMs(42_364.660695649996), "42.4 s");
     assert.equal(formatLatencyMs(84.31341649999999), "84.3 ms");
-    assert.equal(formatLatencyMs(null), "Not observed");
+    assert.equal(formatLatencyMs(null), "Unknown");
 
     const markup = renderToStaticMarkup(
         React.createElement(UsageView, {
@@ -4220,7 +4187,7 @@ test("a measured zero and an unreported counter stay different readings", () => 
     // Absent counters are "not observed" rather than a synthesized zero. The
     // earlier selection already rendered "0" three times, so a bare `0` here
     // would prove the fallback was added.
-    assert.match(unreported, /Not observed/);
+    assert.match(unreported, /Unknown/);
     assert.doesNotMatch(unreported, />0</);
 });
 
@@ -4528,10 +4495,10 @@ test("UsageView with empty arrays still reports no synthetic counts", () => {
             }
         })
     );
-    assert.match(markup, /Not observed/);
-    assert.match(markup, /No logical requests were observed in this time range/);
-    assert.match(markup, /No provider attempts were observed in this time range/);
-    assert.match(markup, /Per-tool telemetry was not observed/);
+    assert.match(markup, /Unknown/);
+    assert.match(markup, /No logical requests were recorded in this time range/);
+    assert.match(markup, /No provider attempts were recorded in this time range/);
+    assert.match(markup, /Per-tool telemetry is unavailable/);
     assert.match(markup, /data-usage-observed="true"/);
 });
 
@@ -4654,8 +4621,8 @@ test("McpsView reports an unavailable observation read as unavailable, not as an
     );
     // An unreadable read is not a read of nothing. The summary says the evidence
     // is unavailable rather than reporting zero observed servers.
-    assert.match(markup, /Observed Servers/);
-    assert.match(markup, /Runtime observation unavailable/);
+    assert.match(markup, /Servers Reached/);
+    assert.match(markup, /Server status unavailable/);
     assert.match(markup, /data-mcp-connection-observed="false"/);
     // Without a ledger, nothing can be said about the server's connection.
     assert.doesNotMatch(markup, /Not called since gateway start/);
@@ -4681,8 +4648,8 @@ test("McpsView reports an observation of nothing as nothing, not as an unavailab
     );
     // The Runtime was asked and has seen no MCP server. That is a finding, and
     // the page says so instead of calling the evidence unavailable.
-    assert.match(markup, /Observed Servers/);
-    assert.doesNotMatch(markup, /Runtime observation unavailable/);
+    assert.match(markup, /Servers Reached/);
+    assert.doesNotMatch(markup, /Server status unavailable/);
     assert.match(markup, />0</);
 });
 
@@ -4709,7 +4676,7 @@ test("McpDetailView combines canonical desired state with unknown runtime health
     assert.match(overviewMarkup, /Desired state/);
     assert.match(overviewMarkup, /Enabled by default/);
     assert.match(overviewMarkup, /Runtime connection/);
-    assert.match(overviewMarkup, /Not observed/);
+    assert.match(overviewMarkup, /Unknown/);
     assert.doesNotMatch(overviewMarkup, /Connected/);
 
     const configMarkup = renderToStaticMarkup(
@@ -4751,7 +4718,7 @@ test("McpDetailView combines canonical desired state with unknown runtime health
     );
     assert.match(toolsMarkup, /Configured tool allowlist/);
     assert.match(toolsMarkup, /data-tool-allowlist-projection="unknown"/);
-    assert.match(toolsMarkup, />Not observed</);
+    assert.match(toolsMarkup, />Unknown</);
     assert.doesNotMatch(toolsMarkup, /Connected/);
 
     const activityMarkup = renderToStaticMarkup(
@@ -4765,8 +4732,8 @@ test("McpDetailView combines canonical desired state with unknown runtime health
             activeTab: "activity"
         })
     );
-    assert.match(activityMarkup, /Runtime evidence: Not observed/);
-    assert.match(activityMarkup, /A declaration is not a reached server/);
+    assert.match(activityMarkup, /Server activity: Unknown/);
+    assert.match(activityMarkup, /No session has used this server yet/);
 });
 
 test("McpDetailView renders populated configured tool allowlist from the Tools capability projection", () => {
@@ -4828,9 +4795,9 @@ test("McpDetailView renders populated configured tool allowlist from the Tools c
             activeTab: "activity"
         })
     );
-    assert.match(activityMarkup, /Not observed/);
-    assert.match(activityMarkup, /Runtime evidence: Not observed/);
-    assert.match(activityMarkup, /A declaration is not a reached server/);
+    assert.match(activityMarkup, /Unknown/);
+    assert.match(activityMarkup, /Server activity: Unknown/);
+    assert.match(activityMarkup, /No session has used this server yet/);
 });
 
 test("McpDetailView shows the applied MCP configuration and the runtime's verdict on it", () => {
@@ -4878,7 +4845,7 @@ test("McpDetailView shows the applied MCP configuration and the runtime's verdic
                 lastApplyAt: null,
                 lastObservationAt: "2026-10-22T12:00:00.000Z",
                 lastError: null,
-                explanation: "The runtime has observed the latest desired generation; convergence is recorded."
+                explanation: "The saved settings are the ones in use."
             },
             history: []
         }
@@ -4907,9 +4874,9 @@ test("McpDetailView shows the applied MCP configuration and the runtime's verdic
     // And the verdict on the comparison is the Runtime's, rendered by the shared
     // reconciliation panel.
     assert.match(markup, /data-feature="reconciliation"/);
-    assert.match(markup, /Desired generation/);
-    assert.match(markup, /Observed generation/);
-    assert.match(markup, /convergence is recorded/);
+    assert.match(markup, /Saved version/);
+    assert.match(markup, /Version in use/);
+    assert.match(markup, /The saved settings are the ones in use/);
 });
 
 test("McpDetailView reports an unreadable applied configuration as unobserved", () => {
@@ -4934,7 +4901,7 @@ test("McpDetailView reports an unreadable applied configuration as unobserved", 
     );
     // An unreadable applied read is not an applied configuration with nothing in
     // it, so nothing is claimed about what the Runtime published.
-    assert.match(markup, /Applied configuration: Not observed/);
+    assert.match(markup, /Applied configuration: Unknown/);
     assert.match(markup, /could not be read/);
     assert.doesNotMatch(markup, /data-feature="reconciliation"/);
 });
@@ -5130,7 +5097,7 @@ test("McpDetailView renders the runtime's own evidence for a server it has obser
     assert.match(connectionHealthMarkup, /2026-10-22T12:00:00.000Z/);
     assert.match(connectionHealthMarkup, /Initialization attempts/);
     assert.match(connectionHealthMarkup, /Tool discovery attempts/);
-    assert.doesNotMatch(connectionHealthMarkup, /Runtime evidence: Not observed/);
+    assert.doesNotMatch(connectionHealthMarkup, /Server activity: Unknown/);
 
     const overviewMarkup = renderToStaticMarkup(
         React.createElement(McpDetailView, {
@@ -5157,7 +5124,7 @@ test("McpDetailView renders the runtime's own evidence for a server it has obser
             activeTab: "activity"
         })
     );
-    assert.match(activityMarkup, /Observed calls/);
+    assert.match(activityMarkup, /Calls/);
     assert.match(activityMarkup, /docs-researcher/);
     assert.match(activityMarkup, /href="\/agents\/docs-researcher"/);
     assert.match(activityMarkup, /Average call duration/);
@@ -5175,10 +5142,10 @@ test("McpDetailView renders the runtime's own evidence for a server it has obser
     );
     // The observed calls are listed as what was seen in use, and the page keeps
     // them apart from the configured allowlist above them.
-    assert.match(toolsMarkup, /Observed tool calls/);
+    assert.match(toolsMarkup, /Tools used/);
     assert.match(toolsMarkup, /resolve-library-id/);
     assert.match(toolsMarkup, /href="\/tools\/mcp__context7__resolve-library-id"/);
-    assert.match(toolsMarkup, /what was seen in use/);
+    assert.match(toolsMarkup, /Tools that have been called on this server/);
     assert.match(toolsMarkup, /Configured tool allowlist/);
 });
 
@@ -5240,7 +5207,7 @@ test("McpDetailView says a count the Runtime does not observe is not observed", 
     assert.match(connectionHealthMarkup, /Tool discovery attempts/);
     assert.doesNotMatch(connectionHealthMarkup, /Initialization attempts[^<]*<[^>]*>0</);
     assert.doesNotMatch(connectionHealthMarkup, /Tool discovery attempts[^<]*<[^>]*>0</);
-    assert.match(connectionHealthMarkup, /Not observed/);
+    assert.match(connectionHealthMarkup, /Unknown/);
 });
 
 test("McpDetailView distinguishes no enumerated allowlist entries from an empty live inventory", () => {
@@ -5283,7 +5250,7 @@ test("McpDetailView distinguishes no enumerated allowlist entries from an empty 
             activeTab: "overview"
         })
     );
-    assert.match(overviewMarkup, /Not observed/);
+    assert.match(overviewMarkup, /Unknown/);
 });
 
 test("McpDetailView distinguishes an unavailable tool source from an empty allowlist", () => {
@@ -5309,7 +5276,7 @@ test("McpDetailView distinguishes an unavailable tool source from an empty allow
     assert.match(toolsMarkup, /Configured tool allowlist/);
     assert.match(toolsMarkup, /data-tool-allowlist-projection="unknown"/);
     assert.doesNotMatch(toolsMarkup, /data-enumerated-tool-count="0"/);
-    assert.match(toolsMarkup, />Not observed</);
+    assert.match(toolsMarkup, />Unknown</);
     assert.doesNotMatch(toolsMarkup, /None configured/);
     assert.doesNotMatch(toolsMarkup, /Connected/);
     assert.doesNotMatch(toolsMarkup, /data-status="ready"/);
@@ -5325,9 +5292,9 @@ test("McpDetailView distinguishes an unavailable tool source from an empty allow
             activeTab: "activity"
         })
     );
-    assert.match(activityMarkup, /Runtime evidence: Not observed/);
-    assert.match(activityMarkup, /A declaration is not a reached server/);
-    assert.match(activityMarkup, /Not observed/);
+    assert.match(activityMarkup, /Server activity: Unknown/);
+    assert.match(activityMarkup, /No session has used this server yet/);
+    assert.match(activityMarkup, /Unknown/);
 });
 
 test("McpDetailView renders full §14 diagnostic sub-panels across their owning tabs with configuration and unobserved runtime state", () => {
@@ -5394,7 +5361,7 @@ test("McpDetailView renders full §14 diagnostic sub-panels across their owning 
     );
     assert.match(connectionHealthMarkup, /data-section="mcp-connection-health"/);
     assert.match(connectionHealthMarkup, /Connection &amp; Health/);
-    assert.match(connectionHealthMarkup, /Runtime evidence: Not observed/);
+    assert.match(connectionHealthMarkup, /Server activity: Unknown/);
 
     const roleAccessMarkup = renderToStaticMarkup(
         React.createElement(McpDetailView, {
@@ -5434,7 +5401,7 @@ test("McpDetailView renders full §14 diagnostic sub-panels across their owning 
         })
     );
     assert.match(resourcesMarkup, /data-section="mcp-resources"/);
-    assert.match(resourcesMarkup, /Resources inventory: Not observed/);
+    assert.match(resourcesMarkup, /Resources inventory: Unknown/);
 
     const promptsMarkup = renderToStaticMarkup(
         React.createElement(McpDetailView, {
@@ -5448,7 +5415,7 @@ test("McpDetailView renders full §14 diagnostic sub-panels across their owning 
         })
     );
     assert.match(promptsMarkup, /data-section="mcp-prompts"/);
-    assert.match(promptsMarkup, /Prompts inventory: Not observed/);
+    assert.match(promptsMarkup, /Prompts inventory: Unknown/);
 
     const activityMarkup = renderToStaticMarkup(
         React.createElement(McpDetailView, {
@@ -5462,7 +5429,7 @@ test("McpDetailView renders full §14 diagnostic sub-panels across their owning 
         })
     );
     assert.match(activityMarkup, /data-section="mcp-activity"/);
-    assert.match(activityMarkup, /Runtime evidence: Not observed/);
+    assert.match(activityMarkup, /Server activity: Unknown/);
 
     const errorsLogsMarkup = renderToStaticMarkup(
         React.createElement(McpDetailView, {
@@ -5476,7 +5443,7 @@ test("McpDetailView renders full §14 diagnostic sub-panels across their owning 
         })
     );
     assert.match(errorsLogsMarkup, /data-section="mcp-errors-logs"/);
-    assert.match(errorsLogsMarkup, /Runtime evidence: Not observed/);
+    assert.match(errorsLogsMarkup, /Server activity: Unknown/);
 });
 
 test("MCP_DETAIL_TABS declares the exact target-state tab order and count", () => {
@@ -5825,7 +5792,7 @@ test("SkillsView distinguishes declared role scope from missing eligibility evid
     // nothing can invoke it.
     assert.match(markup, /No roles assigned/);
     assert.match(markup, /Not assigned/);
-    assert.match(markup, /Not observed/);
+    assert.match(markup, /Unknown/);
     assert.equal(markup.includes("Universal / All"), false);
     assert.match(markup, /Unresolved role assignments/);
     assert.match(markup, /Assigned to: worker/);
@@ -5846,10 +5813,10 @@ test("SkillsView does not synthesize empty catalog counts for an unavailable Rul
         })
     );
     assert.match(markup, /data-skill-source-validity="not-observed"/);
-    assert.match(markup, /RuleSync `.rulesync\/skills\/` has not been observed/);
-    assert.match(markup, /Not observed/);
+    assert.match(markup, /The skills folder `.rulesync\/skills\/` has not been read/);
+    assert.match(markup, /Unknown/);
     assert.doesNotMatch(markup, /Configured[\s\S]*?>0</);
-    assert.match(markup, /RuleSync `.rulesync\/skills\/` was not observed/);
+    assert.match(markup, /The skills folder `.rulesync\/skills\/` could not be read/);
 });
 
 test("WorkspacesView keeps availability and unconfigured role scope explicit", () => {
@@ -5900,7 +5867,7 @@ test("WorkspacesView keeps availability and unconfigured role scope explicit", (
 });
 
 test("WorkspacesView reports measured availability and a broken role scope instead of hiding either", () => {
-    // The Availability column used to read "Not observed" for every workspace
+    // The Availability column used to read "Unknown" for every workspace
     // forever, because no runtime evidence was ever wired to it. It now reads
     // what the runtime answered: a measured count, a measured zero, or the
     // honest absence of evidence.
@@ -6161,7 +6128,7 @@ test("GithubView names the workflows whose Actions state was not observed", () =
         })
     );
 
-    assert.match(markup, /the state of 1 of 2 workflows was not observed/u);
+    assert.match(markup, /the state of 1 of 2 workflows is unknown/u);
 });
 
 test("ToolsView renders explicit availability per tool with the catalog coverage banner", () => {
@@ -6186,7 +6153,7 @@ test("ToolsView renders explicit availability per tool with the catalog coverage
     assert.equal(markup.includes(">ready<"), false);
     assert.match(markup, /data-status="configured"/);
     assert.match(markup, /data-tools-coverage="partial"/);
-    assert.match(markup, /Partial catalog: the execution-contract role projection is observed/);
+    assert.match(markup, /Partial list: the MCP server settings name no tools/);
     assert.doesNotMatch(markup, /Universal/);
     // The banner must carry real utility classes. It selects them through a
     // helper that returns a string, so it is exactly the shape of mistake that
@@ -6206,10 +6173,10 @@ test("ToolsView keeps an unavailable capability source unknown instead of zero",
             tools: []
         })
     );
-    assert.match(markup, /Composite catalog/);
-    assert.match(markup, />Not observed</);
-    assert.match(markup, /The canonical RuleSync MCP source was not observed/);
-    assert.doesNotMatch(markup, /Composite catalog[\s\S]*?>0</);
+    assert.match(markup, /Tools listed/);
+    assert.match(markup, />Unknown</);
+    assert.match(markup, /The MCP server settings could not be read/);
+    assert.doesNotMatch(markup, /Every tool named[\s\S]*?>0</);
 });
 
 test("ToolsView states no catalogue count when the execution contract was not read", () => {
@@ -6241,13 +6208,13 @@ test("ToolsView states no catalogue count when the execution contract was not re
     // The count is not observed: it was a number before, and it was exactly
     // right for the entries that arrived and merely incomplete for the ones the
     // contract would have contributed.
-    assert.match(markup, /Composite catalog<\/dt>[\s\S]*?>Not observed</);
+    assert.match(markup, /Tools listed<\/dt>[\s\S]*?>Unknown</);
     assert.match(markup, /data-tools-observed="false"/);
     assert.match(markup, /data-tools-contract-observed="false"/);
     // The banner names the read that failed instead of claiming both sources
     // were observed.
-    assert.match(markup, /the execution contract was not read/);
-    assert.doesNotMatch(markup, /RuleSync MCP declarations and the execution-contract role projection are both observed/);
+    assert.match(markup, /The role settings could not be read/);
+    assert.doesNotMatch(markup, /Every tool named in the MCP server and role settings/);
     // The role projection was not observed, so the cell says so rather than
     // claiming that no role reaches the tool.
     assert.match(markup, /data-roles-observed="false"/);
@@ -6708,7 +6675,7 @@ test("a trace lookup that failed says what failed and offers the way back", asyn
             "a well-formed span id is looked up"
         );
         assert.match(missing, /data-trace-state="not-found"/);
-        assert.match(missing, /was not observed in retained telemetry/);
+        assert.match(missing, /is no longer stored/);
 
         // Every failed state offers the way back the observed one does. The panel
         // keeps `data-trace-state` on the element that carries `data-feature`, so
@@ -7588,7 +7555,7 @@ test("EvaluationsView keeps a missing trace out of its empty-history state", () 
     });
     assert.match(markup, /data-trace-state="not-found"/);
     assert.match(markup, /data-status="not-observed"/);
-    assert.match(markup, /was not observed in retained telemetry/);
+    assert.match(markup, /is no longer stored/);
     assert.match(markup, /No evaluation results are present/);
 });
 
@@ -9670,7 +9637,7 @@ test("an evaluation with no metrics reads as unobserved, not as an empty cell", 
     // The fixture reports a run with an empty `metrics` array. Rendering nothing
     // there makes the row indistinguishable from one that failed to render, and
     // "no measurement was supplied" is a different answer from "no measurement
-    // displayed" -- so it gets the same Not observed badge every other unobserved
+    // displayed" -- so it gets the same Unknown badge every other unobserved
     // verdict does.
     const markup = renderEvaluations({
         evaluations: [
@@ -9685,7 +9652,7 @@ test("an evaluation with no metrics reads as unobserved, not as an empty cell", 
         ]
     });
     const historyRow = markup.slice(markup.indexOf('data-evaluation-result-id="eval-no-metrics"'));
-    assert.match(historyRow, /Not observed/);
+    assert.match(historyRow, /Unknown/);
     assert.equal(historyRow.includes("data-evaluation-metrics="), false);
 });
 
@@ -9955,7 +9922,7 @@ test("a comparison names the rows it is comparing, not the whole store", () => {
             tab: "comparisons",
             filters: filters({ role: "nobody" })
         }),
-        /No evaluation targets were observed in this view/
+        /No evaluation targets are in this view/
     );
     assert.doesNotMatch(
         renderEvaluations({
@@ -10003,7 +9970,7 @@ test("comparisons report a pass rate over supplied verdicts only", () => {
             ? [markup.slice(silentAt, brokenAt), markup.slice(brokenAt, markup.indexOf("Outcomes by model"))]
             : [markup.slice(silentAt, markup.indexOf("Outcomes by model")), markup.slice(brokenAt, silentAt)];
     // A target whose only run reported no verdict is unobserved, not 0%.
-    assert.match(silent, /Not observed/);
+    assert.match(silent, /Unknown/);
     assert.equal(silent.includes(">0%<"), false);
     // A target whose run did fail reports the failure.
     assert.match(broken, /0%/);
@@ -10072,7 +10039,7 @@ test("EvaluationsView links valid span references and marks invalid ones", () =>
     assert.doesNotMatch(invalid, />offline_0123</);
     const absent = drawer(undefined);
     assert.doesNotMatch(absent, /Invalid span/);
-    assert.match(absent, /Not observed/);
+    assert.match(absent, /Unknown/);
 });
 
 test("fetchEvaluations uses the authenticated generated Evaluations operation client", async () => {
@@ -10537,7 +10504,7 @@ const PROVIDERS_FIXTURE: ControlApiProvidersResponse = {
                         lastApplyAt: null,
                         lastObservationAt: null,
                         lastError: null,
-                        explanation: "Not observed."
+                        explanation: "Unknown."
                     },
                     canServe: true,
                     cannotServeReason: null
@@ -10561,7 +10528,7 @@ const PROVIDERS_FIXTURE: ControlApiProvidersResponse = {
                     lastApplyAt: null,
                     lastObservationAt: null,
                     lastError: null,
-                    explanation: "Not observed."
+                    explanation: "Unknown."
                 },
                 history: []
             }
@@ -10609,7 +10576,7 @@ const MODELS_FIXTURE: ControlApiModelsResponse = {
                     lastApplyAt: null,
                     lastObservationAt: null,
                     lastError: null,
-                    explanation: "Not observed."
+                    explanation: "Unknown."
                 }
             }
         },
@@ -10985,7 +10952,7 @@ test("HooksView has no editor when the declaration could not be read", () => {
         })
     );
     assert.doesNotMatch(markup, /<form|<textarea|data-hook-event-editor/);
-    assert.match(markup, /Not observed/i);
+    assert.match(markup, /Unknown/i);
     assert.match(markup, /data-hook-event="sessionStart"/);
 });
 
@@ -11246,7 +11213,7 @@ test("an empty list names its resource instead of inheriting a generic sentence"
             roleMatrices: []
         })
     );
-    assert.match(permissions, /No role capability matrices were observed\./u);
+    assert.match(permissions, /No role permissions found\./u);
 
     for (const markup of [agents, permissions]) {
         assert.match(markup, /data-empty-state="table"/u);
@@ -11602,7 +11569,7 @@ test("a skill that reached the catalog but reached no agent says so", () => {
     // No eligibility entry at all is missing evidence, not an observed absence.
     // Folding it into "Not assigned" would claim we looked and found nothing.
     const unobserved = renderWith([]);
-    assert.match(unobserved, /Not observed/);
+    assert.match(unobserved, /Unknown/);
     assert.doesNotMatch(unobserved, /Not assigned/);
 });
 
@@ -12333,7 +12300,7 @@ test("ProvidersView renders configuration columns and live provider counts", () 
         // still carries the state -- and never a number borrowed from the
         // provider's health.
         assert.match(cell, /data-not-observed="true"/u, "provider health cannot substitute for the missing canonical Runtime live-count projection");
-        assert.doesNotMatch(cell, />Not observed</u);
+        assert.doesNotMatch(cell, />Unknown</u);
     }
 
     // The contract asks for a help affordance on the Roles and Agent Limits
@@ -12704,7 +12671,7 @@ test("Models tab keeps provider-reported IDs that Runtime cannot route visible w
     assert.match(markup, /data-section="unsupported-models"/u);
     assert.match(markup, /data-unsupported-model="claude-preview-unroutable"/u);
     assert.match(markup, /Runtime has no route for this model ID\./u);
-    assert.match(markup, /Observed · 3 models/u);
+    assert.match(markup, /Listed · 3 models/u);
     assert.doesNotMatch(markup, /href="\/providers\/claude\/models\/claude-preview-unroutable"/u);
     assert.equal(
         formTags(markup).some((form) => form.includes("claude-preview-unroutable")),
@@ -12925,11 +12892,11 @@ test("ModelDetailView renders the model toggle under its provider's breadcrumbs"
 
 test("ModelDetailView surfaces model convergence as its own verdict beside the toggle", () => {
     const cases = [
-        { id: "claude-opus-5-5", status: "converged", generation: "enabled=true" },
-        { id: "sonnet", status: "not-observed", generation: "enabled=false" },
-        { id: "gpt-6-luna", status: "pending", generation: "enabled=true" }
+        { id: "claude-opus-5-5", status: "converged" },
+        { id: "sonnet", status: "not-observed" },
+        { id: "gpt-6-luna", status: "pending" }
     ];
-    for (const { id, status, generation } of cases) {
+    for (const { id, status } of cases) {
         const model = MODELS_FIXTURE.models.find((entry) => entry.id === id)!;
         const markup = renderToStaticMarkup(
             React.createElement(ModelDetailView, {
@@ -12946,7 +12913,6 @@ test("ModelDetailView surfaces model convergence as its own verdict beside the t
             new RegExp(String.raw`data-section="model-enablement"[\s\S]*?data-status="${status}"`, "u"),
             `${id} must render its ${status} verdict`
         );
-        assert.match(markup, new RegExp(`Desired: ${generation}`, "u"), `${id} must keep its desired generation reachable`);
     }
 });
 
@@ -13939,7 +13905,7 @@ test("AgentsView reports runtime counters as unobserved instead of zero", () => 
         const start = markup.indexOf(label);
         assert.ok(start > 0, `${label} must be rendered`);
         const cell = markup.slice(start, start + 400);
-        assert.match(cell, /Not observed/u, `${label} must not read as a zero`);
+        assert.match(cell, /Unknown/u, `${label} must not read as a zero`);
     }
     // Draining is its own operational state and must not collapse into "ready".
     assert.match(markup, /Draining/);
@@ -14007,9 +13973,9 @@ test("ToolsView applies URL-addressable source and role filters without losing c
     assert.match(markup, /lsp_goto_definition/);
     assert.doesNotMatch(markup, /data-tool-name="web_search"/);
     assert.doesNotMatch(markup, /request_user_input/);
-    // Composite catalog coverage banner stays accurate.
+    // The coverage banner stays accurate.
     assert.match(markup, /data-tools-coverage="complete"/);
-    assert.match(markup, /Composite catalog: RuleSync MCP declarations/);
+    assert.match(markup, /Every tool named in the MCP server and role settings/);
 });
 
 test("ToolsView renders a Not observed availability badge when source authority is missing", () => {
@@ -14129,7 +14095,7 @@ test("ToolDetailView publishes one owner for the catalog's coverage and validity
     assert.equal(markup.match(/data-tools-coverage="/gu)?.length ?? 0, 1, "the coverage tier has exactly one owner");
     assert.equal(markup.match(/data-tools-validity="/gu)?.length ?? 0, 1, "the source validity has exactly one owner");
     // The banner still says the tier out loud; only the attribute moved.
-    assert.match(markup, /Composite catalog entry: source authority/u);
+    assert.match(markup, /which roles can use it are both known/u);
 });
 
 test("every detail view titles its resource with the one canonical entity title", () => {
@@ -14209,7 +14175,7 @@ test("every detail view titles its resource with the one canonical entity title"
                             lastApplyAt: null,
                             lastObservationAt: null,
                             lastError: null,
-                            explanation: "Not observed."
+                            explanation: "Unknown."
                         },
                         history: []
                     }
@@ -14805,7 +14771,7 @@ test("a catalog row missing the fields its view reads fails closed instead of th
     );
 
     // --- Tools: role exposure drives both the role filter and the role chips,
-    // --- and `availability` is what separates "Configured" from "Not observed".
+    // --- and `availability` is what separates "Configured" from "Unknown".
     const toolRow = {
         name: "mcp__github__create_issue",
         source: "mcp",
@@ -14976,13 +14942,13 @@ test("a catalog row missing the fields its view reads fails closed instead of th
     );
     assert.match(renderToStaticMarkup(React.createElement(GithubView, { workflows: [workflowRow as never] })), /_scheduler\.yml/);
     // `passed: null` is the unobserved verdict, and it must survive the whole
-    // round trip as "Not observed" rather than collapsing into a counted zero.
+    // round trip as "Unknown" rather than collapsing into a counted zero.
     const evaluationsMarkup = renderEvaluations({
         evaluations: [evaluationRow as never]
     });
     assert.match(evaluationsMarkup, /orchestrator/);
     assert.match(evaluationsMarkup, /data-evaluation-pass-rate-observed="false"/);
-    assert.match(evaluationsMarkup, /Not observed/);
+    assert.match(evaluationsMarkup, /Unknown/);
     assert.doesNotMatch(evaluationsMarkup, /Pass Rate<\/span>[\s\S]{0,200}?>100%/, "an unobserved verdict must not be reported as a percentage");
 });
 
@@ -14999,12 +14965,12 @@ test("BarChart keeps unobserved, empty and observed data three distinct things",
     const base = {
         label: "Requests by role",
         barClass: "bg-chart-1",
-        notObservedMessage: "Role telemetry not observed.",
+        notObservedMessage: "Role telemetry unavailable.",
         emptyMessage: "No requests in range."
     };
 
     const unobserved = renderToStaticMarkup(React.createElement(BarChart, { ...base, data: null }));
-    assert.match(unobserved, /Role telemetry not observed\./);
+    assert.match(unobserved, /Role telemetry unavailable\./);
     assert.doesNotMatch(unobserved, /<ul/);
     assert.doesNotMatch(unobserved, /rounded-sm/);
 
@@ -15043,7 +15009,7 @@ test("BarChart keeps exact tiny proportions and marks small positive values sepa
     const base = {
         label: "Requests by role",
         barClass: "bg-chart-1",
-        notObservedMessage: "Role telemetry not observed.",
+        notObservedMessage: "Role telemetry unavailable.",
         emptyMessage: "No requests in range."
     };
     const ratios = renderToStaticMarkup(
@@ -15770,7 +15736,7 @@ test("EmptyState keeps box and inline distinct and never invents its message", (
 
     const inline = renderToStaticMarkup(
         React.createElement(EmptyState, {
-            message: "No logical requests were observed in this time range.",
+            message: "No logical requests were recorded in this time range.",
             variant: "inline"
         })
     );
@@ -15863,7 +15829,7 @@ test("every labelled fact has one implementation, and 'Not observed' has one spe
     // `NOT_OBSERVED_LABEL` was declared as a local const in eight feature files.
     // It is the one string the product must never reword: it is how the Console
     // says evidence is missing, and a view that says "Unknown" beside a badge
-    // that says "Not observed" makes the page contradict itself about whether
+    // that says "Unknown" makes the page contradict itself about whether
     // evidence is absent or actively wrong.
     const featuresDirectory = join(import.meta.dirname, "..", "src", "features");
     const detailCopies: string[] = [];
@@ -15887,7 +15853,7 @@ test("every labelled fact has one implementation, and 'Not observed' has one spe
     assert.deepEqual(
         labelCopies,
         [],
-        `These views declare their own "Not observed" string instead of importing NOT_OBSERVED_LABEL:\n${labelCopies.join("\n")}`
+        `These views declare their own "Unknown" string instead of importing NOT_OBSERVED_LABEL:\n${labelCopies.join("\n")}`
     );
 });
 
@@ -15906,7 +15872,7 @@ test("an unobserved routing counter is never rendered as a zero", () => {
     );
     // `CONFIGURED_AGENT` carries no routing block at all.
     assert.ok(withoutRouting.includes("Active subagent threads"), `the panel must still render the fact, got: ${withoutRouting}`);
-    assert.ok(withoutRouting.includes("Not observed"), `an absent routing block must read as not observed, got: ${withoutRouting}`);
+    assert.ok(withoutRouting.includes("Unknown"), `an absent routing block must read as not observed, got: ${withoutRouting}`);
     // The specific defect: the value cell said zero.
     const threadRow = withoutRouting.match(/Active subagent threads[\s\S]{0,400}?<\/dd>/);
     assert.ok(threadRow !== null, `expected a thread row, got: ${withoutRouting}`);
@@ -16658,7 +16624,7 @@ test("client behavior stays in explicitly approved interaction islands", () => {
         ],
         [
             join("src", "components", "runtime-live", "RuntimeLiveProjectionProvider.ts"),
-            "Owns the shared five-second live-projection poll for one surface: it reads the Console's own live-projection endpoint while the page is visible, keeps the last observed projection when a read fails, and never drives the router."
+            "Owns the shared five-second live-projection poll for one surface: it reads the Console's own live-projection endpoint while the page is visible, keeps the last seen projection when a read fails, and never drives the router."
         ],
         [
             join("src", "components", "status", "ReadRetryAction.ts"),
@@ -16676,6 +16642,7 @@ test("client behavior stays in explicitly approved interaction islands", () => {
             join("src", "features", "runtime-live", "LiveRuntimeValue.ts"),
             "Shows the Runtime's live concurrency counters and lifecycle from the shared live projection."
         ],
+        [join("src", "features", "overview", "HostLoadSignals.ts"), "Follows the live projection to show how busy the computer is."],
         [
             join("src", "features", "overview", "LiveActivitySignals.ts"),
             "Renders the Runtime's live activity from the shared live projection, so the Overview's live signals move without re-rendering the route that also carries the fleet scan and the twenty-four hour Usage read."
@@ -16859,7 +16826,7 @@ test("no execution contract means no assignment form and a reason, not a broken 
     );
     assert.doesNotMatch(markup, /action="\/api\/skills\//, "a form with no revision would post an empty expectation and be refused every time");
     assert.match(markup, /data-skill-assignment-revision="none"/);
-    assert.match(markup, /Not observed/);
+    assert.match(markup, /Unknown/);
     assert.doesNotMatch(markup, /Unassigned — no agent role can invoke this skill/);
 });
 
@@ -16957,8 +16924,8 @@ test("the permissions view says the execution contract was not read", () => {
             sourceText: null
         })
     );
-    assert.match(unobserved, /The execution contract was not read, so no role capability matrix is known\./u);
-    assert.match(unobserved, /The execution contract was not read, so no role grants are known\./u);
+    assert.match(unobserved, /The role settings could not be read, so role permissions are unknown\./u);
+    assert.match(unobserved, /The role settings could not be read, so role grants are unknown\./u);
 
     const observed = renderToStaticMarkup(
         React.createElement(PermissionsView, {
@@ -16967,7 +16934,7 @@ test("the permissions view says the execution contract was not read", () => {
             sourceText: null
         })
     );
-    assert.match(observed, /No role capability matrices were observed\./u);
+    assert.match(observed, /No role permissions found\./u);
     assert.match(observed, /No role has a grant recorded in the execution contract\./u);
 });
 
@@ -17263,7 +17230,7 @@ test("a Runtime response with no concurrency limit is readable, and says so", as
         );
     assert.match(render(2), /Session Concurrency Limit[\s\S]*?2/u);
     assert.match(render(null), /Session Concurrency Limit[\s\S]*?Unlimited/u);
-    assert.match(render(undefined), /Session Concurrency Limit[\s\S]*?Not observed/u);
+    assert.match(render(undefined), /Session Concurrency Limit[\s\S]*?Unknown/u);
 
     const renderDetail = (effectivePerSessionLimit: number | null | undefined) =>
         renderToStaticMarkup(
@@ -17284,7 +17251,7 @@ test("a Runtime response with no concurrency limit is readable, and says so", as
     assert.match(renderDetail(2), /Session concurrency limit[\s\S]*?2/u);
     assert.match(renderDetail(null), /Session concurrency limit[\s\S]*?Unlimited/u);
     assert.doesNotMatch(renderDetail(null), /Session concurrency limit[\s\S]{0,120}?null/u);
-    assert.match(renderDetail(undefined), /Session concurrency limit[\s\S]*?Not observed/u);
+    assert.match(renderDetail(undefined), /Session concurrency limit[\s\S]*?Unknown/u);
 });
 test("the MCP declaration route writes the server's launch configuration through the Runtime", async () => {
     // The Console does not own the declaration, so the route is a pass-through:

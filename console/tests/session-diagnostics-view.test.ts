@@ -117,7 +117,7 @@ test("session details show exact observed project and checkout context", () => {
     const unknownMarkup = render("overview", undefined, unknown, undefined, null, undefined, catalog);
     assert.match(unknownMarkup, /data-observed-project-state="unobserved"/u);
     assert.doesNotMatch(unknownMarkup, /data-observed-project="project_session_context"/u);
-    assert.match(unknownMarkup, /current project identity was not observed/u);
+    assert.match(unknownMarkup, /The current project is unknown/u);
 });
 
 test("session overview labels unavailable chart evidence separately from observed empty series", () => {
@@ -155,9 +155,9 @@ test("session overview labels unavailable chart evidence separately from observe
     };
     const unavailableMarkup = render("overview", undefined, unavailable);
     assert.match(unavailableMarkup, /Router request evidence is unavailable for this session\./u);
-    assert.match(unavailableMarkup, /Turn outcome evidence is unavailable because no session rollout was observed\./u);
-    assert.match(unavailableMarkup, /Tool call evidence is unavailable because no session rollout was observed\./u);
-    assert.match(unavailableMarkup, /Tool failure evidence is unavailable because no session rollout was observed\./u);
+    assert.match(unavailableMarkup, /Turn outcome evidence is unavailable because no transcript of this session was found\./u);
+    assert.match(unavailableMarkup, /Tool call evidence is unavailable because no transcript of this session was found\./u);
+    assert.match(unavailableMarkup, /Tool failure evidence is unavailable because no transcript of this session was found\./u);
 
     const lifecycleOnly: Record<string, unknown> = {
         ...unavailable,
@@ -208,10 +208,10 @@ test("session overview labels unavailable chart evidence separately from observe
         }
     };
     const emptyMarkup = render("overview", undefined, observedEmpty);
-    assert.match(emptyMarkup, /No requests were recorded in observed router evidence for this session\./u);
-    assert.match(emptyMarkup, /No turn outcomes were recorded in observed session rollouts\./u);
-    assert.match(emptyMarkup, /No tool calls were recorded in observed session rollouts\./u);
-    assert.match(emptyMarkup, /No tool failures were recorded in observed session rollouts\./u);
+    assert.match(emptyMarkup, /No requests were recorded for this session\./u);
+    assert.match(emptyMarkup, /No turn outcomes were recorded in this session\./u);
+    assert.match(emptyMarkup, /No tool calls were recorded in this session\./u);
+    assert.match(emptyMarkup, /No tool failures were recorded in this session\./u);
 
     const populatedMarkup = render("overview", undefined, base);
     for (const value of ["antigravity", "claude", "completed", "read_file", "spawn_agent", "pretooluse-hook"]) {
@@ -223,7 +223,7 @@ test("session overview labels unavailable chart evidence separately from observe
     );
     assert.doesNotMatch(
         populatedMarkup,
-        /No requests were recorded in observed router evidence|No turn outcomes were recorded in observed session rollouts|No tool calls were recorded in observed session rollouts|No tool failures were recorded in observed session rollouts/u
+        /No requests were recorded in recorded router evidence|No turn outcomes were recorded in this session|No tool calls were recorded in this session|No tool failures were recorded in this session/u
     );
 });
 
@@ -336,7 +336,7 @@ test("the threads table shows authoritative per-thread routed providers", () => 
     assert.ok(markup.includes('href="/providers/claude"'));
     assert.doesNotMatch(markup, />local_model_router</);
     // A thread the router never saw went to its own provider directly: the
-    // rollout names it, so the cell says so rather than "Not observed".
+    // rollout names it, so the cell says so rather than "Unknown".
     assert.match(markup, />claude \(direct, not routed\)</);
     const unnamed = sessionDiagnosticsReport();
     assert.ok(isSessionDiagnosticsReport(unnamed));
@@ -499,7 +499,7 @@ test("a thread with no observed provider reads Not observed", () => {
             spanHrefFor: () => "/usage"
         })
     );
-    assert.ok((markup.match(/Not observed/g) ?? []).length >= 2);
+    assert.ok((markup.match(/Unknown/g) ?? []).length >= 2);
 });
 
 test("the initial developer prompt is a keyboard-operable inline toggle starting in bytes", () => {
@@ -518,7 +518,7 @@ test("the inline toggle renders measured values and names the next representatio
     assert.deepEqual(measureRepresentations([bytes, { ...bytes, value: 1 }, chars]), [
         { id: "bytes", text: "1,200 bytes", name: "bytes" },
         { id: "bytes", text: "1 byte", name: "bytes" },
-        { id: "characters", text: "Not observed (characters)", name: "characters" }
+        { id: "characters", text: "Unknown (characters)", name: "characters" }
     ]);
     const markup = renderToStaticMarkup(
         React.createElement(InlineDisplayToggle, {
@@ -667,7 +667,7 @@ test("UsageFleetDiagnosticsView recent sessions table renders a Client column", 
     );
     assert.match(markup, />Client</);
     assert.match(markup, />Codex app</);
-    assert.match(markup, />Not observed</);
+    assert.match(markup, />Unknown</);
     assert.match(markup, /1\/2 with rollouts/u);
     assert.match(markup, />Recorded tasks</u);
 });
@@ -818,10 +818,7 @@ test("a session with no recorded observation says so quietly instead of raising 
     const base = sessionDiagnosticsReport();
     assert.ok(isSessionDiagnosticsReport(base));
     const markup = render("overview", undefined, { ...base, found: false, threads: [], router: [] });
-    assert.match(
-        markup,
-        /<p class="text-sm text-fg-muted" role="status">No rollout or retained native lifecycle observation was recorded for this session ID\.<\/p>/u
-    );
+    assert.match(markup, /<p class="text-sm text-fg-muted" role="status">Nothing was recorded for this session ID\.<\/p>/u);
     assert.doesNotMatch(markup, /No rollout or retained native lifecycle observation matched this session ID/u);
 });
 
@@ -905,13 +902,13 @@ test("a managed worker's page states the worker's own evidence, never its parent
     assert.match(header, /2026-12-30T14:40:00/u, "the worker's own start");
     assert.match(header, /2026-12-30T14:54:31/u, "the worker's own last activity");
     assert.doesNotMatch(header, /2026-12-29T01:00:00|2026-12-30T20:00:00|ParentProject|No tool call in flight/u);
-    assert.doesNotMatch(markup, /are not observed/u, "the parent's missing transcript is not the worker's");
+    assert.doesNotMatch(markup, /are unavailable/u, "the parent's missing transcript is not the worker's");
     assert.match(markup, />Session tokens</u, "the worker's token evidence has its panel");
     assert.doesNotMatch(markup, />Context, prompts and tools</u, "rollout counts are not shown as zeros");
 
     const closed = render("overview", undefined, { ...report, acpPins: [{ ...pin, closedAt: "2026-12-30T14:55:00.000Z" }] });
     assert.match(closed, /2026-12-30T14:55:00/u);
-    assert.match(closed, /End observed/u);
+    assert.match(closed, /Ended/u);
 });
 
 test("a ChatGPT session's header shows its observed activity instead of an unreported start, end or CLI", () => {
@@ -937,9 +934,9 @@ test("a ChatGPT session's header shows its observed activity instead of an unrep
     // tags, and a regex over "a label, then some tags, then a value" is the
     // nested-quantifier shape `security/detect-unsafe-regex` refuses.
     const headerText = header.replaceAll(/<[^>]*>/gu, " ").replaceAll(/\s+/gu, " ");
-    assert.match(header, /First observed activity/u);
+    assert.match(header, /First activity/u);
     assert.match(header, /2026-12-09T17:31:26/u);
-    assert.match(header, /Last observed activity; no end reported/u);
+    assert.match(header, /Last activity; no end reported/u);
     assert.match(header, /2026-12-09T17:43:39/u);
     assert.match(headerText, /Threads Not applicable/u);
     assert.match(headerText, /Client version Not applicable/u);
@@ -986,7 +983,7 @@ test("native turn rows leave an unreported duration not observed", () => {
             const cellEnd = cell.indexOf("</td>");
             return cellEnd === -1 ? "" : cell.slice(0, cellEnd);
         });
-    assert.match(cells[3] ?? "", /Not observed/u);
+    assert.match(cells[3] ?? "", /Unknown/u);
     assert.doesNotMatch(row, /nulls/u);
 });
 
@@ -1084,7 +1081,7 @@ test("SessionDiagnosticsView distinguishes unavailable, empty and partial linked
         ]
     });
     assert.match(partial, /Some goal records could not be read\./u);
-    assert.match(partial, /Continuation liveness: Not observed/u);
+    assert.match(partial, /Continuation status: Unknown/u);
     const goalPosition = partial.indexOf(goalId);
     const rowStart = partial.lastIndexOf("<tr", goalPosition);
     const rowEnd = partial.indexOf("</tr>", goalPosition);
@@ -1098,7 +1095,7 @@ test("SessionDiagnosticsView distinguishes unavailable, empty and partial linked
             return cellEnd === -1 ? "" : cell.slice(0, cellEnd);
         });
     assert.equal(cells.length, 8);
-    for (const cell of cells.slice(1)) assert.match(cell, /Not observed/u);
+    for (const cell of cells.slice(1)) assert.match(cell, /Unknown/u);
     assert.doesNotMatch(goalRow, /null%|>null</u);
 });
 
@@ -1253,7 +1250,7 @@ test("SessionDiagnosticsView keeps native turn coverage and measured duration st
             observedTurns: []
         }
     });
-    assert.match(observedEmpty, /No browser-observed native assistant turn was recorded/u);
+    assert.match(observedEmpty, /No assistant turn was recorded in the browser/u);
 
     const missingDuration = render("threads", undefined, {
         ...base,
@@ -1285,7 +1282,7 @@ test("SessionDiagnosticsView keeps native turn coverage and measured duration st
     const rowEnd = missingDuration.indexOf("</tr>", turnPosition);
     assert.ok(rowStart !== -1 && rowEnd > rowStart);
     const turnRow = missingDuration.slice(rowStart, rowEnd);
-    assert.match(turnRow, /Not observed/u);
+    assert.match(turnRow, /Unknown/u);
     assert.doesNotMatch(turnRow, />0s</u);
 });
 
@@ -1427,7 +1424,7 @@ test("native session summary renders observed provider and never infers an unkno
     };
     const summaryText = (markup: string) => markup.replaceAll(/<[^>]*>/gu, " ").replaceAll(/\s+/gu, " ");
     const unknown = summaryText(render("overview", undefined, report));
-    assert.match(unknown, /Provider – Not observed/u);
+    assert.match(unknown, /Provider – Unknown/u);
     const observed = summaryText(
         render("overview", undefined, { ...report, nativeSession: { ...report.nativeSession, provider: "fixture-provider" } })
     );
@@ -1654,7 +1651,7 @@ test("Antigravity invocation evidence shows session-level tool counts and unavai
     assert.match(text, /Antigravity model invocations and tool activity/u);
     assert.match(text, /Invocation starts 1/u);
     assert.match(text, /Unmatched invocation ends 0/u);
-    assert.match(text, /Tool operations Observed tool operation starts: 1/u);
+    assert.match(text, /Tool operations Tool operations started: 1/u);
     assert.match(text, /Operation categories: shell: 1/u);
     assert.match(text, /Token usage Not reported by hooks/u);
     assert.match(text, /These are model invocations, not human turns/u);
@@ -1681,7 +1678,7 @@ test("native Claude usage presents deduplicated provider requests, actual token 
         assert.match(text, /not completed human turns/u);
         assert.doesNotMatch(
             text,
-            /CLI version|Native session transcript, host model usage and turn completion are not observed|Router and turns|Browser-observed native turns/u
+            /CLI version|Native session transcript, host model usage and turn completion are unavailable|Router and turns|Turns seen in the browser/u
         );
         assert.doesNotMatch(text, /Estimated cost \$0/u);
     }
@@ -1710,9 +1707,9 @@ test("native usage distinguishes partial, actual zero and unavailable token fiel
     const text = nativeViewText(render("overview", undefined, nativeTranscriptReport(partial)));
     assert.match(text, /Partial transcript snapshot/u);
     assert.match(text, /Provider requests ≥ 851/u);
-    assert.match(text, /Native total tokens – Not observed/u);
+    assert.match(text, /Native total tokens – Unknown/u);
     assert.match(text, /Reported input tokens ≥ 0 1 of 851 recorded requests/u);
-    assert.match(text, /Cache-read input tokens – Not observed 0 of 851 recorded requests/u);
+    assert.match(text, /Cache-read input tokens – Unknown 0 of 851 recorded requests/u);
     const unavailable: NativeTranscriptEvidence = {
         source: "claude_project_transcript",
         status: "unavailable",
@@ -2005,12 +2002,12 @@ test("native Claude usage renders accessible per-turn segments with distinct obs
         assert.match(text, /#3 peer ended by next start/u);
         assert.match(
             text,
-            /Partial \(Not observed\) partial: 0\/2 complete Input: ≥ 4 \(1\/2\) · Cache-read: Not observed \(0\/2\) · Cache-creation: Not observed \(0\/2\) · Output: ≥ 0 \(1\/2\)/u
+            /Partial \(Unknown\) partial: 0\/2 complete Input: ≥ 4 \(1\/2\) · Cache-read: Unknown \(0\/2\) · Cache-creation: Unknown \(0\/2\) · Output: ≥ 0 \(1\/2\)/u
         );
         assert.match(text, /#4 task notification open/u);
         assert.match(
             text,
-            /Not observed unavailable: 0\/1 complete Input: Not observed \(0\/1\) · Cache-read: Not observed \(0\/1\) · Cache-creation: Not observed \(0\/1\) · Output: Not observed \(0\/1\) 0 observed/u
+            /Unknown unavailable: 0\/1 complete Input: Unknown \(0\/1\) · Cache-read: Unknown \(0\/1\) · Cache-creation: Unknown \(0\/1\) · Output: Unknown \(0\/1\) 0 observed/u
         );
         assert.match(text, /Per-turn segments reflect explicit user starts, redacted operation categories and recorded token coverage/u);
         assert.doesNotMatch(text, /Human turn completion, per-turn usage and provider billing are not measured here/u);
@@ -2115,7 +2112,7 @@ test("top tool chart reports its retained count and expands beyond the compact p
         const markup = render("overview", undefined, sessionReportWithToolCount(count));
 
         if (count === 0) {
-            assert.match(markup, /No tool calls were recorded in observed session rollouts/u);
+            assert.match(markup, /No tool calls were recorded in this session/u);
             assert.doesNotMatch(markup, /data-retained-tool-expansion/u);
             assert.doesNotMatch(markup, /data-retained-tool-count/u);
             continue;
@@ -2244,7 +2241,7 @@ test("UsageFleetDiagnosticsView scopes observed and partial native usage separat
             hooksSinceDays: 7
         })
     );
-    assert.match(markup, /Observed native tokens/u);
+    assert.match(markup, /Host tokens/u);
     assert.match(markup, /1 complete, 1 partial/u);
     assert.match(markup, /50 \(native\)/u);
     assert.match(markup, /Partial \(native\)/u);
@@ -2303,10 +2300,10 @@ test("SessionDiagnosticsView renders visibly scoped observed native usage aggreg
     const parsedReport: unknown = report;
     assert.ok(isSessionDiagnosticsReport(parsedReport));
     const text = nativeViewText(render("overview", undefined, report));
-    assert.match(text, /Observed native usage/u);
+    assert.match(text, /Host usage/u);
     assert.match(text, /Native total tokens 0/u);
     assert.match(text, /observed: 1 of 1 requests complete/u);
     // Scoped thread view does not borrow the root's native usage aggregate.
     const scopedText = nativeViewText(render("overview", CLAUDE_NATIVE_ID, report));
-    assert.doesNotMatch(scopedText, /Observed native usage/u);
+    assert.doesNotMatch(scopedText, /Host usage/u);
 });

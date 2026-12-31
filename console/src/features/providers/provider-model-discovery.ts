@@ -6,7 +6,7 @@ import {
     isSelectableProviderModelDiscovery
 } from "@simulatorlife/autodev-core";
 
-import { NOT_OBSERVED_STATUS } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS } from "../../components/status/StatusBadge.ts";
 
 const PROVIDER_MODEL_COLLATOR = new Intl.Collator();
 
@@ -113,7 +113,7 @@ export function providerModelAvailability(state: ProviderModelDiscoveryState, pr
 export function providerModelAvailabilityLabel(availability: ProviderModelAvailability): string {
     switch (availability.status) {
         case "observed": {
-            return "Observed";
+            return "Listed";
         }
         case "declared": {
             return DECLARED_MODEL_LABEL;
@@ -131,7 +131,7 @@ export function providerModelAvailabilityLabel(availability: ProviderModelAvaila
             return "Unavailable";
         }
         case NOT_OBSERVED_STATUS: {
-            return "Not observed";
+            return NOT_OBSERVED_LABEL;
         }
         default: {
             throw new TypeError("Provider model availability state is invalid.");

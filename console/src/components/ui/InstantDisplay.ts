@@ -81,7 +81,7 @@ The machine-readable value stays in `dateTime`. Before hydration -- and for a va
 that is not a readable instant -- the text is the instant's storage form
 from `instantLabel`, which names its zone, so the page never shows a local
 time computed in the server's zone. A moment the source did not record reads
-"Not observed", so no caller decides that for itself.
+"Unknown", so no caller decides that for itself.
 */
 export function InstantDisplay({ value, label = "Time" }: InstantDisplayProperties): React.JSX.Element {
     const now = React.useSyncExternalStore(subscribeClock, readClock, readServerClock);

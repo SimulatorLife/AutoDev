@@ -1,6 +1,6 @@
 /**
 Rendered-browser acceptance for equal-height stat card rows across pages and
-widths, plus `/agents` Ready Agents and Converged Agents stat cards.
+widths, plus `/agents` the Ready Agents stat card.
 */
 
 import { expect, test } from "@playwright/test";
@@ -66,19 +66,15 @@ for (const width of VIEWPORT_WIDTHS) {
     });
 }
 
-test("/agents renders Ready Agents and Converged Agents cards truthfully", async ({ page }) => {
+test("/agents renders the Ready Agents card truthfully", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto("/agents");
 
     const statGrid = page.locator("[data-stat-grid]").first();
     const readyCard = statGrid.locator("dl", { hasText: "Ready Agents" });
-    const convergedCard = statGrid.locator("dl", { hasText: "Converged Agents" });
 
     await expect(readyCard).toBeVisible();
-    await expect(convergedCard).toBeVisible();
 
     const readyText = await readyCard.textContent();
-    const convergedText = await convergedCard.textContent();
     expect(readyText).toMatch(/Runtime health|No runtime health probe/u);
-    expect(convergedText).toMatch(/Desired vs actual|No reconciliation observation/u);
 });

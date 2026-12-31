@@ -37,7 +37,7 @@ last thing that was true and not what is true now.
 */
 function liveCountTitle(breakdown: string | undefined, reading: RuntimeLiveProjectionReading | null): string | undefined {
     if (reading?.status !== "stale") return breakdown;
-    const retained = `Stale: ${reading.message} (last observed ${reading.projection.observedAt}).`;
+    const retained = `Stale: ${reading.message} (last updated ${reading.projection.observedAt}).`;
     return breakdown === undefined ? retained : `${breakdown}\n${retained}`;
 }
 

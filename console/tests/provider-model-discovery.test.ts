@@ -393,7 +393,7 @@ test("model rows keep routing assignment separate from provider availability", (
                 lastApplyAt: null,
                 lastObservationAt: null,
                 lastError: null,
-                explanation: "Not observed."
+                explanation: "Unknown."
             }
         }
     };

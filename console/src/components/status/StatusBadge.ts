@@ -73,22 +73,12 @@ const BADGE_STYLES: Record<StatusBadgeVariant, string> = {
 const DEFAULT_STYLE = NEUTRAL_TONE_CLASS;
 
 /**
-The Console's word for missing evidence.
+The Console's one word for a state nothing has reported.
 
-"Not observed" is the product's load-bearing string: it is the answer the
-Console gives when configuration exists but nothing has reported back, and
-the target state requires exactly this vocabulary rather than any friendly
-synonym. It was declared as a local `const NOT_OBSERVED_LABEL` in eight
-feature files, which means the one word that must never drift is the word
-most likely to: a view can say "Unknown" or "Unavailable" beside a badge
-that says "Not observed", and the page then appears to contradict itself
-about whether evidence is missing or actively wrong.
-
-It lives beside `StatusBadge` rather than in a text-treatment module because
-it is a state, not a style: it is what `StatusBadge` renders for
-`not-observed`, and the label and the variant are two spellings of one fact.
+It is what `StatusBadge` renders for `not-observed`, so a view never says one
+word beside a badge that says another.
 */
-export const NOT_OBSERVED_LABEL = "Not observed";
+export const NOT_OBSERVED_LABEL = "Unknown";
 
 /**
 The variant that encodes "nothing reported back".
@@ -155,7 +145,7 @@ The word each variant renders when the caller supplies no `label` of its own.
 This used to be derived from the variant key at render time
 (`status.charAt(0).toUpperCase() + status.slice(1)`), which silently made the
 spelling of a status a property of the *call site*. `not-observed` is the only
-hyphenated variant, so that one expression rendered "Not observed" wherever a
+hyphenated variant, so that one expression rendered "Unknown" wherever a
 view remembered to pass `NOT_OBSERVED_LABEL` and "Not-observed" everywhere
 else — the same drift the constant above exists to prevent, reintroduced one
 layer down by the default it was supposed to be safe behind. Two spellings of
@@ -171,7 +161,7 @@ const VARIANT_LABEL: Record<StatusBadgeVariant, string> = {
     invalid: "Invalid",
     ready: "Ready",
     unavailable: "Unavailable",
-    converged: "Converged",
+    converged: "Up to date",
     pending: "Pending",
     error: "Error",
     "not-observed": NOT_OBSERVED_LABEL,

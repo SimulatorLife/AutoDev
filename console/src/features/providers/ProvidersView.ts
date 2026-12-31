@@ -173,7 +173,7 @@ function ProvidersTab({
     // with the rows beneath it.
     //
     // A provider with neither Runtime health nor an authoritative quota verdict
-    // reads "Not observed" in its row. A report-only quota exhaustion also
+    // reads "Unknown" in its row. A report-only quota exhaustion also
     // leaves managed readiness unobserved; actual Runtime exclusions count
     // as observed non-ready. Use the same projection as the Status column.
     const readiness = scopedCount(
@@ -187,7 +187,7 @@ function ProvidersTab({
         React.createElement(StatCard, {
             title: "Ready",
             value: countValue(readiness),
-            subtitle: readiness.observed ? `of ${records.length} providers` : "Provider readiness was not observed"
+            subtitle: readiness.observed ? `of ${records.length} providers` : "Readiness unknown"
         }),
         React.createElement(StatCard, {
             title: "Disabled",
@@ -318,7 +318,7 @@ function ModelsTab({
                       { className: MUTED_TEXT_CLASS, "data-status": "not-observed" },
                       modelDiscovery.status === "available"
                           ? "Runtime has not reported provider model-discovery entries."
-                          : "Provider availability is not observed."
+                          : "Provider availability is unknown."
                   )
                 : discoveryList
         ),
@@ -445,8 +445,8 @@ export function ProvidersView({
               }),
         React.createElement(ObservedProjectCheckoutContext, {
             catalog: observedProjectCatalog,
-            heading: "Observed project and checkout context",
-            description: "Project observations are independent of provider configuration; no provider-to-project relationship is published."
+            heading: "Projects on this machine",
+            description: "Which projects exist does not depend on this provider."
         })
     );
 }

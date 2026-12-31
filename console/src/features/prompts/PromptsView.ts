@@ -69,12 +69,12 @@ function promptEmptyMessage(commandSourceValidity: boolean | null, query: string
         return "No prompt entries are available while the canonical command source is invalid.";
     }
     if (commandSourceValidity === null) {
-        return "The canonical command source has not been observed.";
+        return "The command source has not been read.";
     }
     if (!areRolePromptsObserved) {
         // The catalogue is empty over a scope that was only partly read: the role
         // prompts' half of it was never read, so it is not known to be empty.
-        return "No prompt entries were observed in the canonical sources.";
+        return "No prompts found.";
     }
     if (query.length > 0) {
         return "No canonical prompts or commands found matching the current criteria.";
@@ -133,12 +133,12 @@ export function PromptsView({
     });
     const counts = promptsCatalogueCounts(commands, commandSourceValidity, rolePromptsObserved);
     const catalogueObserved = counts.observed;
-    const rolePromptNotice = rolePromptsObserved ? null : "The canonical role prompts were not observed; the catalogue's size is not known.";
+    const rolePromptNotice = rolePromptsObserved ? null : "Role prompts could not be read, so the total is unknown.";
     const commandSourceNotice =
         commandSourceValidity === false
             ? "RuleSync `.rulesync/commands/` is invalid; slash-command results are unavailable."
             : commandSourceValidity === null
-              ? "RuleSync `.rulesync/commands/` was not observed."
+              ? "The commands folder `.rulesync/commands/` could not be read."
               : rolePromptNotice;
 
     const columns: ColumnDef<DataTableFeatures, PromptAsset>[] = [

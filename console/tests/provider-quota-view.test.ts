@@ -14,7 +14,7 @@ import { fetchProviders } from "../src/lib/server/control-api.ts";
 
 const emptyDiscovery: ProviderModelDiscoveryState = {
     status: "unavailable",
-    message: "No provider model discovery was observed."
+    message: "No provider model discovery was recorded."
 };
 
 const ANTIGRAVITY_ROW_IDS = ["antigravity-gemini", "antigravity-claude-gpt"] as const;
@@ -30,7 +30,7 @@ const NO_CONVERGENCE = {
     lastApplyAt: null,
     lastObservationAt: null,
     lastError: null,
-    explanation: "Not observed."
+    explanation: "Unknown."
 };
 
 function providerRecord(id: string): ControlApiProviderRecord {
@@ -132,7 +132,7 @@ function renderProvidersView(
     return renderToStaticMarkup(
         React.createElement(ProvidersView, {
             providers: response,
-            models: { status: "unavailable", message: "Not observed" },
+            models: { status: "unavailable", message: "Unknown" },
             modelDiscovery: emptyDiscovery,
             observedProjectCatalog: EMPTY_OBSERVED_PROJECT_CATALOG
         })
@@ -168,7 +168,7 @@ test("Providers surfaces observed projects separately without associating them w
     const markup = renderToStaticMarkup(
         React.createElement(ProvidersView, {
             providers,
-            models: { status: "unavailable", message: "Not observed" },
+            models: { status: "unavailable", message: "Unknown" },
             modelDiscovery: emptyDiscovery,
             observedProjectCatalog: catalog
         })
@@ -177,8 +177,7 @@ test("Providers surfaces observed projects separately without associating them w
 
     assert.match(context, /project_provider_context/u);
     assert.match(context, /checkout_provider_context/u);
-    assert.match(context, /independent of provider configuration/u);
-    assert.match(context, /no provider-to-project relationship is published/u);
+    assert.match(context, /Which projects exist does not depend on this provider/u);
     assert.ok(!context.includes('href="/providers/provider-alpha"'));
 
     const detailMarkup = renderToStaticMarkup(
@@ -194,7 +193,6 @@ test("Providers surfaces observed projects separately without associating them w
     );
     const detailContext = detailMarkup.slice(detailMarkup.indexOf('data-section="observed-project-context"'));
     assert.match(detailContext, /project_provider_context/u);
-    assert.match(detailContext, /no provider-to-project relationship is published/u);
     assert.ok(!detailContext.includes('href="/providers/provider-alpha"'));
 });
 
@@ -207,7 +205,7 @@ test("a fresh exhausted collector report does not establish managed readiness", 
     assert.match(row, /bg-neutral/u);
     assert.match(
         row,
-        /title="Quota report exhausted — Reported quota scope all_models is exhausted \(limiting window: five_hour\)\. Runtime allocation quota exclusion was not observed. The report alone does not establish the managed account(?:'|&#x27;)s quota or route readiness\."/u
+        /title="Quota report exhausted — Reported quota scope all_models is exhausted \(limiting window: five_hour\)\. Whether a quota limit excludes this provider is unknown. The report alone does not establish the managed account(?:'|&#x27;)s quota or route readiness\."/u
     );
     assert.doesNotMatch(row, />Ready</u);
     assert.match(markup, /data-stat-grid="4">[\s\S]*?<dt[^>]*>Ready<\/dt>[\s\S]*?data-not-observed="true"/u);
@@ -1278,7 +1276,7 @@ test("reported Codex exhaustion remains visible without claiming an unverified a
     const report = quotaReport([exhaustedQuotaProvider({ provider: "codex" })]);
     const missing = rowFor(renderProvidersView(report, ["codex"], [codex]), "codex");
     assert.match(missing, />Quota report exhausted</u);
-    assert.match(missing, /Runtime allocation quota exclusion was not observed/u);
+    assert.match(missing, /Whether a quota limit excludes this provider is unknown/u);
     assert.doesNotMatch(missing, />Ready<|>Quota exhausted</u);
     const noExclusion = { ...codex, routingQuota: { models: [{ model: "gpt-6-luna", exclusion: null }] } };
     const explicit = rowFor(renderProvidersView(report, ["codex"], [noExclusion]), "codex");

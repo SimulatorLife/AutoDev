@@ -60,7 +60,7 @@ test("an outcome the Console has no word for is spoken from its own key", () => 
 
 test("a run that reported nothing says so", () => {
     assert.deepEqual(githubRunOutcome(null, null), {
-        label: "Not observed",
+        label: "Unknown",
         variant: "not-observed"
     });
 });

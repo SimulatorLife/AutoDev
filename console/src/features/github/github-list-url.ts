@@ -1,5 +1,6 @@
 import type { GithubWorkflowDefinition, GithubWorkflowRun } from "@simulatorlife/autodev-core";
 
+import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
 import { firstQueryValue, type RawQueryValue } from "../../lib/routes.ts";
 
 /**
@@ -151,7 +152,7 @@ export const WORKFLOW_STATE_LABELS: Readonly<Record<WorkflowStateFilter, string>
     disabled: "Disabled",
     deleted: "Deleted",
     unavailable: "Unavailable",
-    "not-observed": "Not observed"
+    "not-observed": NOT_OBSERVED_LABEL
 };
 
 /**

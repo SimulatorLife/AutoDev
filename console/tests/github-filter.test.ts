@@ -235,8 +235,8 @@ test("an empty narrowed list says the outcome excluded everything", () => {
 
     assert.match(markup, /Showing 0 of 2 runs/u);
     // Not "no runs were observed": two were.
-    assert.match(markup, /No cancelled runs were observed in this sample\./u);
-    assert.doesNotMatch(markup, /No recent workflow runs observed\./u);
+    assert.match(markup, /No cancelled runs were recorded in this sample\./u);
+    assert.doesNotMatch(markup, /No recent workflow runs recorded\./u);
 });
 
 /**
@@ -373,7 +373,7 @@ test("the workflow definitions carry a state facet, and the page stays read-only
     assert.match(markup, /data-recent-runs="observed"/u);
     assert.match(markup, /0 most recent runs returned by GitHub Actions for SimulatorLife\/AutoDev/u);
     assert.match(markup, /All outcomes 0/u);
-    assert.match(markup, /No recent workflow runs observed\./u);
+    assert.match(markup, /No recent workflow runs recorded\./u);
     // A state no workflow holds still says so, rather than being left out and
     // leaving the operator to wonder whether it exists.
     assert.match(markup, /Unavailable 0/u);

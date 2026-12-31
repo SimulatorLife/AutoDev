@@ -66,7 +66,7 @@ const TOKEN_FORMATTER = new Intl.NumberFormat("en-US", {
 /**
 What every hook chart says when the window held no PreToolUse denial.
 */
-const NO_HOOK_DENIAL_MESSAGE = "No PreToolUse denial was observed in this window.";
+const NO_HOOK_DENIAL_MESSAGE = "No PreToolUse denial was recorded in this window.";
 
 function count(value: number | null): string {
     return value === null ? NOT_OBSERVED_LABEL : COUNT_FORMATTER.format(value);
@@ -235,12 +235,12 @@ function renderRecentSessions(scan: SessionFleetScanResponse | null, scanFailure
         React.createElement(StatCard, {
             title: "Tokens",
             value: tokens(totals.totalTokens),
-            subtitle: `${count(totals.tokenSessionsObserved)}/${count(totals.sessions)} observed · ${percent(totals.cacheHitPct)} cache-read`
+            subtitle: `${count(totals.tokenSessionsObserved)}/${count(totals.sessions)} with token counts · ${percent(totals.cacheHitPct)} cache-read`
         }),
         nativeUsage === null
             ? null
             : React.createElement(StatCard, {
-                  title: "Observed native tokens",
+                  title: "Host tokens",
                   value:
                       nativeUsage.coverage === "observed" && nativeUsage.usage.totalTokens !== null
                           ? tokens(nativeUsage.usage.totalTokens)
@@ -248,7 +248,7 @@ function renderRecentSessions(scan: SessionFleetScanResponse | null, scanFailure
                   subtitle:
                       nativeUsage.sessionsPartial > 0
                           ? `${count(nativeUsage.sessionsObserved)} complete, ${count(nativeUsage.sessionsPartial)} partial · ${count(nativeUsage.requests)} native req(s)`
-                          : `${count(nativeUsage.sessionsObserved)}/${count(totals.sessions)} native observed · ${count(nativeUsage.requests)} native req(s)`
+                          : `${count(nativeUsage.sessionsObserved)}/${count(totals.sessions)} reported by host · ${count(nativeUsage.requests)} native req(s)`
               }),
         React.createElement(StatCard, {
             title: "Cache drops",
@@ -270,7 +270,7 @@ function renderRecentSessions(scan: SessionFleetScanResponse | null, scanFailure
         data: scan.sessions,
         columns: sessionColumns(range),
         keyExtractor: (row) => row.id,
-        emptyMessage: "No session evidence was observed.",
+        emptyMessage: "No session evidence was recorded.",
         label: "Recent sessions"
     });
     return React.createElement(
@@ -394,7 +394,7 @@ function renderHookDenials(
                     }
                 ],
                 keyExtractor: (row) => row.reason,
-                emptyMessage: "No denial reason was observed in this window.",
+                emptyMessage: "No denial reason was recorded in this window.",
                 label: "Denial reasons"
             })
         ),
@@ -429,7 +429,7 @@ function renderHookDenials(
                     }
                 ],
                 keyExtractor: (row) => `${row.policy}:${row.commandHead}`,
-                emptyMessage: "No blocked command was observed in this window.",
+                emptyMessage: "No blocked command was recorded in this window.",
                 label: "Blocked commands"
             })
         )

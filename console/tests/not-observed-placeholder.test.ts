@@ -13,7 +13,7 @@ import { DataTable, type DataTableFeatures } from "../src/components/tables/Data
 /**
 An absent value is a placeholder, not a phrase.
 
-The Console used to print "Not observed" in every value slot -- a grid fact, a
+The Console used to print "Unknown" in every value slot -- a grid fact, a
 table cell, a stat -- so the same two words ran down every column of every
 table, competing with the numbers beside them. A value slot with no value now
 renders a muted en dash, and the word survives where it earns its place: the

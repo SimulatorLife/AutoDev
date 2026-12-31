@@ -57,9 +57,9 @@ export function ObservedActivity({
     const summaryList = React.createElement(
         "dl",
         { className: "grid grid-cols-1 gap-2 sm:grid-cols-2" },
-        React.createElement(FieldBox, { label: "Observed calls" }, String(observation.toolCalls)),
+        React.createElement(FieldBox, { label: "Calls" }, String(observation.toolCalls)),
         React.createElement(FieldBox, { label: "Average call duration" }, averageDurationText),
-        React.createElement(FieldBox, { label: "Roles observed" }, roleNameLinks(observedRoleNames))
+        React.createElement(FieldBox, { label: "Roles that called it" }, roleNameLinks(observedRoleNames))
     );
     const roleList =
         observation.roles.length === 0
@@ -112,7 +112,7 @@ export function ObservedFailures({
         { className: FLEX_COLUMN_DETAILS_CLASS },
         React.createElement(StatusBadge, {
             status: observation.failures > 0 ? "error" : "ready",
-            label: observation.failures > 0 ? `Failures: ${String(observation.failures)}` : "No failures observed"
+            label: observation.failures > 0 ? `Failures: ${String(observation.failures)}` : "No failures recorded"
         }),
         failureList,
         React.createElement(

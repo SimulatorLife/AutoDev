@@ -266,8 +266,8 @@ test("an unobserved entry is counted over the entries on screen", () => {
     // to count the whole catalogue and then sit next to a narrowed count, so
     // the two numbers on the line were about different sets.
     const narrowed = renderTools({ source: "plugin" });
-    assert.match(narrowed, /1 entry rendered as Not observed/u);
+    assert.match(narrowed, /1 entry with no known availability/u);
 
     const wider = renderTools({ source: "all" });
-    assert.match(wider, /1 entry rendered as Not observed/u);
+    assert.match(wider, /1 entry with no known availability/u);
 });

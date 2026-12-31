@@ -114,7 +114,7 @@ test("the threads overview and thread detail show role, provider, model, and pro
     await expect(toggle).toHaveText("1,188 characters");
     await toggle.focus();
     await page.keyboard.press("Enter");
-    await expect(toggle).toHaveText("Not observed (tokens)");
+    await expect(toggle).toHaveText("Unknown (tokens)");
     await page.keyboard.press("Space");
     await expect(toggle).toHaveText("1,200 bytes");
 });

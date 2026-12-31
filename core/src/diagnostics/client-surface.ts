@@ -621,8 +621,8 @@ const CLIENT_SURFACE_LABELS: Readonly<Record<ClientSurface, string>> = {
 };
 
 /**
-The operator-facing label for a client surface; `null` reads "Not observed".
+The operator-facing label for a client surface; `null` reads "Unknown".
 */
 export function formatClientSurface(surface: ClientSurface | null): string {
-    return surface ? CLIENT_SURFACE_LABELS[surface] : "Not observed";
+    return surface ? CLIENT_SURFACE_LABELS[surface] : "Unknown";
 }

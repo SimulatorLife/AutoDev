@@ -16,7 +16,7 @@ const NO_CONVERGENCE = {
     lastApplyAt: null,
     lastObservationAt: null,
     lastError: null,
-    explanation: "Not observed."
+    explanation: "Unknown."
 };
 
 function provider(id: string): ControlApiProviderRecord {
@@ -165,7 +165,7 @@ test("an unreadable agy version is shown as not read, not as a missing mapping",
 test("a Runtime that did not report a version says the version was not observed", () => {
     const view = providerCliVersionView({ status: "unavailable", message: "Provider versions were not read." }, "claude");
     assert.equal(view.status, "not-observed");
-    assert.match(renderToStaticMarkup(React.createElement(ProviderCliVersionText, { view })), />Not observed<\/span>/u);
+    assert.match(renderToStaticMarkup(React.createElement(ProviderCliVersionText, { view })), />Unknown<\/span>/u);
 });
 
 test("the providers table shows the CLI version under the provider's name", () => {

@@ -23,11 +23,10 @@ convergence badge. The strings are intentional copy so the same wording
 appears in tests, Console, and the migration tracker.
 */
 const CONVERGENCE_EXPLANATION = {
-    converged: "The runtime has observed the latest desired generation; convergence is recorded.",
-    pending:
-        "Apply wrote the latest desired generation, but the running runtime has not observed it yet. Restart the affected process or wait for the observation hook to refresh.",
-    error: "The last apply or observation failed; the recorded error explains the gap.",
-    "not-observed": "The runtime has not yet reported observed state for this resource; convergence is unknown."
+    converged: "The saved settings are the ones in use.",
+    pending: "The latest change is saved but not in use yet. It takes effect when the affected service refreshes or restarts.",
+    error: "The last change or check failed. The error says why.",
+    "not-observed": "AutoDev has not checked which settings are in use yet."
 } as const satisfies Record<ConvergenceStatus, string>;
 
 /**
@@ -40,7 +39,7 @@ declaration converges it. Telling an operator to restart a process whose
 applied configuration was never written sends them to the wrong action.
 */
 export const PENDING_NOT_APPLIED_EXPLANATION =
-    "The applied configuration does not match the current declaration, and no apply has been recorded for it. Publish the current declaration to converge; restarting the process will not change what is applied.";
+    "The settings in use differ from the saved ones, and the saved ones were never applied. Apply them; a restart alone will not change what is in use.";
 
 function explanationFor(status: ConvergenceStatus, lastApplyAt: string | null): string {
     if (status === "pending" && !lastApplyAt) return PENDING_NOT_APPLIED_EXPLANATION;

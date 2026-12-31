@@ -26,7 +26,7 @@ const NO_CONVERGENCE = {
     lastApplyAt: null,
     lastObservationAt: null,
     lastError: null,
-    explanation: "Not observed."
+    explanation: "Unknown."
 };
 
 const PROVIDER: ControlApiProviderRecord = {
@@ -103,7 +103,7 @@ function runtime(): ControlApiRuntimeResponse {
 }
 
 test("live-count lookup distinguishes unavailable data from observed zero", () => {
-    assert.equal(liveAgentCount(null, "byModel", "provider/model"), "Not observed");
+    assert.equal(liveAgentCount(null, "byModel", "provider/model"), "Unknown");
     assert.equal(
         liveAgentCount(
             {
@@ -183,7 +183,7 @@ test("agent, provider, and model views render counts from one Runtime projection
                 lastApplyAt: null,
                 lastObservationAt: null,
                 lastError: null,
-                explanation: "Not observed."
+                explanation: "Unknown."
             }
         }
     };

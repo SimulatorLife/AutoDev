@@ -210,14 +210,14 @@ export function McpLiveRuntimeCounts({ runtime }: { readonly runtime: ControlApi
         React.Fragment,
         null,
         React.createElement(StatCard, {
-            title: "Observed Servers",
+            title: "Servers Reached",
             value: observedServers ?? NOT_OBSERVED_VALUE,
-            subtitle: observedServers === null ? "Runtime observation unavailable" : "Reached by the Runtime"
+            subtitle: observedServers === null ? "Server status unavailable" : "Reached by the Runtime"
         }),
         React.createElement(StatCard, {
             title: "Runtime Health",
             value: readyServers === null ? NOT_OBSERVED_VALUE : readyServers === 0 ? "None ready" : `${String(readyServers)} ready`,
-            subtitle: readyServers === null ? "No runtime observation" : "Runtime's own verdict"
+            subtitle: readyServers === null ? "Server status unavailable" : "Runtime's own verdict"
         })
     );
 }

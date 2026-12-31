@@ -350,9 +350,8 @@ as one when the session lookup found nothing. The two answers are different
 facts and the page states both: nothing was observed under the id, and no
 retained ChatGPT mapping names it either.
 */
-const NO_SESSION_OBSERVED = "No observed AutoDev session matches this id.";
-const NATIVE_OBSERVATION_NOTE =
-    "A host-native session is observed only where the host's own lifecycle hook reached AutoDev and the Runtime still retains the observation.";
+const NO_SESSION_OBSERVED = "No AutoDev session matches this id.";
+const NATIVE_OBSERVATION_NOTE = "A host session is listed only if the host reported it to AutoDev and the record is still kept.";
 
 async function resolveChatgptAlias(
     reference: Extract<ChatgptConversationReference, { kind: "conversation" }>,
@@ -374,7 +373,7 @@ async function resolveChatgptAlias(
     return {
         message:
             sessionLookupNotice +
-            "No retained verified ChatGPT conversation mapping matches this UUID. It is unresolved, not an empty session. Open an observed native:chatgpt session from Active sessions or verify the browser conversation identity.",
+            "No retained verified ChatGPT conversation mapping matches this UUID. It is unresolved, not an empty session. Open a native:chatgpt session from Active sessions or verify the browser conversation identity.",
         unresolvedUuid: reference.uuid
     };
 }
@@ -471,7 +470,7 @@ async function readObservedProjectCatalog(config: ControlApiConfig | null): Prom
 function usageProjectContext(catalog: ObservedProjectCatalog): React.JSX.Element {
     return React.createElement(ObservedProjectCheckoutContext, {
         catalog,
-        heading: "Observed project and checkout context",
+        heading: "Projects on this machine",
         description: "Usage’s project dimension is the physical project ID recorded by Runtime."
     });
 }
@@ -1550,7 +1549,7 @@ async function renderSessionScopedPage(
                     identityValue: rootThread?.cwd ?? report?.nativeSession?.workspace,
                     heading: "Project and checkout context",
                     headingLevel: 3,
-                    description: "Read-only physical project and checkout observations for this session."
+                    description: "The project and checkouts this session worked in. Read-only."
                 }),
                 React.createElement("p", { className: MUTED_BODY_CLASS, role: "status" }, "No matching usage found.")
             )

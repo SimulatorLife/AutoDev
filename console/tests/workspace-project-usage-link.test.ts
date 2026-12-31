@@ -83,7 +83,7 @@ test("unverified, unavailable, or ambiguous projects offer only explicitly unsco
         const markup = renderDetail(localPath, catalog);
         assert.ok(markup.includes('href="/usage?range=24H"'));
         assert.match(markup, /View all usage &amp; changes/u);
-        assert.match(markup, /No exact observed project mapping for this workspace\./u);
+        assert.match(markup, /No project on this machine matches this workspace exactly\./u);
         assert.doesNotMatch(markup, /href="\/usage\?range=24H&amp;workspace=/u);
     }
 });

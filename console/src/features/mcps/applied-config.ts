@@ -33,7 +33,7 @@ export function McpAppliedConfig({
             { className: "flex flex-col gap-2" },
             React.createElement(StatusBadge, {
                 status: NOT_OBSERVED_STATUS,
-                label: "Applied configuration: Not observed"
+                label: "Applied configuration: Unknown"
             }),
             React.createElement(
                 "p",

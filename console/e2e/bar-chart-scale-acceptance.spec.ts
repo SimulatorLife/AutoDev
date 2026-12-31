@@ -17,7 +17,7 @@ function renderNarrowBarChart(): string {
                     { label: "maximum", value: 10_000, valueText: "10,000" }
                 ],
                 label: "Requests by role",
-                notObservedMessage: "Role telemetry not observed.",
+                notObservedMessage: "Role telemetry unavailable.",
                 emptyMessage: "No requests in range.",
                 barClass: "bg-chart-1"
             })

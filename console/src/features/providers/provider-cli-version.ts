@@ -1,7 +1,7 @@
 import type { ControlApiProviderVersionsResponse } from "@simulatorlife/autodev-core";
 import React from "react";
 
-import { NOT_OBSERVED_STATUS } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS } from "../../components/status/StatusBadge.ts";
 import { NUMERIC_VALUE_CLASS } from "../../components/ui/text-classes.ts";
 
 const NOT_INSTALLED = "Not installed";
@@ -25,7 +25,7 @@ export type ProviderCliVersionState =
 /**
 One provider's CLI version, in the terms the page renders.
 
-"Not observed" means the Runtime did not report this provider's version at
+NOT_OBSERVED_LABEL means the Runtime did not report this provider's version at
 all. "Not installed" means the CLI is not on this machine, and "Not read"
 means it is there but would not answer. They are three different
 situations, and an operator fixes them three different ways.
@@ -113,7 +113,7 @@ function providerCliVersionLabel(view: ProviderCliVersionView): string {
             return view.command === null ? "Not read" : `${view.command} · Not read`;
         }
         case NOT_OBSERVED_STATUS: {
-            return "Not observed";
+            return NOT_OBSERVED_LABEL;
         }
         default: {
             throw new TypeError("Provider CLI version state is invalid.");

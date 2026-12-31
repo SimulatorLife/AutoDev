@@ -17,7 +17,7 @@ import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { ObservedProjectCheckoutContext } from "../../components/ObservedProjectCheckoutContext.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import { ControlFailureNotice } from "../../components/status/ControlFailureNotice.ts";
-import { ReconciliationPanel } from "../../components/status/ConvergenceBadge.ts";
+import { ReconciliationSection } from "../../components/status/ConvergenceBadge.ts";
 import { NOT_OBSERVED_STATUS, NOT_OBSERVED_VALUE } from "../../components/status/StatusBadge.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
@@ -64,32 +64,6 @@ export interface ProviderDetailViewProperties {
     readonly observedProjectCatalog?: ObservedProjectCatalog | undefined;
     readonly quotaExhaustion?: ProviderQuotaExhaustion | undefined;
     readonly controlFailed?: boolean | undefined;
-}
-
-/**
-The provider's own desired-vs-actual state.
-
-The Runtime owns this view: it reports whether the routing configuration the
-operator set -- the provider's enablement, its agent limits, and its role
-assignments together -- has been applied and observed, and it carries the
-bounded operation history for the provider's own resources. The Console
-renders the Runtime's verdict rather than deriving one, so the page cannot
-claim a convergence the runtime never reported.
-*/
-function ProviderReconciliationPanel({ provider }: { readonly provider: ControlApiProviderRecord }): React.JSX.Element {
-    return React.createElement(
-        "section",
-        {
-            className: DETAIL_PANEL_CLASS,
-            "aria-label": "Reconciliation state",
-            "data-section": "provider-reconciliation"
-        },
-        React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Reconciliation"),
-        React.createElement(ReconciliationPanel, {
-            status: provider.reconciliation.status,
-            history: provider.reconciliation.history
-        })
-    );
 }
 
 /**
@@ -460,7 +434,7 @@ function HealthPanel({ provider }: { readonly provider: ControlApiProviderRecord
     });
     const lastFailureValue =
         health.lastFailure === null
-            ? "None observed"
+            ? "None recorded"
             : React.createElement(
                   "span",
                   { className: "flex flex-col gap-0.5" },
@@ -498,7 +472,7 @@ function HealthPanel({ provider }: { readonly provider: ControlApiProviderRecord
 }
 
 function LastCheckValue({ check }: { readonly check: ControlApiProviderHealth["lastCheck"] }): React.ReactNode {
-    if (check === null) return "None observed";
+    if (check === null) return "None recorded";
     const summary = [check.ok ? "Passed" : (check.failureClass ?? "Failed"), check.detail].filter(Boolean).join(" · ");
     return React.createElement(
         "span",
@@ -582,7 +556,7 @@ export function ProviderDetailView({
             liveAgentFacts
         ),
         controlFailed ? React.createElement(ControlFailureNotice) : null,
-        React.createElement(ProviderReconciliationPanel, { provider }),
+        React.createElement(ReconciliationSection, { resource: "provider", reconciliation: provider.reconciliation }),
         React.createElement(RolesPanel, {
             provider,
             modelDiscovery,
@@ -603,8 +577,8 @@ export function ProviderDetailView({
         usagePanel,
         React.createElement(ObservedProjectCheckoutContext, {
             catalog: observedProjectCatalog,
-            heading: "Observed project and checkout context",
-            description: "Project observations are independent of provider configuration; no provider-to-project relationship is published."
+            heading: "Projects on this machine",
+            description: "Which projects exist does not depend on this provider."
         })
     );
 }

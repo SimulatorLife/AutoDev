@@ -116,7 +116,7 @@ test("an episode the runtime ended on a refusal does not read as a crash", () =>
     assert.equal(executionStateTone("crashed", "unknown"), "invalid");
     assert.equal(
         executionStateExplanation("crashed", "action-refused"),
-        "The runtime refused the episode's action and ended the episode. No terminal game outcome was observed; no win or loss is inferred."
+        "The runtime refused the episode's action and ended the episode. The game never showed a win or a loss."
     );
     assert.equal(executionStateExplanation("crashed", "unknown"), null);
 });
@@ -129,7 +129,7 @@ test("an episode the runtime ended because the game did not advance says so", ()
     assert.equal(executionStateLabel("budget-truncated", "usage-budget"), "Budget exhausted");
     assert.equal(
         executionStateExplanation("budget-truncated", "no-progress"),
-        "The game showed the player nothing new for as long as the approved no-progress limit allowed, and the episode ended there. No terminal game outcome was observed; no win or loss is inferred."
+        "The game showed the player nothing new for as long as the approved no-progress limit allowed, and the episode ended there. The game never showed a win or a loss."
     );
 });
 
@@ -137,11 +137,11 @@ test("a game outcome reads as a word, not a token", () => {
     assert.equal(gameOutcomeLabel("win"), "Win");
     assert.equal(gameOutcomeLabel("loss"), "Loss");
     assert.equal(gameOutcomeLabel("dnf"), "Did not finish");
-    assert.equal(gameOutcomeLabel("unknown"), "Not observed");
+    assert.equal(gameOutcomeLabel("unknown"), "Unknown");
 });
 
 test("an outcome badge names what it did not observe", () => {
-    // A badge stands on its own: "Not observed" beside an execution-status
+    // A badge stands on its own: "Unknown" beside an execution-status
     // badge says which of the two was not observed only to a reader who
     // already knows.
     assert.equal(gameOutcomeBadgeLabel("unknown"), "No game outcome");
@@ -171,7 +171,7 @@ test("the player is named as the agent and the skill it played with", () => {
 test("a missing reason reads as a reason", () => {
     assert.equal(missingReasonLabel("budget-truncated"), "A limit cut the episode short");
     assert.equal(missingReasonLabel("infrastructure-failed"), "Infrastructure failure");
-    assert.equal(missingReasonLabel("unobserved"), "Not observed");
+    assert.equal(missingReasonLabel("unobserved"), "Unknown");
 });
 
 test("the Findings view shows the analyst's hypotheses, not only verified findings", () => {
@@ -351,8 +351,8 @@ test("a finding opens as its own detail, with the facts a reader needs about it"
     // The panel is the open finding, not a summary of the list.
     assert.match(html, new RegExp(`data-finding-detail="${FINDING_ID}"`, "u"));
     assert.match(html, /id="playtesting-finding-detail"/u);
-    // What was observed, and how well the evidence supports it.
-    assert.match(html, /What was observed/u);
+    // What happened, and how well the evidence supports it.
+    assert.match(html, /What happened/u);
     assert.match(html, /Corroborated/u);
     // How often it has been seen: the two numbers are read together.
     assert.match(html, /Episodes affected/u);
@@ -392,7 +392,7 @@ test("a finding the grant reports for review shows its issue draft to copy, and 
                             findingId: FINDING_ID,
                             findingVersion: 1,
                             title: "Console error: Pit stop rejected at lap 3",
-                            body: "## What was observed\n\nThe page recorded: Pit stop rejected at lap 3"
+                            body: "## What happened\n\nThe page recorded: Pit stop rejected at lap 3"
                         }
                     }
                 }
@@ -402,7 +402,7 @@ test("a finding the grant reports for review shows its issue draft to copy, and 
     assert.match(html, /data-finding-issue-draft="draft"/u);
     assert.match(html, new RegExp(`data-finding-issue-draft-title="${FINDING_ID}"`, "u"));
     assert.match(html, new RegExp(`data-finding-issue-draft-body="${FINDING_ID}"`, "u"));
-    assert.match(html, /## What was observed/u);
+    assert.match(html, /## What happened/u);
     assert.match(html, /Copy issue body/u);
     assert.match(html, /AutoDev does not file, edit or reopen issues/u);
 });
@@ -568,7 +568,7 @@ test("the review detail reads the analyst's claims, not only how many there are"
                             },
                             {
                                 hypothesisId: "int-2",
-                                text: "The run button gating was not observed.",
+                                text: "The run button gating is unavailable.",
                                 status: "not observed"
                             }
                         ]
@@ -583,10 +583,10 @@ test("the review detail reads the analyst's claims, not only how many there are"
     assert.match(html, /data-review-claim="int-1"/u);
     assert.match(html, /The fast-forward button may have no visible effect\./u);
     assert.match(html, /data-review-claim="int-2"/u);
-    assert.match(html, /The run button gating was not observed\./u);
+    assert.match(html, /The run button gating is unavailable\./u);
     // A claim the analyst could not confirm says so rather than reading as a
     // conclusion.
-    assert.match(html, /Not observed/u);
+    assert.match(html, /Unknown/u);
 });
 
 test("the review detail is titled with the conclusion, not with the review id", () => {

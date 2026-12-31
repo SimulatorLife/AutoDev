@@ -5,7 +5,7 @@ import type { InlineRepresentation } from "./InlineDisplayToggle.ts";
 One unit a measured size of some content can be read in.
 
 `value` is null when the source has not measured the content in that unit.
-An unmeasured unit is still offered -- it reads "Not observed" in that unit's
+An unmeasured unit is still offered -- it reads "Unknown" in that unit's
 name -- so the operator can see which measurements the source does not
 supply, instead of the toggle silently skipping a unit or showing a value
 converted from another unit. Every value must be a measurement of the same
@@ -29,7 +29,7 @@ const COUNT_FORMATTER = new Intl.NumberFormat("en-US", {
 });
 
 /**
-The text one measurement displays, e.g. "1,200 bytes" or "Not observed (tokens)".
+The text one measurement displays, e.g. "1,200 bytes" or "Unknown (tokens)".
 */
 function measureText(unit: MeasureUnit): string {
     const nouns = UNIT_NOUNS[unit.id];

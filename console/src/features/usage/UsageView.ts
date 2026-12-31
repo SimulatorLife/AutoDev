@@ -94,7 +94,7 @@ export interface UsageViewProperties {
 
   Read through the generated MCP Runtime operation, separately from the
   `get-runtime-status` operation. An unavailable or stale gateway observation
-  leaves live session counts intact and renders Native MCP Tasks as Not observed.
+  leaves live session counts intact and renders Native MCP Tasks as Unknown.
   */
     readonly activeMcpRuntime?: ControlApiMcpRuntimeResponse | null | undefined;
     /**
@@ -173,7 +173,7 @@ const TOKEN_FORMATTER = new Intl.NumberFormat("en-US", {
     notation: "compact",
     maximumFractionDigits: 1
 });
-const CONTEXT_COMPACTION_EMPTY_MESSAGE = "No source-confirmed compactions were observed in this time range.";
+const CONTEXT_COMPACTION_EMPTY_MESSAGE = "No source-confirmed compactions were recorded in this time range.";
 const NOT_APPLICABLE_STATUS = "not-applicable" as const;
 
 export function formatTokenCount(value: number | null): string {
@@ -264,7 +264,7 @@ function renderActiveSessionIdentities(active: UsageActiveSessions, activeMcpRun
             "p",
             { className: MUTED_BODY_CLASS, role: "status" },
             active.unattributedLiveActivityCount === 0
-                ? "No identified live sessions were observed."
+                ? "No identified live sessions were recorded."
                 : "No live session IDs were identified; see the unattributed activity count above."
         );
     }
@@ -272,7 +272,7 @@ function renderActiveSessionIdentities(active: UsageActiveSessions, activeMcpRun
         data: active.sessionIdentities,
         columns: liveSessionColumns((sessionId) => mcpNativeTasksSummaryLabel(activeMcpRuntime, (scope) => scope.sessionId === sessionId)),
         keyExtractor: (session) => session.sessionId,
-        emptyMessage: "No identified live sessions were observed.",
+        emptyMessage: "No identified live sessions were recorded.",
         label: "Live Runtime sessions"
     });
 }
@@ -321,7 +321,7 @@ function formatDimension(value: string): string {
 /**
 The word a panel or card uses when the signal cannot answer the selection.
 
-"Not observed" is the Console's word for "the source reported nothing".
+"Unknown" is the Console's word for "the source reported nothing".
 A signal that cannot answer the selected filter is a different fact: the
 source reported it, and the selection is what rules it out. Giving both
 the same word sends the reader looking for a capture that is there, and
@@ -349,7 +349,7 @@ the panel's own name, so the message names what is missing rather than
 repeating the section's explanation on every panel.
 */
 function panelUnavailableMessage(subject: string, unsupportedFilters: readonly string[]): string {
-    if (unsupportedFilters.length === 0) return `${subject} not observed.`;
+    if (unsupportedFilters.length === 0) return `${subject} is unavailable.`;
     return `${subject} is unavailable for the selected ${unsupportedFilters.join(" and ")} filter${unsupportedFilters.length === 1 ? "" : "s"}.`;
 }
 
@@ -371,7 +371,7 @@ function unobservedSignalNotice(metrics: UsageMetricsData, signal: ObservationSi
             role: "status",
             "data-observation-signal": signal
         },
-        `${subject} is not observed in this deployment: ${observed.reason}`
+        `${subject} is unavailable here: ${observed.reason}`
     );
 }
 
@@ -407,7 +407,7 @@ function renderFilterSelect(
                 // reporting this dimension.
                 disabledReason: isPending
                     ? `The telemetry read is still loading, so ${label.toLowerCase()} options are not available yet.`
-                    : `No ${label.toLowerCase()} options were observed, so this filter cannot narrow the results. The telemetry source has not reported this dimension.`,
+                    : `No ${label.toLowerCase()} options were found, so this filter cannot narrow the results. The telemetry source has not reported this dimension.`,
                 dataAttributes: { "data-filter-options-observed": isPending ? "pending" : "false" }
             }),
             ...selected.map((value) =>
@@ -776,7 +776,7 @@ function renderRecentAttempts(traceList: UsageTraceList | undefined, selection: 
         content = React.createElement(
             "p",
             { className: MUTED_BODY_CLASS, role: "status" },
-            `${RECENT_PROVIDER_ATTEMPTS_LABEL} were not observed. Aggregate Usage metrics may still be available.`
+            `${RECENT_PROVIDER_ATTEMPTS_LABEL} are unavailable. Aggregate Usage metrics may still be available.`
         );
     } else if (traceList.kind === NOT_APPLICABLE_STATUS) {
         content = React.createElement(
@@ -801,7 +801,7 @@ function renderRecentAttempts(traceList: UsageTraceList | undefined, selection: 
                 data: traceList.attempts,
                 columns: traceAttemptColumns(selection),
                 keyExtractor: (attempt) => attempt.spanId,
-                emptyMessage: "No attempts were observed."
+                emptyMessage: "No attempts were recorded."
             })
         );
     }
@@ -930,7 +930,7 @@ function renderTraceLookup(
             data: detail.spans,
             columns: traceSpanColumns(selection, detail.selectedSpanId, originSpanId),
             keyExtractor: (span) => span.spanId,
-            emptyMessage: "No trace spans were observed."
+            emptyMessage: "No trace spans were recorded."
         })
     );
 }
@@ -1036,10 +1036,10 @@ function renderAgentLaunchMetrics(metrics: UsageAgentLaunchMetrics): React.JSX.E
         metrics.status === "unavailable"
             ? "Agent launch counters are unavailable for this time range."
             : metrics.status === NOT_OBSERVED_STATUS
-              ? "No agent launch events were observed in this time range."
+              ? "No agent launch events were recorded in this time range."
               : null;
     const preSelectionUnavailableText = metrics.preSelectionApplicable
-        ? "Pre-selection rejection telemetry not observed."
+        ? "Pre-selection rejection telemetry unavailable."
         : `Not applicable: pre-selection ${metrics.preSelectionUnsupportedFilters.join(" and ")} filter is active; rejections and initial attempts occur before provider/model selection.`;
 
     return React.createElement(
@@ -1109,7 +1109,7 @@ function renderAgentLaunchMetrics(metrics: UsageAgentLaunchMetrics): React.JSX.E
                     title: "Failed Before Start by Provider",
                     data: metrics.failedBeforeStartByProvider,
                     label: "Pre-start launch failures by provider",
-                    notObservedMessage: "Pre-start failure telemetry not observed.",
+                    notObservedMessage: "Pre-start failure telemetry unavailable.",
                     emptyMessage: "No admitted launches failed before start in this range.",
                     barClass: CHART_PALETTE.series5.bar,
                     valueClass: CHART_PALETTE.series5.value
@@ -1119,7 +1119,7 @@ function renderAgentLaunchMetrics(metrics: UsageAgentLaunchMetrics): React.JSX.E
                     data: metrics.attemptsByRole,
                     label: "Agent launch attempts by role",
                     notObservedMessage: preSelectionUnavailableText,
-                    emptyMessage: "No agent launch attempts were observed in this range.",
+                    emptyMessage: "No agent launch attempts were recorded in this range.",
                     barClass: CHART_PALETTE.series3.bar,
                     valueClass: CHART_PALETTE.series3.value
                 }
@@ -1234,14 +1234,14 @@ function renderGitChangeMetrics(metrics: UsageGitChangeMetrics): React.JSX.Eleme
         metrics.status === "unavailable"
             ? "Git change metrics are unavailable for this time range."
             : metrics.status === NOT_OBSERVED_STATUS
-              ? "No source-confirmed AutoDev commits were observed in this time range."
+              ? "No source-confirmed AutoDev commits were recorded in this time range."
               : null;
     const commitsOverTimeChart = usageBarChartPanel(
         "Agent Commits Over Time",
         usageTimeBucketData(metrics.commitsOverTime, "Agent commit time bucket"),
         "Source-confirmed agent commits by time bucket",
-        "Agent commit time-series data not observed.",
-        "No source-confirmed agent commits were observed in this time range.",
+        "Agent commit time-series data unavailable.",
+        "No source-confirmed agent commits were recorded in this time range.",
         CHART_PALETTE.series3
     );
     return React.createElement(
@@ -1269,7 +1269,7 @@ function renderGitChangeMetrics(metrics: UsageGitChangeMetrics): React.JSX.Eleme
                       role: "status",
                       "data-git-change-output-partial": "true"
                   },
-                  `Partial diff measurements were observed for ${formatCount(metrics.partialCommits)} commit${metrics.partialCommits === 1 ? "" : "s"}; line totals are unavailable because one or more diffs could not be fully summarized.`
+                  `Partial diff measurements were recorded for ${formatCount(metrics.partialCommits)} commit${metrics.partialCommits === 1 ? "" : "s"}; line totals are unavailable because one or more diffs could not be fully summarized.`
               )
             : null,
         metrics.commitsOverTimePartial
@@ -1300,8 +1300,8 @@ function renderGitChangeMetrics(metrics: UsageGitChangeMetrics): React.JSX.Eleme
                     title: "Commits by project",
                     data: metrics.commitsByWorkspace,
                     label: "Source-confirmed agent commits by project",
-                    notObservedMessage: "Project commit telemetry not observed.",
-                    emptyMessage: "No project-attributed commits were observed.",
+                    notObservedMessage: "Project commit telemetry unavailable.",
+                    emptyMessage: "No project-attributed commits were recorded.",
                     barClass: CHART_PALETTE.series1.bar,
                     valueClass: CHART_PALETTE.series1.value,
                     hrefForName: undefined
@@ -1310,8 +1310,8 @@ function renderGitChangeMetrics(metrics: UsageGitChangeMetrics): React.JSX.Eleme
                     title: "Commits by provider",
                     data: metrics.commitsByProvider,
                     label: "Source-confirmed agent commits by provider",
-                    notObservedMessage: "Provider commit telemetry not observed.",
-                    emptyMessage: "No provider-attributed commits were observed.",
+                    notObservedMessage: "Provider commit telemetry unavailable.",
+                    emptyMessage: "No provider-attributed commits were recorded.",
                     barClass: CHART_PALETTE.series2.bar,
                     valueClass: CHART_PALETTE.series2.value,
                     hrefForName: (name: string) => (name.length > 0 ? providerPath(name) : undefined)
@@ -1320,8 +1320,8 @@ function renderGitChangeMetrics(metrics: UsageGitChangeMetrics): React.JSX.Eleme
                     title: "Commits by agent role",
                     data: metrics.commitsByAgent,
                     label: "Source-confirmed agent commits by role",
-                    notObservedMessage: "Agent-role commit telemetry not observed.",
-                    emptyMessage: "No agent-attributed commits were observed.",
+                    notObservedMessage: "Agent-role commit telemetry unavailable.",
+                    emptyMessage: "No agent-attributed commits were recorded.",
                     barClass: CHART_PALETTE.series4.bar,
                     valueClass: CHART_PALETTE.series4.value,
                     hrefForName: (name: string) => (name.length > 0 ? agentDetailHref(name) : undefined)
@@ -1593,13 +1593,13 @@ const MCP_USAGE_BADGE_DESCRIPTORS: Readonly<
     "used-with-errors": { status: "invalid", label: "Used (errors)" },
     "no-calls-observed": {
         status: NOT_OBSERVED_STATUS,
-        label: "No calls observed"
+        label: "No calls recorded"
     },
     disabled: { status: NOT_OBSERVED_STATUS, label: "Disabled" },
     "not-exposed": { status: NOT_OBSERVED_STATUS, label: "Not exposed" },
     "observed-unconfigured": {
         status: "configured",
-        label: "Observed (unconfigured)"
+        label: "Used, not configured"
     },
     stale: { status: "unavailable", label: "Stale" },
     [NOT_OBSERVED_STATUS]: { status: NOT_OBSERVED_STATUS, label: NOT_OBSERVED_LABEL }
@@ -1627,7 +1627,7 @@ function renderMcpServersPanel(mcpInventory: UsageMcpInventory | undefined, dura
         ? React.createElement(
               "p",
               { className: `${MUTED_META_CLASS} mb-3`, role: "status" },
-              "Historical server coverage is incomplete. Range counts marked ≥ and listed used roles are lower bounds; a server missing from this breakdown is Not observed."
+              "Historical server coverage is incomplete. Range counts marked ≥ and listed used roles are lower bounds; use of a server missing from this breakdown is unknown."
           )
         : null;
 
@@ -1734,7 +1734,7 @@ function renderMcpServersPanel(mcpInventory: UsageMcpInventory | undefined, dura
         },
         {
             id: "usage",
-            header: "Observed use",
+            header: "Use",
             cell: ({ row: { original: server } }) => mcpUsageBadge(server.usageState),
             meta: { weight: 200 }
         },
@@ -1762,7 +1762,7 @@ function renderMcpServersPanel(mcpInventory: UsageMcpInventory | undefined, dura
         data: rows,
         columns,
         keyExtractor: (row) => row.name,
-        emptyMessage: "No MCP servers are configured or observed.",
+        emptyMessage: "No MCP servers are configured or in use.",
         label: "MCP servers"
     };
 
@@ -1787,7 +1787,7 @@ function renderMcpServersPanel(mcpInventory: UsageMcpInventory | undefined, dura
                   role: "status",
                   "data-mcp-runtime-stale": "true"
               },
-              "Runtime MCP observations are stale: the shared MCP gateway process has exited, so shown calls and failures reflect the last ledger written before exit."
+              "MCP activity is out of date: the shared MCP gateway process has exited, so shown calls and failures reflect the last ledger written before exit."
           )
         : null;
     const summaryText = `${COUNT_FORMATTER.format(mcpInventory.servers.length)} configured · ${COUNT_FORMATTER.format(exposedCount)} exposed · ${COUNT_FORMATTER.format(usedCount)} used · ${COUNT_FORMATTER.format(noCallsObservedCount)} no calls observed${staleCount > 0 ? ` · ${COUNT_FORMATTER.format(staleCount)} stale` : ""}`;
@@ -1795,8 +1795,8 @@ function renderMcpServersPanel(mcpInventory: UsageMcpInventory | undefined, dura
     const observedNotice = React.createElement(React.Fragment, null, staleNotice, summary);
     const runtimeFailureMessage =
         mcpInventory.runtimeFailure === null
-            ? "Runtime MCP observations are not attached; calls and failures are shown as Not observed."
-            : `Runtime MCP observations are unavailable (${mcpInventory.runtimeFailure.code}): ${mcpInventory.runtimeFailure.message} Calls and failures are shown as Not observed.`;
+            ? "MCP activity is unavailable; calls and failures are unknown."
+            : `MCP activity is unavailable (${mcpInventory.runtimeFailure.code}): ${mcpInventory.runtimeFailure.message} Calls and failures are unknown.`;
     const unavailableNotice = React.createElement("p", { className: `${CALLOUT_WARNING_CLASS} mb-3`, role: "status" }, runtimeFailureMessage);
     const runtimeNotice = isRuntimeObserved ? observedNotice : unavailableNotice;
     const table = React.createElement(DataTable<UsageMcpServerRow>, tableProperties);
@@ -1946,24 +1946,24 @@ function usageRequestBreakdownCharts(metrics: UsageMetricsData, selection?: Usag
         "Requests by Agent Role",
         requestsByRole,
         "Logical routed requests by agent role",
-        "Role telemetry not observed.",
-        "No logical requests were observed in this time range.",
+        "Role telemetry unavailable.",
+        "No logical requests were recorded in this time range.",
         CHART_PALETTE.series1
     );
     const providerChart = usageBarChartPanel(
         "Physical Attempts by Provider",
         attemptsByProvider,
         "Physical attempts by provider",
-        "Provider attempt telemetry not observed.",
-        "No provider attempts were observed in this time range.",
+        "Provider attempt telemetry unavailable.",
+        "No provider attempts were recorded in this time range.",
         CHART_PALETTE.series2
     );
     const modelChart = usageBarChartPanel(
         "Requests by Model",
         requestsByModel,
         "Logical routed requests by model",
-        "Requested model telemetry not observed.",
-        "No logical requests were observed in this time range.",
+        "Requested model telemetry unavailable.",
+        "No logical requests were recorded in this time range.",
         CHART_PALETTE.series1
     );
     const servedModelReason = metrics.unobservedSignals.find((candidate) => candidate.signal === "served-model")?.reason ?? null;
@@ -1972,8 +1972,8 @@ function usageRequestBreakdownCharts(metrics: UsageMetricsData, selection?: Usag
         attemptsByModel,
         "Physical attempts by model",
         servedModelReason === null
-            ? "Served model attempt telemetry not observed."
-            : `Served model attempt telemetry not observed: ${servedModelReason}`,
+            ? "Served model attempt telemetry unavailable."
+            : `Served model attempt telemetry unavailable: ${servedModelReason}`,
         // The panel groups attempts that carry a confirmed served model, so an
         // empty panel says no attempt confirmed one -- not that no attempt
         // ran.
@@ -2106,8 +2106,8 @@ function contextCompactionCharts(metrics: UsageMetricsData): React.JSX.Element {
         "Failed attempts by provider",
         attemptErrorsData,
         "Failed provider attempts",
-        "Provider failure telemetry not observed.",
-        "No failed provider attempts were observed in this time range.",
+        "Provider failure telemetry unavailable.",
+        "No failed provider attempts were recorded in this time range.",
         CHART_PALETTE.series5
     );
     return React.createElement(React.Fragment, null, overTimeChart, breakdownRow, failedAttemptsChart);
@@ -2127,9 +2127,9 @@ function renderSkillActivity(metrics: UsageMetricsData): React.JSX.Element {
     return usageBarChartPanel(
         "Skill activity",
         data,
-        "Skill observations by event",
-        "Skill telemetry not observed.",
-        "No skill observations were reported in this time range.",
+        "Skill activity by event",
+        "Skill telemetry unavailable.",
+        "No skill activity was reported in this time range.",
         CHART_PALETTE.series4
     );
 }
@@ -2265,20 +2265,20 @@ function renderMcpToolBreakdown(metrics: UsageMetricsData): React.JSX.Element {
             isCallsObserved || isErrorsObserved
                 ? callsPartial || errorsPartial
                     ? "No verified server/tool rows are available; the source remains partial."
-                    : "No MCP tool calls were observed in this range."
-                : "Per-tool telemetry was not observed.",
+                    : "No MCP tool calls were recorded in this range."
+                : "Per-tool telemetry is unavailable.",
         label: "MCP calls, errors, and P95 by server and backend tool"
     };
     const callNote = isCallsObserved
         ? callsPartial
-            ? "Call counts marked ≥ are lower bounds; per-tool P95 is unobserved until call coverage is complete."
+            ? "Call counts marked ≥ are lower bounds; per-tool P95 is unknown until call coverage is complete."
             : "Calls use the exact admitted server/tool pair; P95 is gateway span round-trip duration."
-        : "The per-tool call breakdown was not observed.";
+        : "The per-tool call breakdown is unavailable.";
     const errorNote = isErrorsObserved
         ? errorsPartial
             ? "Error counts marked ≥ are lower bounds."
             : "Errors are grouped by the same admitted server/tool pair."
-        : "The per-tool error breakdown was not observed.";
+        : "The per-tool error breakdown is unavailable.";
     return React.createElement(
         "section",
         {

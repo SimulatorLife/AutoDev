@@ -79,7 +79,7 @@ test("an unreadable policy is not a fabricated default or disabled editor", () =
         policyStatus: "unavailable"
     });
     assert.match(rendered, /The canonical permission policy could not be read\./u);
-    assert.match(rendered, /Not observed/u);
+    assert.match(rendered, /Unknown/u);
     assert.doesNotMatch(rendered, /method="POST"|<select|<textarea|>never</iu);
 });
 
@@ -107,7 +107,7 @@ test("an applied policy nobody read is not observed rather than pending or conve
     const rendered = markup();
     assert.match(rendered, /Applied State/u);
     assert.match(rendered, /\/tmp\/codex\/config\.toml was not read/u);
-    assert.doesNotMatch(rendered, />Pending<|>Converged<|data-policy-difference/u);
+    assert.doesNotMatch(rendered, />Settings differ<|>Up to date<|data-policy-difference/u);
     assert.match(rendered, /Canonical Source/u);
 });
 

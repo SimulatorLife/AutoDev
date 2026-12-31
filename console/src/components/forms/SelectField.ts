@@ -89,7 +89,7 @@ export interface SelectFieldProperties {
   can, with nothing to say whether it is broken, not yet populated, or
   permanently fixed. It is a separate prop rather than a convention because a
   convention is exactly what let four `/usage` selects ship with no reason at
-  all: the visible label already said "Not observed", so each site looked
+  all: the visible label already said "Unknown", so each site looked
   complete.
   
   Rendered to pointer and assistive-technology users through `title` and

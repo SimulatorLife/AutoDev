@@ -5,7 +5,7 @@ import React from "react";
 
 import { EntityLink } from "../../components/navigation/EntityLink.ts";
 import { LoadingSpinner } from "../../components/status/LoadingSpinner.ts";
-import { NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
 import { Chip, chipList } from "../../components/tables/Chips.ts";
 import { TEXT_CONTROL_CLASS } from "../../components/ui/field-classes.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
@@ -17,13 +17,13 @@ import { accessHint, type InventoryTool, inventoryTools, isToolSearchMatch, type
 function coverageBadge(coverage: ControlApiMcpToolInventoryResponse["coverage"]): React.ReactElement {
     if (coverage === "complete") return React.createElement(StatusBadge, { status: "ready", label: "Complete inventory" });
     if (coverage === "partial") return React.createElement(StatusBadge, { status: "pending", label: "Partial inventory" });
-    return React.createElement(StatusBadge, { status: NOT_OBSERVED_STATUS, label: "Not observed" });
+    return React.createElement(StatusBadge, { status: NOT_OBSERVED_STATUS, label: NOT_OBSERVED_LABEL });
 }
 
 function roleStatusBadge(role: McpToolInventoryRole): React.ReactElement {
     if (role.status === "observed") return React.createElement(StatusBadge, { status: "ready", label: "Observed" });
     if (role.status === "partial") return React.createElement(StatusBadge, { status: "pending", label: "Partial" });
-    return React.createElement(StatusBadge, { status: NOT_OBSERVED_STATUS, label: "Not observed" });
+    return React.createElement(StatusBadge, { status: NOT_OBSERVED_STATUS, label: NOT_OBSERVED_LABEL });
 }
 
 function discoveryReason(reason: McpToolInventoryRole["reason"]): string | null {
@@ -229,7 +229,7 @@ export function McpToolInventory({ inventory }: { readonly inventory: ControlApi
     return React.createElement(
         React.Fragment,
         null,
-        inventory.observedAt ? React.createElement(InstantDisplay, { value: inventory.observedAt, label: "Tool inventory observed" }) : null,
+        inventory.observedAt ? React.createElement(InstantDisplay, { value: inventory.observedAt, label: "Tool inventory read" }) : null,
         React.createElement("ul", { className: `${DETAIL_STACK_CLASS} m-0 list-none p-0`, "aria-label": "Roles read" }, ...roles),
         tools.length === 0 ? null : React.createElement(LiveToolList, { server: inventory.server, tools, roleCount: roles.length })
     );

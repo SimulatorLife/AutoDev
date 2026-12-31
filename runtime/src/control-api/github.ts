@@ -568,7 +568,7 @@ function resolveMutableGithubWorkflow(
                 ok: false,
                 status: 404,
                 code: "autodev_control_github_workflow_not_observed",
-                message: `Workflow "${definition.path}" was not observed in GitHub Actions for ${repository}.`
+                message: `Workflow "${definition.path}" was not found in GitHub Actions for ${repository}.`
             }
         };
     }

@@ -58,8 +58,8 @@ function observedProjectMatch(match: ObservedProjectContextMatch): React.JSX.Ele
 export function ObservedProjectCheckoutContext({
     catalog,
     identityValue,
-    heading = "Observed projects and checkouts",
-    description = "Read-only physical project and checkout observations.",
+    heading = "Projects and checkouts",
+    description = "Projects and checkouts found on this machine. Read-only.",
     headingLevel = 2
 }: ObservedProjectCheckoutContextProperties): React.JSX.Element {
     const resolution = resolveObservedProjectContext(catalog, identityValue);
@@ -71,7 +71,7 @@ export function ObservedProjectCheckoutContext({
             body = React.createElement(
                 "p",
                 { className: MUTED_BODY_CLASS, role: "status", "data-observed-project-state": "invalid" },
-                "The observed project catalogue is invalid."
+                "The list of found projects is invalid."
             );
             break;
         }
@@ -79,7 +79,7 @@ export function ObservedProjectCheckoutContext({
             body = React.createElement(
                 "p",
                 { className: MUTED_BODY_CLASS, role: "status", "data-observed-project-state": "unavailable" },
-                "The observed project catalogue is unavailable."
+                "The list of found projects is unavailable."
             );
             break;
         }
@@ -87,7 +87,7 @@ export function ObservedProjectCheckoutContext({
             body = React.createElement(
                 "p",
                 { className: MUTED_BODY_CLASS, role: "status", "data-observed-project-state": "available-empty" },
-                "No projects have been observed on this machine yet."
+                "No projects found on this machine yet."
             );
             break;
         }
@@ -96,7 +96,7 @@ export function ObservedProjectCheckoutContext({
                 body = React.createElement(
                     "p",
                     { className: MUTED_BODY_CLASS, role: "status", "data-observed-project-state": "unobserved" },
-                    "The current project identity was not observed."
+                    "The current project is unknown."
                 );
             } else if (resolution.identityState === "unmatched") {
                 body = React.createElement(
@@ -110,7 +110,7 @@ export function ObservedProjectCheckoutContext({
                 body = React.createElement(
                     "p",
                     { className: MUTED_BODY_CLASS, role: "status", "data-observed-project-state": "available-empty" },
-                    "No projects have been observed on this machine yet."
+                    "No projects found on this machine yet."
                 );
             } else {
                 body = React.createElement(

@@ -208,7 +208,7 @@ test("ProviderRoleControls renders placeholder when model does not support reaso
     assert.match(markup, /data-role-effort-placeholder="antigravity-gemini-orchestrator"/);
     assert.ok(markup.includes(">Auto</span>"));
 
-    // An explicit model whose reasoning levels are unobserved still renders Not observed.
+    // An explicit model whose reasoning levels are unobserved still renders Unknown.
     const unobservedModelMarkup = renderToStaticMarkup(
         React.createElement(ProviderRoleControls, {
             subagentLayout: "hierarchical",
@@ -268,7 +268,7 @@ test("unavailable model discovery explains disabled model controls in either lay
         status: "unavailable",
         message: "The Runtime provider listing is unavailable."
     } as const;
-    const reason = "Provider model availability is not observed. Existing assignments are preserved. The Runtime provider listing is unavailable.";
+    const reason = "Which models this provider offers is unknown. Existing assignments are preserved. The Runtime provider listing is unavailable.";
 
     for (const subagentLayout of ["rows", "hierarchical"] as const) {
         const markup = renderToStaticMarkup(

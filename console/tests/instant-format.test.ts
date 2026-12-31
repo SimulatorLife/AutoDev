@@ -100,7 +100,7 @@ test("InstantDisplay server-renders the machine value and its storage form, neve
     for (const value of [null, undefined, ""]) {
         assert.equal(
             renderToStaticMarkup(React.createElement(InstantDisplay, { value })),
-            `<span><span class="text-fg-muted" title="Not observed" data-not-observed="true"><span aria-hidden="true">${EN_DASH}</span><span class="sr-only">Not observed</span></span></span>`
+            `<span><span class="text-fg-muted" title="Unknown" data-not-observed="true"><span aria-hidden="true">${EN_DASH}</span><span class="sr-only">Unknown</span></span></span>`
         );
     }
     // A calendar date names a day, not a moment, so it never becomes a relative
@@ -156,7 +156,7 @@ test("a size presents the measurements its source took, and an unmeasured unit s
             { id: "bytes", text: "1 byte", name: "bytes" },
             { id: "characters", text: "1 character", name: "characters" },
             { id: "tokens", text: "0 tokens", name: "tokens" },
-            { id: "tokens", text: "Not observed (tokens)", name: "tokens" }
+            { id: "tokens", text: "Unknown (tokens)", name: "tokens" }
         ]
     );
     assert.deepEqual(

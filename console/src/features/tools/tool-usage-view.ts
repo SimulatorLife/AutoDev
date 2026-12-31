@@ -59,7 +59,7 @@ export function toolUsageView({ state, usageLink }: { readonly state: ToolUsageS
             React.createElement(
                 "p",
                 { className: MUTED_META_CLASS },
-                "The dedicated read-only Usage telemetry path returned an error; per-tool use/error evidence stays unobserved."
+                "Usage data returned an error, so how often each tool was used or failed is unknown."
             ),
             openUsage
         );
@@ -75,7 +75,7 @@ export function toolUsageView({ state, usageLink }: { readonly state: ToolUsageS
             React.createElement(
                 "p",
                 { className: MUTED_META_CLASS },
-                "The Usage telemetry credential is not configured on the Console server; per-tool use evidence stays unobserved."
+                "Usage data is not set up for the Console, so how often each tool was used is unknown."
             ),
             openUsage
         );
@@ -117,7 +117,7 @@ export function toolUsageView({ state, usageLink }: { readonly state: ToolUsageS
             "p",
             { className: MUTED_META_CLASS },
             hasPartialCounts
-                ? "Counts marked ≥ are lower bounds because some gateway spans lack verified server/tool identity or the grouped result is incomplete. P95 remains unobserved until call coverage is complete."
+                ? "Counts marked ≥ are lower bounds because some gateway spans lack verified server/tool identity or the grouped result is incomplete. P95 is unknown until call coverage is complete."
                 : "Counts and P95 are matched by the admitted server/tool pair. P95 is the gateway span round-trip, including bridge overhead."
         ),
         openUsage

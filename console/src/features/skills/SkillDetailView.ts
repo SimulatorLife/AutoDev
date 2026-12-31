@@ -8,7 +8,7 @@ import { PageBody } from "../../components/layout/PageBody.ts";
 import { DETAIL_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import { ExactValues } from "../../components/panels/ExactValues.ts";
-import { ReconciliationPanel } from "../../components/status/ConvergenceBadge.ts";
+import { ReconciliationSection } from "../../components/status/ConvergenceBadge.ts";
 import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import { PromptMarkdown } from "../prompts/prompt-markdown.ts";
@@ -43,7 +43,7 @@ function skillInstallation(scopedSkill: ScopedSkillDefinition | null): {
         return {
             scope: NOT_OBSERVED_LABEL,
             place: null,
-            note: "The skill catalogue could not be read, so where this skill is installed was not observed."
+            note: "The skill catalogue could not be read, so where this skill is installed is unknown."
         };
     }
     if (scopedSkill.scope === null) {
@@ -94,19 +94,7 @@ export function SkillDetailView({ source, scopedSkill = null }: SkillDetailViewP
             ],
             dataAttributes: { "data-section": "skill-source-identity" }
         }),
-        React.createElement(
-            "section",
-            {
-                className: DETAIL_PANEL_CLASS,
-                "aria-label": "Reconciliation state",
-                "data-section": "skill-reconciliation"
-            },
-            React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Reconciliation"),
-            React.createElement(ReconciliationPanel, {
-                status: source.reconciliation.status,
-                history: source.reconciliation.history
-            })
-        ),
+        React.createElement(ReconciliationSection, { resource: "skill", reconciliation: source.reconciliation }),
         React.createElement(
             "section",
             {

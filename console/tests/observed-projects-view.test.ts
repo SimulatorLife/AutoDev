@@ -129,7 +129,7 @@ test("an observed catalogue that is available and empty is empty, not missing", 
     const markup = renderSection({ readOnly: true, status: "available", projects: [] });
 
     assert.match(markup, /data-observed-project-state="empty"/u);
-    assert.match(markup, /No projects have been observed on this machine yet\./u);
+    assert.match(markup, /No projects found on this machine yet\./u);
     assert.doesNotMatch(markup, /data-observed-project="/u, "an empty catalogue names no project");
 });
 
@@ -137,7 +137,7 @@ test("an invalid observed catalogue says it is invalid and shows no project", ()
     const markup = renderSection({ readOnly: true, status: "invalid", projects: [] });
 
     assert.match(markup, /data-observed-project-state="invalid"/u);
-    assert.match(markup, /The observed project catalogue is invalid/u);
+    assert.match(markup, /The list of found projects is invalid/u);
     assert.doesNotMatch(markup, /data-observed-project="/u, "an invalid catalogue names no project");
     assert.doesNotMatch(markup, /data-observed-project-state="empty"/u, "an invalid catalogue is not an empty one");
 });
@@ -146,7 +146,7 @@ test("an unavailable observed catalogue says it is unavailable and shows no proj
     const markup = renderSection({ readOnly: true, status: "unavailable", projects: [] });
 
     assert.match(markup, /data-observed-project-state="unavailable"/u);
-    assert.match(markup, /The observed project catalogue is unavailable/u);
+    assert.match(markup, /The list of found projects is unavailable/u);
     assert.doesNotMatch(markup, /data-observed-project="/u, "an unavailable catalogue names no project");
 });
 

@@ -8,7 +8,7 @@ import { PageBody } from "../../components/layout/PageBody.ts";
 import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { StatGrid } from "../../components/panels/DetailGrid.ts";
-import { ReconciliationPanel } from "../../components/status/ConvergenceBadge.ts";
+import { ReconciliationNotice } from "../../components/status/ConvergenceBadge.ts";
 import { SourceValidationIssues } from "../../components/status/SourceValidationIssues.ts";
 import {
     NOT_OBSERVED_LABEL,
@@ -75,25 +75,15 @@ export interface HooksViewProperties {
 }
 
 /**
-What the Runtime published as a whole. Each event already says where it
-differs, so the generations and history behind the verdict open on demand.
+What the Runtime published as a whole. Each event already says where it differs.
 */
 function appliedPanel(applied: ControlApiHooksAppliedResponse | null, unavailable: HooksAppliedUnavailable | null): React.JSX.Element {
     if (applied === null) return hookAppliedUnavailableNotice(unavailable);
-    const reconciliation = React.createElement(ReconciliationPanel, {
-        status: applied.reconciliation.status,
-        history: applied.reconciliation.history
-    });
     return React.createElement(
         "div",
         { className: "flex flex-col gap-2" },
         React.createElement("p", { className: MUTED_META_CLASS }, hookAppliedSummaryText(applied)),
-        React.createElement(
-            "details",
-            { className: LIST_PANEL_CLASS, "data-hook-reconciliation": "true" },
-            React.createElement("summary", { className: "cursor-pointer text-sm font-medium" }, "Generations and history"),
-            reconciliation
-        )
+        React.createElement(ReconciliationNotice, { reconciliation: applied.reconciliation })
     );
 }
 
@@ -130,7 +120,7 @@ function absentDeclaration(sourceValidity: boolean | null, issueCount: number): 
     const state = sourceValidity === null ? "not-observed" : sourceValidity ? "empty" : "invalid";
     const message =
         sourceValidity === null
-            ? "Hook source not observed."
+            ? "The hook source is unavailable."
             : sourceValidity
               ? "No hook actions configured."
               : `Hook source is invalid; actions are not shown. ${issueCount} problem${issueCount === 1 ? "" : "s"} found.`;

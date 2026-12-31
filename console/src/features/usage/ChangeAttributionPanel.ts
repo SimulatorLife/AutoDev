@@ -95,7 +95,7 @@ function formatLineTotals(counts: ChangeAttributionScopeCounts, isPartial: boole
     // zero lines changed is the measurement, not a missing one.
     return {
         value: "None",
-        detail: "No line-changing mutations observed"
+        detail: "No line changes recorded"
     };
 }
 
@@ -367,9 +367,7 @@ export function ChangeAttributionPanel({
 
     const totals = report.inclusive;
     const hasActivity = totals.commits > 0 || totals.distinctFilesTouched > 0 || totals.mutationEvents > 0;
-    const emptyNotice = hasActivity
-        ? null
-        : React.createElement("p", { className: MUTED_BODY_CLASS }, "Observed zero source-confirmed file mutations or commits in this scope.");
+    const emptyNotice = hasActivity ? null : React.createElement("p", { className: MUTED_BODY_CLASS }, "No file changes or commits in this scope.");
     const isPartial = report.coverage.status === "partial";
     const lineage = showLineageBreakdown ? renderLineageRows(report, isPartial) : null;
     const evidence = showEvidenceTable && report.eventsPage.items.length > 0 ? renderEvidenceSection(report, range, customRange, pageHrefFor) : null;

@@ -173,7 +173,7 @@ export function RoleGrants({ roleMatrices, executionContractObserved, query }: R
         ? search === ""
             ? "No role has a grant recorded in the execution contract."
             : "No recorded grant matches this search."
-        : "The execution contract was not read, so no role grants are known.";
+        : "The role settings could not be read, so role grants are unknown.";
     return React.createElement(
         "section",
         { className: "flex flex-col gap-3", "aria-labelledby": "role-grants-heading" },

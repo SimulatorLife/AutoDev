@@ -28,7 +28,7 @@ Whether a card's value reports nothing at all.
 
 The obvious test is `value === NOT_OBSERVED_LABEL`, and it missed a real card.
 `/usage` builds one value from two measurements -- input and output tokens --
-so the card said "Not observed / Not observed": unobserved twice over, and
+so the card said "Unknown / Unknown": unobserved twice over, and
 rendered at `text-2xl` bold because neither half equals the label on its own.
 The card therefore read as the row's one confident measurement while its three
 neighbours were correctly quiet, which is the exact failure the meta treatment
@@ -49,16 +49,16 @@ function isUnobserved(value: React.ReactNode): boolean {
 }
 
 export function StatCard({ title, value, subtitle, trend, badge }: StatCardProperties): React.JSX.Element {
-    // "Not observed" is the absence of a measurement, not a measurement, and
+    // "Unknown" is the absence of a measurement, not a measurement, and
     // rendering it in the value slot at value scale broke two things at once.
     //
     // It is a two-word label where a number is three or four glyphs, so at
     // `text-2xl` bold it wrapped inside a 200px card and pushed the subtitle down:
     // in a four-card row the sibling cards read `0` on one baseline and the
-    // unobserved card read `Not observed` on another, with the card itself
+    // unobserved card read `Unknown` on another, with the card itself
     // growing taller than the three beside it. And the callers that supply both a
     // value and a subtitle said the same thing twice, so the row rendered
-    // "Not observed" over "Not observed".
+    // "Unknown" over "Unknown".
     //
     // So an absent measurement gets the card's meta treatment, the row's baseline
     // stays the row's baseline, and a subtitle that only repeats it is dropped

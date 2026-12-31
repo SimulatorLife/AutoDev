@@ -27,7 +27,7 @@ function makeEvidence(overrides: Partial<ReconciliationEvidence> = {}): Reconcil
     };
 }
 
-const CONVERGED_EXPLANATION = "The runtime has observed the latest desired generation; convergence is recorded.";
+const CONVERGED_EXPLANATION = "The saved settings are the ones in use.";
 
 function makeEntry(overrides: Partial<OperationHistoryEntry> = {}): OperationHistoryEntry {
     return {
@@ -97,13 +97,13 @@ describe("deriveReconciliationStatus", () => {
         assert.equal(status.lastApplyAt, "2026-01-01T00:00:00.000Z");
         assert.equal(status.lastObservationAt, "2026-01-01T00:00:00.000Z");
         assert.equal(status.lastError, null);
-        assert.match(status.explanation, /observed the latest desired generation/u);
+        assert.match(status.explanation, /are the ones in use/u);
     });
 
     test("renders a pending explanation when generations disagree", () => {
         const status = deriveReconciliationStatus(makeEvidence({ observedGeneration: null }), { hasObservation: true });
         assert.equal(status.convergence, "pending");
-        assert.match(status.explanation, /has not observed it yet/u);
+        assert.match(status.explanation, /saved but not in use yet/u);
     });
 
     test("tells an operator to publish the declaration when nothing has applied it", () => {
@@ -111,8 +111,8 @@ describe("deriveReconciliationStatus", () => {
         // ever recorded, so a restart cannot converge it: only publishing can.
         const status = deriveReconciliationStatus(makeEvidence({ observedGeneration: "generation-0", lastApplyAt: null }), { hasObservation: true });
         assert.equal(status.convergence, "pending");
-        assert.match(status.explanation, /no apply has been recorded/u);
-        assert.match(status.explanation, /Publish the current declaration/u);
+        assert.match(status.explanation, /were never applied/u);
+        assert.match(status.explanation, /a restart alone will not change/u);
         assert.doesNotMatch(status.explanation, /Restart the affected process/u);
     });
 });

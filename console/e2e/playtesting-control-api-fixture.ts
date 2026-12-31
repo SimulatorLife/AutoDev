@@ -121,7 +121,7 @@ The explanation the Runtime gives for a converged surface.
 It is the same sentence wherever it appears, so the wording cannot drift
 between the surfaces that publish it.
 */
-const FIXTURE_CONVERGED_EXPLANATION = "The runtime has observed the latest desired generation; convergence is recorded.";
+const FIXTURE_CONVERGED_EXPLANATION = "The saved settings are the ones in use.";
 
 const PORT = Number(process.env.AUTODEV_PLAYTEST_FIXTURE_PORT ?? 4311);
 
@@ -4916,7 +4916,7 @@ const server = createServer(async (request: IncomingMessage, response: ServerRes
             health: null,
             // The provider's own view. The fixture's runtime has never applied
             // anything to a provider, so the observation is missing rather than
-            // empty: the page must say the convergence is unknown instead of
+            // empty: the page must say the state is unknown instead of
             // claiming one. The desired generation is the identity of the
             // provider's configured routing state, which the runtime reports even
             // before anything is applied.
@@ -4928,7 +4928,7 @@ const server = createServer(async (request: IncomingMessage, response: ServerRes
                     lastApplyAt: null,
                     lastObservationAt: null,
                     lastError: null,
-                    explanation: "The runtime has not yet reported observed state for this resource; convergence is unknown."
+                    explanation: "AutoDev has not checked which settings are in use yet."
                 },
                 history: []
             }

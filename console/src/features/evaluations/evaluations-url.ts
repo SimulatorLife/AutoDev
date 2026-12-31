@@ -19,7 +19,7 @@ import { type RawQueryValue, singleQueryValue } from "../../lib/routes.ts";
 const EVALUATIONS_ROUTE = "/evaluations";
 
 /**
-How an evaluation's own verdict reads. `Not observed` is the third state, not
+How an evaluation's own verdict reads. `Unknown` is the third state, not
 a synonym for failure: the target state requires a result to be passed or
 failed only when its source supplies an explicit verdict, so a filter that
 cannot separate "failed" from "never answered" cannot answer the question an

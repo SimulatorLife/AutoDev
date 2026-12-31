@@ -30,7 +30,7 @@ by that contract so the two cannot drift apart again.
 
 They had drifted. The Console's reader required a number for both fields,
 so it rejected the Runtime's own payload, which failed the whole response,
-and every MCP server on the page read "Not observed" while the Runtime held
+and every MCP server on the page read "Unknown" while the Runtime held
 an observation of six of them.
 */
 const incurSuccessResponse = (data: unknown): Response => Response.json({ ok: true, data });
@@ -110,7 +110,7 @@ test("the Console reads the MCP runtime observation the Runtime actually publish
     const result = await fetchMcpRuntime(config, {
         fetchImpl: async () => incurSuccessResponse(RUNTIME_PUBLISHED)
     });
-    assert.equal(result.kind, "ok", "the Runtime's own payload must be readable, or every MCP server reads 'Not observed'");
+    assert.equal(result.kind, "ok", "the Runtime's own payload must be readable, or every MCP server reads 'Unknown'");
 });
 
 test("the Console still refuses an MCP runtime observation it cannot read", async () => {
@@ -251,8 +251,8 @@ test("pending RPC display distinguishes first activity, zero, partial and unavai
         renderToStaticMarkup(React.createElement(McpPendingCalls, { runtime: value, server }));
     assert.match(pendingCalls(runtime, "lsp"), /Pending RPCs: 2/u);
     assert.match(pendingCalls(runtime, "filesystem"), /Pending RPCs: 0/u);
-    assert.match(pendingCalls(null, "lsp"), /Pending RPCs: Not observed/u);
-    assert.match(pendingCalls(RUNTIME_PUBLISHED, "lsp"), /Pending RPCs: Not observed/u);
+    assert.match(pendingCalls(null, "lsp"), /Pending RPCs: Unknown/u);
+    assert.match(pendingCalls(RUNTIME_PUBLISHED, "lsp"), /Pending RPCs: Unknown/u);
     const partial: ControlApiMcpRuntimeResponse = {
         ...runtime,
         inFlight: { scopes: runtime.inFlight!.scopes, overflowCalls: 3 }
@@ -263,7 +263,7 @@ test("pending RPC display distinguishes first activity, zero, partial and unavai
     assert.match(html, /Pending RPCs: At least 2/u);
     assert.match(html, /Partial coverage: 3 gateway calls/u);
     assert.match(html, /lsp_hover/u);
-    assert.match(visibleText(html), /role: explorer; project: owner\/repository; session: Not observed/u);
+    assert.match(visibleText(html), /role: explorer; project: owner\/repository; session: Unknown/u);
     assert.ok(html.includes('href="/agents/explorer"'));
     assert.ok(!html.includes('href="/workspaces/owner/repository"'));
     assert.match(html, /datetime="2026-11-28T12:00:00.000Z"/iu);
@@ -330,8 +330,8 @@ test("native Task evidence distinguishes unavailable, observed zero, scoped attr
     assert.match(partial, /Partial scope coverage: 1 retained Task lacked a retained scope/u);
     const partialText = visibleText(partial);
     assert.match(partialText, /commands \/ test — 2 working \(last reported\); role: validator; project: owner\/repository; session: session-1/u);
-    assert.match(partialText, /commands \/ lint — 2 completed \(retained\); role: Not observed; project: Not observed; session: Not observed/u);
-    assert.match(partialText, /lsp \/ hover — 1 terminal, outcome unknown \(retained\); role: explorer; project: AutoDev; session: Not observed/u);
+    assert.match(partialText, /commands \/ lint — 2 completed \(retained\); role: Unknown; project: Unknown; session: Unknown/u);
+    assert.match(partialText, /lsp \/ hover — 1 terminal, outcome unknown \(retained\); role: explorer; project: AutoDev; session: Unknown/u);
     assert.equal(partial.includes('href="/workspaces/AutoDev"'), false);
     assert.ok(partial.includes('href="/mcps/commands"'));
     assert.ok(partial.includes('href="/tools/mcp__commands__test"'));
@@ -345,8 +345,8 @@ test("native Task evidence distinguishes unavailable, observed zero, scoped attr
     assert.match(nativeTasks(runtime, "commands"), /Native Tasks: At least 2 active, 2 retained/u);
     assert.match(nativeTasks(runtime, "lsp"), /Native Tasks: At least 1 retained/u);
     assert.match(nativeTasks(runtime, "filesystem"), /Native Tasks: Partial: unknown/u);
-    assert.match(nativeTasks(null, "commands"), /Native Tasks: Not observed/u);
-    assert.match(nativeTasks(RUNTIME_PUBLISHED, "commands"), /Native Tasks: Not observed/u);
+    assert.match(nativeTasks(null, "commands"), /Native Tasks: Unknown/u);
+    assert.match(nativeTasks(RUNTIME_PUBLISHED, "commands"), /Native Tasks: Unknown/u);
 
     const completeRuntime: ControlApiMcpRuntimeResponse = {
         ...runtime,
@@ -394,7 +394,7 @@ test("native Task evidence distinguishes unavailable, observed zero, scoped attr
         })
     );
     assert.match(otherServerDetail, /Native Tasks: 0/u);
-    assert.match(otherServerDetail, /No retained native Tasks observed for this server/u);
+    assert.match(otherServerDetail, /No background tasks recorded for this server/u);
 
     const empty = render({
         ...runtime,
@@ -402,10 +402,10 @@ test("native Task evidence distinguishes unavailable, observed zero, scoped attr
         nativeTaskScopes: NO_NATIVE_TASK_SCOPES
     });
     assert.match(empty, /Working \(last reported\)<\/dt><dd[^>]*>0<\/dd>/u);
-    assert.doesNotMatch(empty, /Partial coverage|Partial scope coverage|Not observed/u);
+    assert.doesNotMatch(empty, /Partial coverage|Partial scope coverage|Unknown/u);
     for (const unavailable of [null, RUNTIME_PUBLISHED]) {
         const html = render(unavailable);
-        assert.match(html, /Not observed/u);
+        assert.match(html, /Unknown/u);
         assert.doesNotMatch(html, /Working \(last reported\)<\/dt>/u);
     }
     const view = readFileSync(new URL("../src/features/mcps/McpsView.ts", import.meta.url), "utf8");
@@ -444,7 +444,7 @@ test("command scheduler evidence keeps execution and subscriber counts distinct"
     assert.match(html, /Active subscribers<\/dt><dd[^>]*>3<\/dd>/u);
     assert.match(html, /Queued requests<\/dt><dd[^>]*>2<\/dd>/u);
     assert.match(html, /Joined requests<\/dt><dd[^>]*>5<\/dd>/u);
-    assert.match(render(RUNTIME_PUBLISHED), /Not observed/u);
+    assert.match(render(RUNTIME_PUBLISHED), /Unknown/u);
     const view = readFileSync(new URL("../src/features/mcps/McpsView.ts", import.meta.url), "utf8");
     assert.match(view, /React\.createElement\(McpLiveCommandSchedulerEvidence, \{ runtime \}\)/u);
 });
@@ -576,7 +576,7 @@ test("fetchRecoveryDiagnostics validates contract and RecoveryBlockersPanel rend
     assert.equal(bad.kind, "invalid-response");
 
     const unavailableHtml = renderToStaticMarkup(React.createElement(RecoveryBlockersPanel, { report: null }));
-    assert.match(unavailableHtml, /Not observed/u);
+    assert.match(unavailableHtml, /Unknown/u);
     assert.match(unavailableHtml, /could not be read/u);
 
     const cleanHtml = renderToStaticMarkup(React.createElement(RecoveryBlockersPanel, { report: cleanReport }));
@@ -592,7 +592,7 @@ test("fetchRecoveryDiagnostics validates contract and RecoveryBlockersPanel rend
         [...cleanReport.commandLeaseRoots!, { rootIndex: 2, status: "unreadable", active: 0, unresolved: 0, notLaunched: 0, settled: 0 }] as const
     ]) {
         const incompleteHtml = renderToStaticMarkup(React.createElement(RecoveryBlockersPanel, { report: { ...cleanReport, commandLeaseRoots } }));
-        assert.match(incompleteHtml, /Command lease recovery not fully observed/u);
+        assert.match(incompleteHtml, /Command lease recovery only partly known/u);
         assert.doesNotMatch(incompleteHtml, /No recovery blockers/u);
         assert.match(incompleteHtml, /not a terminal MCP command-task receipt/u);
     }

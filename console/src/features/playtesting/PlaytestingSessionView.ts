@@ -93,7 +93,7 @@ const META_LABEL_CLASS = "text-meta font-semibold uppercase tracking-wider text-
 /**
 The word for a fact the record does not carry.
 
-"Not observed" is a measurement that was taken and found nothing; "Not
+"Unknown" is a measurement that was taken and found nothing; "Not
 recorded" is a fact that was never captured. A cockpit that fills an
 unrecorded field with a plausible sentence is not a cockpit, it is a
 narrator -- and a reader who trusts it is reading something the run never
@@ -479,7 +479,7 @@ function episodeStepHeader(facts: TraceStepFacts, isSelected: boolean, scope: Pl
         step === null
             ? React.createElement(StatusBadge, {
                   status: NOT_OBSERVED_STATUS,
-                  label: "Step not observed"
+                  label: "Step unknown"
               })
             : React.createElement(
                   NavigationLink,
@@ -597,20 +597,20 @@ for the operator, so each one is spelled out rather than summarised.
 */
 function budgetTruncationSentence(episode: ControlApiPlaytestingEpisodeDetailResponse["record"], stopStep: number | null): string {
     if (stopStep !== null && episode.termination.reason === "loop-guard") {
-        return `Runtime's loop guard stopped at step ${stopStep} after the same player-visible state and action repeated. That action was not executed. No terminal game outcome was observed; no win or loss is inferred.`;
+        return `Runtime's loop guard stopped at step ${stopStep} after the same player-visible state and action repeated. That action was not executed. The game never showed a win or a loss.`;
     }
     switch (episode.termination.reason) {
         case "step-limit": {
-            return `Runtime reached the episode step limit after ${episode.stepCount} executed decisions. No terminal game outcome was observed; no win or loss is inferred.`;
+            return `Runtime reached the episode step limit after ${episode.stepCount} executed decisions. The game never showed a win or a loss.`;
         }
         case "usage-budget": {
-            return `The approved per-episode usage budget ran out after ${episode.stepCount} executed decisions, before the step cap was reached. No terminal game outcome was observed; no win or loss is inferred.`;
+            return `The approved per-episode usage budget ran out after ${episode.stepCount} executed decisions, before the step cap was reached. The game never showed a win or a loss.`;
         }
         case "no-progress": {
-            return `Runtime measured that the game showed the player nothing new for as long as the approved no-progress limit allowed, and ended the episode there. No terminal game outcome was observed; no win or loss is inferred.`;
+            return `Runtime measured that the game showed the player nothing new for as long as the approved no-progress limit allowed, and ended the episode there. The game never showed a win or a loss.`;
         }
         default: {
-            return "No terminal game outcome was observed. Runtime marked this episode budget-truncated; no win or loss is inferred. Inspect the last recorded steps to diagnose the stop.";
+            return "The game never showed a win or a loss. Runtime ended this episode when its budget ran out. Inspect the last recorded steps to diagnose the stop.";
         }
     }
 }
@@ -699,7 +699,7 @@ function runtimeFailureExplanation(episode: ControlApiPlaytestingEpisodeDetailRe
         return null;
     }
     const step = episode.termination.step;
-    const body = "The runtime ended this run and recorded no cause beyond that. No terminal game outcome was observed; no win or loss is inferred.";
+    const body = "The runtime ended this run and recorded no cause beyond that. The game never showed a win or a loss.";
     return React.createElement(
         "p",
         {
@@ -887,7 +887,7 @@ function visibleControlsSummary(names: readonly string[]): React.JSX.Element {
             ? React.createElement(
                   "details",
                   { className: MUTED_META_CLASS },
-                  React.createElement("summary", null, `${String(hidden)} more ${hidden === 1 ? "control" : "controls"} observed`),
+                  React.createElement("summary", null, `${String(hidden)} more ${hidden === 1 ? "control" : "controls"} seen`),
                   visibleControlList(names.slice(shown.length), "mt-1 space-y-0.5")
               )
             : null;
@@ -1264,7 +1264,7 @@ function spectatorVisibleWarnings(facts: TraceStepFacts | null): React.JSX.Eleme
         "div",
         { className: "flex items-center gap-1.5 rounded-md border border-warning/40 bg-warning/10 p-2.5 text-xs text-warning" },
         icon,
-        "Observed warnings: " + warnings.join(", ")
+        "Warnings: " + warnings.join(", ")
     );
 }
 
@@ -1505,7 +1505,7 @@ function discoveryAnalystReview(review: PlaytestDiscoverySessionReview | null, s
     const claimList =
         cards.length > 0
             ? React.createElement("div", { className: "grid gap-3", "data-testid": "discovery-review-claims" }, ...cards)
-            : React.createElement("p", { className: MUTED_META_CLASS }, "No observation or interpretation claims were persisted.");
+            : React.createElement("p", { className: MUTED_META_CLASS }, "No findings were saved.");
     const experimentRows = review.experiments.map((experiment, index) => discoveryExperimentRow(experiment, index, scope, episodeId));
     const followUpSummary = React.createElement("summary", { className: "cursor-pointer text-xs font-semibold text-fg" }, "Suggested follow-ups");
     const followUpList = React.createElement("ul", { className: "mt-2 list-disc space-y-1 pl-5 text-xs text-fg-secondary" }, ...experimentRows);

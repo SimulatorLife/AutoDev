@@ -388,7 +388,7 @@ export function PlaytestingSessionsWorkspace({
                               React.createElement("div", { className: "flex flex-wrap items-center gap-2" }, modeLabel, statusBadge, outcomeBadge),
                               // The game's outcome is the badge above. It used to be stated
                               // a second time in a line of its own, so every row said the
-                              // same thing twice: "Not observed" beside "No game outcome
+                              // same thing twice: "Unknown" beside "No game outcome
                               // observed". One statement per row, and the badge says
                               // which observation it is about.
                               React.createElement(

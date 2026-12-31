@@ -64,7 +64,7 @@ test("a catalogue nobody read refuses, and says that it was not observed", () =>
     assert.equal(answer.kind, "unavailable");
     if (answer.kind !== "unavailable") return;
     assert.equal(answer.code, UNOBSERVED_CODE);
-    assert.match(answer.message, /was not observed/u);
+    assert.match(answer.message, /is unavailable/u);
 });
 
 test("a refusal names the thing that could not be read, not the item", () => {

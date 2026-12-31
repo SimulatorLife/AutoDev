@@ -13,7 +13,7 @@ import { PageBody } from "../../components/layout/PageBody.ts";
 import { EntityLink } from "../../components/navigation/EntityLink.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { StatGrid } from "../../components/panels/DetailGrid.ts";
-import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, NOT_OBSERVED_VALUE, StatusBadge } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_STATUS, NOT_OBSERVED_VALUE, StatusBadge } from "../../components/status/StatusBadge.ts";
 import { Tag } from "../../components/status/Tag.ts";
 import { CHIP_CLASS, chipList } from "../../components/tables/Chips.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
@@ -126,21 +126,21 @@ function coverageBanner(coverage: ToolCatalogCoverage, validity: ToolCatalogVali
         return "The canonical RuleSync MCP source is invalid; the tool catalog is unavailable until the source is repaired.";
     }
     if (validity === NOT_OBSERVED_STATUS) {
-        return "The canonical RuleSync MCP source was not observed; the tool catalog is not yet available.";
+        return "The MCP server settings could not be read, so the tool list is unavailable.";
     }
     if (!isExecutionContractObserved) {
         // The catalogue's second half is the contract's role projection, and the
         // read that failed is the one that would have said which roles reach
         // which tools. The entries below are the ones the RuleSync source alone
         // declared, and the catalogue's size is not known.
-        return "The RuleSync MCP declarations are observed, but the execution contract was not read; the role projection that contributes role exposure is not observed, so the entries below are only the ones the RuleSync source declared.";
+        return "The role settings could not be read, so which roles can use each tool is unknown. Only tools named in the MCP server settings are listed.";
     }
     switch (coverage) {
         case "complete": {
-            return "Composite catalog: RuleSync MCP declarations and the execution-contract role projection are both observed.";
+            return "Every tool named in the MCP server and role settings.";
         }
         case "partial": {
-            return "Partial catalog: the execution-contract role projection is observed, but no RuleSync MCP declarations were available to join.";
+            return "Partial list: the MCP server settings name no tools, so only tools from the role settings are listed.";
         }
         case "unavailable": {
             return "The tool catalog is currently unavailable; no authoritative source rendered a complete entry.";
@@ -269,7 +269,7 @@ function toolEmptyMessage(
     isExecutionContractObserved: boolean
 ): string {
     if (validity !== "valid") {
-        return "The Tools catalog source is not observed.";
+        return "The tool list is unavailable.";
     }
     if (isNarrowed) {
         return "No tool entries found matching the current criteria.";
@@ -277,7 +277,7 @@ function toolEmptyMessage(
     if (!isExecutionContractObserved) {
         // The catalogue is empty over a scope that was only partly read: the
         // contract's half of it was never read, so it is not known to be empty.
-        return "No tool entries were observed in the composite catalog.";
+        return "No tools found.";
     }
     if (coverage === "complete" || coverage === "unavailable") {
         // Both sources were read and the catalogue holds nothing: a measured
@@ -348,10 +348,10 @@ how many of the entries on screen are unobserved rather than measured.
 */
 function availabilityNote(validity: ToolCatalogValidity, unobservedCount: number): string | null {
     if (validity !== "valid") {
-        return "Catalog not observed; no tools available.";
+        return "The tool list is unavailable.";
     }
     if (unobservedCount === 0) return null;
-    return `${unobservedCount} ${unobservedCount === 1 ? "entry" : "entries"} rendered as ${NOT_OBSERVED_LABEL}`;
+    return `${unobservedCount} ${unobservedCount === 1 ? "entry" : "entries"} with no known availability`;
 }
 
 export function ToolsView({ tools, coverage, validity, executionContractObserved, usageLink, filters }: ToolsViewProperties): React.JSX.Element {
@@ -608,7 +608,7 @@ export function ToolsView({ tools, coverage, validity, executionContractObserved
             StatGrid,
             { columns: 4 },
             React.createElement(StatCard, {
-                title: "Composite catalog",
+                title: "Tools listed",
                 // Counted from the entries themselves, like the three source counts
                 // beside it. Reading the envelope's `totalTools` here made this row
                 // contradict itself -- a composite total of 1 above native 0 + MCP 2 +

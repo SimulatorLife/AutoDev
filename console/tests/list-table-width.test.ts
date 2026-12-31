@@ -114,7 +114,7 @@ const NO_CONVERGENCE = {
     lastApplyAt: null,
     lastObservationAt: null,
     lastError: null,
-    explanation: "Not observed."
+    explanation: "Unknown."
 };
 
 const AGENT: AgentDefinition = {
@@ -183,7 +183,7 @@ const WORKSPACE: ControlApiWorkspaceRecord = {
     runtime: { status: "not-observed" }
 };
 
-const UNAVAILABLE = { status: "unavailable", message: "Not observed." } as const;
+const UNAVAILABLE = { status: "unavailable", message: "Unknown." } as const;
 
 const VIEWS: readonly { readonly name: string; readonly render: () => React.ReactElement }[] = [
     {

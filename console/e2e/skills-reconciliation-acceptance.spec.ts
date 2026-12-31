@@ -1,5 +1,5 @@
 /**
-The canonical skill's convergence, driven in a browser.
+The canonical skill's applied settings, driven in a browser.
 
 A skill reaches the runtime as a link to the canonical source itself, so
 the runtime's observed state is the very source the operator is editing.
@@ -11,8 +11,8 @@ import { expect, test } from "@playwright/test";
 
 const SKILL_ROUTE = "/skills/code-review";
 const RECONCILIATION = '[data-section="skill-reconciliation"]';
-const DESIRED_GENERATION = '[data-field="desired-generation"]';
-const OBSERVED_GENERATION = '[data-field="observed-generation"]';
+const DESIRED_GENERATION = '[data-field="saved-version"]';
+const OBSERVED_GENERATION = '[data-field="version-in-use"]';
 const REVISION_PATTERN = /^[a-f0-9]{64}$/u;
 
 test("the skill page reports the runtime's observation of the canonical source", async ({ page }) => {
@@ -21,7 +21,7 @@ test("the skill page reports the runtime's observation of the canonical source",
 
     const panel = page.locator(RECONCILIATION);
     await expect(panel).toBeVisible();
-    await expect(panel.getByText("Converged", { exact: true })).toBeVisible();
+    await expect(panel.getByText("Up to date", { exact: true })).toBeVisible();
 
     const desired = panel.locator(DESIRED_GENERATION);
     const observed = panel.locator(OBSERVED_GENERATION);
@@ -39,9 +39,10 @@ test("the skill page states that no operation has been recorded for the resource
 
     const panel = page.locator(RECONCILIATION);
     await expect(panel).toBeVisible();
+    await panel.getByText("Versions and history", { exact: true }).click();
     // An empty history is an explicit state, not a blank list.
     await expect(
-        panel.getByText("No recorded operations for this resource.", {
+        panel.getByText("No changes recorded.", {
             exact: true
         })
     ).toBeVisible();

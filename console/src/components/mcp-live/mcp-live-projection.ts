@@ -92,7 +92,7 @@ export const MCP_LIVE_PROJECTION_CONTRACT = createLiveProjectionContract({
     schema: MCP_LIVE_PROJECTION_SCHEMA_ID,
     isProjection: isMcpLiveProjection,
     readFailureCode: "autodev_mcp_live_projection_read_failed",
-    readFailureMessage: "The MCP gateway observation could not be read."
+    readFailureMessage: "MCP activity could not be read."
 });
 
 /**

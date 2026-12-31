@@ -337,7 +337,7 @@ test("finding witness links open the exact cited step while execution and outcom
             }
         })
     );
-    assert.match(unknownFrequencyHtml, /Not observed/u);
+    assert.match(unknownFrequencyHtml, /Unknown/u);
     assert.doesNotMatch(unknownFrequencyHtml, /null \/ null/u);
 });
 
@@ -442,8 +442,8 @@ test("a loop-guard stop explains the repeated decision and opens its stop step b
         })
     );
     const explanation = /data-testid="playtesting-truncation-explanation"[^>]*>([^<]*)/u.exec(html)?.[1] ?? "";
-    assert.match(explanation, /No terminal game outcome was observed/u);
-    assert.match(explanation, /no win or loss is inferred/u);
+    assert.match(explanation, /The game never showed a win or a loss/u);
+    assert.match(explanation, /The game never showed a win or a loss/u);
     assert.match(explanation, /loop guard stopped at step 2/u);
     assert.match(explanation, /action was not executed/u);
     assert.match(html, /data-playtesting-stop-step="2"/u);
@@ -476,7 +476,7 @@ test("a no-progress stop says the game stopped advancing and opens its stop step
     const explanation = /data-testid="playtesting-truncation-explanation"[^>]*>([^<]*)/u.exec(html)?.[1] ?? "";
     // The reader is told the game stopped advancing, not that a budget ran out.
     assert.match(explanation, /game showed the player nothing new/u);
-    assert.match(explanation, /no win or loss is inferred/u);
+    assert.match(explanation, /The game never showed a win or a loss/u);
     assert.doesNotMatch(explanation, /Token budget reached/u);
     // The step the game was showing when it stopped is one click away.
     assert.match(html, /data-playtesting-stop-step="2"/u);
@@ -894,10 +894,7 @@ test("a run the runtime ended says so, points at its step and infers no game out
     // The episode records no cause beyond its termination, so the notice
     // claims none.
     assert.match(html, /data-testid="playtesting-runtime-failure-explanation"/u);
-    assert.match(
-        html,
-        /The runtime ended this run and recorded no cause beyond that\. No terminal game outcome was observed; no win or loss is inferred\./u
-    );
+    assert.match(html, /The runtime ended this run and recorded no cause beyond that\. The game never showed a win or a loss\./u);
     // It points at the step the run ended on.
     assert.match(html, /Inspect the failed step 0/u);
     // The episode's own state is still what it is.
@@ -951,7 +948,7 @@ test("the visible controls are listed one name per line and the overflow is coun
     const disclosure = panel.slice(disclosureAt);
     assert.match(preview, /<li>Control 5 - Lap 4[^<]*<\/li>/u);
     assert.doesNotMatch(preview, /<li>Control 6 - Lap 4[^<]*<\/li>/u);
-    assert.match(html, /3 more controls observed/u);
+    assert.match(html, /3 more controls seen/u);
     assert.match(disclosure, /<li>Control 6 - Lap 4[^<]*<\/li>/u);
 });
 
@@ -1024,7 +1021,7 @@ test("session detail renders persisted visual discovery hypotheses with packet-l
         authorRole: "playtest-analyst",
         authorId: "analyst-1",
         measurementVersion: "playtesting-measurement-v2",
-        chronologicalSummary: "One menu choice was visible, but its effect was not observed.",
+        chronologicalSummary: "One menu choice was visible, but its effect is unavailable.",
         observations: [
             {
                 hypothesisId: "observation-1",
@@ -1267,7 +1264,7 @@ test("the session page says the runtime refused the action", () => {
     assert.match(html, /action and ended the episode\./u);
     assert.match(html, /data-playtesting-refused-step="2"/u);
     // No game outcome was observed, and none is inferred.
-    assert.match(html, /no win or loss is inferred/u);
+    assert.match(html, /The game never showed a win or a loss/u);
 });
 
 test("a session row says what the analyst recorded about that session", () => {

@@ -60,7 +60,7 @@ const NO_CONVERGENCE = {
     lastApplyAt: null,
     lastObservationAt: null,
     lastError: null,
-    explanation: "Not observed."
+    explanation: "Unknown."
 };
 
 const PROVIDERS_FIXTURE = {

@@ -54,7 +54,7 @@ test("unavailable Agent state is nonmutable and displays Runtime reason", () => 
     );
     assert.match(markup, /disabled=""/);
     assert.match(markup, /No runtime alias is configured\./);
-    assert.match(markup, />Not observed<\/button>/);
+    assert.match(markup, />Unknown<\/button>/);
     assert.match(markup, /data-status="not-observed"/);
 });
 
@@ -101,7 +101,7 @@ test("the enablement pill's name carries the state and the action", () => {
     );
     assert.match(
         unavailableMarkup,
-        /aria-label="Not observed: No runtime alias is configured\."/u,
+        /aria-label="Unknown: No runtime alias is configured\."/u,
         "a control that cannot act names the reason instead of an action it will not perform"
     );
 });

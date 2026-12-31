@@ -35,7 +35,7 @@ Four surfaces were doing it, each in its own way:
 - the workspaces card counted an unreadable approval as "not approved", while
   the row badge beside it said "Unavailable";
 - the providers card counted a provider whose health was never observed as
-  unready, while the row badge beside it said "Not observed".
+  unready, while the row badge beside it said "Unknown".
 
 The rule is stated once, in `console/src/components/status/observed-count.ts`,
 and these tests hold each surface to it.
@@ -214,7 +214,7 @@ test("a count over a scope that was not fully observed is not a number", () => {
 
     assert.equal(count.value, 1, "the observed element that matches is counted");
     assert.equal(count.unobserved, 1, "the unreadable element is counted as missing");
-    assert.equal(count.observed, false, "the scope was not observed in full");
+    assert.equal(count.observed, false, "the scope is unavailable in full");
     assert.equal(countValue(count), NOT_OBSERVED_LABEL, "an incomplete count must not be shown as the scope's count");
 });
 
@@ -240,9 +240,9 @@ test("a provider whose health was never observed does not make the Ready count a
     assert.match(markup, /data-status="not-observed"/u, "the provider whose health was never observed must read as not observed");
     // ...so the count above the table may not claim the other one is unready.
     const card = statCard(markup);
-    assert.match(card, /Not observed/u, "the Ready card must say its scope was not observed");
+    assert.match(card, /Unknown/u, "the Ready card must say its scope is unavailable");
     assert.doesNotMatch(card, />1</u, "the Ready card must not count an unobserved provider as unready");
-    assert.match(card, /Provider readiness was not observed/u);
+    assert.match(card, /Readiness unknown/u);
 });
 
 test("a provider set whose readiness was all observed still counts as a number", () => {
@@ -251,7 +251,7 @@ test("a provider set whose readiness was all observed still counts as a number",
     const card = statCard(markup);
     assert.match(card, />2</u, "a fully observed scope keeps its count");
     assert.match(card, /of 2 providers/u);
-    assert.doesNotMatch(card, /Not observed/u, "a fully observed scope must keep its count");
+    assert.doesNotMatch(card, /Unknown/u, "a fully observed scope must keep its count");
 });
 
 test("an unreadable workspace approval does not make the approved count a zero", () => {
@@ -259,19 +259,19 @@ test("an unreadable workspace approval does not make the approved count a zero",
 
     assert.match(markup, /data-status="unavailable"/u, "the row badge must say the approval could not be read");
     assert.doesNotMatch(markup, /Workspaces with a grant in force/u, "the card must not claim an approval count it could not read");
-    assert.match(markup, /Approval state was not observed/u);
+    assert.match(markup, /Approval state unavailable/u);
 });
 
 test("a readable workspace approval still counts as a number", () => {
     const markup = renderWorkspaces([workspace()], new Map([["SimulatorLife/FixtureGame", { revokedAt: null }]]));
 
     assert.match(markup, /Workspaces with a grant in force/u);
-    assert.doesNotMatch(markup, /Approval state was not observed/u, "a fully observed scope must keep its count");
+    assert.doesNotMatch(markup, /Approval state unavailable/u, "a fully observed scope must keep its count");
 });
 
 test("the shared not-observed label is the word the Console already uses", () => {
     // The count's fallback is the product's own vocabulary, not a new one.
-    assert.equal(NOT_OBSERVED_LABEL, "Not observed");
+    assert.equal(NOT_OBSERVED_LABEL, "Unknown");
     assert.match(
         renderToStaticMarkup(
             React.createElement(StatusBadge, {
@@ -279,6 +279,6 @@ test("the shared not-observed label is the word the Console already uses", () =>
                 label: NOT_OBSERVED_LABEL
             })
         ),
-        /Not observed/u
+        /Unknown/u
     );
 });

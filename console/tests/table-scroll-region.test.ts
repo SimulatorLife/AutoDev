@@ -48,7 +48,7 @@ test("the table's scroll region is reachable by keyboard", () => {
             data: [{ id: "smart" }],
             columns: COLUMNS,
             keyExtractor: (row) => row.id,
-            emptyMessage: "No role capability matrices were observed."
+            emptyMessage: "No role permissions found."
         })
     );
 
@@ -63,7 +63,7 @@ test("a view can name the region better than its columns do", () => {
             data: [{ id: "smart" }],
             columns: COLUMNS,
             keyExtractor: (row) => row.id,
-            emptyMessage: "No role capability matrices were observed.",
+            emptyMessage: "No role permissions found.",
             label: "Effective role capability matrix"
         })
     );

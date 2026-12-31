@@ -92,7 +92,7 @@ function providersBody(data: OverviewProviderVerdicts): React.JSX.Element {
             fact("Ready", ready),
             fact("Quota blocked", quotaExhausted),
             fact("Quota reports exhausted", quotaReportedExhausted, data.quotaEvidence === "partial" ? "Partial data" : undefined),
-            fact("Not observed", notObserved),
+            fact(NOT_OBSERVED_LABEL, notObserved),
             fact("Unavailable", unavailable),
             fact("Needs attention", needsAttention)
         ])
@@ -113,7 +113,7 @@ function failuresBody(data: OverviewFailures): React.JSX.Element {
         null,
         facts([
             fact("Sessions scanned", scannedSessions),
-            fact("Sessions with observed failures", failingSessionCount, failureCoverage),
+            fact("Sessions with failures", failingSessionCount, failureCoverage),
             fact("Tool failures", toolFailures, toolCoverage),
             fact("Router failures", routerFailures, routerCoverage)
         ]),
@@ -121,9 +121,7 @@ function failuresBody(data: OverviewFailures): React.JSX.Element {
             ? h(
                   "p",
                   { className: MUTED_META_CLASS },
-                  data.failureSessionsObserved === 0
-                      ? "Failure evidence is not observed for these sessions."
-                      : "No failures observed in the covered sessions."
+                  data.failureSessionsObserved === 0 ? "Whether these sessions had failures is unknown." : "No failures in the covered sessions."
               )
             : h(
                   "ul",

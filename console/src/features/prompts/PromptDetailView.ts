@@ -10,7 +10,7 @@ import { DETAIL_PANEL_CLASS, NESTED_PANEL_CLASS } from "../../components/layout/
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { Pager } from "../../components/navigation/Pagination.ts";
 import { ExactValues } from "../../components/panels/ExactValues.ts";
-import { ReconciliationPanel } from "../../components/status/ConvergenceBadge.ts";
+import { ReconciliationSection } from "../../components/status/ConvergenceBadge.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { ACTION_LINK_CLASS, MONO_META_CLASS, MUTED_BODY_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
 import { agentDetailHref } from "../../lib/routes.ts";
@@ -344,18 +344,6 @@ export function PromptDetailView({
             })
         ),
         renderPromptHistory(prompt, history, selectedVersion, versionSelectionError),
-        React.createElement(
-            "section",
-            {
-                className: DETAIL_PANEL_CLASS,
-                "aria-label": "Reconciliation state",
-                "data-section": "prompt-reconciliation"
-            },
-            React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Reconciliation"),
-            React.createElement(ReconciliationPanel, {
-                status: reconciliation.status,
-                history: reconciliation.history
-            })
-        )
+        React.createElement(ReconciliationSection, { resource: "prompt", reconciliation: reconciliation })
     );
 }

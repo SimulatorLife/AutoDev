@@ -36,7 +36,7 @@ test("keeps an unrecognised originator distinct from an unobserved one", () => {
     }
     assert.equal(clientSurfaceFromOriginator("  "), null);
     assert.equal(clientSurfaceFromOriginator(undefined), null);
-    assert.equal(formatClientSurface(null), "Not observed");
+    assert.equal(formatClientSurface(null), "Unknown");
     assert.equal(formatClientSurface("codex_desktop"), "Codex app");
 });
 

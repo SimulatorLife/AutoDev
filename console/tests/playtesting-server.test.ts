@@ -501,7 +501,7 @@ test("Playtesting episode detail uses the generated operation and preserves the 
         authorRole: "playtest-analyst",
         authorId: "analyst-1",
         measurementVersion: "playtesting-measurement-v2",
-        chronologicalSummary: "A visible control was observed.",
+        chronologicalSummary: "A visible control was recorded.",
         observations: [
             {
                 hypothesisId: "obs-1",

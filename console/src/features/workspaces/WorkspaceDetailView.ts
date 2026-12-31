@@ -127,7 +127,7 @@ export function WorkspaceDetailView({
         {
             href: usageHref,
             className: ACTION_LINK_CLASS,
-            ...(projectId === null && { title: "No exact observed project mapping for this workspace." })
+            ...(projectId === null && { title: "No project on this machine matches this workspace exactly." })
         },
         projectId === null ? "View all usage & changes" : "View usage & changes"
     );

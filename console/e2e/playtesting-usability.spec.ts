@@ -299,7 +299,7 @@ test("visual session debrief shows what was launched without claiming objective 
     await expect(debrief).toContainText("fixture-grant");
     await expect(debrief).toContainText("revision 1");
     await expect(debrief).toContainText("Browser build identity");
-    await expect(debrief).toContainText("Not observed");
+    await expect(debrief).toContainText("Unknown");
     await expect(debrief).toContainText("a game played at a URL");
     await expect(debrief).toContainText("Not independently verified");
     await expect(debrief).toContainText("Inspect the setup menu.");
@@ -608,7 +608,7 @@ test("visual run start, automatic status watching, and cancellation stay in the 
     await assignmentDisclosure.locator("summary").click();
     const assignmentOutcomes = assignmentDisclosure.getByRole("region", { name: "Assignment outcomes" });
     await expect(assignmentOutcomes).toContainText("Execution state: Completed");
-    await expect(assignmentOutcomes).toContainText("Game outcome: Not observed");
+    await expect(assignmentOutcomes).toContainText("Game outcome: Unknown");
     for (const index of [0, 1]) {
         await expect(assignmentOutcomes.getByRole("link", { name: `Open session ${visualEpisodeId(completedBatchId ?? "", index)}` })).toBeVisible();
     }

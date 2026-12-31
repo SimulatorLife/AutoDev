@@ -211,10 +211,10 @@ crash from the state.
 */
 export function executionStateExplanation(status: PlaytestEpisode["status"], terminationReason?: string | null): string | null {
     if (terminationReason === ACTION_REFUSED_TERMINATION_REASON) {
-        return "The runtime refused the episode's action and ended the episode. No terminal game outcome was observed; no win or loss is inferred.";
+        return "The runtime refused the episode's action and ended the episode. The game never showed a win or a loss.";
     }
     if (terminationReason === NO_PROGRESS_TERMINATION_REASON) {
-        return "The game showed the player nothing new for as long as the approved no-progress limit allowed, and the episode ended there. No terminal game outcome was observed; no win or loss is inferred.";
+        return "The game showed the player nothing new for as long as the approved no-progress limit allowed, and the episode ended there. The game never showed a win or a loss.";
     }
     if (status !== BUDGET_TRUNCATED) return null;
     const limit = limitTerminationReason(terminationReason);
@@ -255,7 +255,7 @@ export function gameOutcomeLabel(value: PlaytestGameOutcomeKind): string {
             return "Other outcome";
         }
         case "unknown": {
-            return "Not observed";
+            return NOT_OBSERVED_LABEL;
         }
         default: {
             return UNRECOGNISED_LABEL;
@@ -266,7 +266,7 @@ export function gameOutcomeLabel(value: PlaytestGameOutcomeKind): string {
 /**
 The badge label for a game's outcome.
 
-A badge stands on its own: "Not observed" beside an execution-status badge
+A badge stands on its own: "Unknown" beside an execution-status badge
 says which of the two was not observed only to a reader who already knows,
 so the badge names what is missing. The sentence form elsewhere says "Not
 observed", because the sentence names what it is about.
@@ -318,7 +318,7 @@ export function missingReasonLabel(reason: PlaytestMissingReason): string {
             return "Modality not supported";
         }
         case "unobserved": {
-            return "Not observed";
+            return NOT_OBSERVED_LABEL;
         }
         case "infrastructure-failed": {
             return "Infrastructure failure";

@@ -155,7 +155,7 @@ Renders the partial configured tool allowlist projection.
 
 Three explicit cases:
 - `null` source: the Tools projection was unavailable (Control API
-  unreachable or coverage not `partial`). Report "Not observed" and never
+  unreachable or coverage not `partial`). Report "Unknown" and never
   fabricate a connected/ready state.
 - empty list: the partial projection had no enumerated tools for this
   server. This does not prove the server exposes no tools, so report that
@@ -183,11 +183,7 @@ function ConfiguredToolAllowlist({ configuredTools }: { readonly configuredTools
             React.createElement(StatusBadge, {
                 status: NOT_OBSERVED_STATUS
             }),
-            React.createElement(
-                "p",
-                { className: MUTED_META_CLASS },
-                "The Tools capability projection was not observed; the configured tool allowlist cannot be read."
-            )
+            React.createElement("p", { className: MUTED_META_CLASS }, "The configured tool allowlist could not be read.")
         );
     }
 
@@ -431,7 +427,7 @@ export function McpDetailView({
                     "p",
                     { className: `mt-2 ${MUTED_META_CLASS}` },
                     observation
-                        ? "The Runtime has observed this server; its own verdict and timings are on the Connection / Health tab."
+                        ? "This server is in use; its health and timings are on the Connection / Health tab."
                         : "A canonical declaration does not prove that a server is connected or healthy."
                 )
             ),
@@ -441,7 +437,7 @@ export function McpDetailView({
                 React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Source validation"),
                 React.createElement(StatusBadge, {
                     status: sourceValidity === null ? NOT_OBSERVED_STATUS : sourceValidity ? "valid" : "invalid",
-                    label: sourceValidity === null ? "Source not observed" : sourceValidity ? "Source valid" : "Source invalid"
+                    label: sourceValidity === null ? "Source unknown" : sourceValidity ? "Source valid" : "Source invalid"
                 })
             )
         ),
@@ -523,7 +519,7 @@ export function McpDetailView({
                 { className: FLEX_COLUMN_DETAILS_CLASS },
                 React.createElement(StatusBadge, {
                     status: NOT_OBSERVED_STATUS,
-                    label: "Resources inventory: Not observed"
+                    label: "Resources inventory: Unknown"
                 }),
                 React.createElement(
                     "p",
@@ -545,7 +541,7 @@ export function McpDetailView({
                 { className: FLEX_COLUMN_DETAILS_CLASS },
                 React.createElement(StatusBadge, {
                     status: NOT_OBSERVED_STATUS,
-                    label: "Prompts inventory: Not observed"
+                    label: "Prompts inventory: Unknown"
                 }),
                 React.createElement(
                     "p",

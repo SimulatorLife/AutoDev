@@ -49,7 +49,7 @@ export function ProviderModelDiscoveryBadge({ discovery }: { readonly discovery:
     switch (discovery.status) {
         case "observed": {
             status = "valid";
-            label = `Observed · ${discovery.models.length} models`;
+            label = `Listed · ${discovery.models.length} models`;
             title = `Current listing from ${discovery.source}, observed ${discovery.observedAt}.`;
             break;
         }

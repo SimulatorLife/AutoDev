@@ -56,7 +56,7 @@ export function GoalMcpActivityPanel({ evidence, unavailableMessage }: GoalMcpAc
               React.createElement(StatCard, {
                   title: "Total invocations",
                   value: displayCount(observed.calls, observed.partial),
-                  subtitle: "Gateway-observed goal tool calls"
+                  subtitle: "Goal tool calls"
               }),
               React.createElement(StatCard, {
                   title: "Operations",

@@ -66,7 +66,7 @@ export function LiveActivitySignals({ initialActiveSessions, initialLiveAgents }
         identities === null
             ? h("p", { className: MUTED_META_CLASS }, "Session list unavailable.")
             : identities.length === 0
-              ? h("p", { className: MUTED_META_CLASS }, isIncomplete ? "No session IDs observed." : "No active sessions.")
+              ? h("p", { className: MUTED_META_CLASS }, isIncomplete ? "No session IDs recorded." : "No active sessions.")
               : h(DataTable<UsageActiveSessionIdentity>, {
                     data: identities,
                     columns: liveSessionColumns(),

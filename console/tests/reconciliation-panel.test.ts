@@ -22,7 +22,7 @@ function status(overrides: Record<string, unknown>) {
 function lastErrorCell(markup: string): string | undefined {
     const cell = /data-field="last-error"[^>]*>(.*?)<\/dd>/u.exec(markup)?.[1];
     // The unobserved placeholder is a muted dash whose meaning is its title.
-    return cell?.includes('data-not-observed="true"') ? "Not observed" : cell;
+    return cell?.includes('data-not-observed="true"') ? "Unknown" : cell;
 }
 
 test("a reconciliation observation that recorded no error reads as None, not Not observed", () => {
@@ -33,7 +33,7 @@ test("a reconciliation observation that recorded no error reads as None, not Not
     const unobserved = renderToStaticMarkup(
         React.createElement(ReconciliationPanel, { status: status({ lastObservationAt: null, observedGeneration: null }), history: [] })
     );
-    assert.equal(lastErrorCell(unobserved), "Not observed");
+    assert.equal(lastErrorCell(unobserved), "Unknown");
 
     const failed = renderToStaticMarkup(React.createElement(ReconciliationPanel, { status: status({ lastError: "write refused" }), history: [] }));
     assert.equal(lastErrorCell(failed), "write refused");

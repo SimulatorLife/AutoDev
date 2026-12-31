@@ -68,7 +68,7 @@ test("an agent list over an unread contract says the catalogue is not known", ()
 
     // Not "No agents are configured.": nobody read the contract, so the list is
     // not known to be empty.
-    assert.match(markup, /The execution contract was not read, so the agent catalogue is not known\./u);
+    assert.match(markup, /The role settings could not be read, so the agent list is unknown\./u);
     assert.doesNotMatch(markup, /No agents are configured\./u);
 });
 
@@ -80,6 +80,6 @@ test("the role-assigned card counts the assignments only over a read contract", 
     // card counts is not known: the roles an assignment would reach came from
     // the read that failed.
     const unread = renderSkills(false);
-    assert.match(unread, /Role-assigned<\/dt>[\s\S]*?>Not observed</u);
+    assert.match(unread, /Role-assigned<\/dt>[\s\S]*?>Unknown</u);
     assert.doesNotMatch(unread, /Role-assigned<\/dt>[\s\S]*?>1</u);
 });

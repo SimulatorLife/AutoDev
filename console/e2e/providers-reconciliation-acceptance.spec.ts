@@ -1,5 +1,5 @@
 /**
-The provider's own convergence, driven in a browser.
+The provider's own applied settings, driven in a browser.
 
 A provider's routing configuration is Runtime-owned: the router serves the
 live routing policy, so the runtime's observed state is the configuration it
@@ -13,8 +13,8 @@ import { expectNotObserved } from "./acceptance-helpers.ts";
 
 const PROVIDER_ROUTE = "/providers/claude";
 const RECONCILIATION = '[data-section="provider-reconciliation"]';
-const DESIRED_GENERATION = '[data-field="desired-generation"]';
-const OBSERVED_GENERATION = '[data-field="observed-generation"]';
+const DESIRED_GENERATION = '[data-field="saved-version"]';
+const OBSERVED_GENERATION = '[data-field="version-in-use"]';
 const GENERATION_PATTERN = /^[a-f0-9]{64}$/u;
 
 test("the provider page reports the runtime's view of the provider", async ({ page }) => {
@@ -24,7 +24,7 @@ test("the provider page reports the runtime's view of the provider", async ({ pa
     const panel = page.locator(RECONCILIATION);
     await expect(panel).toBeVisible();
     // Nothing has been applied to this provider, so the runtime has observed
-    // nothing. The page says so instead of claiming a convergence it was never
+    // nothing. The page says so instead of claiming a state it was never
     // told about.
     await expect(panel.locator('[data-status="not-observed"]')).toBeVisible();
 
@@ -44,9 +44,10 @@ test("the provider page states that no operation has been recorded for the provi
 
     const panel = page.locator(RECONCILIATION);
     await expect(panel).toBeVisible();
+    await panel.getByText("Versions and history", { exact: true }).click();
     // An empty history is an explicit state, not a blank list.
     await expect(
-        panel.getByText("No recorded operations for this resource.", {
+        panel.getByText("No changes recorded.", {
             exact: true
         })
     ).toBeVisible();

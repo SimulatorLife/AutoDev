@@ -834,7 +834,7 @@ test("session text identifies the originating client's version with its source",
         });
     const app = render("codex_desktop", { version: "26.1212.42035", source: "http_user_agent" });
     assert.match(app, /App version 26\.1212\.42035 \(client request User-Agent\) client=codex_desktop/u);
-    assert.match(render("codex_desktop"), /App version Not observed client=codex_desktop/u);
+    assert.match(render("codex_desktop"), /App version Unknown client=codex_desktop/u);
     assert.match(
         render("codex_cli", { version: "0.171.0", source: "codex_session_meta" }),
         /CLI version 0\.171\.0 \(Codex session metadata\) client=codex_cli/u

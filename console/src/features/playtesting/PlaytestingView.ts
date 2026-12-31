@@ -86,7 +86,7 @@ const VIEW_TABS = [
     {
         id: "sessions",
         label: "Sessions",
-        summary: "Every playtest in this workspace, with what was observed and what the analyst said about it."
+        summary: "Every playtest in this workspace, with what happened and what the analyst said about it."
     },
     {
         id: "findings",
@@ -503,7 +503,7 @@ function recentSessionsContent(recentEpisodes: readonly PlaytestEpisode[], episo
             message:
                 episodeCount === 0
                     ? "No sessions have been persisted yet. A run can still be active or may finish without a session; check the live run status above."
-                    : "Recent sessions were not observed in this response. Browse the Sessions view to inspect the archive."
+                    : "Recent sessions are unavailable. Browse the Sessions view to inspect the archive."
         });
     }
 
@@ -1061,7 +1061,7 @@ function findingsTable(
             header: "Episodes affected",
             cell: ({ row: { original: finding } }) =>
                 finding.affectedEpisodes === null || finding.totalEligibleEpisodes === null
-                    ? "Not observed"
+                    ? NOT_OBSERVED_LABEL
                     : `${finding.affectedEpisodes} / ${finding.totalEligibleEpisodes}`,
             meta: {
                 weight: 150
@@ -1165,7 +1165,7 @@ function humanValidationCell(cell: {
             ? React.createElement(
                   "p",
                   { className: MUTED_BODY_CLASS },
-                  cell.state === "suppressed" ? "Suppressed to protect small cells" : "Not observed"
+                  cell.state === "suppressed" ? "Suppressed to protect small cells" : NOT_OBSERVED_LABEL
               )
             : React.createElement(
                   "p",
@@ -1236,7 +1236,7 @@ function humanPreferenceContent(preference: ControlApiPlaytestingHumanValidation
             React.createElement(
                 "p",
                 { className: MUTED_META_CLASS, key: "preference-interval" },
-                `Pr(B preferred | decisive response) = ${probability === null ? "not observed" : probability.toFixed(3)} · ${(preference.interval.confidenceLevel * 100).toFixed(0)}% exact interval [${preference.interval.lower.toFixed(3)}, ${preference.interval.upper.toFixed(3)}] · ${preference.interval.libraryVersion}`
+                `Pr(B preferred | decisive response) = ${probability === null ? "unknown" : probability.toFixed(3)} · ${(preference.interval.confidenceLevel * 100).toFixed(0)}% exact interval [${preference.interval.lower.toFixed(3)}, ${preference.interval.upper.toFixed(3)}] · ${preference.interval.libraryVersion}`
             )
         );
     }

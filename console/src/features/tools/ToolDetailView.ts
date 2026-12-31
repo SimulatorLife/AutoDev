@@ -25,7 +25,7 @@ mutation affordance of its own.
 Historical use/error evidence comes from the dedicated read-only Usage
 telemetry path. The Tools catalog itself never invents counts: when the
 Usage path is unconfigured or returns no per-tool match, the view renders
-the value as `Not observed` rather than zero.
+the value as `Unknown` rather than zero.
 */
 
 export interface ToolDetailViewProperties {
@@ -138,12 +138,12 @@ function coverageBanner(coverage: ToolCatalogCoverage, validity: ToolCatalogVali
         validity === "invalid"
             ? "The canonical RuleSync MCP source is invalid; this tool entry is rendered as Invalid until the source is repaired."
             : validity === NOT_OBSERVED_STATUS
-              ? "The canonical RuleSync MCP source was not observed; tool entry metadata is partial."
+              ? "The MCP server settings could not be read, so these details are partial."
               : isExecutionContractObserved
                 ? coverage === "complete"
-                    ? "Composite catalog entry: source authority and role exposure are both observed."
-                    : "Partial catalog entry: only the execution-contract role projection is observed for this tool."
-                : "The RuleSync MCP declaration is observed, but the execution contract was not read; this tool's role exposure is not observed."
+                    ? "Where this tool comes from and which roles can use it are both known."
+                    : "Only the role settings name this tool; the MCP server settings do not."
+                : "The role settings could not be read, so which roles can use this tool is unknown."
     );
 }
 
@@ -156,11 +156,7 @@ function roleExposure(tool: ToolCatalogItem): React.JSX.Element {
                 status: NOT_OBSERVED_STATUS,
                 label: UNCONFIGURED_LABEL
             }),
-            React.createElement(
-                "p",
-                { className: MUTED_META_CLASS },
-                "No execution-contract role projection observed this tool; availability remains unobserved."
-            )
+            React.createElement("p", { className: MUTED_META_CLASS }, "No role settings name this tool, so its availability is unknown.")
         );
     }
     return React.createElement(

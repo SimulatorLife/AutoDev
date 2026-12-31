@@ -166,11 +166,11 @@ test("a catalogue whose role prompts were not read states no count", () => {
 
     assert.match(markup, /data-prompts-observed="false"/u);
     assert.match(markup, /data-prompts-role-source-observed="false"/u);
-    assert.match(markup, /Canonical Prompts<\/dt>[\s\S]*?>Not observed</u, "the catalogue's size is not known");
-    assert.match(markup, /Agent Role Prompts<\/dt>[\s\S]*?>Not observed</u, "the role prompts were not read, so their count is not known");
+    assert.match(markup, /Canonical Prompts<\/dt>[\s\S]*?>Unknown</u, "the catalogue's size is not known");
+    assert.match(markup, /Agent Role Prompts<\/dt>[\s\S]*?>Unknown</u, "the role prompts were not read, so their count is not known");
     // The command catalogue was read, so its own count is a measurement.
     assert.match(markup, /RuleSync Commands<\/dt>[\s\S]*?>2</u);
-    assert.match(markup, /The canonical role prompts were not observed/u, "the page says which read did not happen");
+    assert.match(markup, /Role prompts could not be read/u, "the page says which read did not happen");
 });
 
 test("an empty narrowed list says the query excluded everything", () => {

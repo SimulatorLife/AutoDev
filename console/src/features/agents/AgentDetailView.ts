@@ -13,7 +13,7 @@ import { DETAIL_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import { ControlFailureNotice, type ControlFailureNoticeProperties } from "../../components/status/ControlFailureNotice.ts";
-import { ReconciliationPanel } from "../../components/status/ConvergenceBadge.ts";
+import { ReconciliationSection } from "../../components/status/ConvergenceBadge.ts";
 import { NOT_OBSERVED_VALUE, StatusBadge, type StatusBadgeStatus } from "../../components/status/StatusBadge.ts";
 import { Chip, chipList } from "../../components/tables/Chips.ts";
 import { ACTION_LINK_CLASS, MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
@@ -116,14 +116,10 @@ export function AgentDetailView({
 
     const runtimeGrid = React.createElement(
         DetailGrid,
-        { columns: 3 },
+        { columns: 2 },
         React.createElement(StatusValue, {
             label: "Readiness",
             status: readiness
-        }),
-        React.createElement(StatusValue, {
-            label: "Convergence",
-            status: agent.convergence
         }),
         React.createElement(
             "div",
@@ -166,7 +162,7 @@ export function AgentDetailView({
 
     const concurrencyGrid = React.createElement(
         DetailGrid,
-        { columns: 3 },
+        { columns: 2 },
         React.createElement(DetailValue, { label: "Role execution kind" }, agent.kind),
         concurrencyLimitValue,
         React.createElement(
@@ -214,23 +210,11 @@ export function AgentDetailView({
                     id: "agent-runtime-heading",
                     className: SECTION_HEADING_CLASS
                 },
-                "Runtime observation"
+                "Current activity"
             ),
             runtimeGrid
         ),
-        React.createElement(
-            "section",
-            {
-                className: DETAIL_PANEL_CLASS,
-                "aria-label": "Reconciliation state",
-                "data-section": "agent-reconciliation"
-            },
-            React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Reconciliation"),
-            React.createElement(ReconciliationPanel, {
-                status: reconciliation.status,
-                history: reconciliation.history
-            })
-        ),
+        React.createElement(ReconciliationSection, { resource: "agent", reconciliation: reconciliation }),
         React.createElement(
             "section",
             {

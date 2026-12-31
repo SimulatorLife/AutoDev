@@ -75,10 +75,10 @@ function renderTimestampsMeta(observedAt: string, lastSuccessAt: string | null, 
         React.createElement(
             "span",
             null,
-            "Observed ",
+            "Updated ",
             React.createElement(InstantDisplay, {
                 value: observedAt,
-                label: "Observation time"
+                label: "Updated"
             })
         ),
         React.createElement(

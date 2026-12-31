@@ -51,8 +51,8 @@ function checkpointRow(checkpoint: ChatgptGoalCheckpointView): React.ReactElemen
 }
 
 const deliveryEvidenceLabel = {
-    acknowledgment: "acknowledged, delivery not observed",
-    observed_turn: "delivery observed in enrolled tab",
+    acknowledgment: "acknowledged, delivery unknown",
+    observed_turn: "delivery confirmed in the enrolled tab",
     authenticated_lookup: "delivery confirmed by authenticated conversation lookup",
     operator: "operator-reconciled"
 } as const satisfies Record<NonNullable<ChatgptGoalDispatchAttemptView["deliveryEvidence"]>, string>;
@@ -81,7 +81,7 @@ function checkRow(check: ChatgptGoalObservedCheckView): React.ReactElement {
     const metadata = React.createElement(
         React.Fragment,
         null,
-        "Observed ",
+        "Checked ",
         React.createElement(InstantDisplay, { value: check.observedAt, label: "Check observed" }),
         check.invalidatedAt
             ? React.createElement(

@@ -148,10 +148,10 @@ test("the skill detail renders the reconciliation the Runtime reported", () => {
         })
     );
     assert.match(detail, /data-section="skill-reconciliation"/u);
-    assert.match(detail, /Converged/u);
+    assert.match(detail, /Up to date/u);
     // The generations behind the verdict are the Runtime's, rendered as it
     // reported them rather than derived by the page.
-    assert.match(detail, new RegExp(`data-field="desired-generation">${UPDATED_REVISION}<`, "u"));
-    assert.match(detail, new RegExp(`data-field="observed-generation">${UPDATED_REVISION}<`, "u"));
-    assert.match(detail, /No recorded operations for this resource\./u);
+    assert.match(detail, new RegExp(`data-field="saved-version">${UPDATED_REVISION}<`, "u"));
+    assert.match(detail, new RegExp(`data-field="version-in-use">${UPDATED_REVISION}<`, "u"));
+    assert.match(detail, /No changes recorded\./u);
 });

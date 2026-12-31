@@ -68,13 +68,13 @@ test("the hooks page keeps the declaration and the applied configuration apart",
     await expect(target.getByText("Applied", { exact: true })).toBeVisible();
     await expect(target.locator("[data-hook-applied-event]")).toHaveCount(0);
     // The generations behind the verdict open on demand.
-    await expect(page.getByText("Desired generation", { exact: true })).toBeHidden();
+    await expect(page.getByText("Saved version", { exact: true })).toBeHidden();
     await waitForPageContent(page);
-    await page.getByText("Generations and history", { exact: true }).click();
-    await expect(page.getByText("Desired generation", { exact: true })).toBeVisible();
+    await page.getByText("Versions and history", { exact: true }).click();
+    await expect(page.getByText("Saved version", { exact: true })).toBeVisible();
     // The Runtime has not caught up with the declaration yet, and the page says
-    // so rather than reporting convergence.
-    await expect(page.getByText("Pending", { exact: true }).first()).toBeVisible();
+    // so rather than calling it up to date.
+    await expect(page.getByText("Settings differ", { exact: true }).first()).toBeVisible();
 });
 
 test("the hooks page says when an apply has not been observed", async ({ page }) => {
@@ -84,7 +84,7 @@ test("the hooks page says when an apply has not been observed", async ({ page })
 
     // The fixture's Runtime never recorded an apply, which must not read as an
     // empty value.
-    await page.getByText("Generations and history", { exact: true }).click();
+    await page.getByText("Versions and history", { exact: true }).click();
     await expect(page.locator('[data-feature="reconciliation"]').locator('[data-not-observed="true"]').first()).toBeVisible();
 });
 
@@ -129,8 +129,8 @@ test("the hook event's own page says what the Runtime published for it", async (
     await expect(page.locator(`[data-hook-applied-event="${SHARED_EVENT}"]`)).toBeVisible();
     await expect(page.locator('[data-feature="reconciliation"]')).toBeVisible();
     // The Runtime has not caught up with the declaration yet, and the page says
-    // so rather than reporting convergence.
-    await expect(page.getByText("Pending", { exact: true }).first()).toBeVisible();
+    // so rather than calling it up to date.
+    await expect(page.getByText("Settings differ", { exact: true }).first()).toBeVisible();
 });
 
 test("an event the target does not declare has no page", async ({ page }) => {

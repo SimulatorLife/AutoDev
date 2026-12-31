@@ -198,7 +198,7 @@ test("Usage renders Git output without double-counting file subsets or hiding pa
     assert.match(markup, /Agent Commits Over Time/u);
     assert.match(markup, /Files Changed/u);
     assert.match(markup, /Subset of files changed/u);
-    assert.match(markup, /Partial diff measurements were observed for 1 commit/u);
+    assert.match(markup, /Partial diff measurements were recorded for 1 commit/u);
     assert.match(markup, /line totals are unavailable/u);
     assert.match(markup, /Lines Added \/ Removed<\/dt>[\s\S]{0,400}?data-stat-unobserved="true"/u);
     assert.match(markup, /reached its result limit/u);
@@ -219,7 +219,7 @@ test("Usage shows the cached share of the prompt, and leaves it unobserved when 
     // A window whose evidence carries no cache read leaves the rate unobserved:
     // a prompt nobody read from a cache is not a prompt with a zero cache read.
     const unobserved = renderToStaticMarkup(React.createElement(UsageView, { metrics: { ...observedMetrics, cacheReadRate: null } }));
-    assert.match(unobserved, /Cache-read Rate[\s\S]*?Not observed/u);
+    assert.match(unobserved, /Cache-read Rate[\s\S]*?Unknown/u);
 });
 
 test("Usage splits attempt latency into the provider queue wait and the time on it", () => {
@@ -244,7 +244,7 @@ test("Usage splits attempt latency into the provider queue wait and the time on 
 
     // An attempt that reports no phases leaves the cards unobserved, not zero.
     const unreported = renderToStaticMarkup(React.createElement(UsageView, { metrics: observedMetrics }));
-    assert.match(unreported, /P95 Provider Queue[\s\S]*?Not observed/u);
+    assert.match(unreported, /P95 Provider Queue[\s\S]*?Unknown/u);
 });
 
 test("Usage carries the session scope in the top bar, not in a metric filter", () => {
@@ -347,7 +347,7 @@ test("a panel whose signal cannot answer the selection is not reported as unobse
     const markup = renderToStaticMarkup(React.createElement(UsageView, { metrics }));
 
     assert.doesNotMatch(markup, /breakdown not observed/u);
-    assert.doesNotMatch(markup, /data not observed/u);
+    assert.doesNotMatch(markup, /data unavailable/u);
     assert.match(markup, /Agent-role compaction breakdown is unavailable for the selected provider filter/u);
     assert.match(markup, /Requested-model compaction breakdown is unavailable for the selected provider filter/u);
     // The counts are ruled out by the selection, not missing from the source.
@@ -377,7 +377,7 @@ test("a signal the Runtime does not publish says so, and why", () => {
     const markup = renderToStaticMarkup(React.createElement(UsageView, { metrics }));
 
     assert.match(markup, /data-observation-signal="context-compaction"/u);
-    assert.match(markup, /Context compaction data is not observed in this deployment: A context compaction happens inside the agent/u);
+    assert.match(markup, /Context compaction data is unavailable here: A context compaction happens inside the agent/u);
     // The zero the aggregate carries is never rendered as a count.
     assert.doesNotMatch(markup, />3</u);
 });
@@ -392,7 +392,7 @@ test("an unobserved signal is still reported as unobserved", () => {
     };
     const markup = renderToStaticMarkup(React.createElement(UsageView, { metrics }));
 
-    assert.match(markup, /Agent-role compaction breakdown not observed/u);
+    assert.match(markup, /Agent-role compaction breakdown is unavailable/u);
 });
 
 test("unobserved Git status alone does not make the Usage page look observed", () => {
@@ -433,7 +433,7 @@ test("unobserved Git status alone does not make the Usage page look observed", (
     const markup = renderToStaticMarkup(React.createElement(UsageView, { metrics }));
 
     assert.match(markup, /data-usage-observed="false"/u);
-    assert.match(markup, /No source-confirmed AutoDev commits were observed/u);
+    assert.match(markup, /No source-confirmed AutoDev commits were recorded/u);
 });
 
 test("Usage active-session stats and detail use the shared section spacing", () => {
@@ -508,7 +508,7 @@ test("Usage active-session stats and detail use the shared section spacing", () 
     for (const value of ["Client", "Provider", "Model", "Role", "Codex app", "codex exec", "claude", "opus", "orchestrator"]) {
         assert.match(markup, new RegExp(value, "u"));
     }
-    assert.match(markup, /Not observed/u);
+    assert.match(markup, /Unknown/u);
     assert.ok(markup.includes('href="/providers/claude"'));
     assert.ok(markup.includes('href="/providers/claude/models/opus"'));
     assert.ok(markup.includes('href="/agents/orchestrator"'));
@@ -569,7 +569,7 @@ test("UsageView groups validated request, reliability, skill, and MCP metrics wi
     assert.match(markup, /Context Compactions by Provider/);
     assert.match(markup, /anthropic/);
     assert.match(markup, /Failed attempts by provider/);
-    assert.match(markup, /Skill observations by event/);
+    assert.match(markup, /Skill activity by event/);
     assert.doesNotMatch(markup, /Shim-owned/);
     assert.match(markup, /data-usage-observed="true"/);
 
@@ -609,7 +609,7 @@ test("UsageView fails compaction widgets closed for unsupported provider and ski
     // source never reported it -- that is a different fact, and reporting it
     // as a missing capture sends the reader after a metric that is there.
     assert.match(markup, /Compaction time-series data is unavailable for the selected provider and skill filters/u);
-    assert.doesNotMatch(markup, /Compaction time-series data not observed/u);
+    assert.doesNotMatch(markup, /Compaction time-series data unavailable/u);
 });
 
 test("UsageView shows the bounded recent-attempt table and preserves filters when opening a trace", () => {
@@ -704,7 +704,7 @@ test("UsageView renders bounded trace detail with an explicit way back to recent
     assert.match(markup, closesAt("usage-recent-attempts-heading"));
     assert.match(markup, /<h2[^>]*id="usage-recent-attempts-heading"[^>]*tabindex="-1"/u);
     assert.match(markup, /data-trace-list-state="pending"/u);
-    assert.doesNotMatch(markup, /No attempts were observed/u);
+    assert.doesNotMatch(markup, /No attempts were recorded/u);
 
     const attempt = {
         spanId: "fedcba9876543210",
@@ -753,8 +753,8 @@ test("UsageView distinguishes unavailable and inapplicable recent attempts from 
             selection
         })
     );
-    assert.match(unavailable, /Recent provider attempts were not observed/);
-    assert.doesNotMatch(unavailable, /No attempts were observed/);
+    assert.match(unavailable, /Recent provider attempts are unavailable/);
+    assert.doesNotMatch(unavailable, /No attempts were recorded/);
 
     const notApplicable = renderToStaticMarkup(
         React.createElement(UsageView, {
@@ -764,7 +764,7 @@ test("UsageView distinguishes unavailable and inapplicable recent attempts from 
         })
     );
     assert.match(notApplicable, /cannot safely attribute provider attempts to a skill/);
-    assert.doesNotMatch(notApplicable, /No attempts were observed/);
+    assert.doesNotMatch(notApplicable, /No attempts were recorded/);
 
     const emptyTraceList: UsageTraceList = {
         kind: "observed",
@@ -779,7 +779,7 @@ test("UsageView distinguishes unavailable and inapplicable recent attempts from 
         })
     );
     assert.match(empty, /Recent provider attempts/u);
-    assert.match(empty, /No attempts were observed\./u);
+    assert.match(empty, /No attempts were recorded\./u);
 });
 
 test("UsageView keeps aggregate metrics visible when a selected trace is unavailable", () => {
@@ -838,8 +838,8 @@ test("UsageView renders Requests by Model and Physical Attempts by Model beside 
             }
         })
     );
-    assert.match(unobserved, /Requested model telemetry not observed\./u);
-    assert.match(unobserved, /Served model attempt telemetry not observed\./u);
+    assert.match(unobserved, /Requested model telemetry unavailable\./u);
+    assert.match(unobserved, /Served model attempt telemetry unavailable\./u);
 });
 
 const sampleMcpServers: readonly McpServerResource[] = [
@@ -1034,7 +1034,7 @@ test("UsageView does not call an MCP server unused when no source observed it", 
         })
     );
     assert.match(measured, /data-mcp-usage-state="no-calls-observed"/u);
-    assert.match(measured, /No calls observed/u);
+    assert.match(measured, /No calls recorded/u);
     assert.match(measured, /3 configured · 2 exposed · 2 used · 1 no calls observed/u);
 
     // A truncated breakdown does not establish a zero for the servers it
@@ -1076,13 +1076,13 @@ test("UsageView renders explicit unavailable state when Control API MCP inventor
                 runtime: null,
                 runtimeFailure: {
                     code: "autodev_control_api_http_503",
-                    message: "Runtime observation endpoint returned 503."
+                    message: "Current activity endpoint returned 503."
                 }
             }
         })
     );
     assert.match(runtimeUnavailable, /data-mcp-inventory-status="runtime-unavailable"/u);
-    assert.match(runtimeUnavailable, /Runtime MCP observations are unavailable \(autodev_control_api_http_503\)/u);
+    assert.match(runtimeUnavailable, /MCP activity is unavailable \(autodev_control_api_http_503\)/u);
     assert.match(runtimeUnavailable, /data-mcp-usage-state="not-observed"/u);
     assert.doesNotMatch(runtimeUnavailable, /data-mcp-usage-state="exposed-never-used"/u);
 
@@ -1285,8 +1285,8 @@ test("UsageView Active Sessions consumes nativeTaskScopes per session with maske
             activeMcpRuntime: null
         })
     );
-    assert.match(unavailableMarkup, /data-session-native-tasks="sess-alp…7890">Not observed<\/span>/u);
-    assert.match(unavailableMarkup, /data-session-native-tasks="sess-bet…3210">Not observed<\/span>/u);
+    assert.match(unavailableMarkup, /data-session-native-tasks="sess-alp…7890">Unknown<\/span>/u);
+    assert.match(unavailableMarkup, /data-session-native-tasks="sess-bet…3210">Unknown<\/span>/u);
 });
 
 test("project commit chart renders observed categories without requiring a workspace link", () => {

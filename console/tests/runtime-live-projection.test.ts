@@ -819,7 +819,7 @@ test("a new router generation replaces every runtime fact on the page together",
     // A Runtime nobody read is neither ready nor idle.
     const unread = render(undefined, undefined);
     assert.doesNotMatch(unread, /Ready|Draining|>None<|>0</u);
-    assert.match(unread, /Not observed/u);
+    assert.match(unread, /Unknown/u);
 });
 
 test("startLivePoll supports reading-dependent backoff and terminal stop while preserving manual revalidation", async () => {

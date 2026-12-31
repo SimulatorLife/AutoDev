@@ -51,10 +51,7 @@ test("measures show each count over its denominator, name what was not recorded,
     assert.match(html, /<tr data-measure="interaction\.admitted"[^>]*>.*?3 inputs over 4 inputs/u);
     assert.match(html, /<tr data-measure="stability\.events-per-hour"[^>]*>.*?4 events over 1\.00 episode-hours/u);
     // Unobserved, never zero: what no source records is named with its reason.
-    assert.match(
-        html,
-        /<tr data-measure="cost\.model" data-measure-status="unobserved">.*?Not observed: Routing telemetry is not joined to episodes\./u
-    );
+    assert.match(html, /<tr data-measure="cost\.model" data-measure-status="unobserved">.*?Unknown: Routing telemetry is not joined to episodes\./u);
     assert.match(html, /sprite sheet missing/u);
     assert.match(html, /GET http:\/\/127\.0\.0\.1:5173\/sprite\.png 404/u);
 });

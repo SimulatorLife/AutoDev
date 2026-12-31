@@ -74,7 +74,7 @@ const CANONICAL_SECTION_PURPOSE = {
     Evaluations: "Retained evaluation results, metric breakdowns, and linked OpenTelemetry traces.",
     Playtesting: "Workspace-scoped playtest sessions, recorded episodes, analyst findings, and matched comparisons.",
     Workspaces: "Configured repository workspaces, execution scope, playtesting target approvals, and aggregate request usage.",
-    GitHub: "Repository workflow definitions, cron schedules, and observed GitHub Actions runs."
+    GitHub: "Repository workflow definitions, cron schedules, and GitHub Actions runs."
 } as const satisfies Record<CanonicalNavSection, string>;
 
 /**

@@ -52,7 +52,7 @@ thing that was true, and the operator has to be told they are no longer
 current -- a count that looks current and is not is worse than no count.
 */
 function staleNotice(message: string, observedAt: string): string {
-    return `Live counts are stale: ${message} Last observed ${observedAt}.`;
+    return `Live counts are stale: ${message} Last updated ${observedAt}.`;
 }
 
 /**

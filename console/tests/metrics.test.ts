@@ -4,7 +4,7 @@ import test from "node:test";
 import { formatCostUsd, formatLatencyMs } from "../src/components/ui/metrics.ts";
 
 test("a cost keeps missing, zero, tiny, sub-cent and ordinary amounts apart", () => {
-    assert.equal(formatCostUsd(null), "Not observed");
+    assert.equal(formatCostUsd(null), "Unknown");
     assert.equal(formatCostUsd(0), "$0.00");
     assert.equal(formatCostUsd(0.0000004), "<$0.000001");
     assert.equal(formatCostUsd(0.004), "$0.004");
@@ -14,7 +14,7 @@ test("a cost keeps missing, zero, tiny, sub-cent and ordinary amounts apart", ()
 });
 
 test("a latency keeps missing and zero apart and chooses a readable unit", () => {
-    assert.equal(formatLatencyMs(null), "Not observed");
+    assert.equal(formatLatencyMs(null), "Unknown");
     assert.equal(formatLatencyMs(0), "0 ms");
     assert.equal(formatLatencyMs(0.004), "4 µs");
     assert.equal(formatLatencyMs(0.5), "500 µs");

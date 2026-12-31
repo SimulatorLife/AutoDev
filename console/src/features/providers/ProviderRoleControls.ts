@@ -119,7 +119,7 @@ function preservedModelLabel(discovery: ProviderModelDiscoveryState, provider: s
             return `${model} — provider availability unavailable`;
         }
         case "not-observed": {
-            return `${model} — provider availability not observed`;
+            return `${model} — provider availability unknown`;
         }
         case "declared": {
             return `${model} — ${DECLARED_MODEL_LABEL}`;
@@ -145,7 +145,7 @@ function modelDiscoveryDisabledReason(discovery: ProviderModelDiscoveryState, pr
             return `Provider model availability is unavailable. Existing assignments are preserved. ${state.reason}`;
         }
         case "not-observed": {
-            return `Provider model availability is not observed. Existing assignments are preserved. ${state.reason}`;
+            return `Which models this provider offers is unknown. Existing assignments are preserved. ${state.reason}`;
         }
     }
     return null;
@@ -281,7 +281,7 @@ function RoleEffortSelect({
     if (!hasLevels && !isAgyFixed) {
         // The effort in force is known even when the model's supported levels are
         // not: the role's effort is the operator's choice, and the levels a model
-        // declares are a separate fact. Showing "Not observed" for the effort would
+        // declares are a separate fact. Showing "Unknown" for the effort would
         // hide a value the role is running with, so the value is shown and the
         // unobserved levels are said out loud.
         const effortInForce = assignment.effectiveReasoningEffort ?? assignment.reasoningEffort;
@@ -290,7 +290,7 @@ function RoleEffortSelect({
                 "span",
                 {
                     className: ROLE_EFFORT_CHIP_CLASS,
-                    title: `Reasoning effort in force. The supported levels of ${assignment.model ?? "the configured model"} have not been observed.`,
+                    title: `Reasoning effort in force. The supported levels of ${assignment.model ?? "the configured model"} are unknown.`,
                     "data-role-effort-unobserved": `${provider}-${role}`
                 },
                 effortInForce

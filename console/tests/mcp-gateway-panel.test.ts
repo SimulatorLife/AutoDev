@@ -74,7 +74,7 @@ test("the gateway panel keeps not installed, not ready, unreadable and unobserve
     });
     assert.match(unreadable, /data-mcp-gateway-status="Unreadable"/u);
     assert.match(unreadable, /role="alert"[^>]*>The MCP gateway state could not be read\./u);
-    assert.match(render(null), /data-mcp-gateway-status="Not observed"/u);
+    assert.match(render(null), /data-mcp-gateway-status="Unknown"/u);
 });
 
 test("an MCP catalog whose gateway the panel cannot read fails closed", async () => {

@@ -13,7 +13,7 @@ The hooks page reads the canonical declaration, and an invalid or
 unreadable one publishes an empty list of events. The cards above the table
 counted that list: a target that declares no hooks and a target nobody read
 are different claims, and only the first is a count. The card beside them
-already said "Invalid" or "Not observed" -- the two cards that claimed a
+already said "Invalid" or "Unknown" -- the two cards that claimed a
 number did not agree with it.
 */
 
@@ -56,7 +56,7 @@ test("an invalid declaration counts no hooks and says the source is invalid", ()
 test("an unread declaration counts no hooks and says the source was not observed", () => {
     const markup = renderHooks(null);
 
-    assert.match(markup, /Hook Events<\/dt>[\s\S]*?>Not observed</u);
-    assert.match(markup, /Total Handlers<\/dt>[\s\S]*?>Not observed</u);
+    assert.match(markup, /Hook Events<\/dt>[\s\S]*?>Unknown</u);
+    assert.match(markup, /Total Handlers<\/dt>[\s\S]*?>Unknown</u);
     assert.doesNotMatch(markup, /Hook Events<\/dt>[\s\S]*?>0</u);
 });

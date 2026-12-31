@@ -9,7 +9,7 @@ import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { StatGrid } from "../../components/panels/DetailGrid.ts";
 import { ControlFailureNotice, type ControlFailureNoticeProperties } from "../../components/status/ControlFailureNotice.ts";
-import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, NOT_OBSERVED_VALUE, StatusBadge } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_VALUE, StatusBadge } from "../../components/status/StatusBadge.ts";
 import { Chip } from "../../components/tables/Chips.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { ENTITY_LINK_CLASS, MONO_VALUE_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
@@ -50,8 +50,6 @@ export function AgentsView({
 }: AgentsViewProperties): React.JSX.Element {
     const readinessObserved = agents.length > 0 && agents.every((agent) => agent.status === "ready" || agent.status === "unavailable");
     const readyAgents = agents.filter((agent) => agent.status === "ready").length;
-    const convergedAgents = agents.filter((agent) => agent.convergence === "converged").length;
-    const convergenceObserved = agents.length > 0 && agents.every((agent) => agent.convergence !== NOT_OBSERVED_STATUS);
 
     const emptyMessage = agentEmptyMessage(executionContractObserved);
     const inFlightRequests = React.createElement(LiveInFlightRequests, { initialRuntime: runtime });
@@ -195,20 +193,6 @@ export function AgentsView({
             }
         },
         {
-            id: "convergence",
-            header: "Convergence",
-            cell: ({ row: { original: agent } }) => React.createElement(StatusBadge, { status: agent.convergence }),
-            meta: {
-                // "Not observed" measures 128px as a badge, and its 101px header is the
-                // longest on the page, so this column is bounded by its header at the floor
-                // even though it reads less often than Status.
-                //
-                // 149 is that badge with the cell's own 32px of padding, with room
-                // over the badge for a longer verdict.
-                weight: 149
-            }
-        },
-        {
             id: "skills",
             header: "Skills",
             cell: ({ row: { original: agent } }) => {
@@ -293,16 +277,11 @@ export function AgentsView({
         controlFailed ? React.createElement(ControlFailureNotice, { refusal: controlRefusal }) : null,
         React.createElement(
             StatGrid,
-            { columns: 4 },
+            { columns: 3 },
             React.createElement(StatCard, {
                 title: "Ready Agents",
                 value: readinessObserved ? readyAgents : NOT_OBSERVED_VALUE,
                 subtitle: readinessObserved ? "Runtime health" : "No runtime health probe"
-            }),
-            React.createElement(StatCard, {
-                title: "Converged Agents",
-                value: convergenceObserved ? convergedAgents : NOT_OBSERVED_LABEL,
-                subtitle: convergenceObserved ? "Desired vs actual" : "No reconciliation observation"
             }),
             React.createElement(StatCard, {
                 title: "In-Flight Requests",
@@ -364,5 +343,5 @@ declares no role" and "nobody read the contract" are different claims, and
 only one of them is an empty list.
 */
 function agentEmptyMessage(isExecutionContractObserved: boolean): string {
-    return isExecutionContractObserved ? "No agents are configured." : "The execution contract was not read, so the agent catalogue is not known.";
+    return isExecutionContractObserved ? "No agents are configured." : "The role settings could not be read, so the agent list is unknown.";
 }

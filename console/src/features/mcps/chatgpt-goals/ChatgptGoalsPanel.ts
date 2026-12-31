@@ -79,10 +79,10 @@ The evidence badge summarizes what the gateway itself observed: outstanding
 results the agent must explain, runs still settling, or only passes.
 */
 function evidenceBadge(evidence: ChatgptGoalEvidenceView): { readonly status: StatusBadgeStatus; readonly label: string } {
-    if (evidence.outstanding.length > 0) return { status: "warning", label: `Observed: ${String(evidence.outstanding.length)} outstanding` };
-    if (evidence.pending.length > 0) return { status: "info", label: `Observed: ${String(evidence.pending.length)} pending` };
-    if (evidence.passed.length > 0) return { status: "ready", label: `Observed: ${String(evidence.passed.length)} passing` };
-    return { status: NOT_OBSERVED_STATUS, label: "Observed: none" };
+    if (evidence.outstanding.length > 0) return { status: "warning", label: `Checks: ${String(evidence.outstanding.length)} outstanding` };
+    if (evidence.pending.length > 0) return { status: "info", label: `Checks: ${String(evidence.pending.length)} pending` };
+    if (evidence.passed.length > 0) return { status: "ready", label: `Checks: ${String(evidence.passed.length)} passing` };
+    return { status: NOT_OBSERVED_STATUS, label: "No checks yet" };
 }
 
 function hiddenField(name: string, value: string): React.ReactElement {
@@ -189,7 +189,7 @@ function formatEvidence(evidence: ChatgptGoalEvidenceView): string {
     if (evidence.passed.length > 0) {
         parts.push(`passed: ${evidence.passed.map(observationLabel).join(", ")}`);
     }
-    return parts.length > 0 ? parts.join(" · ") : "None observed yet";
+    return parts.length > 0 ? parts.join(" · ") : "None yet";
 }
 
 function goalCardHeader(goal: ChatgptGoalOperatorView): React.ReactElement {
@@ -217,19 +217,11 @@ function delegatedWorkDetails(work: ChatgptGoalOperatorView["delegatedWork"]): R
     if (!work) return "No coordinator checkpoint available";
     const unobserved =
         work.unobservedTasks > 0
-            ? React.createElement(
-                  "li",
-                  { key: "unobserved" },
-                  `${String(work.unobservedTasks)} coordinator task(s) have no observed goal association`
-              )
+            ? React.createElement("li", { key: "unobserved" }, `${String(work.unobservedTasks)} coordinator task(s) are not linked to a goal`)
             : null;
     const unobservedPeers =
         work.peers.unobserved > 0
-            ? React.createElement(
-                  "li",
-                  { key: "unobserved-peers" },
-                  `${String(work.peers.unobserved)} peer request(s) have no observed goal association`
-              )
+            ? React.createElement("li", { key: "unobserved-peers" }, `${String(work.peers.unobserved)} peer request(s) are not linked to a goal`)
             : null;
     if (!unobserved && !unobservedPeers && work.totalTasks === 0 && work.peers.total === 0) return "No tasks attributed to this goal";
     const remaining = work.totalTasks - work.tasks.length;
@@ -270,7 +262,7 @@ function delegatedWorkDetails(work: ChatgptGoalOperatorView["delegatedWork"]): R
 const COMMANDS_RECOVERY_LABELS = {
     busy: "A recovery lease protects an active execution",
     unavailable: "Command cleanup could not be verified",
-    idle: "No active recovery guard observed"
+    idle: "No active recovery guard"
 } as const satisfies Record<NonNullable<ChatgptGoalOperatorView["commandsRecovery"]>, string>;
 
 function formatLiveness(goal: ChatgptGoalOperatorView): React.ReactNode {
@@ -305,7 +297,7 @@ function formatLiveness(goal: ChatgptGoalOperatorView): React.ReactNode {
         if (liveness.lastSettlementSummary) parts.push(` (${liveness.lastSettlementSummary})`);
     }
     if (liveness.lastObservedAt) {
-        parts.push(" · observed ", React.createElement(InstantDisplay, { value: liveness.lastObservedAt, label: "Last observed" }));
+        parts.push(" · last seen ", React.createElement(InstantDisplay, { value: liveness.lastObservedAt, label: "Last seen" }));
     }
     return React.createElement(React.Fragment, null, ...parts);
 }
@@ -378,10 +370,8 @@ function goalDetailGrid(goal: ChatgptGoalOperatorView): React.ReactElement {
         React.createElement(DetailValue, { label: "Continuation budget" }, budgetText),
         goal.liveness === undefined ? null : React.createElement(DetailValue, { label: "Continuation liveness" }, formatLiveness(goal)),
         goal.providerWait ? React.createElement(DetailValue, { label: "Required delegated role" }, formatProviderWait(goal.providerWait)) : null,
-        goal.progressEvidence === undefined
-            ? null
-            : React.createElement(DetailValue, { label: "Observed progress evidence" }, formatProgressEvidence(goal)),
-        React.createElement(DetailValue, { label: "Gateway-observed checks" }, checksText),
+        goal.progressEvidence === undefined ? null : React.createElement(DetailValue, { label: "Progress" }, formatProgressEvidence(goal)),
+        React.createElement(DetailValue, { label: "Checks" }, checksText),
         React.createElement(DetailValue, { label: "User requirements" }, requirementsText),
         React.createElement(DetailValue, { label: "Acceptance criteria" }, criteriaText),
         React.createElement(DetailValue, { label: "Remaining work" }, remainingText),

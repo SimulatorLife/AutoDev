@@ -150,11 +150,9 @@ test("the workspace row writes its configuration against the revision it loaded"
     expect(held.revision).not.toBe("e".repeat(64));
     await expect(enablement).toHaveText("Disabled");
 
-    // The page says what the Runtime observed about the canonical catalog, not
-    // only that the write succeeded: the shared desired-vs-actual view every
-    // other canonical source publishes.
-    await expect(page.locator('[data-feature="reconciliation"]')).toBeVisible();
-    await expect(page.locator('[data-feature="reconciliation"]')).toContainText("Converged");
+    // The list says nothing about settings that are in use; the workspace's own
+    // page does.
+    await expect(page.locator('[data-feature="reconciliation"]')).toHaveCount(0);
 });
 
 test("a stale configuration write is refused rather than overwriting somebody else's change", async ({ page, request }) => {

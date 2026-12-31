@@ -49,7 +49,7 @@ function toolCatalogueObservation(validity: "valid" | "invalid" | "not-observed"
     if (validity === "not-observed") {
         return {
             kind: "not-observed",
-            reason: "The RuleSync tool declaration was not observed, so the catalogue's contents could not be read."
+            reason: "The tool settings could not be read, so the tool list is unavailable."
         };
     }
     if (!isExecutionContractObserved) {

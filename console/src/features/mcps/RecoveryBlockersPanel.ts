@@ -28,10 +28,10 @@ function recoveryStatus(report: RecoveryDiagnosticsReportContract | null): {
             report.commandLeaseRoots.some((root) => root.status === "unreadable") ||
             report.commandLeaseRoots.every((root) => root.status !== "observed"))
     ) {
-        return { status: NOT_OBSERVED_STATUS, label: "Command lease recovery not fully observed" };
+        return { status: NOT_OBSERVED_STATUS, label: "Command lease recovery only partly known" };
     }
     if (blockers === 0 && report.specializedTurns.status !== "observed") {
-        return { status: NOT_OBSERVED_STATUS, label: "Turn recovery not observed" };
+        return { status: NOT_OBSERVED_STATUS, label: "Turn recovery unknown" };
     }
     if (blockers === 0) return { status: "ready", label: "No recovery blockers" };
     return {
@@ -174,7 +174,7 @@ function renderCommandLeaseRoots(report: RecoveryDiagnosticsReportContract): Rea
         React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Command lease coverage"),
         summaries === undefined
             ? React.createElement("p", { className: MUTED_BODY_CLASS }, "Configured command state roots could not be verified.")
-            : React.createElement("ul", { "aria-label": "Observed command state roots" }, ...summaries),
+            : React.createElement("ul", { "aria-label": "Command state folders" }, ...summaries),
         React.createElement("p", { className: MUTED_BODY_CLASS }, "Process settlement is not a terminal MCP command-task receipt.")
     );
 }

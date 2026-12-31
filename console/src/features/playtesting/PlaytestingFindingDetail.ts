@@ -341,7 +341,7 @@ export function PlaytestingFindingDetail({ finding, scope, issueDraft }: Playtes
                 {
                     className: SECTION_HEADING_CLASS
                 },
-                "What was observed"
+                "What happened"
             ),
             React.createElement(
                 "p",
@@ -363,7 +363,7 @@ export function PlaytestingFindingDetail({ finding, scope, issueDraft }: Playtes
             React.createElement(
                 "p",
                 { className: `${MUTED_BODY_CLASS}` },
-                "The identity below is what makes this the same finding in another build or another run. It is derived from the game and the failure itself, never from the session that happened to observe it."
+                "The identity below is what makes this the same finding in another build or another run. It is derived from the game and the failure itself, never from the session that happened to find it."
             ),
             trackingGrid
         ),

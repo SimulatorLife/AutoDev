@@ -1292,7 +1292,7 @@ export class ProviderModelDiscoveryService {
             source: "runtime-provider-discovery",
             providers: [...this.providerIds()].sort(MODEL_DISCOVERY_COLLATOR.compare).map((provider) => ({
                 provider,
-                discovery: this.states.get(provider) ?? unavailable(null, null, "Provider model availability was not observed.")
+                discovery: this.states.get(provider) ?? unavailable(null, null, "This provider has not been asked for its models yet.")
             }))
         };
     }

@@ -41,7 +41,7 @@ export function hookAppliedUnavailableNotice(unavailable: HooksAppliedUnavailabl
         { className: "flex flex-col gap-2" },
         React.createElement(StatusBadge, {
             status: NOT_OBSERVED_STATUS,
-            label: "Applied hooks: Not observed"
+            label: "Applied hooks: Unknown"
         }),
         React.createElement(
             "p",

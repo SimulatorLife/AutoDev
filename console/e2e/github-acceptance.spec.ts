@@ -82,7 +82,7 @@ test("the page shows the workflow definitions and the triggers they declare", as
     // A workflow that declares no name, no trigger and no schedule says so
     // rather than showing blanks the operator has to read as facts.
     await expect(definitions).toContainText("nightly.yml");
-    await expect(definitions.getByText("None observed", { exact: true })).toBeVisible();
+    await expect(definitions.getByText("None recorded", { exact: true })).toBeVisible();
     await expect(definitions.getByText("No schedule trigger", { exact: true })).toHaveCount(2);
 
     // The cards count what the definitions declare: the workflows that carry a

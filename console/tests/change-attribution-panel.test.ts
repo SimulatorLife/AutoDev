@@ -206,10 +206,10 @@ test("ChangeAttributionPanel renders explicit unavailable and zero-activity stat
         eventsPage: { items: [], total: 0, offset: 0, limit: 50, hasMore: false }
     });
     const empty = renderToStaticMarkup(React.createElement(ChangeAttributionPanel, { report: emptyReport }));
-    assert.match(empty, /Observed zero source-confirmed file mutations or commits in this scope\./u);
+    assert.match(empty, /No file changes or commits in this scope\./u);
     // No mutation to measure is a measured zero lines, not a missing reading.
     assert.match(empty, /Lines changed<\/dt>[\s\S]{0,300}?>None</u);
-    assert.doesNotMatch(empty, /Lines: <!-- -->Not observed/u);
+    assert.doesNotMatch(empty, /Lines: <!-- -->Unknown/u);
 });
 
 test("SessionDiagnosticsView Changes tab renders ChangeAttributionPanel with tab-preserving pagination hrefs", () => {

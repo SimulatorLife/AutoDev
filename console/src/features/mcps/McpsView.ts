@@ -28,7 +28,7 @@ MCP servers resource view.
 This view composes two reads that stay separate on purpose. The catalog
 says what each server *is* -- the canonical RuleSync declaration and the
 generated role projection. The Runtime's observation says what it has
-*reached*. A server the Runtime has never seen says "Not observed", and a
+*reached*. A server the Runtime has never seen says "Unknown", and a
 declared server is never presented as a connected one.
 */
 
@@ -144,7 +144,7 @@ export function McpsView({ servers, runtime, validationIssues, sourceValidity }:
             header: "Default State",
             cell: ({ row: { original: server } }) => React.createElement(StatusBadge, mcpDefaultState(server, "Enabled", "Disabled")),
             meta: {
-                // Sized for the badge, not for the header. "Not observed" measures 128px
+                // Sized for the badge, not for the header. "Unknown" measures 128px
                 // as a badge -- status dot, gap and padding -- against 59px of header. A
                 // measurement that reads only the badge's label span reports 78px here
                 // and calls the column fine while the pill is cut 8px on every row.
@@ -213,11 +213,11 @@ export function McpsView({ servers, runtime, validationIssues, sourceValidity }:
             header: "Connection",
             // The connection claim is the Runtime's, and it is per server: a server
             // the Runtime has observed reports the health it reported, and a server
-            // it has never seen stays "Not observed". The cell carries the flag so
+            // it has never seen stays "Unknown". The cell carries the flag so
             // the claim is readable per row rather than once for the page.
             cell: ({ row: { original: server } }) => React.createElement(McpLiveConnectionCell, { runtime, server: server.name }),
             meta: {
-                // Carries the same "Not observed" badge as Default State, so it needs the
+                // Carries the same "Unknown" badge as Default State, so it needs the
                 // same 128px of badge -- and the observed case is wider than that: the
                 // pill reads "Runtime health: stale", which measures 156px. The
                 // pending-calls line below it is the widest thing in the cell at
@@ -249,7 +249,7 @@ export function McpsView({ servers, runtime, validationIssues, sourceValidity }:
         ),
         React.createElement(StatusBadge, {
             status: sourceValidity === null ? NOT_OBSERVED_STATUS : sourceValidity ? "valid" : "invalid",
-            label: sourceValidity === null ? "Source not observed" : sourceValidity ? "Source valid" : "Source invalid"
+            label: sourceValidity === null ? "Source unknown" : sourceValidity ? "Source valid" : "Source invalid"
         })
     );
 

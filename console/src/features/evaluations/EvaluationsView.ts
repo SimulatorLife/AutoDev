@@ -171,7 +171,7 @@ Verdict wording for one evaluation.
 The three-way mapping is the target state's rule made literal: a run is
 Passed or Failed only when its source supplied that verdict, and everything
 else -- no verdict, an unrecognised one, a run with no metrics at all -- is
-Not observed. The badge variant and the label are derived together so the
+Unknown. The badge variant and the label are derived together so the
 colour can never disagree with the word beside it.
 */
 const PASSED_LABEL = "Passed";
@@ -235,7 +235,7 @@ function metricCell(evaluation: EvaluationResult): React.JSX.Element {
         return React.createElement(StatusBadge, {
             status: NOT_OBSERVED_STATUS,
             label: NOT_OBSERVED_LABEL,
-            title: "This evaluation reported no metrics, so none were observed."
+            title: "This evaluation reported no metrics."
         });
     }
     const failed = metrics.filter((metric) => metric.pass === false);
@@ -579,7 +579,7 @@ const TRACE_UNAVAILABLE_MESSAGES: Readonly<
     },
     "not-found": {
         status: NOT_OBSERVED_STATUS,
-        message: "The referenced span was not observed in retained telemetry."
+        message: "The referenced span is no longer stored."
     },
     unauthorized: {
         status: "unavailable",
@@ -795,7 +795,7 @@ function renderTraceLookup(traceLookup: EvaluationTraceLookup, nav: EvaluationsN
             data: detail.spans,
             columns: traceColumns(nav, detail.selectedSpanId),
             keyExtractor: (span) => span.spanId,
-            emptyMessage: "No trace spans were observed."
+            emptyMessage: "No trace spans were recorded."
         })
     );
 }
@@ -875,12 +875,12 @@ function renderResultDetail(evaluation: EvaluationResult, nav: EvaluationsNav): 
                 ? React.createElement(StatusBadge, {
                       status: NOT_OBSERVED_STATUS,
                       label: NOT_OBSERVED_LABEL,
-                      title: "This evaluation reported no metrics, so none were observed."
+                      title: "This evaluation reported no metrics."
                   })
                 : React.createElement<DataTableProperties<EvaluationMetric>>(DataTable, {
                       data: evaluation.metrics,
                       keyExtractor: (metric) => metric.name,
-                      emptyMessage: "No metrics were observed for this evaluation.",
+                      emptyMessage: "No metrics were recorded for this evaluation.",
                       columns: [
                           {
                               id: "metric",
@@ -1116,7 +1116,7 @@ function renderComparison(
             data: rows,
             columns: comparisonColumns(label, hrefFor),
             keyExtractor: ([name]) => name,
-            emptyMessage: `No evaluation targets were observed in this view, so there is nothing to compare by ${label.toLowerCase()}.`
+            emptyMessage: `No evaluation targets are in this view, so there is nothing to compare by ${label.toLowerCase()}.`
         })
     );
 }

@@ -5,7 +5,7 @@ import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
 import { namedAfterVisible } from "../../components/ui/accessible-name.ts";
 import { StatePillButton } from "../../components/ui/state-pill.ts";
 
-const NOT_OBSERVED_REASON = "Current state is not observed, so it cannot be changed here.";
+const NOT_OBSERVED_REASON = "The current setting is unknown, so it cannot be changed here.";
 const IMMUTABLE_REASON = "A current provider listing and a routeable Runtime model are required to change enablement.";
 
 /**

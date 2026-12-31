@@ -25,7 +25,7 @@ test("Providers distinguishes observed, stale, declared, and unsupported models"
 
     await expect(page.getByRole("navigation", { name: "Providers views" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
-    await expect(page.locator(`[data-provider-discovery="${CLAUDE_PROVIDER_ID}"]`)).toContainText("Observed · 2 models");
+    await expect(page.locator(`[data-provider-discovery="${CLAUDE_PROVIDER_ID}"]`)).toContainText("Listed · 2 models");
     await expect(page.locator('[data-provider-discovery="codex"]')).toContainText("Stale · 1 last-known models");
     const copilot = page.locator('[data-provider-discovery="copilot"]');
     await expect(copilot).toHaveAttribute("data-discovery-status", "declared");

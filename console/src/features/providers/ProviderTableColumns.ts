@@ -139,7 +139,7 @@ export function providerColumns(
                 // Sized against the verdict the column has to show in full, and against
                 // the re-check control that rides inside the badge.
                 //
-                // Measured at 1440 with the control on every row: "Not observed" is
+                // Measured at 1440 with the control on every row: "Unknown" is
                 // 130px as a badge, which with the cell's own 32px of inset is 162, and
                 // 168 holds it. "Ready" (88px) and "Disabled" (102px) fit inside it as
                 // well.

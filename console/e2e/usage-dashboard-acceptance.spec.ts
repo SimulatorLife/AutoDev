@@ -2,7 +2,7 @@ import { type APIRequestContext, expect, type Locator, type Page, test } from "@
 
 import { expectNotObserved, waitForPageContent } from "./acceptance-helpers.ts";
 
-const NOT_OBSERVED = "Not observed";
+const NOT_OBSERVED = "Unknown";
 const FIXTURE_BASE_URL = `http://127.0.0.1:${process.env.AUTODEV_PLAYTEST_FIXTURE_PORT ?? "4311"}`;
 const USAGE_FIXTURE_BASE_URL = `http://127.0.0.1:${process.env.AUTODEV_OPENLIT_USAGE_FIXTURE_PORT ?? "4312"}`;
 const SCOPE_LABEL = "Usage scope";
@@ -232,7 +232,7 @@ test("the recent-attempt list says it was not observed", async ({ page }) => {
 
     const attempts = page.locator(ATTEMPTS_PANEL);
     await expect(attempts).toHaveAttribute("data-trace-list-state", "unavailable");
-    await expect(attempts).toContainText("Recent provider attempts were not observed.");
+    await expect(attempts).toContainText("Recent provider attempts are unavailable.");
     // No empty table: an empty table reads as a scope with no attempts in it.
     await expect(attempts.locator("table")).toHaveCount(0);
 });
@@ -417,7 +417,7 @@ test("Usage freshness controls retain a stale snapshot on refresh failure and re
 
     const bar = page.locator("[data-usage-freshness]");
     await expect(bar).toHaveAttribute("data-usage-freshness", "current");
-    await expect(bar.getByText("Observed")).toBeVisible();
+    await expect(bar.getByText("Updated")).toBeVisible();
     await expect(bar.getByText("Last success")).toBeVisible();
 
     const toggleButton = bar.locator('[data-button="usage-refresh-toggle"]');

@@ -1,7 +1,8 @@
 import type { AgentConvergence, AgentEnablementState } from "@simulatorlife/autodev-core";
 import React from "react";
 
-import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
+import { ConvergenceBadge } from "../../components/status/ConvergenceBadge.ts";
+import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS } from "../../components/status/StatusBadge.ts";
 import { namedAfterVisible } from "../../components/ui/accessible-name.ts";
 import { StatePillButton, type StatePillState } from "../../components/ui/state-pill.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
@@ -54,17 +55,11 @@ function presentationFor(enablement: AgentEnablementState): {
 function convergenceNotice(enablement: AgentEnablementState, convergence: AgentConvergence): React.ReactNode {
     if (enablement.kind === "unavailable")
         return React.createElement("span", { className: MUTED_META_CLASS, role: "note" }, enablement.reason || UNAVAILABLE_LABEL);
-    if (convergence === "pending")
+    if (convergence === "pending" || convergence === "error")
         return React.createElement(
             "span",
             { role: "status", "data-enablement-pending": "true" },
-            React.createElement(StatusBadge, { status: "pending" })
-        );
-    if (convergence === "error")
-        return React.createElement(
-            "span",
-            { role: "status", "data-enablement-pending": "true" },
-            React.createElement(StatusBadge, { status: "error", label: "Failed" })
+            React.createElement(ConvergenceBadge, { convergence })
         );
     return null;
 }

@@ -55,11 +55,11 @@ The word each observed-catalogue state is rendered with.
 "Available" is not used for the readable state, because it is already the
 page's word for a *workspace's* runtime availability -- a different fact,
 one row of the configured table. The observed catalogue's own state is
-whether it was observed at all, so it says "Observed", and its two
+whether it was observed at all, so it says "Found", and its two
 failures keep the words the rest of the Console uses for them.
 */
 const STATUS_BADGE: Readonly<Record<ObservedProjectCatalog["status"], { readonly variant: StatusBadgeVariant; readonly label: string }>> = {
-    available: { variant: "valid", label: "Observed" },
+    available: { variant: "valid", label: "Found" },
     invalid: { variant: "invalid", label: "Invalid" },
     unavailable: { variant: "unavailable", label: "Unavailable" }
 };
@@ -147,11 +147,11 @@ function observedProject(project: ObservedProject): React.JSX.Element {
             : React.createElement(
                   "span",
                   { className: MUTED_META_CLASS, "data-observed-project-repositories": repositories },
-                  `Observed remotes: ${repositories}`
+                  `Remotes: ${repositories}`
               );
     const checkouts =
         project.checkouts.length === 0
-            ? React.createElement("p", { className: `mt-2 ${MUTED_META_CLASS}` }, "No checkout has been observed for this project.")
+            ? React.createElement("p", { className: `mt-2 ${MUTED_META_CLASS}` }, "No checkout found for this project.")
             : React.createElement(
                   "ul",
                   { className: "mt-3 flex flex-col gap-3" },
@@ -192,20 +192,20 @@ export function ObservedProjectsSection({ catalog }: { readonly catalog: Observe
     const header = React.createElement(
         "div",
         { className: "flex flex-wrap items-center justify-between gap-3" },
-        React.createElement("h2", { className: SECTION_HEADING_CLASS }, "Observed Projects"),
+        React.createElement("h2", { className: SECTION_HEADING_CLASS }, "Projects Found"),
         React.createElement(StatusBadge, { status: badge.variant, label: badge.label })
     );
     const note = React.createElement(
         "p",
         { className: `mt-1 ${MUTED_META_CLASS}` },
-        "Read-only. The projects observed on this machine, which are not the operator's configured workspaces."
+        "Read-only. Projects found on this machine; these are not your configured workspaces."
     );
 
     const body =
         catalog.status === "available"
             ? catalog.projects.length === 0
                 ? React.createElement(EmptyState, {
-                      message: "No projects have been observed on this machine yet.",
+                      message: "No projects found on this machine yet.",
                       variant: "box",
                       testId: OBSERVED_PROJECTS_SECTION
                   })
@@ -218,12 +218,12 @@ export function ObservedProjectsSection({ catalog }: { readonly catalog: Observe
               ? React.createElement(
                     "div",
                     { className: `mt-3 ${CALLOUT_ERROR_CLASS}`, "data-observed-project-state": "invalid" },
-                    "The observed project catalogue is invalid, so no observed project is shown."
+                    "The list of found projects is invalid, so none is shown."
                 )
               : React.createElement(
                     "div",
                     { className: `mt-3 ${CALLOUT_WARNING_CLASS}`, "data-observed-project-state": "unavailable" },
-                    "The observed project catalogue is unavailable, so no observed project is shown."
+                    "The list of found projects is unavailable, so none is shown."
                 );
 
     return React.createElement(

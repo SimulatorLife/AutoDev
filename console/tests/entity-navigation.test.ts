@@ -230,7 +230,7 @@ test("an agent's skills and servers open their own pages", () => {
                     valid: true,
                     status: "ready",
                     convergence: "converged",
-                    enablement: { kind: "unavailable", enabled: null, mutable: false, reason: "Not observed" },
+                    enablement: { kind: "unavailable", enabled: null, mutable: false, reason: "Unknown" },
                     primaryModel: "autodev/orchestrator",
                     models: ["autodev/orchestrator"],
                     providers: ["claude"],

@@ -215,7 +215,7 @@ test("the Requests cell renders the count and the two kinds of absence", () => {
 
     const notObserved = renderToStaticMarkup(workspaceRequestValue({ kind: "not-observed" }));
     assert.match(notObserved, /data-workspace-requests="not-observed"/u);
-    assert.match(notObserved, />Not observed</u);
+    assert.match(notObserved, />Unknown</u);
 });
 
 test("a reading that has not arrived is pending, and pending is not zero", () => {

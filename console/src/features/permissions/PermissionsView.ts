@@ -240,8 +240,8 @@ export function PermissionsView({
                 // role. A contract nobody read is a different claim, and the page says
                 // which of the two it is showing.
                 emptyMessage: executionContractObserved
-                    ? "No role capability matrices were observed."
-                    : "The execution contract was not read, so no role capability matrix is known.",
+                    ? "No role permissions found."
+                    : "The role settings could not be read, so role permissions are unknown.",
                 // The heading above already names the matrix; the region says so too,
                 // because the matrix is the one table on this page whose cells hold
                 // nothing focusable, and a named, focusable region is the only way a

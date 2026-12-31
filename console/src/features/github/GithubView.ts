@@ -188,7 +188,7 @@ distinction per row.
 function activeWorkflowsSubtitle(counts: Record<WorkflowStateFilter, number>): string {
     const unobserved = counts["not-observed"] + counts.unavailable;
     if (unobserved === 0) return "Enabled in GitHub Actions";
-    return `Enabled in GitHub Actions; the state of ${unobserved} of ${counts.all} workflows was not observed`;
+    return `Enabled in GitHub Actions; the state of ${unobserved} of ${counts.all} workflows is unknown`;
 }
 
 /**
@@ -226,7 +226,7 @@ function runtimeFactsNotice(repository: string | null | undefined, scheduling: C
                 status: "ready",
                 label: "Actions API Connected"
             }),
-            React.createElement("span", { className: "min-w-0 break-words" }, "Authoritative runtime state observed for ", repositoryLabel, ".")
+            React.createElement("span", { className: "min-w-0 break-words" }, "Current state of ", repositoryLabel, ".")
         )
     );
 }
@@ -441,7 +441,7 @@ function perRepositorySchedulingSection(scheduling: ControlApiGithubSchedulingPo
                       ? " (weighted single-candidate selection per tick)"
                       : ` (shared tick every ${shared.tickIntervalMinutes} min / ${shared.ticksPerDay} ticks/day; picks one weighted candidate per tick, not a fixed per-repository interval)`
               }.`
-            : "Shared scheduler cron trigger is not observed in .github/workflows/_scheduler.yml.";
+            : "No shared scheduler cron trigger in .github/workflows/_scheduler.yml.";
 
     const columns: ColumnDef<DataTableFeatures, ControlApiGithubRepositorySchedule>[] = [
         {
@@ -688,8 +688,8 @@ export function GithubView({
     // the sample's total and in nobody's counter, so it is named here rather
     // than being quietly dropped by a filter that says "Failed".
     const runEmptyMessage = isNarrowed
-        ? `No ${RUN_OUTCOME_LABELS[listFilters.outcome].toLowerCase()} runs were observed in this sample.`
-        : "No recent workflow runs observed.";
+        ? `No ${RUN_OUTCOME_LABELS[listFilters.outcome].toLowerCase()} runs were recorded in this sample.`
+        : "No recent workflow runs recorded.";
 
     const columns: ColumnDef<DataTableFeatures, GithubWorkflowDefinition>[] = [
         {
@@ -719,7 +719,7 @@ export function GithubView({
             header: "Trigger Events",
             cell: ({ row: { original: workflow } }) =>
                 workflow.events.length === 0
-                    ? React.createElement("span", { className: MUTED_META_CLASS }, "None observed")
+                    ? React.createElement("span", { className: MUTED_META_CLASS }, "None recorded")
                     : React.createElement(
                           "div",
                           { className: "flex flex-wrap gap-1" },
@@ -799,7 +799,7 @@ export function GithubView({
             header: "Last Run",
             cell: ({ row: { original: workflow } }) => {
                 if (!workflow.lastRunStatus && !workflow.lastRunConclusion) {
-                    return React.createElement("span", { className: MUTED_META_CLASS }, "No runs observed");
+                    return React.createElement("span", { className: MUTED_META_CLASS }, "No runs recorded");
                 }
                 const runBadge = githubRunOutcome(workflow.lastRunConclusion, workflow.lastRunStatus);
 

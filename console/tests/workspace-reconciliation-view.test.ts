@@ -52,21 +52,23 @@ function reconciliation(convergence: "converged" | "pending" | "error" | "not-ob
     };
 }
 
-test("the workspaces list renders the Runtime's verdict on the canonical catalog", () => {
-    const markup = renderToStaticMarkup(
-        React.createElement(WorkspacesView, {
-            workspaces: [workspace()],
-            approvals: new Map(),
-            revision: "a".repeat(64),
-            catalogStatus: "valid",
-            observedProjectCatalog: { readOnly: true, status: "available", projects: [] },
-            reconciliation: reconciliation("converged")
-        })
-    );
+test("the workspaces list mentions its settings only when they need attention", () => {
+    const render = (convergence: "converged" | "pending"): string =>
+        renderToStaticMarkup(
+            React.createElement(WorkspacesView, {
+                workspaces: [workspace()],
+                approvals: new Map(),
+                revision: "a".repeat(64),
+                catalogStatus: "valid",
+                observedProjectCatalog: { readOnly: true, status: "available", projects: [] },
+                reconciliation: reconciliation(convergence)
+            })
+        );
 
-    assert.match(markup, /data-feature="reconciliation"/u, "the list renders the shared reconciliation panel");
-    assert.match(markup, />Converged</u);
-    assert.doesNotMatch(markup, /Workspaces, not Projects/u);
+    assert.doesNotMatch(render("converged"), /data-feature="reconciliation"/u);
+    const differing = render("pending");
+    assert.match(differing, /data-feature="reconciliation"/u);
+    assert.match(differing, />Settings differ</u);
 });
 
 test("an empty workspace list uses concise copy under its heading", () => {
@@ -97,10 +99,10 @@ test("a catalog the runtime has not observed is not rendered as converged", () =
     );
 
     assert.match(markup, /data-feature="reconciliation"/u);
-    assert.doesNotMatch(markup, />Converged</u, "an unobserved catalog must not read as converged");
+    assert.doesNotMatch(markup, />Up to date</u, "an unread catalog must not read as up to date");
 });
 
-test("the workspace's own page renders the same verdict as the list", () => {
+test("the workspace's own page always says whether its settings are in use", () => {
     const markup = renderToStaticMarkup(
         React.createElement(WorkspaceDetailView, {
             workspace: workspace(),
@@ -111,7 +113,7 @@ test("the workspace's own page renders the same verdict as the list", () => {
     );
 
     assert.match(markup, /data-feature="reconciliation"/u);
-    assert.match(markup, />Converged</u);
+    assert.match(markup, />Up to date</u);
 });
 
 test("a surface with no reconciliation renders no panel rather than an empty one", () => {

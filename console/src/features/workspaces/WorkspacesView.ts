@@ -7,7 +7,7 @@ import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PageBody } from "../../components/layout/PageBody.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { StatGrid } from "../../components/panels/DetailGrid.ts";
-import { ReconciliationPanel } from "../../components/status/ConvergenceBadge.ts";
+import { ReconciliationNotice } from "../../components/status/ConvergenceBadge.ts";
 import { countValue, scopedCount } from "../../components/status/observed-count.ts";
 import { ResourceUnavailable } from "../../components/status/ResourceUnavailable.ts";
 import { StatusBadge } from "../../components/status/StatusBadge.ts";
@@ -75,7 +75,7 @@ Beside the configuration sit the two facts an operator needs to act on it.
 whether the role scope names roles the execution contract defines -- and
 `runtime` is the runtime's live answer about whether it is currently
 serving the workspace. The two are different authorities, so the view shows
-them apart: an unobserved workspace reads `Not observed` and an idle one
+them apart: an unobserved workspace reads `Unknown` and an idle one
 reads `Idle`, because missing evidence and a measured zero are different
 claims.
 
@@ -303,7 +303,7 @@ export function WorkspacesView({
                     initialAvailability: ws.runtime
                 }),
             meta: {
-                // The badge needs 78px for "Not observed" and 34px more for the badge's
+                // The badge needs 78px for "Unknown" and 34px more for the badge's
                 // own chrome -- the padding, the border and the state dot -- and the cell
                 // adds 32px of shared inset, so 144px is the floor. At 132 the badge
                 // was cut to "Not obse…", which is the one thing a status badge must not
@@ -323,7 +323,7 @@ export function WorkspacesView({
             cell: ({ row: { original: ws } }) => React.createElement(WorkspaceRequestCell, { workspaceId: ws.id }),
             meta: {
                 headerHelp:
-                    "Logical routed requests attributed to the observed project whose checkout root exactly matches this workspace’s configured local path, in the last 24 hours. Requests without that exact match are not attributed to this row.",
+                    "Requests from the project whose checkout root exactly matches this workspace’s configured local path, in the last 24 hours. Requests without that exact match are not attributed to this row.",
                 // The label needs 71px and its help marker 16px more, and the cell adds
                 // 32px of shared inset, so 125px is the floor. At 118 the marker fell to
                 // a line of its own under the label it explains, and the header row grew
@@ -356,7 +356,7 @@ export function WorkspacesView({
         React.createElement(StatCard, {
             title: "Approved for Playtesting",
             value: approvedValue,
-            subtitle: approvedCount.observed ? "Workspaces with a grant in force" : "Approval state was not observed"
+            subtitle: approvedCount.observed ? "Workspaces with a grant in force" : "Approval state unavailable"
         }),
         React.createElement(StatCard, {
             title: "Tenancy Model",
@@ -367,12 +367,7 @@ export function WorkspacesView({
         "div",
         null,
         workspaceConfigSaveNotice(saveOutcome, savedWorkspace),
-        reconciliation === undefined
-            ? null
-            : React.createElement(ReconciliationPanel, {
-                  status: reconciliation.status,
-                  history: reconciliation.history
-              }),
+        reconciliation === undefined ? null : React.createElement(ReconciliationNotice, { reconciliation }),
         React.createElement(
             "h2",
             {

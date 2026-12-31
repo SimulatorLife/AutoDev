@@ -13,7 +13,7 @@ its `text-xs`, so the same "nothing here" line rendered at two different
 sizes on two different pages.
 
 Empty means *observed and genuinely nothing*. It is not the unobserved state:
-a source that was never wired reports `Not observed` through its own
+a source that was never wired reports `Unknown` through its own
 vocabulary, and a resource that could not be read renders the failure shell.
 Keeping those three apart is the whole point, so this primitive only ever
 renders a caller-supplied message and never invents one.

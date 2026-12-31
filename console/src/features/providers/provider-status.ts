@@ -80,7 +80,7 @@ export function quotaCooldownStatus(provider: ControlApiProviderRecord): Provide
             `A previous request hit a quota limit. Runtime is holding this route until ${cooldown.until}.` +
             latestFailure +
             noQuotaExclusions +
-            " The usage bars are independent observations; remaining capacity there does not prove the failed request's account or profile recovered. A provider re-check tests connectivity and model listing, not recovery from provider-declared quota."
+            " The usage bars are measured separately; remaining capacity there does not prove the failed request's account or profile recovered. A provider re-check tests connectivity and model listing, not recovery from provider-declared quota."
     };
 }
 
@@ -139,7 +139,7 @@ function resolveQuotaStatus(provider: ControlApiProviderRecord, reportExhaustion
         ? models.some((model) => model.exclusion !== null)
             ? "Runtime reports quota exclusions for only some configured candidates."
             : "Runtime reports no quota exclusion for the configured candidates."
-        : "Runtime allocation quota exclusion was not observed.";
+        : "Whether a quota limit excludes this provider is unknown.";
     return {
         verdict: "quota-report-exhausted",
         tone: NOT_OBSERVED_TONE,
@@ -162,7 +162,7 @@ Runtime health remains distinct from quota: an unavailable health verdict is
 retained, while explicit Runtime allocation exclusions establish a scoped
 quota block. Report-only exhaustion is still visible, but does not establish
 the managed route's readiness. A configured route with no successful
-observation and no such quota verdict is `Not observed`, not `Ready`. A provider whose account must be signed in again -- a web-chat
+observation and no such quota verdict is `Unknown`, not `Ready`. A provider whose account must be signed in again -- a web-chat
 site signed out in the browser it is driven through -- reads `Sign-in
 required`: it is an action for the operator, not an outage that passes by
 itself.
@@ -202,7 +202,7 @@ export function resolveProviderStatus(provider: ControlApiProviderRecord, quotaE
             verdict: "not-observed",
             tone: NOT_OBSERVED_TONE,
             label: NOT_OBSERVED_LABEL,
-            title: "No successful provider health observation is available yet."
+            title: "No successful provider health check yet."
         };
     }
     return {

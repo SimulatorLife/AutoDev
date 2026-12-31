@@ -114,7 +114,7 @@ test("an agent catalogue nobody read is not an empty catalogue", async ({ page }
     // The agent catalogue is the execution contract's roles, and an unread
     // contract falls back to an empty one. The page has to say which of the two
     // it is showing.
-    await expect(page.getByText("The execution contract was not read, so the agent catalogue is not known.")).toBeVisible();
+    await expect(page.getByText("The role settings could not be read, so the agent list is unknown.")).toBeVisible();
     await expect(page.locator('[data-nav-item="agents"]')).toHaveAttribute("aria-label", "Agents");
 });
 
@@ -122,8 +122,8 @@ test("a role matrix nobody read is not an empty matrix", async ({ page }) => {
     await setControlApiState("catalogue-invalid");
     await page.goto("/permissions");
 
-    await expect(page.getByText("The execution contract was not read, so no role capability matrix is known.")).toBeVisible();
-    await expect(page.getByText("The execution contract was not read, so no role grants are known.")).toBeVisible();
+    await expect(page.getByText("The role settings could not be read, so role permissions are unknown.")).toBeVisible();
+    await expect(page.getByText("The role settings could not be read, so role grants are unknown.")).toBeVisible();
     await expect(page.locator('[data-nav-item="permissions"]')).toHaveAttribute("aria-label", "Permissions");
 });
 

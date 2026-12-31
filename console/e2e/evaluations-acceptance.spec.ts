@@ -139,7 +139,7 @@ test("a span the telemetry never retained is reported as not observed", async ({
     // span, and the page says so rather than reporting a failed read.
     const panel = page.locator('[data-feature="evaluation-trace-detail"]');
     await expect(panel).toHaveAttribute("data-trace-state", "not-found");
-    await expect(panel).toContainText("The referenced span was not observed in retained telemetry.");
+    await expect(panel).toContainText("The referenced span is no longer stored.");
 });
 
 for (const width of [390, 1280]) {

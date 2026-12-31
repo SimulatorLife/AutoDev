@@ -583,7 +583,7 @@ function renderClientVersionLine(report: SessionDiagnosticsReport): string {
     // A host that never reports a build of itself is reported as such; a
     // client that could report one but whose record carries none, and a
     // session with no observed client at all, is not observed.
-    const absent = report.clientSurface === null || hasClientVersionChannel(report.clientSurface) ? "Not observed" : "Not reported";
+    const absent = report.clientSurface === null || hasClientVersionChannel(report.clientSurface) ? "Unknown" : "Not reported";
     return `${label} ${absent} client=${report.clientSurface ?? DASH}`;
 }
 

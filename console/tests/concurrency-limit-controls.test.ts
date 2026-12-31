@@ -86,7 +86,7 @@ test("ConcurrencyLimitControl renders not-observed when concurrency is undefined
         })
     );
     assert.match(markup, /data-status="not-observed"/);
-    assert.match(markup, />Not observed</);
+    assert.match(markup, />Unknown</);
 });
 
 test("ConcurrencyLimitControl renders stepper and checked Unlimited button when limit is null", () => {
@@ -218,7 +218,7 @@ test("ConcurrencyLimitControl says the source of the limit is not observed when 
         })
     );
 
-    assert.match(markup, /Not observed/);
+    assert.match(markup, /Unknown/);
     assert.doesNotMatch(markup, /From config file/);
     assert.doesNotMatch(markup, /Default configuration/);
     assert.match(markup, /data-concurrency-source="not-observed"/);
