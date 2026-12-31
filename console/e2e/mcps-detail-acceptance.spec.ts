@@ -349,14 +349,28 @@ test("the Tools tab renders live tools/list metadata with schemas behind disclos
 
     await expect(page.locator('[data-mcp-tool-inventory="observed"]')).toBeVisible();
     await expect(page.locator('[data-mcp-live-tool="lsp_hover"]')).toBeVisible();
-    await expect(page.getByText("Inspect a symbol at a source location.")).toBeVisible();
+    await expect(page.getByText("Inspect a symbol at a source location.").first()).toBeVisible();
     await expect(page.locator('[data-mcp-tool-inventory-role="worker"]')).toBeVisible();
-    await expect(page.getByText("Read-only hint: true")).toBeVisible();
     await expect(page.locator('time[datetime="2026-12-11T12:00:00.000Z"]')).toBeVisible();
+
+    // A row names the tool; its hints and schemas open beneath it, by keyboard too.
+    const row = page.locator('[data-mcp-live-tool="lsp_hover"]');
+    await expect(row.getByText("Says it only reads")).toBeVisible();
+    await expect(row.getByText("Input schema")).toBeHidden();
+    await row.locator("summary").first().focus();
+    await page.keyboard.press("Enter");
+    await expect(row.getByText("Read-only hint: true")).toBeVisible();
 
     await page.locator("summary").filter({ hasText: "Input schema" }).click();
     await expect(page.locator("pre").getByText('"line"')).toBeVisible();
     await expect(page.locator("summary").filter({ hasText: "Output schema" })).toBeVisible();
+
+    const search = page.getByRole("searchbox", { name: "Search live tools" });
+    await search.fill("rename");
+    await expect(page.getByText("No live tool matches this search.")).toBeVisible();
+    await expect(page.getByText("Showing 0 of 1 tools")).toBeVisible();
+    await search.fill("symbol");
+    await expect(row).toBeVisible();
 
     await page.setViewportSize({ width: 390, height: 844 });
     expect(await doesDocumentFitViewport(page)).toBe(true);

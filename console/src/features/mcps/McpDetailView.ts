@@ -6,8 +6,9 @@ import { ENTITY_EYEBROW_CLASS, EntityTitle, SECTION_HEADING_CLASS } from "../../
 import { PageBody } from "../../components/layout/PageBody.ts";
 import { DETAIL_PANEL_CLASS, NESTED_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { EntityLink } from "../../components/navigation/EntityLink.ts";
-import { FIELD_BOX_CLASS, FieldBox, gridRowClass } from "../../components/panels/DetailGrid.ts";
+import { FieldBox, gridRowClass } from "../../components/panels/DetailGrid.ts";
 import { NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
+import { Chip, chipList } from "../../components/tables/Chips.ts";
 import { resolveActiveTabId, type TabDefinition, TabNav } from "../../components/tabs/Tabs.ts";
 import { MONO_META_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import { agentDetailHref, mcpDetailHref, mcpToolPath } from "../../lib/routes.ts";
@@ -221,35 +222,13 @@ function ConfiguredToolAllowlist({ configuredTools }: { readonly configuredTools
         ...configuredTools.map((tool) =>
             React.createElement(
                 "li",
-                {
-                    key: tool.name,
-                    className: `${FIELD_BOX_CLASS} font-mono text-xs`
-                },
-                React.createElement(
-                    "div",
-                    { className: "flex flex-wrap items-center gap-2" },
-                    configuredToolLink(tool),
-                    React.createElement(
-                        "span",
-                        {
-                            className: "text-micro uppercase tracking-wider text-fg-muted"
-                        },
-                        `source: ${tool.source}`
-                    )
-                ),
-                React.createElement(
-                    "div",
-                    { className: "mt-2 flex flex-wrap gap-1" },
-                    tool.exposedRoles.length === 0
-                        ? React.createElement(
-                              "span",
-                              {
-                                  className: "text-micro uppercase tracking-wider text-fg-muted"
-                              },
-                              "No configured role exposure"
-                          )
-                        : tool.exposedRoles.map((role) => React.createElement(EntityLink, { key: role, href: agentDetailHref(role) }, role))
-                )
+                { key: tool.name, className: "flex flex-wrap items-center gap-2 font-mono text-xs" },
+                configuredToolLink(tool),
+                chipList({
+                    items: tool.exposedRoles,
+                    renderItem: (role) => React.createElement(Chip, { href: agentDetailHref(role), label: `Open agent ${role}` }, role),
+                    emptyLabel: "No configured role exposure"
+                })
             )
         )
     );
