@@ -17,6 +17,7 @@ import {
     type UsageOperationResponse
 } from "@simulatorlife/autodev-core";
 
+import { type McpLiveProjection, mcpLiveProjectionFromRead } from "../../src/components/mcp-live/mcp-live-projection.ts";
 import { type RuntimeLiveProjection, runtimeLiveProjectionFromRead } from "../../src/components/runtime-live/runtime-live-projection.ts";
 import type {
     OverviewData,
@@ -31,11 +32,13 @@ import {
     controlApiFailureCode,
     type ControlApiResult,
     fetchFleetSessionScan,
+    fetchMcpRuntime,
     fetchProviders,
     fetchQualification,
     fetchRuntime,
     fetchUsageOperation
 } from "../../src/lib/server/control-api.ts";
+import { mcpLiveReadFromRuntime } from "../../src/lib/server/mcp-live-projection.ts";
 import { runtimeLiveReadFromRuntime } from "../../src/lib/server/runtime-live-projection.ts";
 
 /**
@@ -148,6 +151,7 @@ The source readers; production uses the Console's existing APIs.
 */
 export interface OverviewReaders {
     readonly runtime: typeof fetchRuntime;
+    readonly mcpRuntime: typeof fetchMcpRuntime;
     readonly providers: typeof fetchProviders;
     readonly fleetScan: typeof fetchFleetSessionScan;
     readonly telemetry: typeof fetchUsageOperation;
@@ -156,6 +160,7 @@ export interface OverviewReaders {
 
 const DEFAULT_OVERVIEW_READERS: OverviewReaders = {
     runtime: fetchRuntime,
+    mcpRuntime: fetchMcpRuntime,
     providers: fetchProviders,
     fleetScan: fetchFleetSessionScan,
     telemetry: fetchUsageOperation,
@@ -166,7 +171,7 @@ const DEFAULT_OVERVIEW_READERS: OverviewReaders = {
 Read every Overview source once, in parallel.
 */
 export async function readOverview(config: ControlApiConfig | null, readers: OverviewReaders = DEFAULT_OVERVIEW_READERS): Promise<OverviewData> {
-    const [runtimeOutcome, providers, failures, telemetry, qualification] = await Promise.all([
+    const [runtimeOutcome, mcpOutcome, providers, failures, telemetry, qualification] = await Promise.all([
         settle<{ readonly liveActivity: OverviewLiveActivity; readonly projection: RuntimeLiveProjection }>(async () => {
             if (config === null) return notConfigured();
             const result = await readers.runtime(config);
@@ -182,6 +187,12 @@ export async function readOverview(config: ControlApiConfig | null, readers: Ove
                     projection
                 }
             };
+        }),
+        settle<McpLiveProjection>(async () => {
+            if (config === null) return notConfigured();
+            const result = await readers.mcpRuntime(config);
+            if (result.kind !== "ok") return controlFailure(result);
+            return { status: "ok", data: mcpLiveProjectionFromRead(mcpLiveReadFromRuntime(result.data)) };
         }),
         settle<OverviewProviderVerdicts>(async () => {
             if (config === null) return notConfigured();
@@ -230,5 +241,6 @@ export async function readOverview(config: ControlApiConfig | null, readers: Ove
     const liveActivity: OverviewRead<OverviewLiveActivity> =
         runtimeOutcome.status === "ok" ? { status: "ok", data: runtimeOutcome.data.liveActivity } : runtimeOutcome;
     const liveProjection = runtimeOutcome.status === "ok" ? runtimeOutcome.data.projection : undefined;
-    return { liveActivity, liveProjection, providers, failures, telemetry, qualification };
+    const mcpLiveProjection = mcpOutcome.status === "ok" ? mcpOutcome.data : undefined;
+    return { liveActivity, liveProjection, mcpLiveProjection, providers, failures, telemetry, qualification };
 }

@@ -6,6 +6,7 @@ import type {
     UsageMetricsData
 } from "@simulatorlife/autodev-core";
 
+import type { McpLiveProjection } from "../../components/mcp-live/mcp-live-projection.ts";
 import type { RuntimeLiveProjection } from "../../components/runtime-live/runtime-live-projection.ts";
 
 /**
@@ -84,6 +85,11 @@ export interface OverviewData {
     rather than with a second one.
     */
     readonly liveProjection?: RuntimeLiveProjection | undefined;
+    /**
+    The gateway's published observation, when it could be read. It carries the
+    commands running now, and seeds the poll that keeps them current.
+    */
+    readonly mcpLiveProjection?: McpLiveProjection | undefined;
     readonly providers: OverviewRead<OverviewProviderVerdicts>;
     readonly failures: OverviewRead<OverviewFailures>;
     readonly telemetry: OverviewRead<UsageMetricsData>;

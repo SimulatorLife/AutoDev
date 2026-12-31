@@ -467,8 +467,10 @@ const CONFIG = { baseUrl: "http://control.test", token: "t" } as never;
 
 const ok = <T>(data: T) => ({ kind: "ok" as const, data });
 
+const MCP_RUNTIME = { publishedAt: "2026-10-05T12:00:00.000Z", servers: [] };
+
 function readers() {
-    const calls = { runtime: 0, providers: 0, fleetScan: 0, telemetry: 0, qualification: 0 };
+    const calls = { runtime: 0, mcpRuntime: 0, providers: 0, fleetScan: 0, telemetry: 0, qualification: 0 };
     const started: string[] = [];
     const gate = Promise.withResolvers<void>();
     const slow =
@@ -491,6 +493,7 @@ function readers() {
                 liveSessions: null
             })
         ),
+        mcpRuntime: slow("mcpRuntime", () => ok(MCP_RUNTIME)),
         providers: slow("providers", () =>
             ok({
                 quotaAxi: null,
@@ -541,11 +544,13 @@ test("readOverview reads each source once, in parallel, and projects values", as
     const data = await readOverview(CONFIG, result);
     assert.deepEqual(calls, {
         runtime: 1,
+        mcpRuntime: 1,
         providers: 1,
         fleetScan: 1,
         telemetry: 1,
         qualification: 1
     });
+    assert.equal(data.mcpLiveProjection?.runtime, MCP_RUNTIME);
     assert.equal(data.liveActivity.status, "ok");
     if (data.liveActivity.status === "ok") {
         // Observed zero stays zero; a missing agent source stays null.
@@ -573,6 +578,7 @@ test("readOverview keeps failed and thrown sources unavailable, not zero", async
             code: "x",
             message: "busy"
         }),
+        mcpRuntime: async () => ({ kind: "unreachable", message: "gateway down" }),
         providers: async () => ({
             kind: "unreachable",
             message: "down"
@@ -584,6 +590,7 @@ test("readOverview keeps failed and thrown sources unavailable, not zero", async
         qualification: async () => ({ kind: "unreachable", message: "qualification down" })
     } as unknown as OverviewReaders);
     assert.equal(data.liveActivity.status, "unavailable");
+    assert.equal(data.mcpLiveProjection, undefined);
     assert.equal(data.providers.status, "unavailable");
     assert.equal(data.failures.status, "unavailable");
     assert.equal(data.failures.status === "unavailable" && data.failures.message, "boom");

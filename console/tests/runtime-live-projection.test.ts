@@ -13,7 +13,13 @@ out loud that it is stale.
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 
-import type { ControlApiRuntimeResponse, HostPressureSnapshot, UsageActiveSessions } from "@simulatorlife/autodev-core";
+import type {
+    CommandSchedulerEvidence,
+    ControlApiMcpRuntimeResponse,
+    ControlApiRuntimeResponse,
+    HostPressureSnapshot,
+    UsageActiveSessions
+} from "@simulatorlife/autodev-core";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -24,7 +30,8 @@ import {
     requestLiveRevalidation,
     startLivePoll
 } from "../src/components/live-poll/live-poll.ts";
-import { MCP_LIVE_PROJECTION_CONTRACT } from "../src/components/mcp-live/mcp-live-projection.ts";
+import { MCP_LIVE_PROJECTION_CONTRACT, mcpLiveProjectionFromRead } from "../src/components/mcp-live/mcp-live-projection.ts";
+import { McpLiveProjectionProvider } from "../src/components/mcp-live/McpLiveProjectionProvider.ts";
 import type { VisibilitySource } from "../src/components/navigation/visibility.ts";
 import { readRuntimeLiveProjectionFromEndpoint } from "../src/components/runtime-live/runtime-live-client.ts";
 import {
@@ -901,7 +908,19 @@ const MAC_LOAD: HostPressureSnapshot = {
     memoryFullStallFraction: UNSUPPORTED
 };
 
-function hostLoadText(snapshot?: HostPressureSnapshot): string {
+const GATEWAY_OBSERVATION: ControlApiMcpRuntimeResponse = {
+    schema: "autodev-control-mcp-runtime-v4",
+    source: "gateway",
+    publishedAt: "2026-12-31T00:00:00.000Z",
+    inFlight: null,
+    nativeTasks: null,
+    nativeTaskScopes: null,
+    observedServers: 0,
+    health: null,
+    servers: []
+};
+
+function hostLoadText(snapshot?: HostPressureSnapshot, commandScheduler?: CommandSchedulerEvidence): string {
     const runtime: ControlApiRuntimeResponse = snapshot
         ? {
               ...RUNTIME_STATUS,
@@ -916,7 +935,14 @@ function hostLoadText(snapshot?: HostPressureSnapshot): string {
           }
         : RUNTIME_STATUS;
     const initial = { ...projectionFixture(), runtime };
-    return renderToStaticMarkup(React.createElement(RuntimeLiveProjectionProvider, { initial }, React.createElement(HostLoadSignals)))
+    const mcpInitial = commandScheduler
+        ? mcpLiveProjectionFromRead({
+              observedAt: "2026-12-31T00:00:00.000Z",
+              runtime: { ...GATEWAY_OBSERVATION, commandScheduler }
+          })
+        : undefined;
+    const panel = React.createElement(McpLiveProjectionProvider, { initial: mcpInitial }, React.createElement(HostLoadSignals));
+    return renderToStaticMarkup(React.createElement(RuntimeLiveProjectionProvider, { initial }, panel))
         .replaceAll(/<[^>]+>/gu, "|")
         .replaceAll(/\|+/gu, "|");
 }
@@ -941,6 +967,21 @@ test("the host panel shows what the platform measures, and never a zero for what
     assert.doesNotMatch(linux, /Free memory|Compressed memory/u);
 
     for (const text of [hostLoadText(), hostLoadText({ ...MAC_LOAD, platform: "unsupported" })]) {
-        assert.equal(text, "|This computer's load is not available.|".replace("'", "&#x27;"));
+        assert.match(text, /^\|This computer&#x27;s load is not available\.\|AutoDev commands running\|/u);
     }
+});
+
+test("the host panel counts the commands AutoDev is running, and never a zero it did not observe", () => {
+    const scheduler = {
+        activeExecutions: 3,
+        activeSubscribers: 4,
+        queuedRequests: 0,
+        quarantinedWorkspaces: 0,
+        executionStarts: 9,
+        joinedRequests: 1
+    };
+    assert.match(hostLoadText(MAC_LOAD, scheduler), /AutoDev commands running\|3\|AutoDev commands waiting\|0\|/u);
+    // The gateway answers for its own commands when the host's load is missing.
+    assert.match(hostLoadText(undefined, scheduler), /AutoDev commands running\|3\|/u);
+    assert.doesNotMatch(hostLoadText(MAC_LOAD), /AutoDev commands (?:running|waiting)\|0/u);
 });

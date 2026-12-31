@@ -3,11 +3,12 @@
 import type { HostObservation } from "@simulatorlife/autodev-core";
 import React from "react";
 
+import { useMcpLiveRuntime } from "../../components/mcp-live/McpLiveProjectionProvider.ts";
 import { runtimeLiveRuntime } from "../../components/runtime-live/runtime-live-projection.ts";
 import { useRuntimeLiveProjection } from "../../components/runtime-live/RuntimeLiveProjectionProvider.ts";
 import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
-import { fact, facts } from "./overview-facts.ts";
+import { count, fact, facts } from "./overview-facts.ts";
 
 const h = React.createElement;
 
@@ -39,10 +40,23 @@ function measured(label: string, observation: HostObservation, format: (value: n
 }
 
 /**
+The commands the gateway is running for agents, across every workspace. They
+are a count of requests, not a share of the load beside them: one test run can
+start many programs of its own.
+*/
+function ManagedCommandSignals(): React.JSX.Element {
+    const scheduler = useMcpLiveRuntime(null)?.commandScheduler;
+    return facts([
+        fact("AutoDev commands running", scheduler ? count(scheduler.activeExecutions) : NOT_OBSERVED_LABEL),
+        fact("AutoDev commands waiting", scheduler ? count(scheduler.queuedRequests) : NOT_OBSERVED_LABEL)
+    ]);
+}
+
+/**
 How busy the whole computer is. Every program counts, so the panel gives the
 measurements and draws no conclusion about AutoDev's own share.
 */
-export function HostLoadSignals(): React.JSX.Element {
+function HostLoad(): React.JSX.Element {
     const reading = useRuntimeLiveProjection();
     const snapshot = runtimeLiveRuntime(reading)?.hostPressure?.snapshot;
     if (!snapshot || snapshot.platform === "unsupported") {
@@ -73,4 +87,11 @@ export function HostLoadSignals(): React.JSX.Element {
         ]),
         h("p", { className: MUTED_META_CLASS }, "Covers every program on this computer, not only AutoDev.")
     );
+}
+
+/**
+The computer's load, with the commands AutoDev is running beside it.
+*/
+export function HostLoadSignals(): React.JSX.Element {
+    return h("div", { className: "flex flex-col gap-4" }, h(HostLoad), h(ManagedCommandSignals));
 }

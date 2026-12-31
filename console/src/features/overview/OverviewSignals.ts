@@ -12,6 +12,7 @@ import React from "react";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PAGE_SECTION_STACK_CLASS } from "../../components/layout/PageBody.ts";
 import { DETAIL_PANEL_CLASS, PANEL_GROUP_CLASS } from "../../components/layout/Panel.ts";
+import { McpLiveProjectionProvider } from "../../components/mcp-live/McpLiveProjectionProvider.ts";
 import { SessionIdentityLink } from "../../components/navigation/EntityLink.ts";
 import { NOT_OBSERVED_LABEL, StatusBadge, type StatusBadgeVariant } from "../../components/status/StatusBadge.ts";
 import { redactedSessionLabel } from "../../components/tables/live-session-columns.ts";
@@ -287,11 +288,12 @@ function sourceBody<T>(value: OverviewRead<T>, body: (data: T) => React.JSX.Elem
 The Overview's live signals: one section per authoritative source.
 */
 export function OverviewSignals({ data }: { readonly data: OverviewData }): React.JSX.Element {
+    const host = h(McpLiveProjectionProvider, { initial: data.mcpLiveProjection }, h(HostLoadSignals));
     return h(
         "div",
         { className: PAGE_SECTION_STACK_CLASS, "data-overview-signals": "" },
         section("live", "Active sessions", sourceBody(data.liveActivity, liveActivityBody)),
-        section("host", "This computer", h(HostLoadSignals)),
+        section("host", "This computer", host),
         section("providers", "Providers", sourceBody(data.providers, providersBody)),
         section("failures", "Recent failures", sourceBody(data.failures, failuresBody)),
         section("telemetry", "Telemetry, last 24 hours", sourceBody(data.telemetry, telemetryBody)),

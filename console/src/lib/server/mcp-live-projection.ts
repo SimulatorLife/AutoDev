@@ -53,7 +53,7 @@ function mcpLiveObservedAt(now: Date = new Date()): string {
 /**
 The observation one validated gateway response holds.
 */
-function mcpLiveReadFromRuntime(runtime: ControlApiMcpRuntimeResponse): McpLiveRead {
+export function mcpLiveReadFromRuntime(runtime: ControlApiMcpRuntimeResponse): McpLiveRead {
     return { observedAt: mcpLiveObservedAt(), runtime };
 }
 
