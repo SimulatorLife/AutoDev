@@ -1175,11 +1175,20 @@ test("OpenCLI sessions resume the verified conversation and never replay an unce
             failureClass: "rate_limit",
             model
         });
-        await assert.rejects(manager.executeTurn(request), /All eligible provider candidates.*cooling down/u);
+        let admissions = 0;
+        const onAdmission = () => {
+            admissions += 1;
+        };
+        await assert.rejects(
+            manager.executeTurn(request, undefined, undefined, undefined, onAdmission),
+            /All eligible provider candidates.*cooling down/u
+        );
         assert.equal(manager.getPinnedSession(request.sessionId), null);
         assert.equal(calls.length, 0);
+        assert.equal(admissions, 0, "a turn no provider could take was never admitted");
         COOLDOWNS.clear(provider);
-        const first = await manager.executeTurn(request);
+        const first = await manager.executeTurn(request, undefined, undefined, undefined, onAdmission);
+        assert.equal(admissions, 1);
         assert.equal(first.conversationId, "verified-chat");
         const next = await manager.promptSession(request.sessionId, "follow-up");
         assert.equal(next.conversationId, first.conversationId);

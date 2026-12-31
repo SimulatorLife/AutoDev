@@ -435,7 +435,10 @@ test("a partial worker fence stays temporarily unavailable until its matching re
             return firstProof.promise;
         });
         const ownedRequest = () => fetch(base + "/v1/acp/sessions/old-owned/prompt");
-        assert.equal(await (await ownedRequest()).text(), "previous");
+        assert.equal(
+            await (await fetch(base + "/v1/acp/sessions", { method: "POST", headers: { "x-autodev-session-id": "old-owned" } })).text(),
+            "previous"
+        );
         const initialCoordinator = ingress.admitXacpxRequest("old-coordinator", false, { readOnly: true });
         assert.ok(initialCoordinator && typeof initialCoordinator !== "symbol");
         assert.equal(initialCoordinator.generationId, "previous");
@@ -881,7 +884,7 @@ test("ingress delegates authentication and creates request IDs", async () => {
     }
 });
 
-test("ACP, provider, and MCP session affinity survives cutover and refuses lost owners", async () => {
+test("ACP and MCP session affinity survives cutover and refuses lost owners", async () => {
     const ingress = new RouterIngress({ retirementDrainTimeoutMs: 400 });
     const acpFirstServer = await worker("first");
     const acpSecondServer = await worker("second");
@@ -900,11 +903,12 @@ test("ACP, provider, and MCP session affinity survives cutover and refuses lost 
             return;
         }
         if (request.url === "/v1/acp/sessions" && request.method === "POST") {
+            const sessionId = request.headers["x-autodev-session-id"] as string;
             response.writeHead(200, {
                 "content-type": "application/json",
-                "x-autodev-session-id": "sess-alpha"
+                "x-autodev-session-id": sessionId
             });
-            response.end(JSON.stringify({ worker: "first", sessionId: "sess-alpha" }));
+            response.end(JSON.stringify({ worker: "first", sessionId }));
             return;
         }
         if (request.url === "/mcp" && request.method === "POST") {
@@ -946,8 +950,8 @@ test("ACP, provider, and MCP session affinity survives cutover and refuses lost 
         assert.equal(created.status, 200);
         assert.equal(((await created.json()) as { worker: string }).worker, "first");
 
-        const pinnedFirst = await fetch(base + "/v1/acp/sessions/sess-open/prompt");
-        assert.equal(pinnedFirst.headers.get("x-worker"), "first");
+        const pinnedFirst = await fetch(base + "/v1/acp/sessions", { method: "POST", headers: { "x-autodev-session-id": "sess-open" } });
+        assert.equal(pinnedFirst.headers.get("x-autodev-session-id"), "sess-open");
         const callerSession = { headers: { "session-id": "codex-thread" } };
         assert.equal((await fetch(base + "/status", callerSession)).headers.get("x-worker"), "first");
         const owned = ingress.activeOwnership(() => null).unrestorableSessions;
@@ -966,7 +970,7 @@ test("ACP, provider, and MCP session affinity survives cutover and refuses lost 
         const newTraffic = await fetch(base + "/");
         assert.equal(newTraffic.headers.get("x-worker"), "second");
         assert.equal((await fetch(base + "/status", callerSession)).headers.get("x-worker"), "second");
-        const newSession = await fetch(base + "/v1/acp/sessions/sess-new/prompt");
+        const newSession = await fetch(base + "/v1/acp/sessions", { method: "POST", headers: { "x-autodev-session-id": "sess-new" } });
         assert.equal(newSession.headers.get("x-worker"), "second");
 
         const cancelled = await fetch(base + "/v1/acp/sessions/sess-alpha/cancel", {

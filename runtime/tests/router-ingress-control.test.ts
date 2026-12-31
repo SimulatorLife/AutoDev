@@ -708,7 +708,12 @@ test("an unresponsive worker is replaced and drained, not killed with its delega
     const heldWorkerPort = Number(await (await fetch(base + "/hold")).text());
     // A coordinator's session stays pinned to the worker that runs its delegates.
     const coordinator = base + "/v1/acp/sessions/coordinator-watching-its-delegate/prompt";
-    assert.equal(await (await fetch(coordinator)).text(), "generation-a");
+    assert.equal(
+        await (
+            await fetch(base + "/v1/acp/sessions", { method: "POST", headers: { "x-autodev-session-id": "coordinator-watching-its-delegate" } })
+        ).text(),
+        "generation-a"
+    );
 
     const stalled = fetch(base + "/stall");
     const replaced = await waitForStatus(socket, (status) => status.activeGenerationId === "generation-a.restart-1");
@@ -1231,7 +1236,10 @@ test("an unavailable session history prevents fresh admission until writes recov
     });
 
     const existing = ingress.base + "/v1/acp/sessions/committed-owner/prompt";
-    assert.equal(await (await fetch(existing)).text(), "serving");
+    assert.equal(
+        await (await fetch(ingress.base + "/v1/acp/sessions", { method: "POST", headers: { "x-autodev-session-id": "committed-owner" } })).text(),
+        "serving"
+    );
     const historyFile = path.join(releases, "run", "router-session-affinity", "sessions.sqlite");
     assert.equal((await stat(historyFile)).mode & 0o777, 0o600);
 
@@ -1307,7 +1315,10 @@ test("an active worker crash flips readiness, restarts its release, and rollback
         assert.equal((await controlRequest(ingress.socket, "GET", "/v1/status", TOKEN)).body.rollbackGenerationId, "generation-a");
 
         const ownedSession = ingress.base + "/v1/acp/sessions/session-owned-by-crashed-worker/prompt";
-        const pinned = await fetch(ownedSession);
+        const pinned = await fetch(ingress.base + "/v1/acp/sessions", {
+            method: "POST",
+            headers: { "x-autodev-session-id": "session-owned-by-crashed-worker" }
+        });
         assert.equal(await pinned.text(), "generation-b");
 
         try {

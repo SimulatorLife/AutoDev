@@ -121,6 +121,7 @@ interface ActiveTurn {
     readonly controller: AbortController;
     readonly settled: Promise<void>;
     readonly onProgress: TurnProgressObserver | undefined;
+    readonly onAdmission: (() => void) | undefined;
     progress: XacpxTurnProgress | null;
     lastReportedAt: number;
     observedProviderUpdate: boolean;
@@ -607,6 +608,7 @@ export class XacpxSessionManager {
         // provider served the turn, and which one refused it and why.
         this.reportTurnProgress(request.sessionId, `Provider attempt: ${plan.session.provider}/${plan.session.model}`);
         let lease: ManagedTurnLease;
+        this.activeTurns.get(request.sessionId)?.onAdmission?.();
         try {
             lease = await this.policy.reserveManagedTurn(
                 plan.session,
@@ -1458,13 +1460,16 @@ export class XacpxSessionManager {
 
     /**
   Dispatch and execute one turn for a session via native ACP or an opencli
-  site, reusing pinned live sessions across follow-up turns.
+  site, reusing pinned live sessions across follow-up turns. `onAdmission` runs
+  before the first step that can hold capacity or reach a provider, so a turn
+  that fails without it left nothing behind.
   */
     async executeTurn(
         request: PlanSessionRequest,
         environment: NodeJS.ProcessEnv = process.env,
         signal?: AbortSignal,
-        onProgress?: TurnProgressObserver
+        onProgress?: TurnProgressObserver,
+        onAdmission?: () => void
     ): Promise<SessionTurnResult> {
         if (this.closingSessions.has(request.sessionId)) throw new Error("XACPX session is closing.");
         if (this.activeTurns.has(request.sessionId)) throw new ManagedTurnAdmissionDenied("session_turn_in_progress");
@@ -1474,6 +1479,7 @@ export class XacpxSessionManager {
             controller,
             settled,
             onProgress,
+            onAdmission,
             progress: null,
             lastReportedAt: 0,
             observedProviderUpdate: false

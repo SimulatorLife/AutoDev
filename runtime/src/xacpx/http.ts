@@ -37,6 +37,7 @@ import {
     startAttemptSpan,
     startLogicalRequestSpan
 } from "../router/telemetry.ts";
+import { ACP_CREATE_NOT_ADMITTED, ACP_CREATE_OUTCOME_HEADER, ACP_SESSION_ID_HEADER } from "../shared/acp-http-affinity.ts";
 import { authorizeControlApiRequest } from "../shared/control-api-authorization.ts";
 import { readHttpRequestBody } from "../shared/http-request-body.ts";
 import { workspaceTelemetryKey } from "../telemetry/otel-resource-context.ts";
@@ -129,6 +130,15 @@ async function handleSessionsCollection(request: IncomingMessage, response: Serv
         return;
     }
     try {
+        const rawSessionId = request.headers[ACP_SESSION_ID_HEADER];
+        const sessionId = (Array.isArray(rawSessionId) ? rawSessionId[0] : rawSessionId)?.trim();
+        // The receipt says this request created nothing. It is withdrawn before
+        // the first step that can hold capacity or reach a provider, and never
+        // offered for a session this worker already owns.
+        if (sessionId && !manager.getPinnedSession(sessionId)) {
+            response.setHeader(ACP_SESSION_ID_HEADER, sessionId);
+            response.setHeader(ACP_CREATE_OUTCOME_HEADER, ACP_CREATE_NOT_ADMITTED);
+        }
         const body = await readJsonObject(request, response);
         if (Object.hasOwn(body, "sessionId")) {
             writeJson(response, 400, {
@@ -138,8 +148,6 @@ async function handleSessionsCollection(request: IncomingMessage, response: Serv
         }
         const rootRoutingIntent = readRootRoutingIntent(request, response, body);
         if (rootRoutingIntent === false) return;
-        const rawSessionId = request.headers["x-autodev-session-id"];
-        const sessionId = (Array.isArray(rawSessionId) ? rawSessionId[0] : rawSessionId)?.trim();
         if (rootRoutingIntent && sessionId && manager.getPinnedSession(sessionId)) {
             writeJson(response, 409, { error: "Root routing intent applies only to new root admissions; use the existing session's prompt route." });
             return;
@@ -171,9 +179,12 @@ async function handleSessionsCollection(request: IncomingMessage, response: Serv
             ...(parentSessionId && { parentSessionId }),
             ...(rootRoutingIntent && { rootRoutingIntent })
         };
-        const result = await manager.executeTurn(planRequest);
+        const result = await manager.executeTurn(planRequest, undefined, undefined, undefined, () => {
+            response.removeHeader(ACP_CREATE_OUTCOME_HEADER);
+            response.removeHeader(ACP_SESSION_ID_HEADER);
+        });
         writeJson(response, 200, result, {
-            "x-autodev-session-id": result.session.sessionId
+            [ACP_SESSION_ID_HEADER]: result.session.sessionId
         });
     } catch (error) {
         writeJson(response, 400, { error: errorMessage(error) });
@@ -453,7 +464,7 @@ export async function didHandleAcpRoute(
             closed ? 200 : 404,
             { sessionId, closed },
             {
-                "x-autodev-session-id": sessionId,
+                [ACP_SESSION_ID_HEADER]: sessionId,
                 "x-autodev-session-ended": "1"
             }
         );

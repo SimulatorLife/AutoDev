@@ -3,6 +3,7 @@ import { realpathSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type IncomingMessage, request as httpRequest, type Server, type ServerResponse } from "node:http";
 import path from "node:path";
 
+import { ACP_CREATE_NOT_ADMITTED, ACP_CREATE_OUTCOME_HEADER, ACP_SESSION_ID_HEADER } from "../shared/acp-http-affinity.ts";
 import { createSerialQueue } from "../shared/serial-queue.ts";
 import { isControlApiPath } from "./control-plane-config.ts";
 import type { IngressAdmission } from "./ingress-maintenance.ts";
@@ -154,10 +155,21 @@ function xacpxAffinityKey(coordinatorSession: string): string {
 
 const ACP_SESSION_PATH_PATTERN = /^\/v1\/acp\/sessions\/([^/]+)(?:\/(?:prompt|cancel))?$/u;
 
+interface SessionClaim {
+    readonly generationId: string;
+    revision: number;
+    // Only the initiating create can forget this claim on a definite
+    // pre-admission rejection. Another create invalidates it.
+    isProvisionalAcpCreate?: true;
+}
+
 interface SessionAffinity {
     key: string;
     endsSession: boolean;
     isMcp?: boolean;
+    isAcpCreation?: boolean;
+    claim?: SessionClaim;
+    claimRevision?: number;
 }
 
 function writeAffinityFailure(response: ServerResponse, failure: SessionAffinityFailure, isMcp: boolean): void {
@@ -205,9 +217,9 @@ names the caller's own session pins nothing.
 function extractSessionAffinity(request: IncomingMessage, headers: IncomingHttpHeaders): SessionAffinity | null {
     const pathname = requestPathname(request.url);
     if (pathname === "/v1/acp/sessions" && request.method === "POST") {
-        const id = headerValue(headers, "x-autodev-session-id") ?? randomUUID();
-        headers["x-autodev-session-id"] = id;
-        return { key: `acp:${id}`, endsSession: false };
+        const id = headerValue(headers, ACP_SESSION_ID_HEADER) ?? randomUUID();
+        headers[ACP_SESSION_ID_HEADER] = id;
+        return { key: `acp:${id}`, endsSession: false, isAcpCreation: true };
     }
     const acpMatch = ACP_SESSION_PATH_PATTERN.exec(pathname);
     if (acpMatch) {
@@ -256,7 +268,7 @@ request handling, Control API authorization and provider telemetry.
 */
 export class RouterIngress {
     private readonly generations = new Map<string, Generation>();
-    private readonly sessionGenerations = new Map<string, string>();
+    private readonly sessionGenerations = new Map<string, SessionClaim>();
     private sessionHistory?: SessionAffinityHistory;
     private active: Generation | null = null;
     private admission: IngressAdmission = "open";
@@ -512,7 +524,7 @@ export class RouterIngress {
     }
 
     private unpinSession(generation: Generation, key: string): void {
-        if (this.sessionGenerations.get(key) === generation.endpoint.id) {
+        if (this.sessionGenerations.get(key)?.generationId === generation.endpoint.id) {
             if (!key.startsWith(MCP_SESSION_KEY_PREFIX)) {
                 this.sessionHistory?.forget(key);
             }
@@ -523,12 +535,12 @@ export class RouterIngress {
 
     private pinSession(generation: Generation, key: string): boolean {
         if (generation.retirementProof === "confirmed" || generation.isRetirementForced || generation.state === "retired") return false;
-        const previousId = this.sessionGenerations.get(key);
+        const previousId = this.sessionGenerations.get(key)?.generationId;
         if (previousId) return previousId === generation.endpoint.id;
         if (this.sessionHistory && !key.startsWith(MCP_SESSION_KEY_PREFIX) && !this.sessionHistory.claim(key)) {
             return false;
         }
-        this.sessionGenerations.set(key, generation.endpoint.id);
+        this.sessionGenerations.set(key, { generationId: generation.endpoint.id, revision: 0 });
         generation.sessions.add(key);
         return true;
     }
@@ -536,22 +548,40 @@ export class RouterIngress {
     private resolveTargetGeneration(affinity: SessionAffinity | null): Generation | SessionAffinityFailure | null {
         const target = this.active;
         if (!affinity) return target;
-        const pinnedId = this.sessionGenerations.get(affinity.key);
-        if (pinnedId) {
-            const pinned = this.generations.get(pinnedId);
+        const claim = this.sessionGenerations.get(affinity.key);
+        if (claim) {
+            const pinned = this.generations.get(claim.generationId);
             if (!pinned || pinned.state === "retired" || pinned.retirementProof === "confirmed" || pinned.isRetirementForced)
                 return SESSION_GENERATION_LOST;
             // No fresh old-affinity request may cross a conditional fence in
             // flight. Refuse before forwarding, retaining its exact affinity
             // and making a busy probe retryable rather than losing the owner.
             if (pinned.isRetirementProbePending || pinned.retirementProof === "worker_fenced") return SESSION_RETIREMENT_PENDING;
+            // Another create can have used the same provisional owner even if
+            // its result is unknown, so the first may no longer forget it. No
+            // other request can create a session, so none disturbs the claim.
+            if (affinity.isAcpCreation) {
+                delete claim.isProvisionalAcpCreate;
+                claim.revision++;
+            }
+            affinity.claim = claim;
+            affinity.claimRevision = claim.revision;
             return pinned;
         }
         // MCP IDs are assigned by the worker and captured on its response.
         if (affinity.isMcp) return SESSION_GENERATION_LOST;
         try {
-            if (target && !affinity.endsSession) {
-                return this.pinSession(target, affinity.key) ? target : SESSION_GENERATION_LOST;
+            // ACP item/prompt/cancel routes cannot create a session. Preserve
+            // a durable lost owner's refusal; otherwise let the active worker
+            // answer the lookup/error without manufacturing an affinity.
+            const mayCreate = !affinity.key.startsWith("acp:") || affinity.isAcpCreation;
+            if (mayCreate && target && !affinity.endsSession) {
+                if (!this.pinSession(target, affinity.key)) return SESSION_GENERATION_LOST;
+                const created = this.sessionGenerations.get(affinity.key)!;
+                affinity.claim = created;
+                affinity.claimRevision = created.revision;
+                if (affinity.isAcpCreation) created.isProvisionalAcpCreate = true;
+                return target;
             }
             return this.sessionHistory?.has(affinity.key) ? SESSION_GENERATION_LOST : target;
         } catch {
@@ -559,32 +589,57 @@ export class RouterIngress {
         }
     }
 
+    private hasExactClaim(affinity: SessionAffinity): boolean {
+        return (
+            affinity.claim !== undefined &&
+            this.sessionGenerations.get(affinity.key) === affinity.claim &&
+            affinity.claimRevision === affinity.claim.revision
+        );
+    }
+
+    private settleAcpCreation(
+        generation: Generation,
+        affinity: SessionAffinity,
+        upstreamHeaders: IncomingHttpHeaders,
+        statusCode: number
+    ): SessionAffinityFailure | null {
+        const responseId = headerValue(upstreamHeaders, ACP_SESSION_ID_HEADER);
+        const isExactId = responseId !== null && affinity.key === `acp:${responseId}`;
+        const isPreAdmissionRejection =
+            isExactId && statusCode >= 400 && statusCode < 500 && headerValue(upstreamHeaders, ACP_CREATE_OUTCOME_HEADER) === ACP_CREATE_NOT_ADMITTED;
+        // Never import a different response ID or treat an ordinary 400,
+        // disconnect, legacy worker or uncertain execution as non-admission.
+        if (this.hasExactClaim(affinity) && affinity.claim?.isProvisionalAcpCreate) {
+            if (isPreAdmissionRejection) this.unpinSession(generation, affinity.key);
+            else delete affinity.claim.isProvisionalAcpCreate;
+        }
+        return responseId === null || isExactId ? null : SESSION_AFFINITY_UNAVAILABLE;
+    }
+
     private captureResponseSessionAffinity(
         generation: Generation,
         requestAffinity: SessionAffinity | null,
         upstreamHeaders: IncomingHttpHeaders,
-        statusCode: number,
-        pathname: string
+        statusCode: number
     ): SessionAffinityFailure | null {
-        const responseKeys: string[] = [];
-        const autodevId = headerValue(upstreamHeaders, "x-autodev-session-id");
-        if (autodevId && pathname.startsWith("/v1/acp/sessions")) responseKeys.push(`acp:${autodevId}`);
-        const mcpId = headerValue(upstreamHeaders, "mcp-session-id");
-        if (mcpId) responseKeys.push(MCP_SESSION_KEY_PREFIX + mcpId);
-
-        const ended =
-            headerValue(upstreamHeaders, "x-autodev-session-ended") === "1" ||
-            (statusCode >= 200 && statusCode < 300 && requestAffinity?.endsSession);
-
         try {
-            if (ended) {
-                if (requestAffinity) this.unpinSession(generation, requestAffinity.key);
-                for (const key of responseKeys) this.unpinSession(generation, key);
-            } else {
-                for (const key of responseKeys) {
-                    if (!this.pinSession(generation, key)) return SESSION_GENERATION_LOST;
-                }
+            if (requestAffinity?.isAcpCreation) {
+                return this.settleAcpCreation(generation, requestAffinity, upstreamHeaders, statusCode);
             }
+            const ended =
+                (requestAffinity?.endsSession && statusCode >= 200 && statusCode < 300) ||
+                (requestAffinity?.key.startsWith("acp:") &&
+                    requestAffinity.endsSession &&
+                    headerValue(upstreamHeaders, ACP_SESSION_ID_HEADER) === requestAffinity.key.slice(4) &&
+                    headerValue(upstreamHeaders, "x-autodev-session-ended") === "1");
+            if (ended) {
+                // A late DELETE of an unknown session cannot forget another
+                // request's newly acquired owner for the same caller ID.
+                if (requestAffinity && this.hasExactClaim(requestAffinity)) this.unpinSession(generation, requestAffinity.key);
+                return null;
+            }
+            const mcpId = headerValue(upstreamHeaders, "mcp-session-id");
+            if (mcpId && !this.pinSession(generation, MCP_SESSION_KEY_PREFIX + mcpId)) return SESSION_GENERATION_LOST;
         } catch {
             return SESSION_AFFINITY_UNAVAILABLE;
         }
@@ -628,7 +683,7 @@ export class RouterIngress {
         if (!hasEvidence) return input.generation;
         const active = this.active;
         if (!active || active.state !== "active") return input.generation;
-        this.sessionGenerations.set(input.key, active.endpoint.id);
+        this.sessionGenerations.set(input.key, { generationId: active.endpoint.id, revision: 0 });
         active.sessions.add(input.key);
         return active;
     }
@@ -673,6 +728,8 @@ export class RouterIngress {
             return;
         }
         const headers = endToEndHeaders(request.headers);
+        // Worker-only receipt vocabulary must not arrive from the caller.
+        delete headers[ACP_CREATE_OUTCOME_HEADER];
         const affinity = extractSessionAffinity(request, headers);
         if (!this.isAdmitting(affinity?.key ?? null)) {
             writeAffinityFailure(response, INGRESS_MAINTENANCE, false);
@@ -702,7 +759,6 @@ export class RouterIngress {
             response.end(JSON.stringify({ error: { code: "router_generation_unavailable" } }));
             return;
         }
-        const pathname = requestPathname(request.url);
         const requestIdHeader = headers["x-request-id"];
         const requestId = typeof requestIdHeader === "string" ? requestIdHeader : randomUUID();
         headers["x-request-id"] = requestId;
@@ -721,13 +777,14 @@ export class RouterIngress {
                     return;
                 }
                 const statusCode = upstream.statusCode ?? 502;
-                const failure = this.captureResponseSessionAffinity(generation, requestAffinity, upstream.headers, statusCode, pathname);
+                const failure = this.captureResponseSessionAffinity(generation, requestAffinity, upstream.headers, statusCode);
                 if (failure) {
                     upstream.destroy();
                     writeAffinityFailure(response, failure, requestAffinity?.isMcp === true);
                     return;
                 }
                 const responseHeaders = endToEndHeaders(upstream.headers);
+                delete responseHeaders[ACP_CREATE_OUTCOME_HEADER];
                 response.writeHead(statusCode, responseHeaders);
                 upstream.pipe(response);
                 upstream.once("end", () => {
@@ -1007,7 +1064,7 @@ export class RouterIngress {
   Operator management must use the existing owner, never create affinity.
   */
     admitXacpxOwnerControl(coordinatorSession: string): GenerationRequestAdmission | null {
-        const id = this.sessionGenerations.get(xacpxAffinityKey(coordinatorSession));
+        const id = this.sessionGenerations.get(xacpxAffinityKey(coordinatorSession))?.generationId;
         const generation = id ? this.generations.get(id) : undefined;
         return generation &&
             generation.state !== "retired" &&
@@ -1044,7 +1101,7 @@ export class RouterIngress {
         try {
             const registeredWorkspace = request?.registrationWorkspace;
             const workspace = registeredWorkspace && path.isAbsolute(registeredWorkspace) ? realpathSync(registeredWorkspace) : undefined;
-            const pinnedId = key ? this.sessionGenerations.get(key) : undefined;
+            const pinnedId = key ? this.sessionGenerations.get(key)?.generationId : undefined;
             const pinned = pinnedId ? this.generations.get(pinnedId) : undefined;
             // When no worker generation is live and this coordinator has no live
             // pinned generation, surface ORCHESTRATION_UNAVAILABLE rather than
