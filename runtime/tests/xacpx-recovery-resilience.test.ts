@@ -55,6 +55,7 @@ import {
     findCoordinatorForPeerRequest,
     listCoordinatorJournals,
     openXacpxCoordinatorJournal,
+    readXacpxCheckpointSuccession,
     readXacpxCoordinatorCheckpoint,
     reconcileUnleasedCoordinatorJournals
 } from "../src/xacpx/coordinator-journal.ts";
@@ -859,6 +860,81 @@ test("scoped autonomous recovery isolates unresolved paths, preserves healthy pe
     } finally {
         await ipc.close();
         await manager.closeAllSessions();
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("idle workers settle on request, running ones are untouched, and a finally failed one passes to the successor", async () => {
+    const root = makeTemporaryRoot("autodev-settle-idle-");
+    const journalDirectory = path.join(root, "journal");
+    const socketPath = path.join(root, "ipc.sock");
+    COOLDOWNS.clear("copilot");
+    const held = Promise.withResolvers<void>();
+    const scripted = createScriptedAcpTransport(async (prompt) => {
+        if (prompt.includes("HOLD")) await held.promise;
+        return { text: "done", failClose: prompt.includes("FAIL_CLEANUP") };
+    });
+    const manager = new XacpxSessionManager({ policy: makeSubagentPolicy(["copilot"]), acpTransportFactory: scripted.factory });
+    const ipc = await startXacpxOrchestrationIpcServer({
+        socketPath,
+        manager,
+        authorizedWorkspaceRoot: root,
+        coordinatorJournalDirectory: journalDirectory,
+        repositoryRoot: REPO_ROOT
+    });
+    const delegate = (session: string, task: string, isParallel = false) =>
+        rpcOk<{ taskId: string; workerSession: string }>(socketPath, "delegate.request", {
+            sourceHandle: session,
+            targetAgent: "worker",
+            cwd: root,
+            parallel: isParallel,
+            task,
+            executionContext: issueTestDelegationContext(session, root)
+        });
+    const finish = async (session: string, taskId: string) =>
+        (await rpcOk<{ task: { status: string } }>(socketPath, "task.watch", { coordinatorSession: session, taskId, timeoutMs: 5000 })).task.status;
+    const succession = (session: string) => readXacpxCheckpointSuccession(journalDirectory, session);
+    try {
+        for (const coordinatorSession of ["finished", "busy", "uncertain"])
+            await rpcOk(socketPath, "coordinator.register_external", { coordinatorSession, workspace: root });
+        const finished = await delegate("finished", "WORK");
+        assert.equal(await finish("finished", finished.taskId), "completed");
+        assert.equal(succession("finished"), "settling", "a worker kept for follow-ups never ends by itself");
+        const busy = await delegate("busy", "HOLD");
+        const healthy = await delegate("uncertain", "WORK");
+        assert.equal(await finish("uncertain", healthy.taskId), "completed");
+        const broken = await delegate("uncertain", "FAIL_CLEANUP", true);
+        assert.equal(await finish("uncertain", broken.taskId), "failed");
+
+        await ipc.settleIdleCoordinators();
+        assert.equal(succession("finished"), "restorable");
+        assert.equal(manager.getPinnedSession(finished.workerSession), null);
+        assert.equal(succession("busy"), "settling");
+        assert.ok(manager.getPinnedSession(busy.workerSession));
+        assert.equal(manager.getPinnedSession(healthy.workerSession), null, "an uncertain sibling does not hold back a healthy idle worker");
+        assert.equal(succession("uncertain"), "settling", "the supervisor may still write its receipt");
+        held.resolve();
+        assert.equal(await finish("busy", busy.taskId), "completed");
+
+        const { blockingScopes } = ipc.operatorRecovery({ action: "inspect", coordinatorSession: "uncertain", workspace: root }) as {
+            blockingScopes: Array<{ ticketId: string }>;
+        };
+        assert.equal(blockingScopes.length, 1);
+        const receipt = `executor-${blockingScopes[0]!.ticketId}.receipt`;
+        const directory = readdirSync(journalDirectory).find((entry) => existsSync(path.join(journalDirectory, entry, receipt)))!;
+        assert.equal(manager.hasOutstandingOperations(ipc.isRecoveryInherited), true);
+        appendFileSync(path.join(journalDirectory, directory, receipt), "failed=termination_failed\n");
+        assert.equal(succession("uncertain"), "inherited");
+        assert.equal(manager.hasOutstandingOperations(ipc.isRecoveryInherited), false);
+        assert.equal(ipc.hasOutstandingOperations(), false, "a hold only an operator can end must not keep this process forever");
+
+        const next = await delegate("finished", "MORE");
+        assert.equal(await finish("finished", next.taskId), "completed", "a settled coordinator takes new work when the drain is abandoned");
+    } finally {
+        held.resolve();
+        await ipc.close();
+        // The broken worker's transport refuses to close by design.
+        await Promise.allSettled([manager.closeAllSessions()]);
         rmSync(root, { recursive: true, force: true });
     }
 });

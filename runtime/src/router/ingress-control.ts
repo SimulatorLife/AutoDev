@@ -43,8 +43,8 @@ import { isWindowsNamedPipePath, resolveXacpxWorkerSocketPath } from "../shared/
 import {
     findCoordinatorForPeerRequest,
     hasXacpxCoordinatorJournal,
-    isXacpxCheckpointRestorable,
     lastOperatorExecutorReconciliationAt,
+    readXacpxCheckpointSuccession,
     XACPX_COORDINATOR_JOURNAL_ENV,
     xacpxCheckpointRequiredVersion,
     xacpxCoordinatorJournalDirectory
@@ -64,7 +64,8 @@ import {
     WORKER_RETIREMENT_PROTOCOL,
     WORKER_RETIREMENT_RELEASE,
     WORKER_RETIREMENT_RELEASE_RESULT,
-    WORKER_RETIREMENT_RESULT
+    WORKER_RETIREMENT_RESULT,
+    WORKER_SETTLE_IDLE_COORDINATORS
 } from "./worker-retirement.ts";
 import { XacpxOrchestrationSocketRouter } from "./xacpx-ipc-proxy.ts";
 
@@ -856,6 +857,13 @@ export class RouterIngressSupervisor {
                 if (admission === "owned_only") this.suspendRecovery();
             },
             blockers: () => this.maintenanceBlockers(),
+            settleIdle: () => {
+                const activeId = this.ingress.getStatus().activeGenerationId;
+                const worker = activeId ? this.workers.get(activeId) : undefined;
+                // The coordinator's own checkpoint is the answer; a message
+                // that is lost is sent again by the next commit.
+                if (worker?.connected) worker.send({ type: WORKER_SETTLE_IDLE_COORDINATORS, generationId: activeId }, () => {});
+            },
             close: async () => {
                 this.ingress.endObservations();
                 const activeId = this.ingress.getStatus().activeGenerationId;
@@ -906,11 +914,14 @@ export class RouterIngressSupervisor {
         for (const id of this.workers.keys()) if (id !== activeId && known.has(id)) add("generation_retiring", 1, id);
 
         const owned = this.ingress.activeOwnership((session) =>
-            hasXacpxCoordinatorJournal(this.xacpxJournalDirectory, session) ? isXacpxCheckpointRestorable(this.xacpxJournalDirectory, session) : null
+            hasXacpxCoordinatorJournal(this.xacpxJournalDirectory, session)
+                ? readXacpxCheckpointSuccession(this.xacpxJournalDirectory, session)
+                : null
         );
         add("http_requests", owned.requests);
         add("delegated_executions", owned.activeExecutions);
         for (const [kind, count] of owned.unrestorableSessions) add("session_affinity", count, kind, false);
+        for (const [session, { isSettling }] of owned.heldCoordinators) add("xacpx_coordinator", 1, session, isSettling);
         if (activeId && !this.workerFences.has(activeId)) add("worker_protocol_unsupported", 1, activeId, false);
 
         const allocations = this.sharedStateServer?.outstandingAllocations() ?? null;

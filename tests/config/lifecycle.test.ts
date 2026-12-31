@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 
 import { type CommandResult, LaunchdClient, LaunchdError } from "@simulatorlife/autodev-runtime/platform/launchd";
@@ -83,6 +86,40 @@ test("bootout throws when the job is still loaded after the bounded wait, so no 
     );
     assert.deepEqual(sleeps, [25, 25, 25]);
     assert.equal(calls.filter((arguments_) => arguments_[0] === "bootout").length, 1, "bootout is issued once and then polled for completion");
+});
+
+test("an installation never unloads or disables a job that another home's launch agent started", (t) => {
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-launchd-home-"));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const plist = (home: string) => path.join(root, home, "Library", "LaunchAgents", "com.autodev.router.plist");
+    for (const home of ["mine", "theirs"]) {
+        mkdirSync(path.dirname(plist(home)), { recursive: true });
+        writeFileSync(plist(home), "");
+    }
+    const unload = (loadedFrom: string, action: "bootout" | "disable") => {
+        let isLoaded = true;
+        const changes: string[] = [];
+        const client = new LaunchdClient({
+            runner: (_command, [verb = ""]) => {
+                if (verb !== "print") changes.push(verb);
+                if (verb === "bootout") isLoaded = false;
+                return {
+                    stdout: `gui/501/com.autodev.router = {\n\tpath = ${loadedFrom}\n}`,
+                    stderr: "",
+                    status: verb !== "print" || isLoaded ? 0 : 113
+                };
+            },
+            uid: 501,
+            home: path.join(root, "mine")
+        });
+        client[action]("com.autodev.router");
+        return changes;
+    };
+    for (const action of ["bootout", "disable"] as const) {
+        assert.throws(() => unload(plist("theirs"), action), /belongs to another installation .*theirs.*left running/u);
+        assert.deepEqual(unload(plist("mine"), action), [action]);
+        assert.deepEqual(unload(plist("removed"), action), [action], "a job whose home is gone belongs to nobody");
+    }
 });
 
 test("bootout of a job that is not loaded is a no-op", () => {

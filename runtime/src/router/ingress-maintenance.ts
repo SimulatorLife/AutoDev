@@ -51,6 +51,11 @@ export interface IngressMaintenanceOwners {
     */
     blockers(): readonly IngressMaintenanceBlocker[];
     /**
+    Start closing what is finished but still held open for reuse. Asked again
+    by every commit that finds nothing else in the way.
+    */
+    settleIdle(): void;
+    /**
     Conditionally fence every live worker and the shared allocation owner.
     `false` certifies nothing, and may leave a fence that `reopen` must release.
     */
@@ -141,6 +146,17 @@ export class IngressMaintenance {
             return;
         }
         void this.end(transaction);
+    }
+
+    /**
+    Begin the proof once nothing blocks it. Idle workers are given up only for
+    a drain that nothing else holds.
+    */
+    private advanceDrain(transaction: Transaction): void {
+        if (transaction.state !== "draining") return;
+        const blockers = this.owners.blockers();
+        if (blockers.length === 0) transaction.committing = this.attemptCommit(transaction);
+        else if (blockers.every(({ kind, isSettling }) => kind === "xacpx_coordinator" && isSettling)) this.owners.settleIdle();
     }
 
     /**
@@ -235,9 +251,7 @@ export class IngressMaintenance {
         const transaction = this.current(request);
         if (!this.isLive(transaction)) throw new MaintenanceRefusedError("maintenance_not_prepared");
         this.renew(transaction, leaseMs);
-        if (transaction.state === "draining" && this.owners.blockers().length === 0) {
-            transaction.committing = this.attemptCommit(transaction);
-        }
+        this.advanceDrain(transaction);
         if (transaction.state === "committing") await transaction.committing;
         // A delayed result must never describe another caller's committed lease.
         if (this.transaction && this.transaction !== transaction) throw new MaintenanceRefusedError("maintenance_not_prepared");

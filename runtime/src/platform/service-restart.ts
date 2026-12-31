@@ -502,20 +502,27 @@ const RESTART_REQUIRED = "restart-required";
 /**
 Compare verified immutable ingress code, not worker generation IDs.
 */
-export async function doesIngressReleaseNeedReplacement(
+export function doesIngressReleaseNeedReplacement(
     status: IngressStatusResponse,
     publication: RuntimeWorkerRelease,
     publishedTree: RuntimeSourceTree
 ): Promise<boolean> {
+    if (status.ingressReleaseName === publication.name) return Promise.resolve(false);
+    return doesServingIngressDiffer(status, path.dirname(publication.directory), publishedTree);
+}
+
+/**
+Whether the serving ingress runs other code than `tree` would give it. `root`
+holds the published releases; `tree` need not be published yet.
+*/
+export async function doesServingIngressDiffer(status: IngressStatusResponse, root: string, tree: RuntimeSourceTree): Promise<boolean> {
     const running = status.ingressReleaseName;
     if (!running) return true; // migrate an owned ingress with no release identity
-    if (running === publication.name) return false;
     if (!isRuntimeSourceGenerationName(running)) throw new Error("Invalid serving ingress release identity.");
-    const root = path.dirname(publication.directory);
     const release = await resolveRuntimeWorkerRelease(root, path.join(root, running, RUNTIME_WORKER_ENTRY));
     if (release.name !== running) throw new Error("Serving ingress release identity changed.");
     const runningTree = await readVerifiedRuntimeRelease(release);
-    return ingressRuntimeFingerprint(runningTree) !== ingressRuntimeFingerprint(publishedTree);
+    return ingressRuntimeFingerprint(runningTree) !== ingressRuntimeFingerprint(tree);
 }
 
 /**

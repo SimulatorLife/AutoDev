@@ -1176,7 +1176,7 @@ export function materializeInstallation(options: MaterializeOptions): void {
         prompts = path.join(options.codexHome, "prompts"),
         userSkills = userSkillDirectories(options.home),
         skillsRoot = path.join(options.repositoryRoot, ".rulesync", "skills");
-    const launchd = new LaunchdClient();
+    const launchd = new LaunchdClient({ home: options.home });
     bootoutObsoleteLaunchLabels(launchd);
     removeObsoleteRuntimeArtifacts(options.codexHome, options.home, hooks);
     removeCheckoutNodeModulesLink(options.codexHome);

@@ -10,12 +10,32 @@ import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { errorMessage } from "../shared/error-message.ts";
 import {
     INGRESS_MAINTENANCE_PROTOCOL_VERSION,
+    type IngressMaintenanceBlocker,
     type IngressMaintenanceStatus,
     type requestIngressMaintenance
 } from "../shared/router-ingress-client.ts";
 
+/**
+How long a replacement waits for work that is still running. Admission stays
+open meanwhile, so waiting costs the running service nothing.
+*/
+export const RUNNING_WORK_WAIT_MS = 600_000;
+const RUNNING_WORK_POLL_MS = 5000;
 const DRAIN_WAIT_MS = 30_000;
 const DRAIN_POLL_MS = 1000;
+
+/**
+Owners that can outlast a closed admission by minutes. Everything else either
+ends within the drain itself or is closed by it.
+*/
+const LONG_RUNNING_KINDS: ReadonlySet<IngressMaintenanceBlocker["kind"]> = new Set([
+    "worker_starting",
+    "worker_recovering",
+    "generation_retiring",
+    "delegated_executions",
+    "managed_turns",
+    "subagent_slots"
+]);
 
 export interface RouterMaintenanceControl {
     /**
@@ -42,25 +62,86 @@ export interface ServiceDrainLease {
 
 export type ServiceDrainOutcome = { readonly lease: ServiceDrainLease } | { readonly refusal: string };
 
-function describeBlockers(status: IngressMaintenanceStatus): string {
-    return status.blockers.map(({ kind, count, detail }) => `${count} ${kind}${detail ? ` (${detail})` : ""}`).join(", ");
+function describeBlockers(blockers: readonly IngressMaintenanceBlocker[]): string {
+    return blockers.map(({ kind, count, detail }) => `${count} ${kind}${detail ? ` (${detail})` : ""}`).join(", ");
+}
+
+/**
+What ends each owner that does not end by itself.
+*/
+const UNSETTLING_REMEDIES: Partial<Record<IngressMaintenanceBlocker["kind"], string>> = {
+    session_affinity: "close the open client sessions where they were started",
+    xacpx_coordinator:
+        "run `autodev xacpx list` to find each named coordinator's workspace, then `autodev xacpx inspect <coordinator> <workspace>` for the evidence it needs"
+};
+
+/**
+Why this work rules a replacement out however long it waits, or null.
+*/
+export function unsettlingRefusal(status: IngressMaintenanceStatus): string | null {
+    const unsettling = status.blockers.filter((blocker) => !blocker.isSettling);
+    if (unsettling.length === 0) return null;
+    const remedies = new Set(unsettling.flatMap(({ kind }) => UNSETTLING_REMEDIES[kind] ?? []));
+    return `owned work would be lost and does not end by itself: ${describeBlockers(unsettling)}${remedies.size > 0 ? `; ${[...remedies].join("; ")}` : ""}`;
+}
+
+/**
+The work a replacement would first have to wait for, or null when none runs.
+*/
+export function runningWork(status: IngressMaintenanceStatus): string | null {
+    const running = status.blockers.filter(({ kind }) => LONG_RUNNING_KINDS.has(kind));
+    return running.length > 0 ? describeBlockers(running) : null;
+}
+
+type SettledObservation = { readonly observed: IngressMaintenanceStatus } | { readonly refusal: string };
+
+/**
+Wait, with admission open, until no long-running work is left.
+*/
+function awaitRunningWork(control: RouterMaintenanceControl, now: () => number): Promise<SettledObservation> {
+    const deadline = now() + RUNNING_WORK_WAIT_MS;
+    let reported: string | null = null;
+    let hasAnswered = false;
+    // Each observation decides whether another one is needed.
+    const observe = async (): Promise<SettledObservation> => {
+        const observed = await control.query();
+        // A busy host can lose one answer of many; only a first silence, or a
+        // lasting one, says that this ingress cannot be asked.
+        if (!observed && hasAnswered && now() < deadline) {
+            await control.sleep(RUNNING_WORK_POLL_MS);
+            return observe();
+        }
+        if (!observed || observed.protocolVersion !== INGRESS_MAINTENANCE_PROTOCOL_VERSION || !observed.challenge)
+            return { refusal: "the running ingress offers no verifiable maintenance drain" };
+        hasAnswered = true;
+        if (observed.state !== "open") return { refusal: "the running ingress already has a maintenance transaction" };
+        const refusal = unsettlingRefusal(observed);
+        if (refusal) return { refusal };
+        const running = runningWork(observed);
+        if (!running) return { observed };
+        if (now() >= deadline) return { refusal: `owned work is still running: ${running}` };
+        if (running !== reported) {
+            writeErrorLine(`Waiting up to ${RUNNING_WORK_WAIT_MS / 60_000} minutes for running Router work to finish: ${running}.`);
+            reported = running;
+        }
+        await control.sleep(RUNNING_WORK_POLL_MS);
+        return observe();
+    };
+    return observe();
 }
 
 /**
 Drain the ingress and return its committed lease, or say why it was refused.
 
-Owned work that never settles by itself refuses before admission is touched,
-so an install that cannot succeed does not turn new work away while it waits.
+Admission is closed only once nothing long-running is left, and never for work
+that does not settle by itself, so a replacement that cannot succeed turns no
+new work away.
 */
 export async function drainRouterIngress(control: RouterMaintenanceControl): Promise<ServiceDrainOutcome> {
     const now = control.now ?? (() => performance.now());
-    const observed = await control.query();
-    if (!observed || observed.protocolVersion !== INGRESS_MAINTENANCE_PROTOCOL_VERSION || !observed.challenge)
-        return { refusal: "the running ingress offers no verifiable maintenance drain" };
-    if (observed.state !== "open") return { refusal: "the running ingress already has a maintenance transaction" };
-    if (observed.blockers.some((blocker) => !blocker.isSettling)) {
-        return { refusal: `owned work would be lost: ${describeBlockers(observed)}` };
-    }
+    const settled = await awaitRunningWork(control, now);
+    if ("refusal" in settled) return settled;
+    const { observed } = settled;
     const request = { incarnation: observed.incarnation.id, challenge: observed.challenge, nonce: randomUUID() };
     const isSameTransaction = (status: IngressMaintenanceStatus): boolean =>
         status.protocolVersion === INGRESS_MAINTENANCE_PROTOCOL_VERSION &&
@@ -97,9 +178,10 @@ export async function drainRouterIngress(control: RouterMaintenanceControl): Pro
         const status = await control.request("commit", request);
         if (!isSameTransaction(status)) throw new Error("Router ingress maintenance challenge changed before commit.");
         if (isCommitted(status)) return { lease };
-        if ((status.expiresInMs ?? 0) <= 0 || now() >= deadline || status.blockers.some((blocker) => !blocker.isSettling)) {
+        const unsettling = unsettlingRefusal(status);
+        if (unsettling || (status.expiresInMs ?? 0) <= 0 || now() >= deadline) {
             await release();
-            return { refusal: `owned work did not settle: ${describeBlockers(status) || status.state}` };
+            return { refusal: unsettling ?? `owned work did not settle: ${describeBlockers(status.blockers) || status.state}` };
         }
         await control.sleep(DRAIN_POLL_MS);
         return attempt();

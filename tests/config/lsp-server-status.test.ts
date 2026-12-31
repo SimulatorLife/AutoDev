@@ -491,8 +491,11 @@ test(
                     return { isError: result?.isError === true, payload: JSON.parse(result?.content?.[0]?.text ?? "") as Record<string, any> };
                 };
                 const paths = (items: readonly { readonly path: string }[]) => new Set(items.map((item) => item.path));
-                const references = async () =>
-                    paths((await call("lsp_find_references", { file_path: header, line: 1, column: 6 })).payload.references);
+                const references = async () => {
+                    const { isError, payload } = await call("lsp_find_references", { file_path: header, line: 1, column: 6 });
+                    assert.equal(isError, false, JSON.stringify(payload));
+                    return paths(payload.references);
+                };
 
                 const { payload: diagnostics } = await call("lsp_diagnostics", { file_path: main });
                 assert.deepEqual(

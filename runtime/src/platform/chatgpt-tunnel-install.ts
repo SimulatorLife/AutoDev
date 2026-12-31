@@ -427,7 +427,7 @@ export async function isChatgptTunnelHealthy(
         const plist = serviceLaunchAgentPath(paths, label);
         const state = stateAt(tunnelStateFile(paths.codexHome));
         if (!state) return !existsSync(plist);
-        const launchd = dependencies.launchd();
+        const launchd = dependencies.launchd(paths.home);
         if (state.enabled === false) return !launchd.isLoaded(label) && !existsSync(plist);
         const gateway = readMcpGatewayState(paths.codexHome);
         if (!gateway || gateway.mcpPort === state.port) return false;
@@ -505,7 +505,7 @@ function disable(
     environment: NodeJS.ProcessEnv,
     dependencies: ChatgptTunnelDependencies
 ): void {
-    const launchd = dependencies.launchd();
+    const launchd = dependencies.launchd(paths.home);
     privateWrite(stateFile, JSON.stringify({ version: 1, enabled: false, prior: prior ?? undefined }, null, 2) + "\n");
     launchd.disable(label);
     launchd.bootout(label);
@@ -532,7 +532,7 @@ async function reconcile(
     }
     const gateway = readMcpGatewayState(paths.codexHome);
     if (!gateway) throw new Error("The AutoDev MCP gateway is not installed; run pnpm run install:autodev first");
-    const launchd = dependencies.launchd();
+    const launchd = dependencies.launchd(paths.home);
     const target = resolveTunnelTarget(environment, prior, mutation, dependencies);
 
     const binary = dependencies.tunnelBinary(dependencyEnvironment(environment));

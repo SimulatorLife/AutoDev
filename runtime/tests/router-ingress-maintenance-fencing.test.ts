@@ -32,6 +32,7 @@ test("a spent maintenance challenge stays spent across A/B/A and an abandoned pr
             closeCount += 1;
             return true;
         },
+        settleIdle: () => {},
         reopen: async () => true,
         onReopened: () => {}
     });

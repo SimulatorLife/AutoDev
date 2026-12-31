@@ -419,7 +419,7 @@ type ServiceLaunchd = Pick<LaunchdClient, "isLoaded" | "bootout" | "disable" | "
 
 export interface McpGatewayDependencies {
     platform: NodeJS.Platform;
-    launchd(): ServiceLaunchd;
+    launchd(home: string): ServiceLaunchd;
     supergateway(sourceRoot: string): string;
     backend: typeof externalMcpBackend;
     hasSecret?(name: string, environment: NodeJS.ProcessEnv): boolean;
@@ -626,7 +626,7 @@ export function failureDetail(error: unknown): string {
 export function defaultMcpGatewayDependencies(): McpGatewayDependencies {
     return {
         platform: process.platform,
-        launchd: () => new LaunchdClient(),
+        launchd: (home) => new LaunchdClient({ home }),
         supergateway: resolveSupergateway,
         backend: externalMcpBackend,
         launchValues: resolveLaunchAgentValues,
@@ -866,7 +866,7 @@ export async function isMcpGatewayReady(paths: ServicePaths, dependencies = defa
                 serviceTemplatePath(paths, MCP_GATEWAY_LABEL),
                 serviceLaunchAgentPath(paths, MCP_GATEWAY_LABEL),
                 gatewayLaunchValues(paths, state, launchValues)
-            ) && (await dependencies.ready(dependencies.launchd(), MCP_GATEWAY_LABEL, state.mcpPort));
+            ) && (await dependencies.ready(dependencies.launchd(paths.home), MCP_GATEWAY_LABEL, state.mcpPort));
         if (!isReady) return false;
         await dependencies.verifyPublishedInventory?.(config, privateRead(keyFile));
         return true;
@@ -938,7 +938,7 @@ async function reconcileGateway(
     dependencies: McpGatewayDependencies
 ): Promise<McpGatewayState> {
     const prior = readMcpGatewayState(paths.codexHome);
-    const launchd = dependencies.launchd();
+    const launchd = dependencies.launchd(paths.home);
     const workspace = validateChatgptWorkspace(
         config_?.workspace ?? (environment[MCP_GATEWAY_WORKSPACE_ENV]?.trim() || prior?.workspace || paths.repositoryRoot),
         paths.home,

@@ -73,3 +73,21 @@ export function createRouterIngressTemporaryDirectory(prefix: string, codexHomeR
     const ingressTail = Buffer.byteLength(join("/", codexHomeRelative, ROUTER_INGRESS_RELATIVE_DIRECTORY));
     return createShortTemporaryDirectory(prefix, SUN_PATH_LIMIT - 1 - (PREFERRED_INGRESS_DIRECTORY_MAX_BYTES - ingressTail));
 }
+
+/**
+Run something and return its result with everything it wrote to stderr.
+*/
+export async function captureStderr<T>(run: () => Promise<T>): Promise<[T, string]> {
+    const original = process.stderr.write.bind(process.stderr);
+    let captured = "";
+    process.stderr.write = ((chunk: string | Uint8Array): boolean => {
+        captured += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString();
+        return true;
+    }) as typeof process.stderr.write;
+    try {
+        const value = await run();
+        return [value, captured];
+    } finally {
+        process.stderr.write = original;
+    }
+}

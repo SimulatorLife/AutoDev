@@ -579,6 +579,25 @@ export class SpecializedTurnRecovery {
     }
 
     /**
+    How many reservations a successor ingress inherits unchanged: their owner
+    is gone or has finished with them, so only durable evidence can settle
+    them and replacing this ingress loses nothing.
+    */
+    countInherited(): number {
+        return this.records
+            .values()
+            .filter((record) => {
+                const owner = record.worker ?? record.supervisor;
+                if (!owner) return false;
+                return (
+                    !this.processObservation.isAlive(owner.pid, owner.start) ||
+                    (record.worker !== undefined && this.readReceipt(record) === MANAGED_TURN_UNCERTAIN)
+                );
+            })
+            .toArray().length;
+    }
+
+    /**
     Reconcile orphaned or explicitly uncertain browser turns using the
     durable browser owner, never a coordinator's now-prunable ticket.
     A bounded rotating batch avoids starvation when an authority is offline.

@@ -17,10 +17,11 @@ import {
     SESSION_GENERATION_LOST,
     SESSION_RETIREMENT_PENDING
 } from "../src/router/ingress.ts";
+import type { XacpxCheckpointSuccession } from "../src/shared/xacpx-recovery-contract.ts";
 import {
     hasXacpxCoordinatorJournal,
-    isXacpxCheckpointRestorable,
     openXacpxCoordinatorJournal,
+    readXacpxCheckpointSuccession,
     xacpxCheckpointRequiredVersion
 } from "../src/xacpx/coordinator-journal.ts";
 
@@ -154,17 +155,17 @@ test("only proven empty XACPX coordinators re-register after generation or ingre
         // A subsequent registration must not erase evidence of possible work.
         admitted(register(ingress, "dirty"), "previous");
         admitted(ingress.admitXacpxRequest("legacy", false), "previous");
-        const lostWithout = (isJournalRestorable: (session: string) => boolean | null) =>
-            Object.fromEntries(ingress.activeOwnership(isJournalRestorable).unrestorableSessions);
+        const heldWith = (readSuccession: (session: string) => XacpxCheckpointSuccession | null) =>
+            Object.fromEntries(ingress.activeOwnership(readSuccession).heldCoordinators);
         assert.deepEqual(
-            lostWithout(() => null),
-            { xacpx: 2 },
+            heldWith(() => null),
+            { dirty: { isSettling: false }, legacy: { isSettling: false } },
             "only the proven empty coordinator survives a replacement"
         );
         assert.deepEqual(
-            lostWithout((session) => session !== "idle"),
-            { xacpx: 1 },
-            "an existing journal outranks the empty-session evidence"
+            heldWith((session) => (session === "idle" ? "settling" : session === "dirty" ? "restorable" : "inherited")),
+            { idle: { isSettling: true } },
+            "an existing journal outranks the empty-session evidence, and a final hold passes to the successor"
         );
         ingress.failGeneration("previous");
         await activateTestGeneration(ingress, successor.endpoint);
@@ -240,11 +241,11 @@ test("only proven empty XACPX coordinators re-register after generation or ingre
                 groups: [],
                 peers: []
             };
-            assert.equal(isXacpxCheckpointRestorable(journalRoot, "closed"), false, "a journal without a checkpoint proves nothing");
+            assert.equal(readXacpxCheckpointSuccession(journalRoot, "closed"), "unverifiable", "a journal without a checkpoint proves nothing");
             journal.save({ ...checkpoint, mayHaveExecuted: true });
-            assert.equal(isXacpxCheckpointRestorable(journalRoot, "closed"), false, "possible execution without receipts is unresolved");
+            assert.equal(readXacpxCheckpointSuccession(journalRoot, "closed"), "unverifiable", "possible execution without receipts is unresolved");
             journal.save({ ...checkpoint, mayHaveExecuted: false });
-            assert.equal(isXacpxCheckpointRestorable(journalRoot, "closed"), true, "the live owner's lease does not hide its evidence");
+            assert.equal(readXacpxCheckpointSuccession(journalRoot, "closed"), "restorable", "the live owner's lease does not hide its evidence");
             assert.equal(registration(workspace), SESSION_GENERATION_LOST);
             assert.equal(
                 restarted.admitXacpxRequest("closed", false, {

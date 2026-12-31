@@ -84,6 +84,7 @@ import {
     type ExecutorTicketMetadata,
     inspectCoordinatorCheckpoint,
     openXacpxCoordinatorJournal,
+    readXacpxCheckpointSuccession,
     reconcileCoordinatorCheckpoint,
     reconcileUnleasedCoordinatorJournals,
     XACPX_COORDINATOR_JOURNAL_ENV,
@@ -189,6 +190,16 @@ export interface XacpxOrchestrationIpcHandle {
   */
     operatorRecovery(request: XacpxOperatorRecoveryRequest): unknown;
     hasOutstandingOperations(): boolean;
+    /**
+    Whether this coordinator's unresolved recovery rests on final durable
+    evidence alone, so that a successor holds exactly what this owner holds.
+    */
+    isRecoveryInherited(coordinatorSession: string): boolean;
+    /**
+    Close the idle workers of every coordinator that has nothing left to do,
+    and record it as settled. Coordinators with any other work are untouched.
+    */
+    settleIdleCoordinators(): Promise<void>;
     close(): Promise<void>;
 }
 
@@ -2910,13 +2921,55 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         }
     }
 
-    async function settleCoordinator(session: string): Promise<void> {
-        const results = await Promise.allSettled(listCoordinatorWorkers(session).map((worker) => manager.closeSession(worker.sessionId)));
+    async function settleCoordinator(session: string, workers = listCoordinatorWorkers(session)): Promise<void> {
+        const results = await Promise.allSettled(workers.map((worker) => manager.closeSession(worker.sessionId)));
         if (results.some((result) => result.status === "rejected")) {
             quarantined.add(session);
             return;
         }
         checkpointSettledCoordinator(session);
+    }
+
+    function isRecoveryInherited(session: string): boolean {
+        return (
+            journalRoot !== undefined &&
+            journals.has(session) &&
+            !persistenceFailures.has(session) &&
+            readXacpxCheckpointSuccession(journalRoot, session) === "inherited"
+        );
+    }
+
+    function isCoordinatorIdle(session: string): boolean {
+        return (
+            !closingCoordinators.has(session) &&
+            !persistenceFailures.has(session) &&
+            !doesCoordinatorHaveActiveWork(session) &&
+            activeRpcRequests.values().every((owner) => owner !== session) &&
+            peerController.snapshot(session).every((peer) => peer.status !== "needs_confirmation")
+        );
+    }
+
+    /**
+    A worker whose cleanup is uncertain is left to its own recovery: closing
+    it again proves nothing, and must not hold back its healthy siblings.
+    */
+    async function settleIdleCoordinator(session: string): Promise<void> {
+        const uncertain = new Set(manager.listUncertainWorkers(session));
+        const workers = listCoordinatorWorkers(session).filter((worker) => !uncertain.has(worker.sessionId));
+        if (workers.length === 0) return;
+        // New work waits for the outcome instead of reaching a closing worker.
+        closingCoordinators.add(session);
+        try {
+            await settleCoordinator(session, workers);
+        } finally {
+            closingCoordinators.delete(session);
+            if (manager.hasUncertainCoordinatorCleanup(session)) scheduleRecoveryRecheck(session);
+        }
+    }
+
+    async function settleIdleCoordinators(): Promise<void> {
+        if (isClosing) return;
+        await Promise.all(journals.keys().filter(isCoordinatorIdle).toArray().map(settleIdleCoordinator));
     }
 
     /**
@@ -3077,9 +3130,11 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
             activeRpcRequests.size > 0 ||
             activeOperationCount > 0 ||
             recoveryInFlight.size > 0 ||
-            quarantined.size > 0 ||
-            receiptRecovery.size > 0 ||
             persistenceFailures.size > 0 ||
+            quarantined
+                .union(receiptRecovery)
+                .values()
+                .some((session) => !isRecoveryInherited(session)) ||
             coordinators
                 .keys()
                 .some(
@@ -3087,6 +3142,8 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                         doesCoordinatorHaveActiveWork(session) ||
                         peerController.snapshot(session).some((peer) => peer.status === "needs_confirmation")
                 ),
+        isRecoveryInherited,
+        settleIdleCoordinators,
         close: () => {
             closePromise ??= close();
             return closePromise;

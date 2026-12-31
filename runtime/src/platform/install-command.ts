@@ -34,6 +34,7 @@ import {
 } from "./install-state.ts";
 import { installedServiceRunner } from "./mcp-gateway-service.ts";
 import { requireGatewayXacpxReady } from "./mcp-gateway-task-listing.ts";
+import { assertRouterCanBeHandedOver } from "./router-handover-preflight.ts";
 
 export interface InstallCommandOverrides {
     readonly repositoryRoot?: string;
@@ -139,6 +140,9 @@ export async function runInstallCommand(options: InstallCommandOptions, override
         HOME: home
     };
     if (flags.chatgptTunnel !== "disable") {
+        // Nothing has changed yet, so a Router that cannot be handed over
+        // refuses here and leaves the serving installation whole.
+        if (!flags.materializeOnly) await assertRouterCanBeHandedOver(repositoryRoot, codexHome);
         await ensureIngressControlSecret(codexHome, {
             rotate: flags.rotateIngressSecret
         });

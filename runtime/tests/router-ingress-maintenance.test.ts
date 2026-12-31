@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync } from "node:fs";
+import { closeSync, existsSync, writeSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
@@ -30,6 +30,7 @@ import {
     routerSharedStateSocketPath
 } from "../src/shared/router-ingress-client.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
+import { openXacpxCoordinatorJournal, xacpxCoordinatorJournalDirectory } from "../src/xacpx/coordinator-journal.ts";
 import { controlRequest, removeTestDirectory, startIngress, TOKEN, waitForStatus, workerSource } from "./support/router-ingress-process.ts";
 import { publishRouterWorker } from "./support/router-worker-release.ts";
 
@@ -51,6 +52,7 @@ function fakeOwners() {
         admission: "open" as IngressAdmission,
         blockers: [] as IngressMaintenanceBlocker[],
         closes: 0,
+        idleRequests: 0,
         close: async (): Promise<boolean> => true,
         reopen: async (): Promise<boolean> => true,
         reopened: 0
@@ -60,6 +62,9 @@ function fakeOwners() {
             state.admission = admission;
         },
         blockers: () => state.blockers,
+        settleIdle: () => {
+            state.idleRequests += 1;
+        },
         close: () => {
             state.closes += 1;
             return state.close();
@@ -143,6 +148,24 @@ test("expiry reopens a draining and a committed ingress, and a renewal outlives 
         assert.throws(() => maintenance.prepare(request), refusal("maintenance_not_prepared"));
         assert.notEqual(maintenance.getStatus().challenge, request.challenge);
     }
+});
+
+test("idle coordinators are asked to settle only once nothing else holds the drain", async () => {
+    const { state, maintenance, request } = fakeOwners();
+    const idle: IngressMaintenanceBlocker = { kind: "xacpx_coordinator", count: 1, detail: "coordinator", isSettling: true };
+    state.blockers = [idle, HTTP_BLOCKER];
+    maintenance.prepare(request);
+    await maintenance.commit(request);
+    state.blockers = [idle, { ...idle, isSettling: false }];
+    await maintenance.commit(request);
+    assert.equal(state.idleRequests, 0, "workers kept for follow-ups are not given up for a drain that cannot finish yet");
+    state.blockers = [idle];
+    assert.equal((await maintenance.commit(request)).state, "draining");
+    assert.equal(state.idleRequests, 1);
+    state.blockers = [];
+    assert.equal((await maintenance.commit(request)).state, "committed");
+    assert.equal(state.idleRequests, 1);
+    maintenance.stop();
 });
 
 test("a release that arrives during a commit wins, and waits for the fences still closing", async () => {
@@ -294,6 +317,62 @@ test("a real drain refuses fresh work on every surface, serves owned work, and r
     await assert.rejects(reserve(), (error: Error) => !error.message.includes("planned maintenance"));
 });
 
+test("a finished coordinator with an idle worker drains, and one held by a final receipt never blocks", { timeout: 20_000 }, async (t) => {
+    const { act, directory, ingress, releases, socket } = await ingressFixture(t);
+    const own = (coordinatorSession: string) => {
+        const admission = ingress.admitXacpxRequest(coordinatorSession, false, { readOnly: false });
+        assert.ok(admission && typeof admission === "object");
+        admission.finish();
+        const journal = openXacpxCoordinatorJournal(xacpxCoordinatorJournalDirectory(releases), coordinatorSession, directory);
+        t.after(() => journal.close());
+        const ids: string[] = [];
+        const ticket = journal.createAttributedTicket(
+            (id) => {
+                ids.push(id);
+            },
+            {
+                workerSession: "child",
+                taskId: null,
+                role: "worker",
+                provider: "fixture",
+                model: "fixture",
+                transport: "acp"
+            }
+        );
+        t.after(() => closeSync(ticket.receipt));
+        const save = (recoveryTickets: string[]): void =>
+            journal.save({
+                version: 1,
+                coordinatorSession,
+                workspaceRoot: directory,
+                createdAt: new Date().toISOString(),
+                mayHaveExecuted: recoveryTickets.length > 0,
+                recoveryTickets,
+                tasks: [],
+                groups: [],
+                peers: []
+            });
+        save(ids);
+        return { settle: () => save([]), fail: () => writeSync(ticket.receipt, "failed=termination_failed\n") };
+    };
+    const idle = own("idle");
+    const failed = own("failed");
+    const read = async () => (await queryIngressMaintenance(socket, TOKEN))?.blockers;
+    const held = (detail: string): IngressMaintenanceBlocker => ({ kind: "xacpx_coordinator", count: 1, detail, isSettling: true });
+    assert.deepEqual(await read(), [held("idle"), held("failed")]);
+    failed.fail();
+    assert.deepEqual(await read(), [held("idle")], "only an operator can resolve a failed receipt, before or after a replacement");
+
+    await act("prepare");
+    const asked = path.join(releases, "active.settle-idle");
+    assert.equal(existsSync(asked), false);
+    assert.equal((await act("commit")).state, "draining", "asking is not evidence");
+    assert.ok(await didEventually(async () => existsSync(asked)));
+    idle.settle();
+    assert.equal((await act("commit")).state, "committed");
+    await act("release");
+});
+
 test("work the worker has not yet reported prevents the commit, and expiry restores service", { timeout: 20_000 }, async (t) => {
     const { act, base, socket } = await ingressFixture(t);
     await (await fetch(`${base}/hold-before-report`)).text();
@@ -399,6 +478,28 @@ test("the client refuses unsettling work without closing admission, and releases
     assert.match(busy.outcome.refusal, /1 http_requests/u);
     assert.equal(requested.at(0), "prepare");
     assert.equal(requested.at(-1), "release");
+
+    const running: IngressMaintenanceBlocker = { kind: "delegated_executions", count: 1, isSettling: true };
+    let reads = 0;
+    const waited = await run({
+        query: async () => {
+            reads += 1;
+            return reads === 3 ? null : status("open", reads < 5 ? [running] : []);
+        }
+    });
+    assert.ok("lease" in waited.outcome, "running work, and one lost answer while waiting for it, are waited out");
+    assert.equal(reads, 5);
+    assert.deepEqual(waited.actions, ["prepare", "commit"], "admission stays open for the whole wait");
+    const endless = await run({ query: async () => status("open", [running]) });
+    assert.ok("refusal" in endless.outcome);
+    assert.match(endless.outcome.refusal, /still running: 1 delegated_executions/u);
+    assert.deepEqual(endless.actions, []);
+    const stuck = await run({
+        query: async () => status("open", [running, { kind: "xacpx_coordinator", count: 1, detail: "chatgpt:stuck", isSettling: false }])
+    });
+    assert.ok("refusal" in stuck.outcome);
+    assert.match(stuck.outcome.refusal, /1 xacpx_coordinator \(chatgpt:stuck\); run `autodev xacpx list`/u);
+    assert.doesNotMatch(stuck.outcome.refusal, /delegated_executions/u, "work that ends by itself is not what the operator must resolve");
 });
 
 test("the client never adopts another challenge's committed lease or stale confirmation", async () => {

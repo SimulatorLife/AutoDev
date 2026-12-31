@@ -9,6 +9,13 @@ export const WORKER_RETIREMENT_RESULT = "autodev-router-worker-retirement-result
 export const WORKER_RETIREMENT_RELEASE = "autodev-router-worker-retirement-release";
 export const WORKER_RETIREMENT_RELEASE_RESULT = "autodev-router-worker-retirement-release-result";
 
+/**
+Asks the worker to close the finished, idle workers it keeps for follow-ups.
+Nothing else ends them, and an open one cannot be handed to a successor.
+Never acknowledged: each coordinator's durable checkpoint is the evidence.
+*/
+export const WORKER_SETTLE_IDLE_COORDINATORS = "autodev-router-worker-settle-idle-coordinators";
+
 export type WorkerRequest = (request: IncomingMessage, response: ServerResponse) => Promise<void>;
 export type WorkerRequestDispatch = (request: IncomingMessage, response: ServerResponse, handleRequest: WorkerRequest) => void;
 

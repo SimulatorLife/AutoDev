@@ -5,6 +5,7 @@ import path from "node:path";
 
 import { ACP_CREATE_NOT_ADMITTED, ACP_CREATE_OUTCOME_HEADER, ACP_SESSION_ID_HEADER, ACP_SETTLEMENT_HEADER } from "../shared/acp-http-affinity.ts";
 import { createSerialQueue } from "../shared/serial-queue.ts";
+import type { XacpxCheckpointSuccession } from "../shared/xacpx-recovery-contract.ts";
 import { AcpSessionCreates } from "./acp-session-creates.ts";
 import { isControlApiPath } from "./control-plane-config.ts";
 import type { IngressAdmission } from "./ingress-maintenance.ts";
@@ -914,31 +915,37 @@ export class RouterIngress {
 
     /**
     What the active generation owns beyond its reported counts: requests that
-    are not mere observation, and sessions no successor could restore. The
-    caller judges a coordinator's journal, and answers null when it has none;
-    only then can the durable empty-session evidence speak for it.
+    are not mere observation, client sessions no successor could restore, and
+    coordinators a replacement would interrupt, each with whether it settles.
+    The caller judges a coordinator's journal, and answers null when it has
+    none; only then can the durable empty-session evidence speak for it.
     */
-    activeOwnership(isJournalRestorable: (coordinatorSession: string) => boolean | null): {
+    activeOwnership(readSuccession: (coordinatorSession: string) => XacpxCheckpointSuccession | null): {
         readonly requests: number;
         readonly activeExecutions: number;
         readonly unrestorableSessions: ReadonlyMap<string, number>;
+        readonly heldCoordinators: ReadonlyMap<string, { readonly isSettling: boolean }>;
     } {
         const unrestorableSessions = new Map<string, number>();
+        const heldCoordinators = new Map<string, { readonly isSettling: boolean }>();
         const sessions = this.active?.sessions ?? new Set<string>();
         for (const key of sessions) {
-            const separator = key.indexOf(":");
-            const isRestorable =
-                key.startsWith(XACPX_SESSION_KEY_PREFIX) &&
-                (isJournalRestorable(key.slice(XACPX_SESSION_KEY_PREFIX.length)) ?? this.sessionHistory?.hasIdleXacpx(key) === true);
-            if (isRestorable) continue;
-            const kind = key.slice(0, separator);
+            if (key.startsWith(XACPX_SESSION_KEY_PREFIX)) {
+                const session = key.slice(XACPX_SESSION_KEY_PREFIX.length);
+                const succession = readSuccession(session) ?? (this.sessionHistory?.hasIdleXacpx(key) === true ? "restorable" : "unverifiable");
+                if (succession === "settling" || succession === "unverifiable")
+                    heldCoordinators.set(session, { isSettling: succession === "settling" });
+                continue;
+            }
+            const kind = key.slice(0, key.indexOf(":"));
             unrestorableSessions.set(kind, (unrestorableSessions.get(kind) ?? 0) + 1);
         }
         const requests = this.active?.requests ?? new Set<AbortController>();
         return {
             requests: requests.difference(this.observations).size,
             activeExecutions: this.active?.activeExecutions ?? 0,
-            unrestorableSessions
+            unrestorableSessions,
+            heldCoordinators
         };
     }
 

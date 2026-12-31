@@ -1175,12 +1175,15 @@ export class XacpxSessionManager {
         return this.pins.get(sessionId) ?? null;
     }
 
-    hasOutstandingOperations(): boolean {
+    /**
+    `isInherited` answers which coordinators' uncertain cleanup is already held
+    by final durable evidence, so that it survives this process unchanged.
+    */
+    hasOutstandingOperations(isInherited: (coordinatorSession: string) => boolean = () => false): boolean {
         return (
             this.activeTurns.size > 0 ||
             this.closingSessions.size > 0 ||
-            this.uncertainCoordinatorCleanup.size > 0 ||
-            this.uncertainWorkerCleanup.size > 0 ||
+            [...this.uncertainCoordinatorCleanup, ...this.uncertainWorkerCleanup.values()].some((session) => !isInherited(session)) ||
             this.opencliSessions.values().some((session) => session.active !== null || session.uncertain || session.cleanupUncertain)
         );
     }

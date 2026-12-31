@@ -187,6 +187,10 @@ test("managed turn crash before dispatch is reclaimable but authorized unknown a
     store = new SpecializedTurnRecovery(directory, capacity, observation);
     assert.equal(capacity.denial(reservation(), LIMIT), "agent_limit_across_sessions");
     assert.equal(inspectSpecializedTurns(directory).reservations.length, 2);
+    assert.equal(store.countInherited(), 2, "turns whose owner is gone survive another replacement just as they survived this one");
+    // The same worker process again: only the turn it has given up on is final.
+    isAlive = true;
+    assert.equal(store.countInherited(), 1, "a turn its live worker may still settle belongs to this ingress");
 });
 
 test("orphaned OpenCLI capacity reconciles from exact durable authority evidence after ingress restart", async (t) => {

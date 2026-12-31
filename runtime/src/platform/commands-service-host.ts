@@ -315,7 +315,7 @@ exercised without a real launchd, a real job or a real service.
 */
 export interface CommandsServiceHostDependencies {
     readonly platform: NodeJS.Platform;
-    readonly launchd: () => CommandsServiceHostLaunchd;
+    readonly launchd: (home: string) => CommandsServiceHostLaunchd;
     readonly launchValues: (paths: CommandsServiceHostPaths) => LaunchAgentValues;
     /**
   The private directory the service's socket lives in.
@@ -340,7 +340,7 @@ The host's production dependencies.
 export function defaultCommandsServiceHostDependencies(): CommandsServiceHostDependencies {
     return {
         platform: process.platform,
-        launchd: () => new LaunchdClient(),
+        launchd: (home) => new LaunchdClient({ home }),
         launchValues: resolveLaunchAgentValues,
         socketDirectory: commandsServiceHostSocketDirectory,
         startService: startRuntimeCommandsService,
@@ -425,7 +425,7 @@ export async function isCommandsServiceHostReady(
             !doesLaunchAgentMatch(template, commandsServiceHostLaunchAgentPath(paths), commandsServiceHostLaunchValues(paths, state, values))
         )
             return false;
-        const launchd = dependencies.launchd();
+        const launchd = dependencies.launchd(paths.home);
         if (!launchd.isLoaded(COMMANDS_SERVICE_HOST_LABEL) || launchdJobPid(launchd.print(COMMANDS_SERVICE_HOST_LABEL)) === null) return false;
         return await dependencies.probe(state.socketPath);
     } catch {
@@ -513,7 +513,7 @@ export async function ensureCommandsServiceHost(
         writeLine("AutoDev Runtime Commands service already ready: " + state.socketPath);
         return prior;
     }
-    const launchd = dependencies.launchd();
+    const launchd = dependencies.launchd(paths.home);
     const previousPlist = existsSync(plistFile) ? readFileSync(plistFile, "utf8") : "";
     const wasRunning = launchd.isLoaded(COMMANDS_SERVICE_HOST_LABEL);
     let isStopped = false;
@@ -566,7 +566,7 @@ export function stopCommandsServiceHost(
     paths: CommandsServiceHostPaths,
     dependencies: CommandsServiceHostDependencies = defaultCommandsServiceHostDependencies()
 ): { readonly wasRunning: boolean } {
-    const launchd = dependencies.launchd();
+    const launchd = dependencies.launchd(paths.home);
     const wasRunning = launchd.isLoaded(COMMANDS_SERVICE_HOST_LABEL);
     launchd.bootout(COMMANDS_SERVICE_HOST_LABEL);
     launchd.disable(COMMANDS_SERVICE_HOST_LABEL);

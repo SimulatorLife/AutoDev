@@ -137,6 +137,7 @@ const ingressMaintenanceBlockerSchema = z.strictObject({
         "http_requests",
         "delegated_executions",
         "session_affinity",
+        "xacpx_coordinator",
         "managed_turns",
         "provider_requests",
         "subagent_slots",

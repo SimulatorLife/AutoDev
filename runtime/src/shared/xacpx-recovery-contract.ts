@@ -30,3 +30,15 @@ export const operatorRecoveryRequestSchema = z.discriminatedUnion("action", [
 ]);
 
 export type XacpxOperatorRecoveryRequest = z.infer<typeof operatorRecoveryRequestSchema>;
+
+/**
+What replacing its owner now would mean for one coordinator, judged from its
+durable record alone:
+
+- `restorable`: nothing is running, unconfirmed or awaiting evidence.
+- `inherited`: every execution ended and each unsettled receipt is final. The
+  journal keeps the hold until an operator resolves it, whoever owns it.
+- `settling`: work, or the evidence that it ended, is still outstanding.
+- `unverifiable`: the record cannot show what a replacement would lose.
+*/
+export type XacpxCheckpointSuccession = "restorable" | "inherited" | "settling" | "unverifiable";

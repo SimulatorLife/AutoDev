@@ -40,6 +40,7 @@ import {
     unavailable as unobserved
 } from "../../runtime/src/shared/os-observation.ts";
 import { runtimeSourceGenerationName, type RuntimeSourceTree } from "../../runtime/src/shared/runtime-source-release.ts";
+import { captureStderr } from "../support/test-helpers.ts";
 
 test("service restart options strictly validate Console address and bounded retry settings", () => {
     const defaults = resolveServiceRestartOptions({ HOME: "/home/test" });
@@ -242,21 +243,6 @@ function dependencies(overrides: Partial<ServiceRestartDependencies>, initial: P
         },
         ...overrides
     };
-}
-
-async function captureStderr<T>(run: () => Promise<T>): Promise<[T, string]> {
-    const original = process.stderr.write.bind(process.stderr);
-    let captured = "";
-    process.stderr.write = ((chunk: string | Uint8Array): boolean => {
-        captured += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString();
-        return true;
-    }) as typeof process.stderr.write;
-    try {
-        const value = await run();
-        return [value, captured];
-    } finally {
-        process.stderr.write = original;
-    }
 }
 
 test("a supervised restart reloads each service with bootstrap alone and runs no ensure hooks", async () => {

@@ -22,6 +22,7 @@ import { writeAndSyncPrivateRecord } from "../shared/private-record.ts";
 import { assertPrivateDirectory, ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
 import { type ScopedCoordinatorTaskLookup, scopedTaskEvidenceSchema } from "../shared/scoped-task-evidence.ts";
 import { isSameXacpxCoordinatorSession } from "../shared/xacpx-coordinator-session.ts";
+import type { XacpxCheckpointSuccession } from "../shared/xacpx-recovery-contract.ts";
 import { ACP_EXECUTOR_FAILURE_REASONS, ACP_EXECUTOR_SETTLED, type ExecutorAttribution, type ExecutorTicket } from "./executor-supervisor.ts";
 import { type NativeCodexOrigin, nativeCodexOriginSchema } from "./native-codex-origin.ts";
 import {
@@ -708,23 +709,27 @@ export function readXacpxCoordinatorCheckpoint(root: string, session: string, wo
     }
 }
 
+const FINAL_UNSETTLED_STATES: ReadonlySet<string> = new Set(["failed", "unverified"]);
+const UNVERIFIABLE_STATES: ReadonlySet<string> = new Set(["invalid", "unreadable", "legacy_untracked"]);
+
 /**
-Whether a successor could restore this session from its last checkpoint alone:
-nothing in it is running, unconfirmed or awaiting settlement evidence. Reads
-without the lease, because the live owner holds it.
+Reads without the lease, because the live owner holds it.
 */
-export function isXacpxCheckpointRestorable(root: string, session: string): boolean {
+export function readXacpxCheckpointSuccession(root: string, session: string): XacpxCheckpointSuccession {
     const journalDirectory = directory(root, session);
     try {
         assertPrivateDirectory(journalDirectory);
         const raw = privateRead(path.join(journalDirectory, CHECKPOINT_FILE_NAME));
         const snapshot = snapshotSchema.parse(JSON.parse(raw)) as XacpxCoordinatorCheckpoint;
-        if (snapshot.coordinatorSession !== session) return false;
+        if (snapshot.coordinatorSession !== session) return "unverifiable";
         const receipts = snapshot.recoveryTickets?.map((id) => inspectTicketInDirectory(journalDirectory, id)) ?? null;
-        const report = inspectCoordinatorCheckpoint(snapshot, receipts, true);
-        return report.terminal && report.blockingScopes.length === 0;
+        const { blockingScopes, terminal } = inspectCoordinatorCheckpoint(snapshot, receipts, true);
+        if (blockingScopes.some(({ settlementState }) => UNVERIFIABLE_STATES.has(settlementState))) return "unverifiable";
+        if (!terminal) return "settling";
+        if (blockingScopes.length === 0) return "restorable";
+        return blockingScopes.every(({ settlementState }) => FINAL_UNSETTLED_STATES.has(settlementState)) ? "inherited" : "settling";
     } catch {
-        return false;
+        return "unverifiable";
     }
 }
 

@@ -1,3 +1,6 @@
+import { existsSync, realpathSync } from "node:fs";
+import path from "node:path";
+
 import { runCommandSync } from "@simulatorlife/autodev-data/subprocess";
 
 import { ROUTER_LAUNCHD_EXIT_TIMEOUT_SECONDS } from "../../shared/router-ingress-client.ts";
@@ -23,6 +26,21 @@ export function launchdJobPid(printOutput: string): number | null {
     return null;
 }
 
+const LAUNCHD_PLIST_LINE_PATTERN = /^\s*path = (\/.+\.plist)$/mu;
+
+/**
+The launch agent a loaded job came from, when it still exists and belongs to a
+home other than `home`. A label is global to the user, but an installation
+owns only the jobs of its own home.
+*/
+function foreignLaunchAgent(printOutput: string, home: string): string | null {
+    const plist = LAUNCHD_PLIST_LINE_PATTERN.exec(printOutput)?.[1];
+    if (!plist || !existsSync(plist)) return null;
+    const directory = path.join(home, "Library", "LaunchAgents");
+    const owned = existsSync(directory) ? realpathSync(directory) : directory;
+    return realpathSync(path.dirname(plist)) === owned ? null : plist;
+}
+
 export class LaunchdError extends Error {
     readonly result: CommandResult | undefined;
     constructor(message: string, result?: CommandResult) {
@@ -46,6 +64,10 @@ export interface LaunchdClientOptions {
     runner?: CommandRunner;
     uid?: number;
     /**
+    The home whose jobs this client may unload or disable. Without it, no job is refused.
+    */
+    home?: string;
+    /**
   Bounded wait for `bootout` to finish unloading before the caller re-bootstraps.
   */
     unloadAttempts?: number;
@@ -67,6 +89,7 @@ function sleepSync(ms: number): void {
 export class LaunchdClient {
     private readonly runner: CommandRunner;
     private readonly domain: string;
+    private readonly home: string | undefined;
     private readonly unloadAttempts: number;
     private readonly unloadDelayMs: number;
     private readonly sleep: (ms: number) => void;
@@ -74,12 +97,14 @@ export class LaunchdClient {
     constructor({
         runner = defaultRunner,
         uid = typeof process.getuid === "function" ? process.getuid() : 0,
+        home,
         unloadAttempts = UNLOAD_ATTEMPTS_DEFAULT,
         unloadDelayMs = UNLOAD_DELAY_MS_DEFAULT,
         sleep = sleepSync
     }: LaunchdClientOptions = {}) {
         this.runner = runner;
         this.domain = `gui/${uid}`;
+        this.home = home;
         this.unloadAttempts = unloadAttempts;
         this.unloadDelayMs = unloadDelayMs;
         this.sleep = sleep;
@@ -91,6 +116,11 @@ export class LaunchdClient {
         return result;
     }
 
+    private assertOwned(label: string, printOutput: string): void {
+        const foreign = this.home === undefined ? null : foreignLaunchAgent(printOutput, this.home);
+        if (foreign) throw new LaunchdError(`${label} belongs to another installation (${foreign}); it was left running`);
+    }
+
     bootstrap(plist: string): void {
         this.run(["bootstrap", this.domain, plist]);
     }
@@ -98,6 +128,7 @@ export class LaunchdClient {
         this.run(["enable", `${this.domain}/${label}`]);
     }
     disable(label: string): void {
+        if (this.home !== undefined) this.assertOwned(label, this.runner("launchctl", ["print", `${this.domain}/${label}`]).stdout);
         this.run(["disable", `${this.domain}/${label}`]);
     }
     /**
@@ -107,7 +138,9 @@ export class LaunchdClient {
   Input/output error`, so a job that outlives the wait is an error.
   */
     bootout(label: string): void {
-        if (!this.isLoaded(label)) return;
+        const loaded = this.runner("launchctl", ["print", `${this.domain}/${label}`]);
+        if (loaded.status !== 0) return;
+        this.assertOwned(label, loaded.stdout);
         this.run(["bootout", `${this.domain}/${label}`]);
         if (!this.waitUntilUnloaded(label))
             throw new LaunchdError(`${this.domain}/${label} was still loaded ${this.unloadAttempts * this.unloadDelayMs}ms after bootout`);

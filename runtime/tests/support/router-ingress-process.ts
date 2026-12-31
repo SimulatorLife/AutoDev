@@ -162,6 +162,9 @@ export function workerSource(
                     '    process.send?.({ type:"autodev-router-worker-retirement-release-result", generationId:id, nonce:message.nonce, reopened });'
                 ]),
         "  }",
+        '  if (message?.type === "autodev-router-worker-settle-idle-coordinators" && message.generationId === id) {',
+        '    writeFileSync(new URL("../../" + id + ".settle-idle", import.meta.url), "asked");',
+        "  }",
         '  if (message?.type === "autodev-xacpx-operator-recovery") {',
         '    process.send?.({ type:"autodev-xacpx-operator-recovery-result", id:message.id, ok:true, result:{ generationId:id, request:message.request } });',
         "  }",

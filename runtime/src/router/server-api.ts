@@ -45,6 +45,7 @@ import {
     WORKER_RETIREMENT_RELEASE,
     WORKER_RETIREMENT_RELEASE_RESULT,
     WORKER_RETIREMENT_RESULT,
+    WORKER_SETTLE_IDLE_COORDINATORS,
     type WorkerRequest,
     type WorkerRequestDispatch
 } from "./worker-retirement.ts";
@@ -191,7 +192,7 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
             !processShutdown &&
             isAuthorityReady() &&
             getDefaultRouterLifecycle().activeRequestCount === 0 &&
-            !SHARED_XACPX_SESSION_MANAGER.hasOutstandingOperations() &&
+            !SHARED_XACPX_SESSION_MANAGER.hasOutstandingOperations((session) => xacpxIpcServer?.isRecoveryInherited(session) === true) &&
             !xacpxIpcServer?.hasOutstandingOperations() &&
             !hasOutstandingPlaytestingOperations()
     );
@@ -370,6 +371,12 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
         }
     };
 
+    const onSettleIdleCoordinators = (message: unknown): void => {
+        const generationId = process.env.AUTODEV_ROUTER_WORKER_GENERATION?.trim();
+        if (!generationId || !isRecord(message) || message.type !== WORKER_SETTLE_IDLE_COORDINATORS || message.generationId !== generationId) return;
+        void xacpxIpcServer?.settleIdleCoordinators();
+    };
+
     const cleanup = () => {
         if (isCleanedUp) return;
         isCleanedUp = true;
@@ -390,6 +397,7 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
         void closePlaytestingSafely();
         process.off("message", onOperatorRecovery);
         process.off("message", onRetirementProbe);
+        process.off("message", onSettleIdleCoordinators);
         process.off("uncaughtException", onUncaughtException);
         process.off("unhandledRejection", onUnhandledRejection);
         if (!processShutdown) {
@@ -409,6 +417,7 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
         process.on("disconnect", onParentDisconnect);
         process.on("message", onOperatorRecovery);
         process.on("message", onRetirementProbe);
+        process.on("message", onSettleIdleCoordinators);
     }
     try {
         server.listen(port, host, () => {

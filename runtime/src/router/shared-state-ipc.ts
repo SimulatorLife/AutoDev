@@ -1024,16 +1024,17 @@ export class SharedRouterStateServer {
     }
 
     /**
-    Every allocation the authority still holds, whichever generation or
-    standalone launcher owns it. A reservation whose settlement is uncertain
-    is held here too, so it counts until its own evidence settles it.
+    Every allocation a replacement of this authority would lose, whichever
+    generation or standalone launcher owns it. A reservation that only its
+    durable evidence can still settle keeps holding capacity, but its
+    successor inherits it, so it does not count.
     */
     outstandingAllocations(): { readonly managedTurns: number; readonly providerRequests: number; readonly subagentSlots: number } | null {
         if (this.specializedRecovery === null) return null;
         this.reconcileSpecializedReservations();
         const counts = this.activeProviderRequestsByGeneration.values().flatMap((byProvider) => byProvider.values());
         return {
-            managedTurns: this.managedTurns.size,
+            managedTurns: this.managedTurns.size - this.recovery().countInherited(),
             providerRequests: counts.reduce((total, count) => total + count, 0),
             subagentSlots: this.subagentSlotsBySession.values().reduce((total, slots) => total + slots.length, 0)
         };
