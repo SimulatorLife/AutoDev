@@ -60,6 +60,49 @@ test("completed validator tasks persist only their exact structured verdict and 
     }
 });
 
+test("repeated progress refreshes the task without adding an event for each report", async (t) => {
+    const root = realpathSync(createShortTemporaryDirectory("adrp-", DAEMON_SOCKET_RESERVED_BYTES));
+    const socketPath = path.join(root, "ipc.sock");
+    const manager = createScriptedAcpManager(async () => "unused");
+    const reports = ["Reasoning", "Reasoning", "Reasoning", "Tool call", "Reasoning"].map((summary, index) => ({
+        at: new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString(),
+        summary
+    }));
+    t.mock.method(manager, "executeTurn", async (...parameters: Parameters<typeof manager.executeTurn>) => {
+        for (const report of reports) parameters[3]?.(report);
+        throw new Error("The scripted turn ends here.");
+    });
+    const ipc = await startXacpxOrchestrationIpcServer({
+        socketPath,
+        manager,
+        authorizedWorkspaceRoot: root,
+        coordinatorJournalDirectory: path.join(root, "journal"),
+        repositoryRoot: REPO_ROOT
+    });
+    try {
+        const coordinatorSession = "repeated-progress-coordinator";
+        await rpcOk(socketPath, "coordinator.register_external", { coordinatorSession, workspace: root });
+        const { taskId } = await rpcOk<{ taskId: string }>(socketPath, "delegate.request", {
+            sourceHandle: coordinatorSession,
+            targetAgent: "explorer",
+            cwd: root,
+            task: "Look around.",
+            executionContext: issueTestDelegationContext(coordinatorSession, root)
+        });
+        const watched = await rpcOk<{
+            task: { lastProgressAt?: string };
+            events: ReadonlyArray<{ type: string; summary: string }>;
+        }>(socketPath, "task.watch", { coordinatorSession, taskId, timeoutMs: 5000 });
+        const progress = watched.events.filter((event) => event.type === "progress").map((event) => event.summary);
+        assert.deepEqual(progress, ["Reasoning", "Tool call", "Reasoning"]);
+        assert.equal(watched.task.lastProgressAt, reports.at(-1)?.at);
+    } finally {
+        await ipc.close();
+        await manager.closeAllSessions();
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
 test("a watch reports the task without its prompt and lists only the events the caller has not seen", async () => {
     const root = realpathSync(createShortTemporaryDirectory("adwt-", DAEMON_SOCKET_RESERVED_BYTES));
     const socketPath = path.join(root, "ipc.sock");

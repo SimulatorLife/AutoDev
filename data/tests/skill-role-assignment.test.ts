@@ -39,6 +39,9 @@ test("a repository's own skill is open to every declared role until a role list 
         roles: ["explorer", "worker"],
         roleAssignment: "explicit"
     });
+    // A workspace list adds to the global one, so an empty one takes nothing away.
+    const emptyInWorkspace = { ...contract({ global: [SKILL] }), workspaces: { [WORKSPACE]: { roles: { worker: { skills: [] } } } } };
+    assert.deepEqual(resolveSkillRoleAssignment({ ...base, contract: emptyInWorkspace }), { roles: ["worker"], roleAssignment: "explicit" });
     // Another workspace's list says nothing about this one.
     const elsewhere = { ...base.scope, workspace: "owner/other" };
     assert.equal(resolveSkillRoleAssignment({ ...base, scope: elsewhere, contract: contract({ workspace: [SKILL] }) }).roleAssignment, "default");

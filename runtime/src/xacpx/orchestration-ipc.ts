@@ -2077,8 +2077,13 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                         controller.signal,
                         (progress) => {
                             if (execution.isFinishing || execution.cancellation || isTerminal(taskRecord.status)) return;
+                            const latest = taskRecord.events.at(-1);
+                            taskRecord.updatedAt = progress.at;
                             taskRecord.lastProgressAt = progress.at;
                             taskRecord.lastProgressSummary = progress.summary;
+                            // The same progress again is a fresher time, not another event:
+                            // a long turn would fill every read of the task with copies.
+                            if (latest?.type === "progress" && latest.summary === progress.summary) return;
                             appendEvent(taskRecord, {
                                 type: "progress",
                                 status: taskRecord.status,

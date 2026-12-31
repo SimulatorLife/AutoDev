@@ -63,9 +63,9 @@ function contractRoleEntries(contract: Record<string, unknown>, workspace: strin
 /**
 The skills each role declares, for one workspace or globally.
 
-A workspace's section overrides the skill list and nothing else: the MCP
-servers, the read-only flag, and every other field a role carries stay
-global, so a workspace can add a skill to a role without restating the role.
+One scope is read at a time. A workspace's list adds to the role's global
+list and never removes from it, so an empty workspace list is not a denial;
+every other field a role carries is global.
 */
 export function contractSkillRoles(contract: Record<string, unknown>, workspace?: string | undefined): Readonly<Record<string, readonly string[]>> {
     const entries = contractRoleEntries(contract, workspace);
