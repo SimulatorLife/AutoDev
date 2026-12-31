@@ -29,8 +29,14 @@ function runCli(arguments_: string[]): {
     stdout: string;
     stderr: string;
 } {
+    // Every fixture here drives the CLI through its file argument alone; an
+    // ambient AUTODEV_WORKSPACES_JSON (set job-wide by this very validation
+    // run) must not silently override it, the way it would for the real
+    // `load` command reading this env var directly.
+    const { AUTODEV_WORKSPACES_JSON: _autodevWorkspacesJson, ...environment } = process.env;
     const result = spawnSync(process.execPath, [ownerPath, ...arguments_], {
-        encoding: "utf8"
+        encoding: "utf8",
+        env: environment
     });
     if (result.error) {
         throw result.error;

@@ -237,6 +237,7 @@ function makeDependencies(options: MakeDependenciesOptions): RouterEnsureDepende
         });
     return {
         launchd: fakeLaunchdClient(options.fake),
+        launchdAvailable: () => true,
         fake: options.fake,
         fs: options.fs,
         probe: probeFunction,
