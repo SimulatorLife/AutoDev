@@ -20,6 +20,7 @@ import { findAgyBinary, findCopilotBinary, resolveCommandOnPath } from "@simulat
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
+import { RUNTIME_MCP_ENTRYPOINTS } from "../mcp/runtime-mcp-entrypoints.ts";
 import type { RuntimeSourceTree } from "../shared/runtime-source-release.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import { updateAntigravityPermissions, updateAntigravitySkills } from "./antigravity-settings.ts";
@@ -75,7 +76,6 @@ const CHECKOUT_ONLY_RUNTIME_EXPORTS = new Set([
     "./router"
 ]);
 const RUNTIME_INSTALL_ROOTS = [
-    "runtime/src/playtesting/mcp-main.ts",
     "runtime/src/playtesting/statistics/PYTHON_README.md",
     "runtime/src/playtesting/statistics/pyproject.toml",
     "runtime/src/playtesting/statistics/uv.lock",
@@ -94,22 +94,18 @@ const RUNTIME_INSTALL_ROOTS = [
     "runtime/src/hooks/role-sandbox.ts",
     // Confined backend commands resolve this launcher by filesystem path.
     "runtime/src/mcp/launcher.ts",
-    // Standalone clients launch this backend through the Runtime MCP launcher.
-    "runtime/src/mcp/code-graph-main.ts",
     // The LSP MCP server starts in this directory and reads its configuration there.
     "runtime/src/mcp/lsp-mcp/lsp-mcp.json",
     // The installer syncs CocoIndex Code from this hash-locked project, and the
     // launcher resolves its environment from the lockfile digest.
     "runtime/src/shared/cocoindex-code/pyproject.toml",
     "runtime/src/shared/cocoindex-code/uv.lock",
-    "runtime/src/mcp/commands-main.ts",
-    "runtime/src/mcp/autodev-main.ts",
     "runtime/src/hooks/native-session.ts"
 ] as const;
 
 export function runtimeModules(repositoryRoot: string): string[] {
     const runtimePackage = readRuntimePackageManifest(repositoryRoot) as { exports: Record<string, unknown> };
-    const installRoots: string[] = [...RUNTIME_INSTALL_ROOTS];
+    const installRoots = [...RUNTIME_INSTALL_ROOTS, ...Array.from(RUNTIME_MCP_ENTRYPOINTS.values(), (entrypoint) => `runtime/src/${entrypoint}`)];
     for (const [subpath, target] of Object.entries(runtimePackage.exports)) {
         if (typeof target !== "string" || !target.startsWith("./src/")) {
             throw new Error(`Runtime export outside installation scope: ${subpath}`);

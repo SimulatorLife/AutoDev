@@ -385,12 +385,14 @@ test("scripts/install.sh continues cleanly when repository-root .env is absent",
     });
 });
 
-test("the Runtime install source tree includes gateway and AutoDev MCP child dependencies", () => {
+test("the Runtime install source tree includes gateway and MCP child dependencies", () => {
     const codexHome = path.join(tmpdir(), "autodev-install-source-tree-test");
     const tree = runtimeSourceTree(repositoryRoot, codexHome, path.join(codexHome, "node_modules"));
     assert.ok(tree.files.has("platform/mcp-gateway-policy-review.ts"));
     assert.ok(tree.files.has("mcp/autodev-main.ts"), "the installed Runtime must carry the AutoDev MCP entrypoint");
     assert.ok(tree.files.has("operations/autodev.ts"), "the installed AutoDev MCP entrypoint dependencies must be staged");
+    assert.ok(tree.files.has("mcp/delivery-main.ts"), "the installed Runtime must carry the Delivery MCP entrypoint");
+    assert.ok(tree.files.has("mcp/delivery-server.ts"), "the installed Delivery MCP entrypoint dependencies must be staged");
     const probe = tree.files.get("mcp/chatgpt-supergateway-probe.ts");
     assert.ok(probe, "the installed Runtime must carry the probe used by gateway reconciliation");
     assert.match(Buffer.from(probe).toString("utf8"), /missing-namespaces=/u);

@@ -23,15 +23,22 @@ import {
 } from "../src/config/render-chatgpt-supergateway.ts";
 import { describeMcpBackendStartupFailure, MCP_STARTUP_STDERR_LIMIT } from "../src/mcp/backend-startup-diagnostics.ts";
 import { CHATGPT_MCP_POOL_PORT_ENV, CHATGPT_MCP_POOL_TOKEN_ENV, startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
-import { preflightFailureKind, probeSupergateway } from "../src/mcp/chatgpt-supergateway-probe.ts";
+import { preflightFailureKind, probeSupergateway, verifyApprovedMcpInventory } from "../src/mcp/chatgpt-supergateway-probe.ts";
 import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
+import { WORKSPACE_CONTROL_SERVER, WORKSPACE_CONTROL_TOOLS } from "../src/mcp/workspace-control.ts";
 import { runtimeModules, runtimeSourceTree } from "../src/platform/install-materializer.ts";
 import { resolveSupergateway } from "../src/platform/mcp-gateway-service.ts";
 import { materializeRuntimeDependencyClosure } from "../src/platform/runtime-dependency-closure.ts";
 import { runtimeTarget } from "../src/platform/runtime-files.ts";
 import { didStopChild } from "../src/shared/bounded-wait.ts";
 import { supergatewaySpawnCommand } from "../src/shared/executable-path.ts";
-import { MCP_SERVER_AUTODEV, MCP_SERVER_CONTEXT7 } from "../src/shared/tool-names.ts";
+import {
+    MCP_SERVER_AUTODEV,
+    MCP_SERVER_CONTEXT7,
+    MCP_SERVER_DELIVERY,
+    WORKSPACE_GOAL_TOOL_NAMES,
+    WORKSPACE_GOAL_TOOL_PREFIX
+} from "../src/shared/tool-names.ts";
 import { selectFixtureWorkspace } from "./support/external-workspace-store.ts";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -281,10 +288,11 @@ test("[host] the AutoDev MCP starts from the deployed production dependency clos
     await verifyStagedAutoDevelopmentInventory(launch.command, launch.args, launch.cwd, { ...environment, ...launch.env }, expected);
 });
 
-test("the production AutoDev MCP inventory is served through pinned Supergateway over Streamable HTTP", { timeout: 120_000 }, async (t) => {
+test("the staged AutoDev and Delivery MCP inventories are served through pinned Supergateway", { timeout: 120_000 }, async (t) => {
     const root = temporaryFixtureRoot("autodev-operation-supergateway-");
     const runtimeSource = materializeRuntimeSource(root);
     const autodevEntrypoint = path.join(runtimeSource, "mcp", "autodev-main.ts");
+    const deliveryLaunch = { command: process.execPath, args: [path.join(runtimeSource, "mcp", "launcher.ts"), MCP_SERVER_DELIVERY] };
     const home = path.join(root, "home");
     const codexHome = path.join(home, ".codex");
     const conversationId = "operation-supergateway-stdio";
@@ -327,13 +335,24 @@ test("the production AutoDev MCP inventory is served through pinned Supergateway
         AUTODEV_INTERNAL_REPO_ROOT: REPOSITORY_ROOT,
         AUTODEV_DISABLE_KEYCHAIN: "1"
     };
-    const operationGrants = { [MCP_SERVER_AUTODEV]: [CANONICAL_RUNTIME_STATUS_OPERATION, "list-model-providers", "update-provider-routing"] };
+    const operationGrants = {
+        [MCP_SERVER_AUTODEV]: [CANONICAL_RUNTIME_STATUS_OPERATION, "list-model-providers", "update-provider-routing"],
+        [MCP_SERVER_DELIVERY]: [
+            "get_delivery",
+            "get_pull_request",
+            "open_pull_request",
+            "review_pull_request",
+            "answer_review_thread",
+            "merge_pull_request"
+        ]
+    };
     const surface = { role: "orchestrator", grants: operationGrants, reviewed: operationGrants };
     const catalogue = {
         [MCP_SERVER_AUTODEV]: {
             command: process.execPath,
             args: [autodevEntrypoint]
-        }
+        },
+        [MCP_SERVER_DELIVERY]: deliveryLaunch
     };
     const port = await allocateLoopbackPort();
     const configPath = path.join(root, "supergateway.json");
@@ -358,7 +377,8 @@ test("the production AutoDev MCP inventory is served through pinned Supergateway
         catalogueWorkspace: REPOSITORY_ROOT,
         runtimeSource,
         backend(server, _repositoryRoot, _workspace, node) {
-            assert.equal(server, MCP_SERVER_AUTODEV, "the fixture launches only the staged production AutoDev MCP server");
+            if (server === MCP_SERVER_DELIVERY) return deliveryLaunch;
+            assert.equal(server, MCP_SERVER_AUTODEV);
             return { command: node, args: [autodevEntrypoint] };
         }
     });
@@ -373,7 +393,10 @@ test("the production AutoDev MCP inventory is served through pinned Supergateway
     const expectedPublishedToolNames = [
         `autodev__${CANONICAL_RUNTIME_STATUS_OPERATION}`,
         "autodev__list-model-providers",
-        "autodev__update-provider-routing"
+        "autodev__update-provider-routing",
+        ...operationGrants[MCP_SERVER_DELIVERY].map((tool) => `delivery__${tool}`),
+        ...WORKSPACE_CONTROL_TOOLS.map((tool) => `${WORKSPACE_CONTROL_SERVER}__${tool}`),
+        ...WORKSPACE_GOAL_TOOL_NAMES.map((tool) => `${WORKSPACE_GOAL_TOOL_PREFIX}${tool}`)
     ];
     assert.deepEqual(
         Object.values(parsedConfig.mcpServers)
@@ -474,10 +497,17 @@ test("the production AutoDev MCP inventory is served through pinned Supergateway
     });
     resources.transport = transport;
     await client.connect(transport);
-    const tools = await client.listTools();
+    await verifyApprovedMcpInventory(client, expectedPublishedToolNames, `${WORKSPACE_CONTROL_SERVER}__`);
     assert.equal(statSync(approvalRoot).mode, approvalMode, "gateway discovery must not chmod the approval root");
-    assert.deepEqual(
-        tools.tools.map((tool) => tool.name),
-        expectedPublishedToolNames
+    const delivery = CallToolResultSchema.parse(
+        await client.callTool({
+            name: "delivery__get_delivery",
+            arguments: {},
+            _meta: { "openai/session": conversationId }
+        })
     );
+    assert.notEqual(delivery.isError, true);
+    const deliveryText = delivery.content[0];
+    assert.ok(deliveryText?.type === "text");
+    assert.equal(JSON.parse(deliveryText.text).delivery, "local");
 });

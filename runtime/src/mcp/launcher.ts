@@ -29,10 +29,6 @@ import { resolveSkillRoots } from "@simulatorlife/autodev-runtime/shared/skill-r
 import {
     MCP_FILESYSTEM_READ_ONLY_ENV,
     MCP_FILESYSTEM_WORKSPACE_ONLY_ENV,
-    MCP_SERVER_AUTODEV,
-    MCP_SERVER_CODE_GRAPH,
-    MCP_SERVER_COMMANDS,
-    MCP_SERVER_DELIVERY,
     MCP_SERVER_FILESYSTEM,
     MCP_SERVER_GITHUB,
     MCP_SERVER_PLAYTEST,
@@ -42,24 +38,13 @@ import {
 import { resolveXacpxPublicSocketPath } from "../shared/xacpx-socket-path.ts";
 import { withXacpxLaunchEnvironment } from "../xacpx/mcp-launch-environment.ts";
 import { localFilesystemReadOnlyDirectories } from "./filesystem-server.ts";
+import { RUNTIME_MCP_ENTRYPOINTS } from "./runtime-mcp-entrypoints.ts";
 
 /**
 The Runtime source directory this launcher module belongs to.
 */
 const RUNTIME_SOURCE_DIRECTORY = path.resolve(import.meta.dirname, "..");
 
-export type McpName =
-    | "lsp"
-    | "playwright"
-    | "cocoindex-code"
-    | typeof MCP_SERVER_AUTODEV
-    | typeof MCP_SERVER_CODE_GRAPH
-    | typeof MCP_SERVER_COMMANDS
-    | typeof MCP_SERVER_DELIVERY
-    | typeof MCP_SERVER_FILESYSTEM
-    | typeof MCP_SERVER_GITHUB
-    | typeof MCP_SERVER_PLAYTEST
-    | typeof MCP_SERVER_XACPX;
 /**
 The GitHub MCP server's toolsets: the server's own default set, named
 explicitly so a release that changes its default cannot widen or narrow the
@@ -223,14 +208,13 @@ function resolveXacpxMcpCommand(environment: NodeJS.ProcessEnv, node: string, no
 }
 
 export function resolveMcpCommand(name: string, environment: NodeJS.ProcessEnv = process.env): McpCommand {
-    const tool = name as McpName;
     // Every Node-based server runs from the Runtime's own dependency tree with
     // the current Node: the walk starts at this module, so an installed Runtime
     // runs its protected closure and no configured root or caller PATH can swap
     // the executable for one from an editable checkout.
     const node = process.execPath;
     const nodeBin = path.dirname(node);
-    if (tool === "lsp") {
+    if (name === "lsp") {
         const languageServers = [
             ...new Set(["typescript-language-server", "pyright"].flatMap((packageName) => runtimeBinDirectory(packageName) ?? []))
         ];
@@ -240,7 +224,7 @@ export function resolveMcpCommand(name: string, environment: NodeJS.ProcessEnv =
             pathPrepend: [...languageServers, nodeBin]
         };
     }
-    if (tool === "playwright")
+    if (name === "playwright")
         return {
             binary: node,
             args: [
@@ -251,7 +235,7 @@ export function resolveMcpCommand(name: string, environment: NodeJS.ProcessEnv =
             ],
             pathPrepend: []
         };
-    if (tool === MCP_SERVER_FILESYSTEM)
+    if (name === MCP_SERVER_FILESYSTEM)
         // `runMcp` supplies the workspace and any local read roots. A read-only
         // role's server lists only the tools that cannot change the filesystem.
         return {
@@ -262,58 +246,29 @@ export function resolveMcpCommand(name: string, environment: NodeJS.ProcessEnv =
             ],
             pathPrepend: [nodeBin]
         };
-    if (tool === "cocoindex-code") {
+    if (name === "cocoindex-code") {
         return resolveBinaryMcpCommand(
             resolveCocoIndexBinary(environment),
             "AutoDev CocoIndex Code environment is missing; run the AutoDev installer or set AUTODEV_COCOINDEX_BIN",
             ["mcp"]
         );
     }
-    if (tool === MCP_SERVER_GITHUB) {
+    if (name === MCP_SERVER_GITHUB) {
         return resolveBinaryMcpCommand(
             resolvePinnedReleaseBinary(GITHUB_MCP_RELEASE, environment),
             "AutoDev GitHub MCP server is missing; run the AutoDev installer or set AUTODEV_GITHUB_MCP_BIN",
             ["stdio", "--toolsets", GITHUB_MCP_TOOLSETS.join(",")]
         );
     }
-    if (tool === MCP_SERVER_XACPX) {
+    if (name === MCP_SERVER_XACPX) {
         return resolveXacpxMcpCommand(environment, node, nodeBin);
     }
-    if (tool === MCP_SERVER_AUTODEV) {
+    const entrypoint = RUNTIME_MCP_ENTRYPOINTS.get(name);
+    if (entrypoint !== undefined) {
         return {
             binary: node,
-            args: [path.join(RUNTIME_SOURCE_DIRECTORY, "mcp/autodev-main.ts")],
-            pathPrepend: [nodeBin]
-        };
-    }
-    if (tool === MCP_SERVER_CODE_GRAPH) {
-        return {
-            binary: node,
-            args: [path.join(RUNTIME_SOURCE_DIRECTORY, "mcp/code-graph-main.ts")],
-            pathPrepend: [nodeBin]
-        };
-    }
-    if (tool === MCP_SERVER_DELIVERY) {
-        return {
-            binary: node,
-            args: [path.join(RUNTIME_SOURCE_DIRECTORY, "mcp/delivery-main.ts")],
-            pathPrepend: [nodeBin]
-        };
-    }
-    if (tool === MCP_SERVER_COMMANDS) {
-        // Runtime-owned servers are this launcher's own sibling modules, so the
-        // code that runs is the tree the launcher itself was loaded from.
-        return {
-            binary: node,
-            args: [path.join(RUNTIME_SOURCE_DIRECTORY, "mcp/commands-main.ts")],
-            pathPrepend: [nodeBin]
-        };
-    }
-    if (tool === MCP_SERVER_PLAYTEST || tool === "playtest") {
-        return {
-            binary: node,
-            args: [path.join(RUNTIME_SOURCE_DIRECTORY, "playtesting/mcp-main.ts")],
-            pathPrepend: []
+            args: [path.join(RUNTIME_SOURCE_DIRECTORY, entrypoint)],
+            pathPrepend: name === MCP_SERVER_PLAYTEST ? [] : [nodeBin]
         };
     }
     throw new Error(`unsupported AutoDev MCP: ${name || "<missing>"}`);
