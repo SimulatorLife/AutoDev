@@ -22,6 +22,9 @@ The observer is deliberately narrow:
 - the observer reports exact commit objects; cross-producer metric
   deduplication is owned by `recordGitCommit`, which claims the SHA
   before emitting its counters;
+- a commit is settled, not only seen: the caller hands `observe()` the
+  emitter, and the baseline stays put while a commit could not be
+  recorded, so the next observe() offers it again;
 - failures are reported, not absorbed: a commit git cannot read is
   listed in the observation's `unmeasured` field and the baseline does
   not advance past it, so the next observe() retries instead of
@@ -39,7 +42,14 @@ import path from "node:path";
 import { runCommand } from "@simulatorlife/autodev-data/subprocess";
 import PQueue from "p-queue";
 
-import { type GitCommitChange, listCommitsInRange, measureGitCommitChanges, type RecordGitCommitOptions } from "./git-change-metrics.ts";
+import {
+    type GitCommitChange,
+    listCommitsInRange,
+    MAX_COMMIT_RECORD_AGE_MS,
+    measureGitCommitChanges,
+    type RecordGitCommit,
+    type RecordGitCommitOptions
+} from "./git-change-metrics.ts";
 import { safeAutoDevelopmentWorkspaceKey } from "./resource-context/index.ts";
 
 /**
@@ -127,7 +137,17 @@ export type WorkspaceCommitError =
               readonly commit: string;
               readonly reason: string;
           }[];
-      };
+      }
+    /**
+  Measured commits the emitter could not take yet. They consumed nothing,
+  so the baseline is held and the next observe() offers them again.
+  */
+    | { readonly kind: "recording_unavailable"; readonly commits: readonly string[] }
+    /**
+  Commits that waited longer than `MAX_COMMIT_RECORD_AGE_MS` to be recorded
+  and are missing from the counters.
+  */
+    | { readonly kind: "record_expired"; readonly commits: readonly string[] };
 
 export interface WorkspaceCommitObservation {
     readonly workspaceKey: string;
@@ -200,13 +220,17 @@ export interface WorkspaceCommitObserver {
   cursor ensures this observer does not repeat its own range; the
   telemetry emitter owns cross-producer idempotency by commit SHA.
   
+  Each recordable commit is offered to `recordGitCommit` before the
+  cursor moves. One it reports `unavailable` holds the cursor; every
+  other outcome settles the commit, and it is not offered again.
+
   Concurrent observe() calls on the same observer are serialized so a
   caller can fire one per provider attempt without racing its own
   state. Independent observers may report the same immutable commit;
   this is expected, since the telemetry emitter is the single owner
   of cross-producer deduplication.
   */
-    observe(): Promise<WorkspaceCommitObservation>;
+    observe(recordGitCommit?: RecordGitCommit): Promise<WorkspaceCommitObservation>;
     /**
   Test seam: drop this observer's cursor.
   */
@@ -315,11 +339,8 @@ Build safe `RecordGitCommitOptions` from one measured change in an
 observation.
 
 This is the integration seam between the observer and the existing
-`recordGitCommit` emitter. The observer does not call
-`recordGitCommit` itself: no metric is emitted by this module.
-The parent calls this helper once per
-`observation.recordableCommits` entry and forwards the result to
-`recordGitCommit`.
+`recordGitCommit` emitter: `observe()` offers each recordable commit
+through it.
 
 The helper throws on a change whose `actor` is `null`, so an
 operator commit (a human commit, a pre-AutoDev commit, a tool that
@@ -331,7 +352,10 @@ commit; the observer is not that producer. `model` is always
 `null` because the observer never accepts session or model
 context.
 */
-export function gitCommitObservationToRecordOptions(observation: WorkspaceCommitObservation, change: GitCommitChange): RecordGitCommitOptions {
+export function gitCommitObservationToRecordOptions(
+    observation: Pick<WorkspaceCommitObservation, "workspaceKey">,
+    change: GitCommitChange
+): RecordGitCommitOptions {
     if (change.actor === null) {
         throw new TypeError(
             "gitCommitObservationToRecordOptions called with a non-AutoDev commit; " +
@@ -355,6 +379,52 @@ export function gitCommitObservationToRecordOptions(observation: WorkspaceCommit
     };
 }
 
+/**
+What became of the commits between the baseline and HEAD, while a commit
+among them keeps the baseline where it is.
+*/
+class CommitSettlement {
+    readonly #waitingSince = new Map<string, number>();
+    readonly #settled = new Set<string>();
+
+    /**
+    Offer every commit that is not settled yet, and report the ones the
+    counters are missing.
+    */
+    offer(
+        changes: readonly GitCommitChange[],
+        now: number,
+        record: (change: GitCommitChange) => ReturnType<RecordGitCommit>
+    ): WorkspaceCommitError | null {
+        const expired: string[] = [];
+        const waiting: string[] = [];
+        for (const change of changes) {
+            const { commit } = change;
+            if (this.#settled.has(commit)) continue;
+            const since = this.#waitingSince.get(commit) ?? now;
+            const isExpired = now - since > MAX_COMMIT_RECORD_AGE_MS;
+            if (isExpired) expired.push(commit);
+            if (isExpired || record(change) !== "unavailable") {
+                this.#settled.add(commit);
+                continue;
+            }
+            this.#waitingSince.set(commit, since);
+            waiting.push(commit);
+        }
+        if (expired.length > 0) return { kind: "record_expired", commits: expired };
+        return waiting.length > 0 ? { kind: "recording_unavailable", commits: waiting } : null;
+    }
+
+    isSettled(changes: readonly GitCommitChange[]): boolean {
+        return changes.every(({ commit }) => this.#settled.has(commit));
+    }
+
+    clear(): void {
+        this.#waitingSince.clear();
+        this.#settled.clear();
+    }
+}
+
 export function createWorkspaceCommitObserver(options: WorkspaceCommitObserverOptions): WorkspaceCommitObserver {
     const safeKey = safeAutoDevelopmentWorkspaceKey(options.workspaceKey);
     if (!safeKey) {
@@ -369,6 +439,7 @@ export function createWorkspaceCommitObserver(options: WorkspaceCommitObserverOp
 
     let isInitialized = false;
     let baselineHead: string | null = null;
+    const settlement = new CommitSettlement();
     // The directory the session works in is not necessarily the repository
     // root: an agent whose workspace is a subdirectory of the checkout commits
     // into the repository above it. Measuring from the subdirectory is not
@@ -406,7 +477,7 @@ export function createWorkspaceCommitObserver(options: WorkspaceCommitObserverOp
         };
     };
 
-    const runObserve = async (): Promise<WorkspaceCommitObservation> => {
+    const runObserve = async (recordGitCommit?: RecordGitCommit): Promise<WorkspaceCommitObservation> => {
         const root = await resolveRepositoryRoot();
         if (!isInitialized) {
             // First observation is a baseline; capture HEAD now and report
@@ -543,6 +614,12 @@ export function createWorkspaceCommitObserver(options: WorkspaceCommitObserverOp
             }
         }
 
+        const settlementError = recordGitCommit
+            ? settlement.offer(recordableCommits, clock(), (change) =>
+                  recordGitCommit(gitCommitObservationToRecordOptions({ workspaceKey: safeKey }, change))
+              )
+            : null;
+
         if (unmeasured.length > 0) {
             // The "never advance past unmeasured commits" rule: hold the
             // baseline where it was so the next observe() retries these
@@ -565,11 +642,15 @@ export function createWorkspaceCommitObserver(options: WorkspaceCommitObserverOp
         // Advance the cursor only through commits that were measured. The
         // list helper bounds one scan, so a long range is drained in later
         // observations rather than skipping commits beyond the cap.
-        const lastListed = listed.at(-1);
-        // Calls are serialized through `queue`; a concurrent observation
-        // cannot advance the cursor between the Git reads and this update.
-        // eslint-disable-next-line require-atomic-updates -- queue serializes all cursor reads and writes.
-        if (lastListed) baselineHead = lastListed;
+        const isSettled = !recordGitCommit || settlement.isSettled(recordableCommits);
+        const lastListed = isSettled ? listed.at(-1) : undefined;
+        if (lastListed) {
+            // Calls are serialized through `queue`; a concurrent observation
+            // cannot advance the cursor between the Git reads and this update.
+            // eslint-disable-next-line require-atomic-updates -- queue serializes all cursor reads and writes.
+            baselineHead = lastListed;
+            settlement.clear();
+        }
         return {
             workspaceKey: safeKey,
             repositoryRoot: root,
@@ -580,7 +661,7 @@ export function createWorkspaceCommitObserver(options: WorkspaceCommitObserverOp
             recordableCommits,
             observedButNotRecordable,
             unmeasured: [],
-            error: null
+            error: settlementError
         };
     };
 
@@ -589,10 +670,11 @@ export function createWorkspaceCommitObserver(options: WorkspaceCommitObserverOp
         repositoryRoot,
         isInitialized: () => isInitialized,
         initialize: () => queue.add(runInitialize),
-        observe: () => queue.add(runObserve),
+        observe: (recordGitCommit) => queue.add(() => runObserve(recordGitCommit)),
         reset: () => {
             isInitialized = false;
             baselineHead = null;
+            settlement.clear();
             queue = new PQueue({ concurrency: 1 });
         }
     };

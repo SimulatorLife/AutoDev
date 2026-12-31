@@ -15,12 +15,7 @@ import { isDirectory } from "@simulatorlife/autodev-runtime/shared/resolve-works
 import { safeAutoDevelopmentWorkspaceKey } from "@simulatorlife/autodev-runtime/telemetry/resource-context";
 
 import type { RecordGitCommit } from "../telemetry/git-change-metrics.ts";
-import {
-    createWorkspaceCommitObserver,
-    gitCommitObservationToRecordOptions,
-    type WorkspaceCommitError,
-    type WorkspaceCommitObserver
-} from "../telemetry/workspace-commit-observer.ts";
+import { createWorkspaceCommitObserver, type WorkspaceCommitError, type WorkspaceCommitObserver } from "../telemetry/workspace-commit-observer.ts";
 
 const MAX_WORKSPACE_OBSERVERS = 128;
 const observers = new Map<string, WorkspaceCommitObserver>();
@@ -74,7 +69,7 @@ function reportObservationFailure(workspace: WorkspaceContext, error: WorkspaceC
 /**
 Observe one source-owned workspace boundary without delaying the turn. The
 first observation of a workspace records its baseline; later ones measure
-every commit since. The observer serializes events for the same working
+every commit since, and offer again a commit the emitter could not take. The observer serializes events for the same working
 tree; the shared metric emitter owns cross-observer SHA idempotency.
 */
 export function createRouterWorkspaceGitCommitObserver(recordGitCommit: RecordGitCommit): (arguments_: {
@@ -105,10 +100,7 @@ export function createRouterWorkspaceGitCommitObserver(recordGitCommit: RecordGi
         }
 
         try {
-            const observation = await observer.observe();
-            for (const commit of observation.recordableCommits) {
-                recordGitCommit(gitCommitObservationToRecordOptions(observation, commit));
-            }
+            const observation = await observer.observe(recordGitCommit);
             if (observation.error) {
                 reportObservationFailure(workspace, observation.error, arguments_.routerInstanceId);
             } else {

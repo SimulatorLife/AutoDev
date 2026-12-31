@@ -13,6 +13,7 @@ import { identifyProject } from "@simulatorlife/autodev-data/workspaces";
 
 import type { AcpProviderLaunchSpec } from "../src/acp/provider-profiles.ts";
 import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
+import { createRouterWorkspaceGitCommitObserver } from "../src/router/git-commit-observation.ts";
 import {
     flushTelemetryMetrics,
     getFinishedSpans,
@@ -23,6 +24,7 @@ import {
     setTelemetryMetricExporterForTest
 } from "../src/router/telemetry.ts";
 import { gitCommitIdentity, gitCommitIdentityEnvironment } from "../src/shared/git-commit-identity.ts";
+import { type GitCommitRecordOutcome, MAX_COMMIT_RECORD_AGE_MS, type RecordGitCommit } from "../src/telemetry/git-change-metrics.ts";
 import { resetGitCommitClaimsForTest } from "../src/telemetry/git-commit-claims.ts";
 import { createWorkspaceCommitObserver, gitCommitObservationToRecordOptions } from "../src/telemetry/workspace-commit-observer.ts";
 import { XACPX_TURN_OBSERVATION } from "../src/xacpx/http.ts";
@@ -614,6 +616,106 @@ test("a workspace boundary emits only commit-identity Git metrics", async () => 
         const dimensions = JSON.stringify(point.attributes);
         assert.equal(dimensions.includes("agent.txt"), false);
         assert.equal(dimensions.includes("operator.txt"), false);
+    });
+});
+
+/**
+An emitter that claims each commit once, and whose sink can be taken away.
+*/
+function claimingEmitter() {
+    const claimed = new Set<string>();
+    const emitted: { readonly commit: string; readonly workspace: string | null | undefined }[] = [];
+    const state: { outcome: GitCommitRecordOutcome } = { outcome: "recorded" };
+    const record: RecordGitCommit = ({ commit, workspace }) => {
+        if (state.outcome === "unavailable") return "unavailable";
+        if (claimed.has(commit)) return "duplicate";
+        claimed.add(commit);
+        emitted.push({ commit, workspace: workspace?.key });
+        return state.outcome;
+    };
+    return { record, emitted, state };
+}
+
+async function commitAsAgent(root: string, name: string): Promise<string> {
+    await writeFile(join(root, `${name}.txt`), `${name}\n`);
+    execGit(root, ["add", "."]);
+    execGit(root, ["commit", "-q", "-m", name], { env: gitCommitIdentityEnvironment({ role: "worker", provider: "codex" }) });
+    return execGit(root, ["rev-parse", "HEAD"]);
+}
+
+test("a commit made while the metric sink is away is counted once when it returns, without holding back another workspace", async () => {
+    await withGitRepository(async (root) => {
+        await withGitRepository(async (otherRoot) => {
+            const { record, emitted, state } = claimingEmitter();
+            const observeBoundary = createRouterWorkspaceGitCommitObserver(record);
+            const observe = (workspaceKey: string, workspacePath: string) =>
+                observeBoundary({ workspaceKey, workspacePath, routerInstanceId: "router-commit-settlement-test" });
+            await observe("ws-test-settlement", root);
+            await observe("ws-test-settlement-other", otherRoot);
+
+            state.outcome = "unavailable";
+            const first = await commitAsAgent(root, "first");
+            await observe("ws-test-settlement", root);
+            await observe("ws-test-settlement", root);
+            assert.deepEqual(emitted, []);
+
+            state.outcome = "recorded";
+            const other = await commitAsAgent(otherRoot, "other");
+            await observe("ws-test-settlement-other", otherRoot);
+            const second = await commitAsAgent(root, "second");
+            await observe("ws-test-settlement", root);
+            await observe("ws-test-settlement", root);
+            await observe("ws-test-settlement-other", otherRoot);
+            assert.deepEqual(emitted, [
+                { commit: other, workspace: "ws-test-settlement-other" },
+                { commit: first, workspace: "ws-test-settlement" },
+                { commit: second, workspace: "ws-test-settlement" }
+            ]);
+        });
+    });
+});
+
+test("a commit whose emission is uncertain is not offered again, even while another one holds the baseline", async () => {
+    await withGitRepository(async (root) => {
+        const observer = createWorkspaceCommitObserver({ workspaceKey: "ws-test-uncertain", repositoryRoot: root });
+        await observer.observe();
+        const uncertain = await commitAsAgent(root, "uncertain");
+        const waiting = await commitAsAgent(root, "waiting");
+        const offered: string[] = [];
+        const record: RecordGitCommit = ({ commit }) => {
+            offered.push(commit);
+            return commit === uncertain ? "uncertain" : "unavailable";
+        };
+
+        const held = await observer.observe(record);
+        assert.deepEqual(held.error, { kind: "recording_unavailable", commits: [waiting] });
+        await observer.observe(record);
+        assert.deepEqual(offered, [uncertain, waiting, waiting]);
+    });
+});
+
+test("a commit that waited too long is reported missing and no longer holds the baseline", async () => {
+    await withGitRepository(async (root) => {
+        let now = 0;
+        const observer = createWorkspaceCommitObserver({ workspaceKey: "ws-test-expiry", repositoryRoot: root, clock: () => now });
+        await observer.observe();
+        const old = await commitAsAgent(root, "old");
+        await observer.observe(() => "unavailable");
+
+        now = MAX_COMMIT_RECORD_AGE_MS + 1;
+        const recent = await commitAsAgent(root, "recent");
+        const expired = await observer.observe(() => "unavailable");
+        assert.deepEqual(expired.error, { kind: "record_expired", commits: [old] });
+
+        const offered: string[] = [];
+        const settled = await observer.observe(({ commit }) => {
+            offered.push(commit);
+            return "recorded";
+        });
+        assert.equal(settled.error, null);
+        assert.deepEqual(offered, [recent]);
+        const after = await observer.observe();
+        assert.equal(after.baselineHead, recent);
     });
 });
 

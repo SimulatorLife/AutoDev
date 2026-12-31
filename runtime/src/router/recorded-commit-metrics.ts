@@ -14,13 +14,8 @@ import { changeAttributionLedgerRecordSchema, type CommitAttributionRecord } fro
 import { type AppendedLinesCursor, fileIdentity, readAppendedLinesFrom } from "@simulatorlife/autodev-data/files";
 
 import { changeAttributionLedgerPath, openPrivateLedgerForRead, rotatedChangeAttributionLedgerPath } from "../telemetry/change-attribution-ledger.ts";
-import type { RecordGitCommit, RecordGitCommitOptions } from "../telemetry/git-change-metrics.ts";
+import { MAX_COMMIT_RECORD_AGE_MS, type RecordGitCommit, type RecordGitCommitOptions } from "../telemetry/git-change-metrics.ts";
 
-/**
-A counter carries the time it is read, not the time of the commit, so a record
-the Router was not there to read is only counted while it is still recent.
-*/
-const MAX_RECORD_AGE_MS = 60 * 60_000;
 const COMMIT_RECORD_MARKER = '"kind":"git_commit"';
 /**
 A commit record names at most 100 files, each with two bounded paths.
@@ -114,7 +109,7 @@ export function createRecordedCommitCounter(
     const didCountLine = (line: string): boolean => {
         const record = parseCommitRecord(line);
         if (record?.attribution !== "commit_identity") return true;
-        if (now() - Date.parse(record.timestamp) > MAX_RECORD_AGE_MS) {
+        if (now() - Date.parse(record.timestamp) > MAX_COMMIT_RECORD_AGE_MS) {
             if (position.isWaiting) reportGap("record_expired");
             return true;
         }

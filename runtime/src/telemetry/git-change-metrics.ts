@@ -63,6 +63,12 @@ again would count those twice, so it stays claimed.
 */
 export type GitCommitRecordOutcome = "recorded" | "duplicate" | "unavailable" | "uncertain" | "invalid";
 
+/**
+How long a commit may wait to be counted. A counter carries the time it is
+read, not the time of the commit, so an older one can no longer be placed.
+*/
+export const MAX_COMMIT_RECORD_AGE_MS = 60 * 60_000;
+
 export type RecordGitCommit = (options: RecordGitCommitOptions) => GitCommitRecordOutcome;
 
 export interface GitCommitChange {
