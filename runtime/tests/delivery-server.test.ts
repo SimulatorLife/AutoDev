@@ -50,6 +50,10 @@ class FixtureGithub {
     */
     afterMerge: string | null = HEAD;
     /**
+    What GitHub answers a branch deletion with, in place of deleting it.
+    */
+    deletionAnswer: Record<string, unknown> | null = null;
+    /**
     The kind of GraphQL document GitHub fails to answer.
     */
     failure: "query" | "mutation" | null = null;
@@ -111,6 +115,7 @@ class FixtureGithub {
 
     private deleteBranch({ repository, branch, head }: Record<string, string>): Response {
         assert.deepEqual([repository, branch], ["R_fixture", `refs/heads/${this.branch}`]);
+        if (this.deletionAnswer) return Response.json({ data: this.deletionAnswer });
         if (this.branchHead !== head) return Response.json({ data: { updateRefs: null }, errors: [{ type: "UNPROCESSABLE" }] });
         this.branchHead = null;
         this.changes.push("delete branch");
@@ -287,6 +292,16 @@ test("a merged branch that moved, or is already gone, is left as it is", async (
         const merged = await call("merge_pull_request", { number: 7, head: HEAD });
         assert.deepEqual(merged.value, { mergeCommit: "c".repeat(40), isBranchDeleted: false });
         assert.equal(github.branchHead, afterMerge, "work pushed after the merge survives");
+    }
+});
+
+test("a merged branch is reported deleted only when GitHub's answer says so", async (t) => {
+    for (const answer of [{ updateRefs: null }, {}, { updateRefs: {} }, { updateRefs: { clientMutationId: 1 } }]) {
+        const { call, github } = await connect(t);
+        github.deletionAnswer = answer;
+        await call("review_pull_request", APPROVE);
+        const merged = await call("merge_pull_request", { number: 7, head: HEAD });
+        assert.deepEqual(merged.value, { mergeCommit: "c".repeat(40), isBranchDeleted: false }, JSON.stringify(answer));
     }
 });
 

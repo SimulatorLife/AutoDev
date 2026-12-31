@@ -159,6 +159,8 @@ mutation DeleteDeliveryBranch($repository: ID!, $branch: GitRefname!, $head: Git
     clientMutationId
   }
 }`;
+// GitHub answers `updateRefs: null` when it changed no ref.
+const deletedBranchSchema = z.object({ updateRefs: z.object({ clientMutationId: z.string().nullable() }) });
 
 /**
 Delete a merged branch, unless someone has pushed to it since. The work is
@@ -170,7 +172,7 @@ async function isMergedBranchDeleted(target: DeliveryTarget, branch: string, hea
         const found = await queryGithub(REPOSITORY_ID_QUERY, { owner: target.owner, name: target.repository }, target);
         const { repository } = parseAnswer(repositoryIdSchema, found);
         const answer = await queryGithub(DELETE_BRANCH_MUTATION, { repository: repository.id, branch: `refs/heads/${branch}`, head }, target);
-        return answer !== null;
+        return deletedBranchSchema.safeParse(answer).success;
     } catch {
         return false;
     }
