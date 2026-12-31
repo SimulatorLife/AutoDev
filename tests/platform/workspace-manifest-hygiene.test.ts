@@ -652,14 +652,13 @@ function hasCatalogReference(specifier: string, packageName: string, catalogs: R
     return version !== undefined && hasExactReleaseSpecifier(version);
 }
 
+/**
+The package an override applies to. As in pnpm, a `>` separates a parent from
+its dependency unless it follows `@`, a space or `|`, where it starts a range.
+*/
 function overrideTargetPackageName(selector: string): string {
-    let target = selector;
-    for (let index = selector.length - 1; index >= 0; index -= 1) {
-        if (selector[index] === ">" && selector[index + 1] !== "=") {
-            target = selector.slice(index + 1);
-            break;
-        }
-    }
+    const separator = selector.search(/[^ |@]>/u);
+    const target = separator === -1 ? selector : selector.slice(separator + 2);
     if (!target.startsWith("@")) {
         const versionSeparator = target.indexOf("@");
         return versionSeparator === -1 ? target : target.slice(0, versionSeparator);
@@ -718,6 +717,54 @@ function workspaceLockfile(lockYaml: string): Readonly<Record<string, unknown>> 
     }
     return candidate;
 }
+
+/**
+What a manifest entry must resolve to in the lockfile: an exact release, an
+aliased package's own name and release, or a link to another workspace.
+*/
+function declaredRelease(
+    { name, specifier }: { readonly name: string; readonly specifier: string },
+    catalogs: ReadonlyMap<string, ReadonlyMap<string, string>>
+): string | undefined {
+    if (specifier.startsWith("workspace:")) return "link";
+    const release = specifier.startsWith("catalog:") ? catalogReleaseVersion(specifier, name, catalogs) : specifier;
+    return release?.replace(/^npm:/u, "");
+}
+
+/**
+The release a lockfile entry resolved to, without the peers it was resolved with.
+*/
+function lockedRelease(version: unknown): string {
+    assert.ok(typeof version === "string", "a locked dependency records its version");
+    if (version.startsWith("link:")) return "link";
+    const peers = version.indexOf("(");
+    return peers === -1 ? version : version.slice(0, peers);
+}
+
+test("a locked release is compared without its peers, by alias target and by link", () => {
+    const catalogs = new Map([["default", new Map([["foo", "1.2.3"]])]]);
+    assert.equal(declaredRelease({ name: "foo", specifier: "catalog:" }, catalogs), lockedRelease("1.2.3(react@19.0.0)(zod@4.0.0)"));
+    assert.equal(declaredRelease({ name: "alias", specifier: "npm:@scope/foo@1.2.3" }, catalogs), lockedRelease("@scope/foo@1.2.3"));
+    assert.equal(declaredRelease({ name: "core", specifier: "workspace:*" }, catalogs), lockedRelease("link:../core"));
+    assert.notEqual(declaredRelease({ name: "foo", specifier: "1.2.3" }, catalogs), lockedRelease("1.2.2"));
+    assert.notEqual(declaredRelease({ name: "foo", specifier: "1.2.3" }, catalogs), lockedRelease("link:../foo"));
+    assert.notEqual(declaredRelease({ name: "missing", specifier: "catalog:" }, catalogs), lockedRelease("1.2.3"));
+});
+
+test("an override names the package it applies to, whatever its ranges", () => {
+    for (const [selector, target] of [
+        ["foo", "foo"],
+        ["foo@>1.0.0", "foo"],
+        ["foo@>=1.0.0 >2 || >3", "foo"],
+        ["@scope/foo@>1.0.0", "@scope/foo"],
+        ["parent>foo", "foo"],
+        ["parent@1.0.0>foo@>1.0.0", "foo"],
+        ["parent@>=1 <2>@scope/foo@>=1", "@scope/foo"],
+        ["@scope/parent@>1>@scope/foo", "@scope/foo"]
+    ] as const) {
+        assert.equal(overrideTargetPackageName(selector), target, selector);
+    }
+});
 
 test("parsed workspace pins cover exact flow, block, comment, and quoted-selector YAML", () => {
     const exactFlowYaml = [
@@ -827,10 +874,8 @@ test("workspace manifests and parsed pin config agree with the pnpm lockfile", (
         resolvedWorkspaceOverrides(config, config.catalogs),
         "pnpm-lock.yaml preserves resolved workspace overrides"
     );
-    assert.ok(
-        typeof lockfile.packageExtensionsChecksum === "string" && /^sha256-[A-Za-z0-9+/]+={0,2}$/u.test(lockfile.packageExtensionsChecksum),
-        "pnpm-lock.yaml records a package extension checksum"
-    );
+    // Package extensions are not compared here: the lockfile records only their
+    // checksum, which a frozen install verifies against this configuration.
 
     const importers = yamlMapping(lockfile.importers, "pnpm-lock.yaml importers");
     const declarations = dependencyDeclarations();
@@ -852,6 +897,11 @@ test("workspace manifests and parsed pin config agree with the pnpm lockfile", (
                     `pnpm-lock.yaml importers.${importerName}.${section}.${declaration.name}`
                 );
                 assert.equal(locked.specifier, declaration.specifier, `${importerName} ${section} specifier for ${declaration.name}`);
+                assert.equal(
+                    lockedRelease(locked.version),
+                    declaredRelease(declaration, config.catalogs),
+                    `${importerName} ${section} resolution for ${declaration.name}`
+                );
             }
         }
     }
