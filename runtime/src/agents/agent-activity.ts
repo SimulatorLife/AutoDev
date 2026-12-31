@@ -1120,9 +1120,11 @@ export function createAgentActivityTracker({
         for (const rec of observed) if (rec.managedSubject === undefined) executing.set(rec.subject, rec);
         const admitted = runningAgentsSource?.() ?? [];
         for (const running of admitted) {
-            if (executing.has(running.subject)) continue;
-            const known = subjects.get(running.subject);
-            executing.set(running.subject, {
+            const counted = executing.get(running.subject);
+            const isOtherProvider = counted !== undefined && counted.provider !== null && counted.provider !== running.provider;
+            if (counted && !isOtherProvider) continue;
+            const known = isOtherProvider ? undefined : subjects.get(running.subject);
+            executing.set(isOtherProvider ? JSON.stringify([running.provider, running.subject]) : running.subject, {
                 subject: running.subject,
                 kind: known?.kind ?? "session",
                 tag: known?.tag ?? null,

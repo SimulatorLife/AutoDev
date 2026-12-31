@@ -763,6 +763,26 @@ test("a live count shows a retained value as stale, never as current", () => {
     assert.match(markup, />1</u, "the last thing that was true stays on screen");
 });
 
+test("a server-rendered count is stale once the browser's own read fails", () => {
+    const unavailable: RuntimeLiveProjectionReading = { status: "unavailable", code: "unreachable", message: "The Runtime did not answer." };
+    const markup = renderToStaticMarkup(
+        React.createElement(
+            RuntimeLiveProjectionProvider,
+            { initialReading: unavailable },
+            React.createElement(LiveAgentCount, {
+                dimension: "byRole",
+                countKey: "orchestrator",
+                initialLiveAgents: RUNTIME_STATUS.liveAgents
+            })
+        )
+    );
+    assert.match(markup, /data-live-count-state="stale"/u);
+    assert.match(markup, /Stale: The Runtime did not answer\./u);
+    assert.match(markup, />1</u);
+    assert.equal(runtimeLiveCountState(unavailable, null), "unobserved");
+    assert.equal(runtimeLiveCountState({ status: "pending" }, RUNTIME_STATUS.liveAgents), "observed");
+});
+
 test("an observed live count says it is observed", () => {
     const markup = renderToStaticMarkup(
         React.createElement(

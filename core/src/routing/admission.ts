@@ -168,6 +168,16 @@ export class ObservedTurns {
     }
 }
 
+type ProviderSession = Pick<ObservedTurn, "subject" | "provider">;
+
+/**
+One session as one provider runs it: another provider's turn for the same
+session is a separate agent.
+*/
+function providerSessionKey({ provider, subject }: ProviderSession): string {
+    return JSON.stringify([provider, subject]);
+}
+
 /**
 In-memory reservation authority. The Router ingress owns this registry in
 a multi-generation deployment. A standalone Router uses the same class.
@@ -178,15 +188,16 @@ boundary.
 */
 export class ManagedTurnReservations {
     private readonly entries = new Map<string, { reservation: ManagedTurnReservation; settle?: (isSuccessful: boolean) => void }>();
-    private readonly observedTurns: () => readonly Pick<ObservedTurn, "subject" | "provider">[];
+    private readonly observedTurns: () => readonly ProviderSession[];
 
-    constructor(observedTurns: () => readonly Pick<ObservedTurn, "subject" | "provider">[] = () => []) {
+    constructor(observedTurns: () => readonly ProviderSession[] = () => []) {
         this.observedTurns = observedTurns;
     }
 
-    private uncoveredTurns(managed: readonly LiveProviderAgent[]): readonly Pick<ObservedTurn, "subject" | "provider">[] {
-        const covered = new Set(managed.map(({ subject }) => subject));
-        return this.observedTurns().filter(({ subject }) => !covered.has(subject));
+    private uncoveredTurns(managed: readonly ProviderSession[]): readonly ProviderSession[] {
+        const uncovered = new Map(this.observedTurns().map((turn) => [providerSessionKey(turn), turn]));
+        for (const turn of managed) uncovered.delete(providerSessionKey(turn));
+        return uncovered.values().toArray();
     }
 
     /**
@@ -241,11 +252,12 @@ export class ManagedTurnReservations {
             .values()
             .map(({ reservation }) => reservation)
             .toArray();
-        const observed = new Set(this.observedTurns().map(({ subject }) => subject));
+        const observed = new Set(this.observedTurns().map((turn) => providerSessionKey(turn)));
         const running: RunningAgent[] = [];
         const unsettled = new Map<string, number>();
         for (const { id, subject, provider, model, role } of managed) {
-            if (isUnsettled(id) && !observed.has(subject)) unsettled.set(provider, (unsettled.get(provider) ?? 0) + 1);
+            if (isUnsettled(id) && !observed.has(providerSessionKey({ provider, subject })))
+                unsettled.set(provider, (unsettled.get(provider) ?? 0) + 1);
             else running.push({ subject, provider, model, role: role ?? null });
         }
         for (const { subject, provider } of this.uncoveredTurns(managed)) running.push({ subject, provider, model: null, role: null });

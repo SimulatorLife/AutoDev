@@ -212,7 +212,8 @@ The state is about the number on screen, not about the reading that
 carried it: a count with no live-agent source has nothing to show and is
 unobserved, a count kept from an earlier read is stale, and a count that
 is there is observed -- whether the server rendered it or the browser
-polled it. A reading that has not answered is not an observation, but it
+polled it. A server-rendered count the browser failed to read again is kept
+from an earlier read too. A reading that has not answered is not an observation, but it
 is also not the absence of one, so the value the server rendered still
 counts as observed.
 */
@@ -220,7 +221,7 @@ export function runtimeLiveCountState(
     reading: RuntimeLiveProjectionReading | null | undefined,
     liveAgents: ControlApiLiveAgentCounts | null | undefined
 ): RuntimeLiveCountState {
-    if (reading !== null && reading !== undefined && reading.status === "stale") return "stale";
+    if (reading?.status === "stale") return "stale";
     if (liveAgents === null || liveAgents === undefined) return "unobserved";
-    return "observed";
+    return reading?.status === "unavailable" ? "stale" : "observed";
 }

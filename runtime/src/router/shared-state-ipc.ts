@@ -232,6 +232,10 @@ file and is never part of a worker's snapshot.
 const NATIVE_EVIDENCE_SECTION = "nativeEvidence";
 const nativeEvidenceSchema = z.strictObject({
     savedAt: z.number().nonnegative(),
+    /**
+    Until when a session may run that this evidence does not name.
+    */
+    unseenSessionsUntil: z.number().nonnegative(),
     observedTurns: retainedObservedTurnsSchema,
     codexSessions: nativeCodexEvidenceListSchema,
     followedTurns: followedNativeTurnsSchema
@@ -482,6 +486,7 @@ export class SharedRouterStateServer {
         const savedAt = Date.now();
         return {
             savedAt,
+            unseenSessionsUntil: this.unseenSessionsUntil,
             observedTurns: [...this.observedTurns.retained(savedAt)],
             codexSessions: this.nativeCodexActivity.nativeCodexEvidence(savedAt),
             followedTurns: this.nativeCodexHeartbeat.followed()
@@ -491,17 +496,18 @@ export class SharedRouterStateServer {
     /**
     Take over the predecessor's evidence. Unreadable evidence is not a claim
     that nothing runs: the counts stay unavailable until any session it could
-    have named would have reported again or expired.
+    have named would have reported again or expired. Evidence that was itself
+    incomplete when it was saved stays so until its own deadline.
     */
     private restoreNativeEvidence(value: unknown): void {
         const evidence = nativeEvidenceSchema.safeParse(value);
         const at = Date.now();
         if (!evidence.success || evidence.data.savedAt > at) return;
-        const { savedAt, observedTurns, codexSessions, followedTurns } = evidence.data;
+        const { savedAt, unseenSessionsUntil, observedTurns, codexSessions, followedTurns } = evidence.data;
         this.observedTurns.restore(observedTurns, at);
         this.nativeCodexActivity.restoreNativeCodexEvidence(codexSessions, at);
         this.nativeCodexHeartbeat.resume(followedTurns);
-        if (at - savedAt < AGENT_ACTIVITY_TTL_MS) this.unseenSessionsUntil = at;
+        if (at - savedAt < AGENT_ACTIVITY_TTL_MS) this.unseenSessionsUntil = Math.min(this.unseenSessionsUntil, unseenSessionsUntil);
     }
 
     private restoreDiskSection(section: string, value: unknown): void {

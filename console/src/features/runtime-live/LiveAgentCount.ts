@@ -35,9 +35,15 @@ A count whose parts are the useful answer spells them out on hover. A
 retained count says it is retained, because the number on screen is the
 last thing that was true and not what is true now.
 */
-function liveCountTitle(breakdown: string | undefined, reading: RuntimeLiveProjectionReading | null): string | undefined {
-    if (reading?.status !== "stale") return breakdown;
-    const retained = `Stale: ${reading.message} (last updated ${reading.projection.observedAt}).`;
+function liveCountTitle(
+    breakdown: string | undefined,
+    reading: RuntimeLiveProjectionReading | null,
+    liveAgents: ControlApiLiveAgentCounts | null | undefined
+): string | undefined {
+    if (runtimeLiveCountState(reading, liveAgents) !== "stale") return breakdown;
+    if (reading?.status !== "stale" && reading?.status !== "unavailable") return breakdown;
+    const retained =
+        reading.status === "stale" ? `Stale: ${reading.message} (last updated ${reading.projection.observedAt}).` : `Stale: ${reading.message}`;
     return breakdown === undefined ? retained : `${breakdown}\n${retained}`;
 }
 
@@ -76,7 +82,7 @@ export function LiveAgentCount({
     const liveAgents = liveCountSource(reading, initialLiveAgents);
     const breakdownDimension = liveAgentBreakdownDimension(dimension);
     const breakdown = breakdownDimension === undefined ? undefined : liveAgentRoleBreakdown(liveAgents, breakdownDimension, countKey);
-    const title = liveCountTitle(breakdown, reading);
+    const title = liveCountTitle(breakdown, reading, liveAgents);
     const markerAttributes =
         marker === "role"
             ? { "data-live-agent-role": markerValue }

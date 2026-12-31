@@ -330,6 +330,8 @@ test("active agents are the executions the admission authority counts, each once
     // Admitted, but its session has not started here yet: it already counts.
     running.push({ subject: "parked", provider: "codex", model: "gpt-6-luna", role: "worker" });
     assert.deepEqual(providers(), { codex: 3 });
+    running.push({ subject: "mine", provider: "claude", model: "sonnet", role: "worker" });
+    assert.deepEqual(providers(), { codex: 3, claude: 1 }, "admission counts another provider's turn for the same session, so this does too");
 });
 
 test("a conversation observed for a managed session is that session's one execution", () => {

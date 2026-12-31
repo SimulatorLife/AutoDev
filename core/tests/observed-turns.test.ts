@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { type ObservedTurn, ObservedTurns } from "../src/routing/admission.ts";
+import { type ManagedTurnReservation, ManagedTurnReservations, type ObservedTurn, ObservedTurns } from "../src/routing/admission.ts";
 
 const active: ObservedTurn = {
     subject: "native-session",
@@ -67,4 +67,26 @@ test("reporting alone reclaims expired subjects without evicting a still-live tu
     assert.ok(retained instanceof Map);
     assert.deepEqual(retained.keys().toArray(), ["long-running", "1200"]);
     assert.deepEqual(observed.active(12_110), [long]);
+});
+
+test("a session is covered only by a managed turn of its own provider, and is counted once however often it is reported", () => {
+    const capacity = new ManagedTurnReservations(() => [active, { ...active }]);
+    const turn = (subject: string, provider: string): ManagedTurnReservation => ({
+        id: subject + provider,
+        owner: "worker",
+        subject,
+        sessionId: "coordinator",
+        provider,
+        model: "fixture"
+    });
+    assert.equal(capacity.acquire(turn(active.subject, "claude"), { perSession: null, acrossSessions: 1 }), null);
+    assert.equal(capacity.denial(turn("new", "codex"), { perSession: null, acrossSessions: 1 }), "agent_limit_across_sessions");
+    assert.equal(capacity.denial(turn("new", "codex"), { perSession: null, acrossSessions: 2 }), null);
+    assert.deepEqual(
+        capacity.occupancy().running.map(({ subject, provider }) => [subject, provider]),
+        [
+            [active.subject, "claude"],
+            [active.subject, "codex"]
+        ]
+    );
 });

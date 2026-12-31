@@ -1934,7 +1934,7 @@ test("a full ingress replacement keeps counting the sessions users started, and 
         assert.deepEqual(second.occupancy(), {
             running: [agent(codexSession, "codex"), agent(claudeRunning, "claude")],
             unsettled: {},
-            isComplete: true
+            isComplete: false
         });
         assert.deepEqual(await second.reserve("blocked"), full);
         assert.deepEqual(await second.reserve("blocked-claude", "claude", "sonnet"), full);
@@ -1945,6 +1945,7 @@ test("a full ingress replacement keeps counting the sessions users started, and 
         // Growth renewed only the Codex turn; the silent Claude one expires when it would have.
         t.mock.timers.tick(Math.floor(AGENT_ACTIVITY_TTL_MS / 2) + 1);
         assert.deepEqual(await second.reserve("claude-expired", "claude", "sonnet"), { reason: null });
+        assert.equal(second.occupancy().isComplete, true, "the first ingress's own deadline has passed");
         assert.deepEqual(await turns.release(second.client, "claude-expired"), { ok: true });
         assert.deepEqual(await second.reserve("still-blocked"), full);
         assert.equal(await second.codex("stop", "one"), "accepted");
@@ -1953,6 +1954,10 @@ test("a full ingress replacement keeps counting the sessions users started, and 
         assert.equal(await second.codex("prompt", "two"), "accepted");
         await second.close();
 
+        const successor = await ingress();
+        assert.equal(successor.occupancy().isComplete, true, "complete evidence stays complete across a replacement");
+        await successor.close();
+
         // Unreadable evidence is unknown, not zero, and costs no other state.
         const saved = JSON.parse(await readFile(stateFile, "utf8")) as Record<string, unknown>;
         await writeFile(stateFile, JSON.stringify({ ...saved, nativeEvidence: { savedAt: Date.now(), observedTurns: "damaged" } }), { mode: 0o600 });
@@ -1960,9 +1965,15 @@ test("a full ingress replacement keeps counting the sessions users started, and 
         assert.deepEqual(third.occupancy(), { running: [], unsettled: {}, isComplete: false });
         assert.equal(await third.codex("prompt", "three"), "accepted", "the next host event re-establishes the session");
         assert.deepEqual(await third.reserve("limit-kept"), full);
-        t.mock.timers.tick(AGENT_ACTIVITY_TTL_MS);
-        await third.claude(claudeStopped, false, 30);
-        assert.equal(third.occupancy().isComplete, true, "anything unseen would have reported or expired by now");
+        t.mock.timers.tick(Math.floor(AGENT_ACTIVITY_TTL_MS / 2));
+        await third.close();
+
+        // A successor knows no more than its predecessor did, and waits no longer.
+        const fourth = await ingress();
+        assert.equal(fourth.occupancy().isComplete, false, "saving incomplete evidence does not complete it");
+        t.mock.timers.tick(Math.ceil(AGENT_ACTIVITY_TTL_MS / 2));
+        await fourth.claude(claudeStopped, false, 30);
+        assert.equal(fourth.occupancy().isComplete, true, "anything unseen would have reported or expired by now");
     } finally {
         turns.close();
         for (const close of open) await close();
