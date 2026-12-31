@@ -14,7 +14,13 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { isRecord } from "@simulatorlife/autodev-core";
 import { readWorkspaceCatalogFile, resolveWorkspaceCatalogFilePath, type WorkspaceCatalogEntry } from "@simulatorlife/autodev-data";
 
-import { callGatewayTool, type GatewayToolCallOutcome, type GatewayToolCallRefusal, rolesGrantedTool } from "../../mcp/gateway-tool-call.ts";
+import {
+    callGatewayTool,
+    type GatewayToolCallOutcome,
+    type GatewayToolCallRefusal,
+    type GatewayToolDeclaration,
+    rolesGrantedTool
+} from "../../mcp/gateway-tool-call.ts";
 import { MCP_SERVER_COCOINDEX, MCP_SERVER_CODE_GRAPH, MCP_SERVER_COMMANDS, MCP_SERVER_FILESYSTEM, MCP_SERVER_LSP } from "../../shared/tool-names.ts";
 import {
     blocked,
@@ -31,6 +37,8 @@ import {
 Shorter than the runner's own limit, so a slow tool is named here.
 */
 const TOOL_CALL_TIMEOUT_MS = 25_000;
+const VERSION_PATTERN = /^[\w.+-]{1,64}$/u;
+const SCHEMA_ID_LENGTH = 12;
 const MAX_NAMED_WORKSPACES = 3;
 
 type ToolAnswer = Readonly<Record<string, unknown>>;
@@ -184,7 +192,7 @@ async function callInScope(
     probe: ToolProbe,
     scope: ProbeScope,
     context: QualificationContext,
-    timeoutMs = TOOL_CALL_TIMEOUT_MS
+    { timeoutMs, shouldReadDeclaration }: { readonly timeoutMs: number; readonly shouldReadDeclaration: boolean }
 ): Promise<ProbeAttempt> {
     const outcome = await callGatewayTool({
         clientName: "autodev-qualification",
@@ -195,7 +203,8 @@ async function callInScope(
         tool: probe.tool,
         ...(probe.arguments && { arguments: probe.arguments }),
         checkout: scope.checkout,
-        timeoutMs
+        timeoutMs,
+        shouldReadDeclaration
     });
     return { scope, outcome };
 }
@@ -204,7 +213,19 @@ async function callInScope(
 One attempt at a time: the next workspace is only called when it is asked for.
 */
 async function* attempts(probe: ToolProbe, scopes: readonly ProbeScope[], context: QualificationContext): AsyncGenerator<ProbeAttempt> {
-    for (const scope of scopes) yield callInScope(probe, scope, context);
+    for (const scope of scopes) yield callInScope(probe, scope, context, { timeoutMs: TOOL_CALL_TIMEOUT_MS, shouldReadDeclaration: true });
+}
+
+/**
+Which tool answered. The schema's fingerprint tells two installations apart
+when their servers report the same version.
+*/
+function declaredVersion(declaration: GatewayToolDeclaration | undefined): string {
+    if (!declaration) return "";
+    const { serverVersion, schemaDigest } = declaration;
+    const version = serverVersion && VERSION_PATTERN.test(serverVersion) ? `version ${serverVersion}` : "no usable version";
+    const schema = schemaDigest ? `tool schema ${schemaDigest.slice(0, SCHEMA_ID_LENGTH)}` : "its tool schema could not be read";
+    return ` The server declares ${version}; ${schema}.`;
 }
 
 function judgeOutcome(
@@ -216,9 +237,14 @@ function judgeOutcome(
     // The answer itself stays out of the report: it can hold paths or source.
     const answered = `${call} answered after ${outcome.durationMs.toLocaleString("en-US")} ms`;
     const readiness = outcome.result.isError ? TOOL_FAILED : probe.judge(answerObject(outcome.result), outcome.workspace);
-    if (readiness.state === "ready") return passed(`${answered}: ${readiness.evidence}.`);
-    if (readiness.state === "not_ready") return blocked(`${answered}, but ${readiness.evidence}.`, "Qualify again once the tool is ready.");
-    return failed(`${answered} with a failure or without the expected evidence.`, "Call the tool from an agent session to read its answer.");
+    const declared = declaredVersion(outcome.declaration);
+    if (readiness.state === "ready") return passed(`${answered}: ${readiness.evidence}.${declared}`);
+    if (readiness.state === "not_ready")
+        return blocked(`${answered}, but ${readiness.evidence}.${declared}`, "Qualify again once the tool is ready.");
+    return failed(
+        `${answered} with a failure or without the expected evidence.${declared}`,
+        "Call the tool from an agent session to read its answer."
+    );
 }
 
 const UNSUPPORTED_HOST = "The AutoDev MCP gateway service is a macOS LaunchAgent; this host has no supported equivalent.";
@@ -277,7 +303,9 @@ async function observeScope(probe: ToolProbe, scope: ProbeScope, context: Qualif
     let detail = "";
     for (const { calls, failure, report } of SCOPE_ROUNDS) {
         const remainingMs = Math.max(1, Math.round(deadline - performance.now()));
-        const round = Array.from({ length: calls }, () => callInScope(probe, scope, context, remainingMs));
+        const round = Array.from({ length: calls }, () =>
+            callInScope(probe, scope, context, { timeoutMs: remainingMs, shouldReadDeclaration: !report })
+        );
         // eslint-disable-next-line no-await-in-loop -- each round is timed on its own, after the one before it.
         const answers = await Promise.all(round);
         let slowestMs = 0;

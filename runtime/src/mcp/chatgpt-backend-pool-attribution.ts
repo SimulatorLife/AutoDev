@@ -11,6 +11,7 @@ import type { Task } from "@modelcontextprotocol/sdk/types.js";
 import { isRecord } from "@simulatorlife/autodev-core";
 import { arePathsOverlapping, isPathWithin } from "@simulatorlife/autodev-data/files";
 
+import { canonicalJsonValue } from "../shared/canonical-json.ts";
 import { EXECUTION_CONTEXT_META_KEY, type GoalIncarnation, issueDelegationContext, taskGoalAttribution } from "../shared/execution-context.ts";
 import { nativeSessionIdentity } from "../shared/native-session-observation.ts";
 import { compareStrings } from "../shared/sorting.ts";
@@ -826,20 +827,6 @@ export function trackActiveCall(calls: Map<string, number>, key: string | undefi
         if (remaining > 0) calls.set(key, remaining);
         else calls.delete(key);
     };
-}
-
-function canonicalJsonValue(value: unknown): unknown {
-    if (Array.isArray(value)) return value.map(canonicalJsonValue);
-    if (value !== null && typeof value === "object") {
-        const record = value as Record<string, unknown>;
-        return Object.fromEntries(
-            Object.keys(record)
-                .sort(compareStrings)
-                .filter((key) => record[key] !== undefined)
-                .map((key) => [key, canonicalJsonValue(record[key])])
-        );
-    }
-    return value;
 }
 
 /**

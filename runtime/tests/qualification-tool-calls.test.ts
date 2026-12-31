@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { z } from "zod";
 
 import { gatewayScopeChecks, gatewayToolChecks, type ToolScopeSelection } from "../src/qualification/checks/gateway-tools.ts";
 import { runQualification } from "../src/qualification/runner.ts";
@@ -83,7 +84,10 @@ test("each local tool is qualified by a real granted call, and the report keeps 
     assert.deepEqual(verdicts.keys().toArray(), Object.keys(PROBED_TOOLS));
     for (const [server, check] of verdicts) {
         assert.equal(check.status, "passed", `${server}: ${check.detail ?? ""}`);
-        assert.match(check.detail ?? "", /in owner\/project answered after [\d,]+ ms: [^.]+\.$/u);
+        assert.match(
+            check.detail ?? "",
+            /in owner\/project answered after [\d,]+ ms: [^.]+\. The server declares version 1\.0\.0; tool schema [0-9a-f]{12}\.$/u
+        );
     }
     const report = JSON.stringify(verdicts.values().toArray());
     assert.match(verdicts.get("code-graph")?.detail ?? "", /holds 1,996 files/u);
@@ -97,6 +101,25 @@ test("each local tool is qualified by a real granted call, and the report keeps 
     assert.ok(gateway.calls.every(({ role }) => role !== "orchestrator"));
     const search = gateway.calls.find(({ server }) => server === "cocoindex-code");
     assert.equal(search?.arguments.refresh_index, false, "a check never refreshes the index");
+});
+
+test("a verdict tells two versions of a tool's schema apart, though the server's version is the same", async (t) => {
+    using directory = mkdtempDisposableSync(path.join(tmpdir(), "autodev-tool-schemas-"));
+    const fixture = toolFixture(directory.path);
+    const schemaOf = async (inputSchema: z.ZodObject) => {
+        const gateway = await startLocalGatewayFixture(fixture.codexHome, PROBED_TOOLS, (call) => json(healthyAnswer(call)), { inputSchema });
+        t.after(() => gateway.close());
+        const { detail = "" } = (await fixture.qualify()).get("commands")!;
+        return /version 1\.0\.0; tool schema ([0-9a-f]{12})\./u.exec(detail)?.[1];
+    };
+    const [first, reordered, changed] = [
+        await schemaOf(z.looseObject({ cwd: z.string().optional(), limit: z.number().optional() })),
+        await schemaOf(z.looseObject({ limit: z.number().optional(), cwd: z.string().optional() })),
+        await schemaOf(z.looseObject({ cwd: z.string().optional() }))
+    ];
+    assert.ok(first);
+    assert.equal(reordered, first, "the order fields are declared in changes nothing");
+    assert.notEqual(changed, first);
 });
 
 test("a tool that answers with a failure is failed, whether MCP or the tool itself says so", async (t) => {
@@ -233,7 +256,7 @@ test("an operator can have every tool called as each role that has it, in each w
     assert.equal(verdicts.get("code-graph for explorer in owner/project")?.status, "passed");
     assert.match(
         verdicts.get("commands for worker in owner/project")?.detail ?? "",
-        /commit\. Asked again, it took [\d,]+ ms\. Asked four times at once, the slowest took [\d,]+ ms\.$/u
+        /commit\. The server declares version 1\.0\.0; tool schema [0-9a-f]{12}\. Asked again, it took [\d,]+ ms\. Asked four times at once, the slowest took [\d,]+ ms\.$/u
     );
     const ids = Array.from(verdicts.values(), ({ id }) => id);
     assert.equal(new Set(ids).size, verdicts.size);

@@ -12,8 +12,7 @@ import { compareStrings, MCP_TOOL_INVENTORY_MAX_TOOLS_PER_ROLE, type McpToolInve
 
 import { readLocalAdmission } from "../shared/local-admission.ts";
 import { localSurfaceUrl } from "./gateway-admission.ts";
-import { SESSION_GRANT_META_KEY } from "./session-grant.ts";
-import { closeToolDiscoverySession, listPaginatedMcpTools, McpToolDiscoveryLimitError } from "./tool-discovery.ts";
+import { closeToolDiscoverySession, grantedToolLister, listPaginatedMcpTools, McpToolDiscoveryLimitError } from "./tool-discovery.ts";
 import { projectMcpToolInventory } from "./tool-inventory-projection.ts";
 
 const DISCOVERY_TIMEOUT_MS = 20_000;
@@ -27,10 +26,7 @@ async function readMcpServerTools(endpoint: URL, key: string, onTool: (tool: Too
     });
     try {
         await client.connect(transport, { timeout: DISCOVERY_TIMEOUT_MS });
-        const scopedClient: Pick<Client, "listTools"> = signedGrant
-            ? { listTools: (parameters, options) => client.listTools({ ...parameters, _meta: { [SESSION_GRANT_META_KEY]: signedGrant } }, options) }
-            : client;
-        await listPaginatedMcpTools(scopedClient, onTool);
+        await listPaginatedMcpTools(signedGrant ? grantedToolLister(client, signedGrant) : client, onTool);
     } finally {
         await closeToolDiscoverySession(client, transport);
     }

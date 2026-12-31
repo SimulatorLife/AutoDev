@@ -3,6 +3,8 @@ import type { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/cl
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { MCP_TOOL_INVENTORY_MAX_TOOLS_PER_ROLE } from "@simulatorlife/autodev-core";
 
+import { SESSION_GRANT_META_KEY } from "./session-grant.ts";
+
 const TOOL_DISCOVERY_TIMEOUT_MS = 20_000;
 
 export class McpToolDiscoveryLimitError extends Error {}
@@ -69,6 +71,13 @@ async function listMcpToolPage(
     if (window.seenCursors.has(page.nextCursor)) throw new Error("Repeated MCP tool discovery cursor");
     window.seenCursors.add(page.nextCursor);
     await listMcpToolPage(client, onTool, page.nextCursor, remainingPages - 1, window);
+}
+
+/**
+List tools as the caller a signed grant names, as its tool calls do.
+*/
+export function grantedToolLister(client: Pick<Client, "listTools">, signedGrant: string): Pick<Client, "listTools"> {
+    return { listTools: (parameters, options) => client.listTools({ ...parameters, _meta: { [SESSION_GRANT_META_KEY]: signedGrant } }, options) };
 }
 
 /**

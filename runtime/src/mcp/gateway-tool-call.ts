@@ -7,6 +7,7 @@ surface, a signed grant for one admitted workspace, and the live backend
 behind it. So an answer is evidence that the tool runs, which a tool listing
 or a role grant is not.
 */
+import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -14,12 +15,15 @@ import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontex
 import { type CallToolResult, CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { compareStrings } from "@simulatorlife/autodev-core";
 
+import { canonicalJsonValue } from "../shared/canonical-json.ts";
 import { getDefaultExecutionContract } from "../shared/execution-contract.ts";
 import { readLocalAdmission } from "../shared/local-admission.ts";
 import { isGrantedByContract } from "../shared/role-access.ts";
 import { issueLaunchGrant, localSurfaceUrl } from "./gateway-admission.ts";
 import { SESSION_GRANT_META_KEY } from "./session-grant.ts";
-import { closeToolDiscoverySession } from "./tool-discovery.ts";
+import { closeToolDiscoverySession, grantedToolLister, listPaginatedMcpTools } from "./tool-discovery.ts";
+
+const DECLARATION_TIMEOUT_MS = 5000;
 
 export interface GatewayToolCallOptions {
     readonly clientName: string;
@@ -38,6 +42,22 @@ export interface GatewayToolCallOptions {
     */
     readonly timeoutMs: number;
     readonly signal?: AbortSignal | undefined;
+    /**
+  Also read what the server declares about the tool, after the call.
+    */
+    readonly shouldReadDeclaration?: boolean;
+}
+
+/**
+What a server says about itself and one of its tools. A server's version need
+not change with its tools, so the schemas are fingerprinted as well.
+*/
+export interface GatewayToolDeclaration {
+    readonly serverVersion: string | null;
+    /**
+  Null when the tool list could not be read or does not name the tool.
+    */
+    readonly schemaDigest: string | null;
 }
 
 export type GatewayToolCallRefusal =
@@ -45,7 +65,13 @@ export type GatewayToolCallRefusal =
 
 export type GatewayToolCallOutcome =
     | { readonly [Refusal in GatewayToolCallRefusal]: { readonly status: Refusal } }[GatewayToolCallRefusal]
-    | { readonly status: "answered"; readonly result: CallToolResult; readonly workspace: string; readonly durationMs: number };
+    | {
+          readonly status: "answered";
+          readonly result: CallToolResult;
+          readonly workspace: string;
+          readonly durationMs: number;
+          readonly declaration?: GatewayToolDeclaration;
+      };
 
 /**
 The delegated roles whose contract grants one tool, in the order a Runtime
@@ -66,6 +92,26 @@ function refusalOf(error: unknown): GatewayToolCallRefusal {
     if (!(error instanceof StreamableHTTPError)) return "gateway_unreachable";
     if (error.code === 404) return "surface_unavailable";
     return error.code === 401 || error.code === 403 ? "gateway_refused" : "gateway_unreachable";
+}
+
+async function readDeclaration(client: Client, tool: string, signedGrant: string): Promise<GatewayToolDeclaration> {
+    const serverVersion = client.getServerVersion()?.version ?? null;
+    let schemaDigest: string | null = null;
+    try {
+        await listPaginatedMcpTools(
+            grantedToolLister(client, signedGrant),
+            ({ name, inputSchema, outputSchema }) => {
+                if (name !== tool) return;
+                const declared = JSON.stringify(canonicalJsonValue({ inputSchema, outputSchema }));
+                schemaDigest = createHash("sha256").update(declared).digest("hex");
+            },
+            { timeoutMs: DECLARATION_TIMEOUT_MS }
+        );
+    } catch {
+        // The call already answered; an unread list only leaves its schema unknown.
+        return { serverVersion, schemaDigest: null };
+    }
+    return { serverVersion, schemaDigest };
 }
 
 export async function callGatewayTool(options: GatewayToolCallOptions): Promise<GatewayToolCallOutcome> {
@@ -97,11 +143,14 @@ export async function callGatewayTool(options: GatewayToolCallOptions): Promise<
             CallToolResultSchema,
             requestOptions
         );
+        const durationMs = Math.round(performance.now() - startedAt);
+        const declaration = options.shouldReadDeclaration ? await readDeclaration(client, options.tool, launch.grant) : undefined;
         return {
             status: "answered",
             result: CallToolResultSchema.parse(answer),
             workspace: launch.workspace,
-            durationMs: Math.round(performance.now() - startedAt)
+            durationMs,
+            ...(declaration && { declaration })
         };
     } catch (error) {
         return { status: refusalOf(error) };

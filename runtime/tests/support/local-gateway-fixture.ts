@@ -44,7 +44,7 @@ export async function startLocalGatewayFixture(
     codexHome: string,
     tools: Readonly<Record<string, string>>,
     answer: (call: GatewayFixtureCall) => CallToolResult,
-    { refuses = [] }: { readonly refuses?: readonly string[] } = {}
+    { refuses = [], inputSchema = z.looseObject({}) }: { readonly refuses?: readonly string[]; readonly inputSchema?: z.ZodObject } = {}
 ): Promise<{ readonly calls: readonly GatewayFixtureCall[]; close(): Promise<void> }> {
     ensureLocalAdmission(codexHome);
     const admission = readLocalAdmission(codexHome);
@@ -58,7 +58,7 @@ export async function startLocalGatewayFixture(
             return;
         }
         const mcp = new McpServer({ name: server, version: "1.0.0" }, { capabilities: { tools: {} } });
-        mcp.registerTool(tool, { description: "Fixture tool", inputSchema: z.looseObject({}) }, (arguments_, extra) => {
+        mcp.registerTool(tool, { description: "Fixture tool", inputSchema }, (arguments_, extra) => {
             const claims = verifySessionGrant(admission.secret, String(extra._meta?.[SESSION_GRANT_META_KEY]));
             const call = { role: claims?.role ?? role, server, tool, workspace: claims?.workspace ?? null, arguments: arguments_ };
             calls.push(call);

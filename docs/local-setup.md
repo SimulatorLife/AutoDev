@@ -167,7 +167,9 @@ through a role's own gateway surface into the first enabled workspace that has
 a checkout, grants a delegated role the tool and is admitted by the gateway. The
 answer has to show that the tool can do its work, such as a graph that holds
 files. The report names the role, workspace, time taken, what was shown and the
-workspaces left out, never the answer. It calls no outside documentation server
+workspaces left out, never the answer. It also gives the version the server
+declares and a short fingerprint of the tool's schema, which changes when the
+tool's inputs or outputs do. It calls no outside documentation server
 and starts no provider turn.
 
 The `config` area follows every skill a role is given to the file that role is
