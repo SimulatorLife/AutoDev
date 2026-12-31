@@ -77,7 +77,6 @@ export const controlApiProviderHealthSchema = z
         failureStreak: nonNegativeSafeIntSchema,
         probeFailureStreak: nonNegativeSafeIntSchema,
         inFlightRequests: nonNegativeSafeIntSchema,
-        activeAgents: nonNegativeSafeIntSchema,
         attempts: nonNegativeSafeIntSchema,
         successes: nonNegativeSafeIntSchema,
         failures: nonNegativeSafeIntSchema,
@@ -289,11 +288,11 @@ export const controlApiProviderRecordSchema = z
             .readonly(),
         agentLimits: controlApiProviderAgentLimitsSchema.nullable(),
         /**
-    Agents holding a slot now, managed or started by a user, as the admission
-    authority counts them. It can exceed a limit. Null when that authority
-    could not be read.
+    Ended or lost turns that still hold capacity because their cleanup is not
+    proven. They are not running agents: the live agent counts are the one
+    count of those. Null when the admission authority could not be read.
     */
-        occupiedAgentSlots: nonNegativeSafeIntSchema.nullable(),
+        unsettledAgentTurns: nonNegativeSafeIntSchema.nullable(),
         /**
     Present for a model-API provider; absent for a provider that runs in its
     own agent harness.

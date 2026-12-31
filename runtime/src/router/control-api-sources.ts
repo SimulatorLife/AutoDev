@@ -37,7 +37,7 @@ export function installControlApiSources(bindings: ControlApiSourceBindings): vo
     if (bindings.quotaReport) setControlApiProviderQuotaAxiSource(bindings.quotaReport);
     setControlApiProviderCheckSource((provider) => checkProvider(provider, bindings.modelDiscoveryRefresh));
     setControlApiProviderHealthSource(controlApiProviderHealth);
-    setControlApiAgentOccupancySource(() => ROUTING_POLICY.inspectAgentOccupancy());
+    setControlApiAgentOccupancySource(() => ROUTING_POLICY.agentOccupancy());
     setControlApiLiveAgentCountsSource(controlApiLiveAgentCounts);
     setControlApiLiveSessionsSource((now) => getDefaultUsageTracker().listLiveSessions(now, agentActivity)!);
     setRouterStatusSource(getRouterStatus);

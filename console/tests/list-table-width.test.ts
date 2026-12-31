@@ -145,7 +145,7 @@ const PROVIDER: ControlApiProviderRecord = {
         subagent: { priority: "disabled", model: null, mutable: false, convergence: NO_CONVERGENCE }
     },
     agentLimits: null,
-    occupiedAgentSlots: 0,
+    unsettledAgentTurns: 0,
     agentModels: [],
     models: [],
     priorities: [],
@@ -156,7 +156,6 @@ const PROVIDER: ControlApiProviderRecord = {
         probeFailureStreak: 0,
         lastCheck: null,
         inFlightRequests: 0,
-        activeAgents: 0,
         attempts: 0,
         successes: 0,
         failures: 0,

@@ -18,7 +18,7 @@ interface ProviderVersionEntry {
 }
 
 async function readVersions() {
-    const catalog = await readControlApiProviderCatalogSnapshot();
+    const catalog = readControlApiProviderCatalogSnapshot();
     return catalog.versions;
 }
 
@@ -64,21 +64,18 @@ test("the versions read carries the version the Runtime observed", async () => {
     }
 });
 
-test("the providers read says how many agent slots are taken, and never guesses when the authority cannot be read", async (t) => {
+test("the providers read names the capacity unproven cleanup holds, and never guesses when the authority cannot be read", (t) => {
     t.after(() => setControlApiAgentOccupancySource(null));
-    const readSlots = async () => {
-        const catalog = await readControlApiProviderCatalogSnapshot();
-        return new Map(catalog.providers.providers.map(({ id, occupiedAgentSlots }) => [id, occupiedAgentSlots]));
-    };
-    setControlApiAgentOccupancySource(() => Promise.resolve({ claude: 4 }));
-    const observed = await readSlots();
-    assert.equal(observed.get("claude"), 4);
-    assert.equal(observed.get("codex"), 0);
+    const readHeld = () =>
+        new Map(readControlApiProviderCatalogSnapshot().providers.providers.map(({ id, unsettledAgentTurns }) => [id, unsettledAgentTurns]));
+    const running = [{ subject: "live", provider: "codex", model: "gpt-6-luna", role: "worker" }];
+    setControlApiAgentOccupancySource(() => ({ running, unsettled: { claude: 1 } }));
+    const observed = readHeld();
+    assert.equal(observed.get("claude"), 1);
+    assert.equal(observed.get("codex"), 0, "a running agent is not a hold");
 
-    setControlApiAgentOccupancySource(() => Promise.reject(new Error("ingress is restarting")));
-    const unreadable = await readSlots();
-    assert.equal(unreadable.get("claude"), null);
+    setControlApiAgentOccupancySource(() => null);
+    assert.equal(readHeld().get("claude"), null);
     setControlApiAgentOccupancySource(null);
-    const unpublished = await readSlots();
-    assert.equal(unpublished.get("claude"), null);
+    assert.equal(readHeld().get("claude"), null);
 });

@@ -2,7 +2,6 @@ import { closeSync, existsSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import {
-    agentOccupancySchema,
     type ControlApiLiveAgentCounts,
     type ControlApiProviderCheck,
     type ControlApiProviderCheckResponse,
@@ -284,7 +283,7 @@ setDefaultConcurrencyManager(concurrencyManager);
 
 ROUTING_POLICY.setRuntime({
     providerFailureStreak: (provider) => COOLDOWNS.failureStreak(provider),
-    liveProviderCount: (provider) => getDefaultUsageTracker().countLiveAgentActivity({ provider })
+    liveProviderCount: (provider) => getDefaultUsageTracker().projectLiveAgents().byProvider[provider] ?? 0
 });
 COOLDOWNS.setRuntime({
     isProviderEnabled: (provider, role) => ROUTING_POLICY.isProviderEnabledForRole(provider, role),
@@ -555,7 +554,12 @@ export function agentsStatus(at = Date.now()): Record<string, unknown> {
     };
 }
 
-export function controlApiLiveAgentCounts(now: number): ControlApiLiveAgentCounts {
+/**
+Null while the admission authority cannot be read: this worker's own sessions
+alone would be a count that looks complete and is not.
+*/
+export function controlApiLiveAgentCounts(now: number): ControlApiLiveAgentCounts | null {
+    if (ROUTING_POLICY.agentOccupancy() === null) return null;
     const projection = getDefaultUsageTracker().projectLiveAgents(now);
     return {
         count: projection.canonicalTotal,
@@ -649,7 +653,7 @@ function serializeProviderCooldown(cooldown: CooldownEntry, now: number): Contro
     };
 }
 
-function buildProviderHealth(provider: string, now: number, projection: ReturnType<UsageTracker["projectLiveAgents"]>): ControlApiProviderHealth {
+function buildProviderHealth(provider: string, now: number): ControlApiProviderHealth {
     const state = providerState(provider);
     const cooldown = COOLDOWNS.get(provider, now);
     const rawModelCooldowns = COOLDOWNS.getModelCooldowns(provider, now);
@@ -663,7 +667,6 @@ function buildProviderHealth(provider: string, now: number, projection: ReturnTy
         failureStreak: COOLDOWNS.failureStreak(provider) ?? 0,
         probeFailureStreak: COOLDOWNS.probeFailureStreak(provider) ?? 0,
         inFlightRequests: getActiveRequests(provider),
-        activeAgents: projection.byProvider[provider] ?? 0,
         attempts: state.attempts,
         successes: state.successes,
         failures: state.failures,
@@ -690,7 +693,7 @@ function routerProviderStatus(
     const state = providerState(route.provider);
     const activeLastFailure = state.lastFailure && !isNonProviderHealthFailureClass(state.lastFailure.class) ? state.lastFailure : null;
     const cooldown = COOLDOWNS.get(route.provider, now);
-    const health = buildProviderHealth(route.provider, now, projection);
+    const health = buildProviderHealth(route.provider, now);
     const activeFailure = providerActiveFailure(health);
     const orchestratorEnabled = ROUTING_POLICY.isProviderEnabledForRole(route.provider, "orchestrator");
     const isOrchestratorCapable = ROUTING_POLICY.providerRoleCapabilityReason(route.provider, "orchestrator") === null;
@@ -714,7 +717,7 @@ function routerProviderStatus(
             routingPriority: tierPrios.length > 0 ? tierPrios.join(" · ") : "—",
             limits: cooldownFields,
             ...scopedProviderCooldowns(route.provider, now),
-            active: health.activeAgents,
+            active: projection.byProvider[route.provider] ?? 0,
             inFlightRequests: health.inFlightRequests,
             ...cooldownFields,
             failureStreak: health.failureStreak,
@@ -738,8 +741,7 @@ function routerProviderStatus(
 Typed live provider evidence the Control API serves to the Console.
 */
 export function controlApiProviderHealth(now: number): Record<string, ControlApiProviderHealth> {
-    const projection = getDefaultUsageTracker().projectLiveAgents(now);
-    return Object.fromEntries(ROUTES.map((route) => [route.provider, buildProviderHealth(route.provider, now, projection)]));
+    return Object.fromEntries(ROUTES.map((route) => [route.provider, buildProviderHealth(route.provider, now)]));
 }
 
 /**
@@ -1104,11 +1106,10 @@ export async function initializeWorkerSharedState(): Promise<SharedRouterStateCl
         },
         inspectRoleEligibility: async (role, sessionId) =>
             roleEligibilitySnapshotSchema.parse(await client.call("inspect_role_eligibility", { role, sessionId })),
-        inspectAgentOccupancy: async () => agentOccupancySchema.parse(await client.call("inspect_agent_occupancy", {})),
-        acquire: async (reservation, role, transport) => {
+        agentOccupancy: () => (client.isReady ? (client.currentSnapshot?.agentOccupancy ?? null) : null),
+        acquire: async (reservation, transport) => {
             const response = await client.call("reserve_managed_turn", {
                 ...reservation,
-                role,
                 pid: process.pid,
                 ...(transport && { transport })
             });

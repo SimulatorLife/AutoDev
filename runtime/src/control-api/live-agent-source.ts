@@ -2,7 +2,7 @@ import type { ControlApiLiveAgentCounts, ControlApiLiveSessions } from "@simulat
 
 import { createSourceSlot } from "../shared/source-slot.ts";
 
-export type ControlApiLiveAgentCountsSource = (now: number) => ControlApiLiveAgentCounts;
+export type ControlApiLiveAgentCountsSource = (now: number) => ControlApiLiveAgentCounts | null;
 export type ControlApiLiveSessionsSource = (now: number) => ControlApiLiveSessions;
 
 const liveAgentCountsSource = createSourceSlot<ControlApiLiveAgentCountsSource>();

@@ -4265,7 +4265,7 @@ export interface operations {
                                     perSession: number | null;
                                     acrossSessions: number | null;
                                 } | null;
-                                occupiedAgentSlots: number | null;
+                                unsettledAgentTurns: number | null;
                                 readonly modelApi?: {
                                     api: string;
                                     host: string | null;
@@ -4321,7 +4321,6 @@ export interface operations {
                                     failureStreak: number;
                                     probeFailureStreak: number;
                                     inFlightRequests: number;
-                                    activeAgents: number;
                                     attempts: number;
                                     successes: number;
                                     failures: number;
@@ -5330,7 +5329,6 @@ export interface operations {
                                 failureStreak: number;
                                 probeFailureStreak: number;
                                 inFlightRequests: number;
-                                activeAgents: number;
                                 attempts: number;
                                 successes: number;
                                 failures: number;

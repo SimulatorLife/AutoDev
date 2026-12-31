@@ -18,9 +18,10 @@ export function controlApiProviderHealth(now: number): Readonly<Record<string, C
 }
 
 /**
-The agents each provider is running, from the authority that admits new ones.
+What holds provider capacity, from the authority that admits new managed turns;
+null while that authority cannot be read.
 */
-export type ControlApiAgentOccupancySource = () => Promise<AgentOccupancy>;
+export type ControlApiAgentOccupancySource = () => AgentOccupancy | null;
 
 const agentOccupancySource = createSourceSlot<ControlApiAgentOccupancySource>();
 
@@ -28,14 +29,6 @@ export function setControlApiAgentOccupancySource(source: ControlApiAgentOccupan
     agentOccupancySource.current = source;
 }
 
-/**
-Null when no authority is published or it does not answer: the rest of the
-provider view is still true without it.
-*/
-export async function controlApiAgentOccupancy(): Promise<AgentOccupancy | null> {
-    try {
-        return (await agentOccupancySource.current?.()) ?? null;
-    } catch {
-        return null;
-    }
+export function controlApiAgentOccupancy(): AgentOccupancy | null {
+    return agentOccupancySource.current?.() ?? null;
 }

@@ -279,8 +279,11 @@ Which of a provider's operator-set agent limits refuses a new agent.
 export interface ManagedTurnAdmission {
     hasEligibleRoleCapacity(role: string, sessionId: string): Promise<boolean>;
     inspectRoleEligibility(role: string, sessionId: string): Promise<RoleEligibilitySnapshot>;
-    inspectAgentOccupancy(): Promise<AgentOccupancy>;
-    acquire(reservation: ManagedTurnReservation, role: string, transport?: "opencli" | "acp"): Promise<ManagedTurnDenial | null>;
+    /**
+    The newest occupancy the shared authority published; null without it.
+    */
+    agentOccupancy(): AgentOccupancy | null;
+    acquire(reservation: ManagedTurnReservation, transport?: "opencli" | "acp"): Promise<ManagedTurnDenial | null>;
     bindExecutor(id: string, existingId?: string): Promise<ManagedExecutorBinding>;
     release(id: string, isSettled: boolean, isSuccessful?: boolean): Promise<void>;
 }
@@ -1204,11 +1207,11 @@ export class RoutingPolicy {
     }
 
     /**
-    The agents each provider is running, as the authority that admits new ones counts them.
+    What holds provider capacity now, as the authority that admits new managed
+    turns counts it; null while that authority cannot be read.
     */
-    async inspectAgentOccupancy(): Promise<AgentOccupancy> {
-        const shared = await this.managedTurnAdmission?.inspectAgentOccupancy();
-        return shared ?? this.localManagedTurns.occupancy();
+    agentOccupancy(): AgentOccupancy | null {
+        return this.managedTurnAdmission ? this.managedTurnAdmission.agentOccupancy() : this.localManagedTurns.occupancy();
     }
 
     hasLocalRoleCapacity(role: string, sessionId: string, reservations: ManagedTurnReservations): boolean {
@@ -1272,11 +1275,12 @@ export class RoutingPolicy {
             model: candidate.model,
             ...(candidate.reasoningEffort !== undefined && { reasoningEffort: candidate.reasoningEffort }),
             subject,
-            sessionId
+            sessionId,
+            role
         };
         const admission = this.managedTurnAdmission;
         const reason = admission
-            ? await admission.acquire(reservation, role, transport)
+            ? await admission.acquire(reservation, transport)
             : this.localManagedTurns.acquire(reservation, this.limitsFor(candidate.provider), () =>
                   COOLDOWNS.captureAdmittedSettlement(candidate.provider, candidate.model)
               );

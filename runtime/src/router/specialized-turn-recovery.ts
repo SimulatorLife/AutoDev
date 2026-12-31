@@ -54,7 +54,8 @@ const recordSchema = z
                 model: boundedIdentity,
                 reasoningEffort: boundedIdentity.nullable().optional(),
                 subject: boundedIdentity,
-                sessionId: boundedIdentity
+                sessionId: boundedIdentity,
+                role: boundedIdentity.nullable().optional()
             })
             .strict(),
         receipt: receiptIdentity,
@@ -579,12 +580,12 @@ export class SpecializedTurnRecovery {
     }
 
     /**
-    How many reservations a successor ingress inherits unchanged: their owner
-    is gone or has finished with them, so only durable evidence can settle
-    them and replacing this ingress loses nothing.
+    The reservations whose owner is gone or has finished with them, so only
+    durable evidence can settle them. They are not running agents, and a
+    successor ingress inherits them unchanged.
     */
-    countInherited(): number {
-        return this.records
+    unsettledIds(): ReadonlySet<string> {
+        const unsettled = this.records
             .values()
             .filter((record) => {
                 const owner = record.worker ?? record.supervisor;
@@ -594,7 +595,8 @@ export class SpecializedTurnRecovery {
                     (record.worker !== undefined && this.readReceipt(record) === MANAGED_TURN_UNCERTAIN)
                 );
             })
-            .toArray().length;
+            .map(({ reservation }) => reservation.id);
+        return new Set(unsettled);
     }
 
     /**

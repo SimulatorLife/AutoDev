@@ -14,7 +14,7 @@ function createMockProvider(overrides?: Partial<ControlApiProviderRecord>): Cont
         links: { usage: null, documentation: null },
         disabled: false,
         agentLimits: { perSession: 4, acrossSessions: 12 },
-        occupiedAgentSlots: 0,
+        unsettledAgentTurns: 0,
         agentModels: [],
         route: {
             baseUrl: "http://127.0.0.1:4000/v1",
@@ -266,15 +266,12 @@ for (const [disabled, state, action] of [
     });
 }
 
-test("ProviderLimitsControls says how many slots are taken and free, even past the limit", () => {
-    const slots = (occupiedAgentSlots: number | null, acrossSessions: number | null) => {
-        const provider = createMockProvider({ occupiedAgentSlots, agentLimits: { perSession: null, acrossSessions } });
-        const markup = renderToStaticMarkup(React.createElement(ProviderLimitsControls, { provider, returnTo: "/providers" }));
-        return /data-agent-slots="anthropic".*?<span class="tabular-nums">([^<]*)</u.exec(markup)?.[1];
+test("ProviderLimitsControls explains capacity held by unproven cleanup and never shows a second agent count", () => {
+    const render = (unsettledAgentTurns: number | null) => {
+        const provider = createMockProvider({ unsettledAgentTurns, agentLimits: { perSession: 2, acrossSessions: 3 } });
+        return renderToStaticMarkup(React.createElement(ProviderLimitsControls, { provider, returnTo: "/providers" }));
     };
-    assert.equal(slots(2, 3), "2 of 3 (1 free)");
-    assert.equal(slots(3, 3), "3 of 3 (none free)");
-    assert.equal(slots(4, 3), "4 of 3 (none free)");
-    assert.equal(slots(2, null), "2 (no limit)");
-    assert.equal(slots(null, 3), "Unknown");
+    assert.match(render(1), /data-capacity-hold="anthropic">1 ended turn still holds capacity/u);
+    assert.match(render(2), /2 ended turns still hold capacity.*href="\/mcps#recovery-blockers-heading"/u);
+    for (const none of [0, null]) assert.doesNotMatch(render(none), /data-capacity-hold|in use|free/u);
 });

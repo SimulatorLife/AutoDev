@@ -228,13 +228,14 @@ test("the providers table names the CLI version each provider is on", async ({ p
     await expect(details.locator('dt:text-is("CLI version")').locator("xpath=following-sibling::dd[1]")).toHaveText("claude 2.1.280");
 });
 
-test("the providers table and detail page say how many agent slots are in use", async ({ page }) => {
+test("the providers table and detail page explain held capacity beside the limits, without a second agent count", async ({ page }) => {
     for (const route of ["/providers", "/providers/claude"]) {
         await page.goto(route);
-        const slots = page.locator('[data-agent-slots="claude"]');
-        await expect(slots).toBeVisible();
-        await expect(slots).toHaveText("Slots in use2 (no limit)");
-        expect(await slots.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+        const hold = page.locator('[data-capacity-hold="claude"]');
+        await expect(hold).toBeVisible();
+        await expect(hold).toHaveText("1 ended turn still holds capacity until its cleanup is confirmed. See why");
+        await expect(hold.getByRole("link")).toHaveAttribute("href", "/mcps#recovery-blockers-heading");
+        expect(await hold.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
     }
 });
 

@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 
 import {
-    type AgentOccupancy,
     buildReconciliationView,
     CONTROL_API_PROVIDER_MODEL_DISCOVERY_SCHEMA_ID,
     CONTROL_API_PROVIDER_VERSIONS_SCHEMA_ID,
@@ -218,9 +217,10 @@ function modelApiField(provider: string): { readonly modelApi?: ControlApiProvid
     return view ? { modelApi: view } : {};
 }
 
-function providersView(now: number, occupancy: AgentOccupancy | null): ControlApiProvidersResponse {
+function providersView(now: number): ControlApiProvidersResponse {
     const names = ROUTING_POLICY.providerIds();
     const health = controlApiProviderHealth(now);
+    const occupancy = controlApiAgentOccupancy();
     const providers = names.map((provider) => {
         const route = ROUTES.find((entry) => entry.provider === provider) ?? null;
         const isDisabled = !ROUTING_POLICY.isProviderEnabled(provider);
@@ -292,7 +292,7 @@ function providersView(now: number, occupancy: AgentOccupancy | null): ControlAp
                 };
             }),
             agentLimits,
-            occupiedAgentSlots: occupancy ? (occupancy[provider] ?? 0) : null,
+            unsettledAgentTurns: occupancy ? (occupancy.unsettled[provider] ?? 0) : null,
             ...modelApiField(provider),
             agentModels: agentModelsView(provider, priorities),
             models: assignedModels,
@@ -351,8 +351,8 @@ function providerVersionsView(): ControlApiProviderVersionsResponse {
     } satisfies ControlApiProviderVersionsResponse;
 }
 
-export async function readControlApiProvidersView(now = Date.now()): Promise<ControlApiProvidersResponse> {
-    return controlApiProvidersResponseSchema.parse(providersView(now, await controlApiAgentOccupancy()));
+export function readControlApiProvidersView(now = Date.now()): ControlApiProvidersResponse {
+    return controlApiProvidersResponseSchema.parse(providersView(now));
 }
 
 function readControlApiProviderModelsView(): ControlApiProviderModelsResponse {
@@ -363,9 +363,9 @@ function readControlApiProviderVersionsView(): ControlApiProviderVersionsRespons
     return controlApiProviderVersionsResponseSchema.parse(providerVersionsView());
 }
 
-export async function readControlApiProviderCatalogSnapshot(now = Date.now()) {
+export function readControlApiProviderCatalogSnapshot(now = Date.now()) {
     return providerControlCatalogRpcResponseSchema.parse({
-        providers: await readControlApiProvidersView(now),
+        providers: readControlApiProvidersView(now),
         models: readControlApiProviderModelsView(),
         versions: readControlApiProviderVersionsView()
     });

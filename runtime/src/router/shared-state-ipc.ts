@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { connect as connectUnixSocket, createServer, type Socket } from "node:net";
+import { isDeepStrictEqual } from "node:util";
 
 import {
     type AgentOccupancy,
+    agentOccupancySchema,
     isCodexNativeThreadId,
     isRecord,
     type ManagedTurnReservation,
@@ -59,6 +61,9 @@ const GENERATION_ADMISSION_ACTIONS: ReadonlySet<string> = new Set([
     "bind_managed_executor",
     "register_managed_executor"
 ]);
+const NO_AGENT_OCCUPANCY: AgentOccupancy = { running: [], unsettled: {} };
+// A standalone launcher only reserves capacity: it is not shown whose agents hold it.
+const STANDALONE_SNAPSHOT_REDACTIONS = { nativeCodexActivity: [], agentOccupancy: NO_AGENT_OCCUPANCY };
 type ManagedTurnTransport = "acp" | "opencli";
 const MANAGED_TURN_TRANSPORTS: ReadonlySet<unknown> = new Set<ManagedTurnTransport | undefined>([undefined, "opencli", "acp"]);
 
@@ -154,6 +159,10 @@ export interface SharedRouterStateSnapshot {
     subagentSlotsByGeneration: Record<string, Record<string, number>>;
     activeProviderRequestsByGeneration: Record<string, Record<string, number>>;
     nativeCodexActivity: NativeCodexActivityProjection[];
+    /**
+    What the ingress admits new managed turns against, across every generation.
+    */
+    agentOccupancy: AgentOccupancy;
 }
 
 interface RpcRequestMessage {
@@ -259,7 +268,6 @@ export class SharedRouterStateServer {
             const readiness = await this.handleRoleEligibility(payload, client);
             return { ready: readiness.capacityAvailable };
         },
-        inspect_agent_occupancy: (_socket, _payload, client) => this.handleAgentOccupancy(client),
         inspect_role_eligibility: (_socket, payload, client) => this.handleRoleEligibility(payload, client),
         reserve_specialized_turn: (_socket, payload, client) => this.handleReserveSpecializedTurn(payload, client),
         authorize_specialized_turn: (_socket, payload, client) => this.handleAuthorizeSpecializedTurn(payload, client),
@@ -301,6 +309,10 @@ export class SharedRouterStateServer {
         intervalMs: Math.max(1, Math.floor(AGENT_ACTIVITY_TTL_MS / 3))
     });
     private readonly managedTurns = new ManagedTurnReservations(() => this.activeObservedTurns());
+    // Observing each owner process is too slow for every host event, so the
+    // verdict is refreshed with the periodic reconciliation.
+    private unsettledTurnIds: ReadonlySet<string> = new Set();
+    private agentOccupancy: AgentOccupancy = NO_AGENT_OCCUPANCY;
     private readonly closedGenerationAdmissions = new Set<string>();
     private admission: IngressAdmission = "open";
     private readonly recoveryDirectory: string;
@@ -336,6 +348,7 @@ export class SharedRouterStateServer {
             restoreSection: (section, value) => this.restoreDiskSection(section, value)
         });
         this.nativeCodexActivity.setObservedTurnsListener(() => {
+            this.agentOccupancy = this.observeAgentOccupancy();
             this.version += 1;
             this.broadcast();
         });
@@ -502,7 +515,7 @@ export class SharedRouterStateServer {
             snapshot: this.snapshot()
         };
         const wire = `${JSON.stringify(message)}\n`;
-        const allocationWire = `${JSON.stringify({ ...message, snapshot: { ...message.snapshot, nativeCodexActivity: [] } })}\n`;
+        const allocationWire = `${JSON.stringify({ ...message, snapshot: { ...message.snapshot, ...STANDALONE_SNAPSHOT_REDACTIONS } })}\n`;
         for (const [socket, client] of this.clients) {
             if (socket === excludingSocket || socket.destroyed || !client.generationId) continue;
             socket.write(client.isStandalone ? allocationWire : wire);
@@ -516,6 +529,27 @@ export class SharedRouterStateServer {
 
     private reconcileSpecializedReservations(): void {
         this.recovery().reconcile((owner) => this.clients.values().some((client) => client.generationId === owner));
+        this.publishAgentOccupancy();
+    }
+
+    private refreshUnsettledTurns(): void {
+        this.unsettledTurnIds = this.recovery().unsettledIds();
+        this.publishAgentOccupancy();
+    }
+
+    private observeAgentOccupancy(): AgentOccupancy {
+        return this.managedTurns.occupancy((id) => this.unsettledTurnIds.has(id));
+    }
+
+    /**
+    Tell every worker when the running agents or the unsettled turns changed.
+    */
+    private publishAgentOccupancy(): void {
+        const occupancy = this.observeAgentOccupancy();
+        if (isDeepStrictEqual(occupancy, this.agentOccupancy)) return;
+        this.agentOccupancy = occupancy;
+        this.version += 1;
+        this.broadcast();
     }
 
     private isGenerationAdmissionClosed(id: string): boolean {
@@ -548,7 +582,7 @@ export class SharedRouterStateServer {
         const snapshot = this.snapshot();
         return {
             ...snapshot,
-            ...(registration.isStandalone && { nativeCodexActivity: [] }),
+            ...(registration.isStandalone && STANDALONE_SNAPSHOT_REDACTIONS),
             sharedStateContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION,
             sharedStateCapabilities: [...SHARED_ROUTER_STATE_RPC_ACTIONS]
         };
@@ -654,11 +688,13 @@ export class SharedRouterStateServer {
             model: candidate.model,
             ...(candidate.reasoningEffort !== undefined && { reasoningEffort: candidate.reasoningEffort }),
             subject,
-            sessionId
+            sessionId,
+            role
         };
         const reason = this.managedTurns.acquire(reservation, policy.limitsFor(candidate.provider));
         if (reason) throw new Error(`Specialized allocation denied: ${reason}`);
         const receiptPath = this.reserveWithRollback(reservation, () => this.recovery().reserve(reservation));
+        this.publishAgentOccupancy();
         return {
             id,
             receiptPath,
@@ -685,12 +721,6 @@ export class SharedRouterStateServer {
         }
         await this.admissionPolicy().refreshManagedTransportReadiness();
         return this.admissionPolicy().inspectLocalRoleEligibility(role, sessionId, this.managedTurns);
-    }
-
-    private handleAgentOccupancy(client: ClientRegistration | undefined): AgentOccupancy {
-        if (!client?.generationId) throw new Error("Invalid agent occupancy request.");
-        this.reconcileSpecializedReservations();
-        return this.managedTurns.occupancy();
     }
 
     private async handleReserveManagedTurn(
@@ -744,13 +774,15 @@ export class SharedRouterStateServer {
             model,
             ...(reasoningEffort !== undefined && { reasoningEffort }),
             subject,
-            sessionId
+            sessionId,
+            role
         };
         const reason = this.managedTurns.acquire(reservation, policy.limitsFor(candidate.provider), () =>
             this.cooldowns.captureAdmittedSettlement(provider, model)
         );
         if (reason) return { reason };
         const receiptPath = this.reserveWithRollback(reservation, () => this.recovery().reserveManaged(reservation, pid, transport));
+        this.publishAgentOccupancy();
         return { reason: null, receiptPath };
     }
 
@@ -778,7 +810,9 @@ export class SharedRouterStateServer {
             throw new Error("Invalid managed turn release.");
         }
         const isSuccessful = payload.isSuccessful === true && !client?.isStandalone && this.isActiveGeneration(owner);
-        return { ok: this.recovery().release(payload.id, owner, isSuccessful) };
+        const isReleased = this.recovery().release(payload.id, owner, isSuccessful);
+        this.publishAgentOccupancy();
+        return { ok: isReleased };
     }
 
     private handleTryAcquireSubagentSlot(payload: Record<string, unknown>): unknown {
@@ -914,6 +948,7 @@ export class SharedRouterStateServer {
             throw new Error("Exact native Codex observations require a lifecycle receipt.");
         }
         this.observedTurns.report(turns);
+        this.publishAgentOccupancy();
         return { ok: true };
     }
 
@@ -990,7 +1025,8 @@ export class SharedRouterStateServer {
             cooldownObservation: this.cooldownObservation(),
             subagentSlotsByGeneration,
             activeProviderRequestsByGeneration,
-            nativeCodexActivity: this.nativeCodexActivity.nativeCodexActivityProjection()
+            nativeCodexActivity: this.nativeCodexActivity.nativeCodexActivityProjection(),
+            agentOccupancy: this.agentOccupancy
         };
     }
 
@@ -1034,7 +1070,7 @@ export class SharedRouterStateServer {
         this.reconcileSpecializedReservations();
         const counts = this.activeProviderRequestsByGeneration.values().flatMap((byProvider) => byProvider.values());
         return {
-            managedTurns: this.managedTurns.size - this.recovery().countInherited(),
+            managedTurns: this.managedTurns.size - this.recovery().unsettledIds().size,
             providerRequests: counts.reduce((total, count) => total + count, 0),
             subagentSlots: this.subagentSlotsBySession.values().reduce((total, slots) => total + slots.length, 0)
         };
@@ -1148,11 +1184,13 @@ export class SharedRouterStateServer {
         try {
             this.specializedRecovery ??= new SpecializedTurnRecovery(this.recoveryDirectory, this.managedTurns, undefined, this.reconciledAt);
             this.reconcileSpecializedReservations();
+            this.refreshUnsettledTurns();
             this.persistence.load();
             this.recoveryTimer = setInterval(() => {
                 // Reclaim settled orphan turns even when no new allocation arrives.
                 try {
                     this.reconcileSpecializedReservations();
+                    this.refreshUnsettledTurns();
                     void this.specializedRecovery?.reconcileOpencli(queryOpencliRoleTurn).catch(() => undefined);
                 } catch {
                     // Unreadable evidence retains capacity; diagnostics report it.
@@ -1321,6 +1359,7 @@ export class SharedRouterStateClient {
                 if (
                     !isCooldownRevisionObservation(snapshot.cooldownObservation) ||
                     !nativeCodexActivityProjectionSchema.safeParse(snapshot.nativeCodexActivity).success ||
+                    !agentOccupancySchema.safeParse(snapshot.agentOccupancy).success ||
                     snapshot.cooldownObservation.epoch !== this.latestSnapshot?.cooldownObservation.epoch
                 ) {
                     this.close("epoch_mismatch");
@@ -1436,6 +1475,8 @@ export class SharedRouterStateClient {
             !isCooldownRevisionObservation(snapshot.cooldownObservation) ||
             !nativeCodexActivityProjectionSchema.safeParse(initial.nativeCodexActivity).success ||
             !nativeCodexActivityProjectionSchema.safeParse(snapshot.nativeCodexActivity).success ||
+            !agentOccupancySchema.safeParse(initial.agentOccupancy).success ||
+            !agentOccupancySchema.safeParse(snapshot.agentOccupancy).success ||
             initial.cooldownObservation.epoch !== snapshot.cooldownObservation.epoch
         ) {
             throw new Error("Router shared-state handshake lacks a consistent cooldown authority observation.");

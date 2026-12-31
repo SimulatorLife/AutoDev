@@ -26,14 +26,15 @@ export const ROUTER_LAUNCHD_EXIT_TIMEOUT_SECONDS = Math.ceil((ROUTER_WORKER_STAR
 // Increment when the stable ingress must be replaced to support a new
 // required ownership, listener, shared-state RPC or lifecycle contract.
 // Worker-only changes do not change this version.
-export const ROUTER_INGRESS_CONTRACT_VERSION = 25;
+export const ROUTER_INGRESS_CONTRACT_VERSION = 26;
 
 // Shared-state wire version is independent of the ingress lifecycle version.
 // Both the worker handshake and installer consume this single declaration.
 // Version 15 moves exact native Codex lifecycle and heartbeat ownership to
 // ingress, while other host observations retain the timestamp-based report.
-// Version 16 lets a worker read the agent occupancy the ingress admits against.
-export const SHARED_ROUTER_STATE_CONTRACT_VERSION = 16;
+// Version 17 publishes the running agents and unsettled turns the ingress
+// admits against in every shared snapshot, so a worker counts what admission counts.
+export const SHARED_ROUTER_STATE_CONTRACT_VERSION = 17;
 
 /**
 Single authoritative catalogue of shared-state RPC actions supported by the
@@ -50,7 +51,6 @@ export const SHARED_ROUTER_STATE_RPC_ACTIONS = [
     "register_managed_executor",
     "has_eligible_role_capacity",
     "inspect_role_eligibility",
-    "inspect_agent_occupancy",
     "reserve_specialized_turn",
     "authorize_specialized_turn",
     "release_managed_turn",

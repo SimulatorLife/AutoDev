@@ -21,7 +21,28 @@ export function providerAgentLimitReason(
     return live.filter(({ sessionId }) => sessionId === agent.sessionId).length >= limits.perSession ? "agent_limit_per_session" : null;
 }
 
-export const agentOccupancySchema = z.record(z.string(), z.number().int().nonnegative()).readonly();
+/**
+One agent executing now. `subject` is its execution identity: the same agent
+observed by its host and admitted by the Router is one running agent.
+*/
+const runningAgentSchema = z.strictObject({
+    subject: z.string().min(1).max(512),
+    provider: z.string().min(1).max(512),
+    model: z.string().nullable(),
+    role: z.string().nullable()
+});
+export type RunningAgent = z.infer<typeof runningAgentSchema>;
+
+/**
+Everything that holds provider capacity, as the authority that admits new
+managed turns counts it. `running` is the live agents. `unsettled` counts, per
+provider, the turns that are no longer known to run and whose cleanup is not
+proven: they hold capacity, but they are not agents.
+*/
+export const agentOccupancySchema = z.strictObject({
+    running: z.array(runningAgentSchema).readonly(),
+    unsettled: z.record(z.string(), z.number().int().positive()).readonly()
+});
 export type AgentOccupancy = z.infer<typeof agentOccupancySchema>;
 
 export interface ManagedTurnReservation extends LiveProviderAgent {
@@ -31,6 +52,7 @@ export interface ManagedTurnReservation extends LiveProviderAgent {
     readonly model: string;
     readonly reasoningEffort?: string | null | undefined;
     readonly sessionId: string;
+    readonly role?: string | null | undefined;
 }
 
 const MANAGED_TURN_DENIALS = [
@@ -192,17 +214,24 @@ export class ManagedTurnReservations {
     }
 
     /**
-    The agents each provider is running now, counted as admission counts them.
-    A provider with none is absent.
+    What holds capacity now, split into running agents and turns that only
+    `isUnsettled` evidence keeps. A turn its host still reports is running.
+    Together the two are exactly what `denial` counts for a provider.
     */
-    occupancy(): AgentOccupancy {
+    occupancy(isUnsettled: (id: string) => boolean = () => false): AgentOccupancy {
         const managed = this.entries
             .values()
             .map(({ reservation }) => reservation)
             .toArray();
-        const counts = new Map<string, number>();
-        for (const { provider } of [...managed, ...this.uncoveredTurns(managed)]) counts.set(provider, (counts.get(provider) ?? 0) + 1);
-        return Object.fromEntries(counts);
+        const observed = new Set(this.observedTurns().map(({ subject }) => subject));
+        const running: RunningAgent[] = [];
+        const unsettled = new Map<string, number>();
+        for (const { id, subject, provider, model, role } of managed) {
+            if (isUnsettled(id) && !observed.has(subject)) unsettled.set(provider, (unsettled.get(provider) ?? 0) + 1);
+            else running.push({ subject, provider, model, role: role ?? null });
+        }
+        for (const { subject, provider } of this.uncoveredTurns(managed)) running.push({ subject, provider, model: null, role: null });
+        return { running, unsettled: Object.fromEntries(unsettled) };
     }
 
     get size(): number {

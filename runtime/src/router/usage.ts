@@ -1,13 +1,11 @@
 import { createHash } from "node:crypto";
 
 import { type ClientSurface, type ControlApiLiveSessions, isClientSurface, safeAutoDevelopmentSessionId } from "@simulatorlife/autodev-core";
-import { AGENT_ACTIVITY_KINDS, AGENT_ACTIVITY_STATES } from "@simulatorlife/autodev-runtime/agents";
+import { AGENT_ACTIVITY_STATES } from "@simulatorlife/autodev-runtime/agents";
 import { declaredDelegatedRoleNames } from "@simulatorlife/autodev-runtime/shared/execution-contract";
 
 import type { AgentActivityTracker } from "./concurrency/index.ts";
 import { safeMetricLabel } from "./metric-label.ts";
-
-type LiveAgentActivity = ReturnType<AgentActivityTracker["listLive"]>[number];
 
 export const UNATTRIBUTED_DIMENSION = "unattributed";
 export const MAX_UNKNOWN_WORKSPACE_IDS = 100;
@@ -179,7 +177,6 @@ export interface ProjectedAgent {
 
 export interface LiveAgentsProjection {
     at: number;
-    directAgents: LiveAgentActivity[];
     allLiveAgents: ProjectedAgent[];
     canonicalTotal: number;
     missingProvider: number;
@@ -1237,20 +1234,9 @@ export class UsageTracker {
 
     projectLiveAgents(at: number = Date.now(), tracker?: AgentActivityTracker): LiveAgentsProjection {
         const activityTracker = tracker ?? this.activityTracker;
-        const directAgents: LiveAgentActivity[] = activityTracker
-            ? activityTracker.listLive({}, at).map((activity) => {
-                  // Per-session identity is reserved for the authenticated
-                  // Control API projection. It must not leak into generic usage/live
-                  // agent projections that feed counters, metrics, or status views.
-                  const projection = { ...activity };
-                  delete projection.sessionId;
-                  return projection;
-              })
-            : [];
-
-        const allLiveAgents: ProjectedAgent[] = directAgents.map((a) => ({
-            ...a,
-            origin: a.origin ?? usageOrigin(a.role)
+        const allLiveAgents: ProjectedAgent[] = (activityTracker?.listExecuting(at) ?? []).map((agent) => ({
+            ...agent,
+            origin: agent.origin ?? usageOrigin(agent.role)
         }));
 
         const byProvider: Record<string, number> = {};
@@ -1290,7 +1276,6 @@ export class UsageTracker {
 
         return {
             at,
-            directAgents,
             allLiveAgents,
             canonicalTotal: allLiveAgents.length,
             missingProvider: allLiveAgents.filter((agent) => !agent.provider).length,
@@ -1303,32 +1288,6 @@ export class UsageTracker {
             byProviderRole,
             byModelRole
         };
-    }
-
-    canonicalLiveAgentCount(at: number = Date.now(), tracker?: AgentActivityTracker): number {
-        return this.projectLiveAgents(at, tracker).canonicalTotal;
-    }
-
-    countLiveAgentActivity(
-        filter: Parameters<AgentActivityTracker["countLive"]>[0] = {},
-        at: number = Date.now(),
-        tracker?: AgentActivityTracker,
-        exceptSubject: string | null = null
-    ): number {
-        return this.listLiveAgentActivity(filter, at, tracker).filter(({ subject }) => subject !== exceptSubject).length;
-    }
-
-    /**
-  Every live agent-kind activity record matching the filter.
-  */
-    listLiveAgentActivity(
-        filter: Parameters<AgentActivityTracker["listLive"]>[0] = {},
-        at: number = Date.now(),
-        tracker?: AgentActivityTracker
-    ): ReturnType<AgentActivityTracker["listLive"]> {
-        const activityTracker = tracker ?? this.activityTracker;
-        if (!activityTracker) return [];
-        return (AGENT_ACTIVITY_KINDS as readonly string[]).flatMap((kind) => activityTracker.listLive({ ...filter, kind }, at));
     }
 
     usageSnapshot(

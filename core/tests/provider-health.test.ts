@@ -9,7 +9,6 @@ function health(overrides: Partial<ControlApiProviderHealth> = {}): ControlApiPr
         failureStreak: 0,
         probeFailureStreak: 0,
         inFlightRequests: 0,
-        activeAgents: 0,
         attempts: 0,
         successes: 0,
         failures: 0,

@@ -50,7 +50,7 @@ const PROVIDER: ControlApiProviderRecord = {
         }
     },
     agentLimits: null,
-    occupiedAgentSlots: 0,
+    unsettledAgentTurns: 0,
     agentModels: [],
     models: [],
     priorities: [],
@@ -61,7 +61,6 @@ const PROVIDER: ControlApiProviderRecord = {
         probeFailureStreak: 0,
         lastCheck: null,
         inFlightRequests: 0,
-        activeAgents: 99,
         attempts: 0,
         successes: 0,
         failures: 0,

@@ -41,7 +41,7 @@ function provider(id: string): ControlApiProviderRecord {
             }
         },
         agentLimits: null,
-        occupiedAgentSlots: 0,
+        unsettledAgentTurns: 0,
         agentModels: [],
         models: [],
         priorities: [],

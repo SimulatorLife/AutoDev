@@ -120,7 +120,7 @@ function providersResponseBody(...ids: string[]) {
             disabled: false,
             roles: { orchestrator: role, subagent: role },
             agentLimits: { perSession: null, acrossSessions: null },
-            occupiedAgentSlots: 0,
+            unsettledAgentTurns: 0,
             agentModels: [],
             models: [],
             priorities: [],

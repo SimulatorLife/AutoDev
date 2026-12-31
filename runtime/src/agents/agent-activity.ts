@@ -9,6 +9,7 @@ import {
     mergeNativeWorkspaceObservation,
     type ObservedTurn,
     resolveDurationMs,
+    type RunningAgent,
     safeAutoDevelopmentSessionId
 } from "@simulatorlife/autodev-core";
 import { z } from "zod";
@@ -163,6 +164,14 @@ interface AgentActivitySnapshot {
 }
 
 /**
+An agent executing now, whichever Router worker or host started it.
+*/
+export type ExecutingAgent = Pick<
+    AgentActivitySnapshot,
+    "subject" | "kind" | "tag" | "clientSurface" | "provider" | "model" | "role" | "origin" | "workspace"
+>;
+
+/**
 Content-free projection of canonical ingress-owned native Codex activity.
 No rollout path, turn ID, account identity or mutable receipt history crosses to
 the worker. The worker mirrors only this projection, never owns its heartbeat.
@@ -308,6 +317,14 @@ function isFiniteInstant(value: number | undefined): value is number {
     return Number.isFinite(value);
 }
 
+/**
+Whether the agent is executing, rather than parked between turns. An open turn
+is, whatever it waits for. Without one, only a host's report that it is working is.
+*/
+function isExecuting(rec: ActivityRecord): boolean {
+    return LIVE_STATES.has(rec.state) && (rec.openRequestId !== null || (rec.state !== "user_wait" && rec.state !== "subagent_wait"));
+}
+
 function emptyStateCounts(): Record<string, number> {
     return Object.fromEntries(AGENT_ACTIVITY_STATES.map((state) => [state, 0]));
 }
@@ -380,6 +397,7 @@ export function createAgentActivityTracker({
         maximum: 2_147_483_647
     });
     const subjects = new Map<string, ActivityRecord>();
+    let runningAgentsSource: (() => readonly RunningAgent[]) | null = null;
     let observedTurnsListener: ((turns: readonly ObservedTurn[]) => void) | null = null;
     let shouldReportCodexTurns = true;
 
@@ -1029,6 +1047,60 @@ export function createAgentActivityTracker({
     }
 
     /**
+    Every agent executing now, each once: the ones this tracker observes, plus
+    the ones the admission authority knows and this tracker does not (another
+    worker's, or a turn admitted a moment ago). A conversation observed for a
+    managed session is that session's execution, not a second one. The count of
+    active agents is the length of this list and nothing else.
+    */
+    function listExecuting(at = now()): ExecutingAgent[] {
+        sweep(at);
+        const executing = new Map<string, ExecutingAgent>();
+        const observed = subjects
+            .values()
+            .filter((rec) => AGENT_ACTIVITY_KINDS.includes(rec.kind) && isExecuting(rec))
+            .toArray();
+        for (const rec of observed) if (rec.managedSubject === undefined) executing.set(rec.subject, rec);
+        const admitted = runningAgentsSource?.() ?? [];
+        for (const running of admitted) {
+            if (executing.has(running.subject)) continue;
+            const known = subjects.get(running.subject);
+            executing.set(running.subject, {
+                subject: running.subject,
+                kind: known?.kind ?? "session",
+                tag: known?.tag ?? null,
+                ...(known?.clientSurface && { clientSurface: known.clientSurface }),
+                provider: running.provider,
+                model: running.model ?? known?.model ?? null,
+                role: running.role ?? known?.role ?? null,
+                origin: known?.origin ?? null,
+                workspace: known?.workspace ?? null
+            });
+        }
+        for (const rec of observed) {
+            if (rec.managedSubject !== undefined && !executing.has(rec.managedSubject)) executing.set(rec.managedSubject, rec);
+        }
+        return executing
+            .values()
+            .map(({ subject, kind, tag, clientSurface, provider, model, role, origin, workspace }) => ({
+                subject,
+                kind,
+                tag,
+                ...(clientSurface && { clientSurface }),
+                provider,
+                model,
+                role,
+                origin,
+                workspace
+            }))
+            .toArray();
+    }
+
+    function setRunningAgentsSource(source: (() => readonly RunningAgent[]) | null): void {
+        runningAgentsSource = source;
+    }
+
+    /**
   Distinct session identities explicitly attached to live agent activity.
   It uses listLive's default agent kinds and excludes subagent-slot
   admission bookkeeping, whose tag is not a session identity.
@@ -1051,6 +1123,10 @@ export function createAgentActivityTracker({
         const attributionTimes = new Map<string, { provider: number; model: number; role: number }>();
         let unattributedLiveActivityCount = 0;
         const liveActivities = listLive({}, at);
+        // An execution only the admission authority reports is live, but this
+        // tracker holds no session record to describe it with.
+        const described = new Set(liveActivities.map(({ subject }) => subjects.get(subject)?.managedSubject ?? subject));
+        unattributedLiveActivityCount += listExecuting(at).filter(({ subject }) => !described.has(subject)).length;
         for (const activity of liveActivities) {
             const sessionId = safeAutoDevelopmentSessionId(activity.sessionId);
             if (!sessionId) {
@@ -1169,7 +1245,7 @@ export function createAgentActivityTracker({
             // subagent_slot is admission bookkeeping, not an agent, and must not
             // inflate this top-level total.
             total: Object.values(byState).reduce((sum, count) => sum + count, 0),
-            live: countLive({}, at),
+            live: listExecuting(at).length,
             byState,
             byProvider,
             byModel,
@@ -1202,6 +1278,8 @@ export function createAgentActivityTracker({
         hasLiveChildren,
         countLive,
         listLive,
+        listExecuting,
+        setRunningAgentsSource,
         listLiveSessions,
         countByState,
         distinctTags,

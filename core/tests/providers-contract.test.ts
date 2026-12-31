@@ -57,7 +57,7 @@ const PROVIDER_ROW = {
     disabled: false,
     roles: { orchestrator: ROLE_ASSIGNMENT, subagent: ROLE_ASSIGNMENT },
     agentLimits: { perSession: null, acrossSessions: 4 },
-    occupiedAgentSlots: 5,
+    unsettledAgentTurns: 0,
     agentModels: [{ role: "coder", tier: "balanced", model: null, tierModel: "gpt-5" }],
     models: [{ tier: "balanced", model: "gpt-5" }],
     priorities: [{ tier: "balanced", group: 1 }],

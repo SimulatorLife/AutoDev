@@ -29,6 +29,7 @@ import { startRouterIngressProcess } from "../src/router/ingress-process.ts";
 import { ManagedTransportReadiness } from "../src/router/managed-transport-readiness.ts";
 import { AllocationAttemptRejected, loadRoutingConfig, ManagedTurnAdmissionDenied, RoutingPolicy } from "../src/router/routing.ts";
 import { SharedRouterStateClient, SharedRouterStateServer, type SharedStateFailureReason } from "../src/router/shared-state-ipc.ts";
+import { UsageTracker } from "../src/router/usage.ts";
 import { didWaitForProbe } from "../src/shared/bounded-wait.ts";
 import { authorizeManagedTurnReceipt, openManagedTurnReceipt, settleManagedTurnReceipt } from "../src/shared/managed-turn-receipt.ts";
 import {
@@ -99,6 +100,11 @@ function managedTurnFixture() {
             settleManagedTurnReceipt(receipt.fd, true);
             closeSync(receipt.fd);
             receipts.delete(label);
+        },
+        leaveUncertain(label: string) {
+            const receipt = receipts.get(label);
+            assert.ok(receipt);
+            settleManagedTurnReceipt(receipt.fd, false);
         },
         close() {
             for (const receipt of receipts.values()) closeSync(receipt.fd);
@@ -1613,10 +1619,14 @@ test("sessions users start themselves occupy provider capacity for new managed t
     const server = new SharedRouterStateServer({ socketPath, stateFile: () => path.join(directory, "state.json") });
     const a = new SharedRouterStateClient({ socketPath, generationId: "a", onSync: () => {} });
     const b = new SharedRouterStateClient({ socketPath, generationId: "b", onSync: () => {} });
+    const activity = createAgentActivityTracker();
+    activity.setRunningAgentsSource(() => b.currentSnapshot?.agentOccupancy.running ?? []);
     const roots = [1, 2, 3].map((index) => `01924ba1-0123-7000-8000-00000000000${index}`);
     const report = (client: SharedRouterStateClient, subject: string, isActive: boolean, observedAt: number, expiresAt = Date.now() + 60_000) =>
         client.call("report_observed_turns", { turns: [{ subject, provider: "claude", isActive, observedAt, expiresAt }] });
-    const occupancy = () => b.call("inspect_agent_occupancy", {});
+    const usage = new UsageTracker({ activityTracker: activity });
+    // What the Providers page of worker b shows.
+    const occupancy = () => usage.projectLiveAgents().byProvider;
     const reserve = (client: SharedRouterStateClient, id: string, sessionId = "unrelated-parent") =>
         turns.reserve(client, id, id, sessionId, "claude", "sonnet");
     const acrossSessions = { reason: "agent_limit_across_sessions" };
@@ -1627,13 +1637,13 @@ test("sessions users start themselves occupy provider capacity for new managed t
             a.call("patch_routing_policy", { routingPolicy: { providerLimits: { claude: { perSession, acrossSessions: across } } } });
 
         await limit(null, 1);
-        assert.deepEqual(await occupancy(), {});
+        assert.deepEqual(occupancy(), {});
         for (const root of roots) assert.deepEqual(await report(a, root, true, 10), { ok: true }, "a manual start past the limit is only recorded");
         assert.deepEqual(await reserve(b, "blocked"), acrossSessions, "every generation admits against the same occupancy");
         await limit(null, 4);
-        assert.deepEqual(await occupancy(), { claude: 3 }, "a refused turn holds nothing");
+        assert.deepEqual(occupancy(), { claude: 3 }, "active agents pass the limit of 1, and a refused turn holds nothing");
         assert.deepEqual(await reserve(b, "fourth"), { reason: null });
-        assert.deepEqual(await occupancy(), { claude: 4 });
+        assert.deepEqual(occupancy(), { claude: 4 });
         assert.deepEqual(await reserve(b, "fifth"), acrossSessions);
         await limit(null, 1);
         assert.deepEqual(await turns.release(b, "fourth"), { ok: true }, "an admitted turn finishes under a lowered limit");
@@ -1661,13 +1671,51 @@ test("sessions users start themselves occupy provider capacity for new managed t
 
         // One execution seen both ways is one occupant.
         await limit(null, 3);
-        const before = await occupancy();
+        const before = occupancy();
         await report(b, "other-child", true, 50);
-        assert.deepEqual(await occupancy(), before);
+        assert.deepEqual(occupancy(), before);
         assert.deepEqual(await reserve(b, "third"), { reason: null });
         assert.deepEqual(await reserve(b, "over"), acrossSessions);
 
         await assert.rejects(a.call("report_observed_turns", { turns: [{ subject: roots[0], provider: "claude" }] }));
+    } finally {
+        turns.close();
+        a.close();
+        b.close();
+        await server.close();
+        await rm(directory, { recursive: true, force: true });
+    }
+});
+
+test("a turn whose cleanup is unproven holds capacity as a named hold, not as an active agent", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "autodev-unsettled-turn-"));
+    const turns = managedTurnFixture();
+    const socketPath = path.join(directory, "state.sock");
+    const server = new SharedRouterStateServer({ socketPath, stateFile: () => path.join(directory, "state.json") });
+    const a = new SharedRouterStateClient({ socketPath, generationId: "a", onSync: () => {} });
+    const b = new SharedRouterStateClient({ socketPath, generationId: "b", onSync: () => {} });
+    const reserve = (client: SharedRouterStateClient, id: string) => turns.reserve(client, id, id, "parent", "claude", "sonnet");
+    const occupancy = async () => {
+        // A round trip on the same socket: the broadcast before it has arrived.
+        await b.call("report_observed_turns", { turns: [] });
+        return b.currentSnapshot?.agentOccupancy;
+    };
+    const agent = (subject: string) => ({ subject, provider: "claude", model: "sonnet", role: "worker" });
+    try {
+        await server.listen();
+        await Promise.all([a.connectAndSync(), b.connectAndSync()]);
+        await a.call("patch_routing_policy", { routingPolicy: { providerLimits: { claude: { perSession: null, acrossSessions: 2 } } } });
+        assert.deepEqual(await reserve(a, "ended"), { reason: null });
+        assert.deepEqual(await reserve(b, "live"), { reason: null });
+        assert.deepEqual(await occupancy(), { running: [agent("ended"), agent("live")], unsettled: {} }, "every generation sees every agent");
+
+        turns.leaveUncertain("ended");
+        Reflect.apply(Reflect.get(server, "refreshUnsettledTurns") as () => void, server, []);
+        assert.deepEqual(await occupancy(), { running: [agent("live")], unsettled: { claude: 1 } });
+        assert.deepEqual(await reserve(b, "third"), { reason: "agent_limit_across_sessions" }, "the hold still protects capacity");
+
+        assert.deepEqual(await turns.release(b, "live"), { ok: true });
+        assert.deepEqual(await occupancy(), { running: [], unsettled: { claude: 1 } });
     } finally {
         turns.close();
         a.close();
@@ -2508,12 +2556,11 @@ test("shared managed turn admission validates reasoningEffort before capacity in
             inspectRoleEligibility: async () => {
                 throw new Error("unused");
             },
-            inspectAgentOccupancy: async () => ({}),
-            acquire: async (reservation, role, transport) => {
+            agentOccupancy: () => null,
+            acquire: async (reservation, transport) => {
                 capturedEfforts.push(reservation.reasoningEffort);
                 const response = (await client.call("reserve_managed_turn", {
                     ...reservation,
-                    role,
                     pid: process.pid,
                     ...(transport && { transport })
                 })) as { reason: string | null; receiptPath?: string };

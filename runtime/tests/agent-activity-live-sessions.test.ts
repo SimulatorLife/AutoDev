@@ -272,7 +272,6 @@ test("session IDs stay out of generic live-agent usage projections", () => {
         activityTracker: tracker
     }).projectLiveAgents(10);
     assert.equal(projection.byRole.worker, 1);
-    assert.equal(Object.hasOwn(projection.directAgents[0] ?? {}, "sessionId"), false);
     assert.equal(Object.hasOwn(projection.allLiveAgents[0] ?? {}, "sessionId"), false);
     assert.equal(tracker.listLiveSessions(10).identitiesObserved[0]?.sessionId, "session-protected");
 });
@@ -293,4 +292,59 @@ test("lifecycle events cannot inject a session identity", () => {
         partial: false,
         unattributedLiveActivityCount: 1
     });
+});
+
+test("active agents are the executions the admission authority counts, each once, and never a parked session", () => {
+    const tracker = createAgentActivityTracker({ now: () => 10 });
+    const usage = new UsageTracker({ activityTracker: tracker });
+    const providers = () => usage.projectLiveAgents(10).byProvider;
+    const begin = (subject: string) =>
+        tracker.beginRequest(subject, {
+            requestId: `turn-${subject}`,
+            sessionId: subject,
+            provider: "codex",
+            model: "gpt-6-luna",
+            role: "worker",
+            timestamp: 10
+        });
+    begin("mine");
+    begin("parked");
+    tracker.endRequest("parked", { requestId: "turn-parked", inputRequired: true, timestamp: 10 });
+    assert.equal(tracker.getState("parked"), "user_wait");
+    assert.deepEqual(providers(), { codex: 1 }, "a session between turns is not an active agent");
+
+    // The authority also knows the turn a retiring worker still runs. Before,
+    // the page showed 1 active agent beside 2 slots in use for this state.
+    const running = [
+        { subject: "mine", provider: "codex", model: "gpt-6-luna", role: "worker" },
+        { subject: "other-worker", provider: "codex", model: "gpt-6-sol", role: "explorer" }
+    ];
+    tracker.setRunningAgentsSource(() => running);
+    const projection = usage.projectLiveAgents(10);
+    assert.deepEqual(projection.byProvider, { codex: 2 });
+    assert.deepEqual(projection.byProviderRole, { codex: { worker: 1, explorer: 1 } });
+    assert.deepEqual(projection.byModel, { "codex/gpt-6-luna": 1, "codex/gpt-6-sol": 1 });
+    assert.equal(tracker.snapshot(10).live, 2);
+    assert.equal(tracker.listLiveSessions(10).unattributedLiveActivityCount, 1, "the session list admits what it cannot name");
+
+    // Admitted, but its session has not started here yet: it already counts.
+    running.push({ subject: "parked", provider: "codex", model: "gpt-6-luna", role: "worker" });
+    assert.deepEqual(providers(), { codex: 3 });
+});
+
+test("a conversation observed for a managed session is that session's one execution", () => {
+    const tracker = createAgentActivityTracker();
+    const usage = new UsageTracker({ activityTracker: tracker });
+    const conversation = {
+        client: "chatgpt",
+        sessionId: "01924ba1-0123-7000-8000-000000000009",
+        event: "prompt",
+        provider: "opencli-chatgpt",
+        model: null,
+        workspace: null
+    } as const;
+    assert.ok(tracker.observeNativeSession(conversation, "managed-session", "worker"));
+    assert.deepEqual(usage.projectLiveAgents().byProvider, { "opencli-chatgpt": 1 });
+    tracker.beginRequest("managed-session", { requestId: "turn", provider: "opencli-chatgpt", role: "worker" });
+    assert.deepEqual(usage.projectLiveAgents().byProvider, { "opencli-chatgpt": 1 });
 });

@@ -22,6 +22,7 @@ const loadedRouting = loadRoutingConfig();
 export const ROUTING_CONFIG_FILE = loadedRouting.file;
 export const ROUTING_POLICY = new RoutingPolicy(loadedRouting.config, loadedRouting.file);
 ROUTING_POLICY.setObservedTurns(() => agentActivity.listObservedTurns().filter((turn) => turn.isActive));
+agentActivity.setRunningAgentsSource(() => ROUTING_POLICY.agentOccupancy()?.running ?? []);
 export const ROUTING_CONFIG = ROUTING_POLICY.config;
 export const ROUTES = ROUTING_POLICY.routes;
 export const ORCHESTRATOR_ALIAS = "autodev/orchestrator";
