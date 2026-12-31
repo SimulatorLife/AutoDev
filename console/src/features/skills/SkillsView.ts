@@ -196,6 +196,20 @@ function skillStateBadge(
             status: NOT_OBSERVED_STATUS
         });
     }
+    if (item.roleAssignment === "unavailable") {
+        return React.createElement(StatusBadge, {
+            status: "unavailable",
+            label: "Unverified",
+            title: "Installed in the repository, but its SKILL.md or the role policy could not be verified, so no role is granted it."
+        });
+    }
+    if (item.roleAssignment === "default") {
+        return React.createElement(StatusBadge, {
+            status: "ready",
+            label: "Available",
+            title: "Installed in this repository with no role restriction, so every declared role working there may use it."
+        });
+    }
     if (item.roles.length === 0) {
         return React.createElement(StatusBadge, {
             status: "unavailable",
@@ -249,6 +263,15 @@ function unresolvedAssignmentsSection(assignments: readonly SkillEligibility[] |
         )
     );
 }
+
+/**
+What the roles column says for a skill that has no role chips to show.
+*/
+const EMPTY_ROLES_LABEL: Readonly<Record<SkillEligibility["roleAssignment"], string>> = {
+    explicit: "No roles assigned",
+    default: "All roles",
+    unavailable: "Unavailable"
+};
 
 function configuredSkillCount(sourceValidity: boolean | null, installedCount: number): number | string {
     if (sourceValidity === true) return installedCount;
@@ -374,13 +397,10 @@ export function SkillsView({
             id: "eligibleRoles",
             header: "Eligible Roles",
             cell: ({ row: { original: skill } }) => {
-                const item = eligibilityBySkill.get(skill.name);
+                const item = executionContractObserved && executionContractRevision !== null ? eligibilityBySkill.get(skill.name) : undefined;
                 return chipList({
-                    items: executionContractObserved && executionContractRevision !== null ? (item?.roles ?? []) : [],
-                    emptyLabel:
-                        !executionContractObserved || executionContractRevision === null || item === undefined
-                            ? NOT_OBSERVED_LABEL
-                            : "No roles assigned",
+                    items: item?.roleAssignment === "explicit" ? item.roles : [],
+                    emptyLabel: item === undefined ? NOT_OBSERVED_LABEL : EMPTY_ROLES_LABEL[item.roleAssignment],
                     testId: "skill-roles",
                     renderItem: (agentRole) =>
                         React.createElement(

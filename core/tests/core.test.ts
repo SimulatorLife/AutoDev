@@ -28,9 +28,9 @@ test("validateAgentDefinition validates required fields", () => {
 
 test("isSkillEligibleForRole checks role list accurately", () => {
     const list = [
-        { skill: "orchestration", roles: ["orchestrator", "worker"] },
-        { skill: "debug", roles: ["smart"] }
-    ];
+        { skill: "orchestration", roles: ["orchestrator", "worker"], roleAssignment: "explicit" },
+        { skill: "debug", roles: ["smart"], roleAssignment: "explicit" }
+    ] as const;
     assert.equal(isSkillEligibleForRole("orchestration", "orchestrator", list), true);
     assert.equal(isSkillEligibleForRole("orchestration", "explorer", list), false);
     assert.equal(isSkillEligibleForRole("unknown", "orchestrator", list), false);

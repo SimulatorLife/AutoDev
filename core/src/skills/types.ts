@@ -34,9 +34,19 @@ export interface ScopedSkillDefinition extends SkillDefinition {
     readonly workspace: string | null;
 }
 
+/**
+Why a skill has the roles it has: role lists name it (`explicit`), its
+repository installs it with no restriction (`default`), or there is no
+evidence it can be used (`unavailable`).
+*/
+export const SKILL_ROLE_ASSIGNMENTS = ["explicit", "default", "unavailable"] as const;
+
+export type SkillRoleAssignment = (typeof SKILL_ROLE_ASSIGNMENTS)[number];
+
 export interface SkillEligibility {
     readonly skill: string;
     readonly roles: readonly AgentRole[];
+    readonly roleAssignment: SkillRoleAssignment;
     readonly workspaces?: readonly string[];
 }
 

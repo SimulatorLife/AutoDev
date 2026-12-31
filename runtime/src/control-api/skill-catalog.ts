@@ -13,8 +13,8 @@ import {
 import {
     boundReconciliationError,
     ConfigRepository,
-    contractSkillRoles,
     executionContractRevision,
+    resolveSkillRoleAssignment,
     resolveSkillScopes,
     RuleSyncRepository,
     RuleSyncSkillConflictError,
@@ -73,15 +73,6 @@ function liveSkillScopes(names: readonly string[], repositoryRoot: string, envir
         },
         workspaces: configuredWorkspaceIds(repositoryRoot)
     });
-}
-
-function assignedSkillRoles(skill: string, workspace: string | null): string[] {
-    const contract = getDefaultExecutionContract() as unknown as Record<string, unknown>;
-    const roles = contractSkillRoles(contract, workspace === null ? undefined : workspace);
-    return Object.entries(roles)
-        .filter(([, skills]) => skills.includes(skill))
-        .map(([role]) => role)
-        .sort((left, right) => CONTROL_API_COLLATOR.compare(left, right));
 }
 
 function observedSkillUsage(): {
@@ -146,7 +137,7 @@ export function readSkillsCatalog(
     const curated = repository.loadCuratedSkills();
     const valid = catalog.valid === true ? curated.valid : catalog.valid;
     const assignments = configuredRoleExposure("skills");
-    const rolesBySkill = new Map(assignments.map(({ name, roles }) => [name, roles]));
+    const contract = getDefaultExecutionContract() as unknown as Record<string, unknown>;
     const catalogNames = new Set([...catalog.skills.map((skill) => skill.name), ...curated.names]);
     const contractFile = executionContractFile();
     const scopes = liveSkillScopes(
@@ -167,14 +158,13 @@ export function readSkillsCatalog(
         telemetryObserved: usage.observed,
         skills: catalog.skills.map((skill) => {
             const facts = scopes.get(skill.name);
-            const workspace = facts?.scope === "repo" ? facts.workspace : null;
             const observed = usage.observed ? (usage.bySkill.get(skill.name) ?? { use: 0, error: 0 }) : undefined;
             return {
                 ...skill,
                 scope: facts?.scope ?? null,
                 scopeLocation: facts?.location ?? null,
-                workspace,
-                roles: workspace === null ? (rolesBySkill.get(skill.name) ?? []) : assignedSkillRoles(skill.name, workspace),
+                workspace: facts?.workspace ?? null,
+                ...resolveSkillRoleAssignment({ contract, skill: skill.name, scope: facts, repositoryRoot }),
                 observedUse: observed?.use ?? null,
                 observedError: observed?.error ?? null
             };

@@ -70,7 +70,8 @@ function renderSkills(role?: string, skills: readonly (typeof CATALOG)[number][]
             skills,
             eligibility: skills.map((skill) => ({
                 skill: skill.name,
-                roles: ROLES[skill.name] ?? []
+                roles: ROLES[skill.name] ?? [],
+                roleAssignment: "explicit" as const
             })),
             unresolvedAssignments: [],
             sourceValidity: true,

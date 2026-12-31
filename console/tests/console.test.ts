@@ -2875,7 +2875,7 @@ test("no column is narrower than its own header", () => {
                         workspace: null
                     }
                 ],
-                eligibility: [{ skill: "orchestration", roles: ["orchestrator"] }],
+                eligibility: [{ skill: "orchestration", roles: ["orchestrator"], roleAssignment: "explicit" }],
                 unresolvedAssignments: [],
                 sourceValidity: true,
                 validationIssues: [],
@@ -3753,6 +3753,7 @@ test("Skills fetcher validates the v2 catalog contract and rejects stale respons
                 description: "Review canonical sources.",
                 path: ".rulesync/skills/audit/SKILL.md",
                 roles: ["validator"],
+                roleAssignment: "explicit",
                 scope: "user",
                 scopeLocation: "/home/operator/.agents/skills/audit",
                 workspace: null,
@@ -5805,10 +5806,10 @@ test("SkillsView distinguishes declared role scope from missing eligibility evid
                 }
             ],
             eligibility: [
-                { skill: "assigned", roles: ["orchestrator"] },
-                { skill: "unscoped", roles: [] }
+                { skill: "assigned", roles: ["orchestrator"], roleAssignment: "explicit" },
+                { skill: "unscoped", roles: [], roleAssignment: "explicit" }
             ],
-            unresolvedAssignments: [{ skill: "missing", roles: ["worker"] }],
+            unresolvedAssignments: [{ skill: "missing", roles: ["worker"], roleAssignment: "explicit" }],
             sourceValidity: true,
             validationIssues: [],
             assignmentRoles: ["orchestrator", "worker"],
@@ -11286,6 +11287,7 @@ test("View adapters translate Control API responses without inventing data", () 
                 description: "Run browser checks.",
                 path: ".rulesync/skills/playwright/SKILL.md",
                 roles: ["browser-tester", "validator"],
+                roleAssignment: "explicit",
                 // The catalogue holds them; neither is installed anywhere, so the scope
                 // is unobserved rather than guessed.
                 scope: null,
@@ -11299,6 +11301,7 @@ test("View adapters translate Control API responses without inventing data", () 
                 description: "Audit catalog state.",
                 path: ".rulesync/skills/audit/SKILL.md",
                 roles: [],
+                roleAssignment: "explicit",
                 scope: "repo",
                 scopeLocation: "/repo/.agents/skills/audit",
                 workspace: "SimulatorLife/AutoDev",
@@ -11327,10 +11330,10 @@ test("View adapters translate Control API responses without inventing data", () 
         workspace: "SimulatorLife/AutoDev"
     });
     assert.deepEqual(skillEligibilityFromControlApi(skillsResponse), [
-        { skill: "playwright", roles: ["browser-tester", "validator"] },
-        { skill: "audit", roles: [] }
+        { skill: "playwright", roles: ["browser-tester", "validator"], roleAssignment: "explicit" },
+        { skill: "audit", roles: [], roleAssignment: "explicit" }
     ]);
-    assert.deepEqual(unresolvedSkillAssignmentsFromControlApi(skillsResponse), [{ skill: "missing", roles: ["worker"] }]);
+    assert.deepEqual(unresolvedSkillAssignmentsFromControlApi(skillsResponse), [{ skill: "missing", roles: ["worker"], roleAssignment: "explicit" }]);
 
     const prompts = promptsFromControlApi({
         schema: "autodev-control-prompts-v2",
@@ -11580,12 +11583,21 @@ test("a skill that reached the catalog but reached no agent says so", () => {
             })
         );
 
-    const unassigned = renderWith([{ skill: "release-checklist", roles: [] }]);
+    const unassigned = renderWith([{ skill: "release-checklist", roles: [], roleAssignment: "explicit" }]);
     assert.match(unassigned, /Not assigned/);
     assert.match(unassigned, /so nothing can invoke it/, "the badge says what the state costs, not just what it is");
     assert.doesNotMatch(unassigned, /data-status="configured"/, "the row is not badged as though being in the catalog were enough");
 
-    assert.match(renderWith([{ skill: "release-checklist", roles: ["orchestrator", "reviewer"] }]), /Assigned/);
+    assert.match(renderWith([{ skill: "release-checklist", roles: ["orchestrator", "reviewer"], roleAssignment: "explicit" }]), /Assigned/);
+
+    const open = renderWith([{ skill: "release-checklist", roles: ["orchestrator", "worker"], roleAssignment: "default" }]);
+    assert.equal(open.match(/All roles/gu)?.length, unassigned.match(/All roles/gu)!.length + 1, "the cell says so, besides the filter");
+    assert.match(open, /Available/);
+    assert.doesNotMatch(open, /No roles assigned|Open agent role/);
+    const unverified = renderWith([{ skill: "release-checklist", roles: [], roleAssignment: "unavailable" }]);
+    assert.match(unverified, /Unverified/);
+    assert.doesNotMatch(unverified, /No roles assigned/);
+    assert.equal(unverified.match(/All roles/gu)?.length, unassigned.match(/All roles/gu)?.length);
 
     // No eligibility entry at all is missing evidence, not an observed absence.
     // Folding it into "Not assigned" would claim we looked and found nothing.
@@ -16774,7 +16786,7 @@ test("skill role assignments render observed and empty sets without mutation con
         React.createElement(SkillsView, {
             executionContractObserved: true,
             skills: [SKILL_ASSIGNMENT_SKILL],
-            eligibility: [{ skill: "release-checklist", roles: ["worker"] }],
+            eligibility: [{ skill: "release-checklist", roles: ["worker"], roleAssignment: "explicit" }],
             unresolvedAssignments: [],
             sourceValidity: true,
             validationIssues: [],
@@ -16791,7 +16803,7 @@ test("skill role assignments render observed and empty sets without mutation con
         React.createElement(SkillsView, {
             executionContractObserved: true,
             skills: [SKILL_ASSIGNMENT_SKILL],
-            eligibility: [{ skill: "release-checklist", roles: [] }],
+            eligibility: [{ skill: "release-checklist", roles: [], roleAssignment: "explicit" }],
             unresolvedAssignments: [],
             sourceValidity: true,
             validationIssues: [],
@@ -16809,7 +16821,7 @@ test("an unassigned skill is reported without mutation controls", () => {
         React.createElement(SkillsView, {
             executionContractObserved: true,
             skills: [SKILL_ASSIGNMENT_SKILL],
-            eligibility: [{ skill: "release-checklist", roles: [] }],
+            eligibility: [{ skill: "release-checklist", roles: [], roleAssignment: "explicit" }],
             unresolvedAssignments: [],
             sourceValidity: true,
             validationIssues: [],

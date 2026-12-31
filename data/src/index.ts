@@ -53,6 +53,7 @@ export * from "./playtesting/index.ts";
 export * from "./rulesync/command-parser.ts";
 export * from "./rulesync/rulesync-repository.ts";
 export * from "./rulesync/tool-catalog-repository.ts";
+export * from "./skills/role-assignment.ts";
 export * from "./skills/scope.ts";
 export * from "./usage/index.ts";
 export * from "./workspaces/index.ts";

@@ -3091,25 +3091,16 @@ test("Control API surfaces all 13 typed resource families", async () => {
             canonicalSkills.skills
         );
         const executionRoles = getDefaultExecutionContract().roles ?? {};
-        assert.deepEqual(
-            skills.body.skills.map((skill: { name: string; roles: readonly string[] }) => ({
-                name: skill.name,
-                roles: skill.roles
-            })),
-            canonicalSkills.skills.map((skill) => ({
-                name: skill.name,
-                roles: Object.entries(executionRoles)
-                    .filter(([, raw]) => {
-                        if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-                            return false;
-                        }
-                        const values = (raw as Record<string, unknown>).skills;
-                        return Array.isArray(values) && values.includes(skill.name);
-                    })
-                    .map(([role]) => role)
-                    .sort(STRING_COLLATOR.compare)
-            }))
-        );
+        const declaredRoles = Object.keys(executionRoles).sort(STRING_COLLATOR.compare);
+        for (const skill of skills.body.skills as readonly { name: string; roles: readonly string[]; roleAssignment: string }[]) {
+            const namedBy = declaredRoles.filter((role) => {
+                const named = executionRoles[role]?.skills;
+                return Array.isArray(named) && named.includes(skill.name);
+            });
+            assert.equal(skill.roleAssignment === "explicit" || namedBy.length === 0, true, skill.name);
+            // A skill this repository installs with no role list is open to every role.
+            assert.deepEqual(skill.roles, skill.roleAssignment === "default" ? declaredRoles : namedBy, skill.name);
+        }
         assert.deepEqual(skills.body.unresolvedAssignments, []);
 
         const hooksOperation = await call("GET", HOOKS_OPERATION_PATH, { actor: "viewer-a" });

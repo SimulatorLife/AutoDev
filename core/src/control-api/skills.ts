@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { SKILL_ROLE_ASSIGNMENTS } from "../skills/types.ts";
 import { controlApiRevisionSchema, reconciliationViewSchema, ruleSyncValidationIssueListSchema } from "./shared.ts";
 
 export const CONTROL_API_SKILLS_OPERATION_NAME = "get-skills" as const;
@@ -16,6 +17,7 @@ export const controlApiSkillRowSchema = z
         description: z.string(),
         path: z.string(),
         roles: z.array(z.string()).readonly(),
+        roleAssignment: z.enum(SKILL_ROLE_ASSIGNMENTS),
         scope: skillScopeSchema.nullable(),
         scopeLocation: z.string().nullable(),
         workspace: z.string().nullable(),

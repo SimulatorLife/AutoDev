@@ -4109,6 +4109,7 @@ function didHandleAgentAndSkillCatalogRead(url: URL, response: ServerResponse): 
                     description: "Review a diff for defects.",
                     path: ".rulesync/skills/code-review/SKILL.md",
                     roles: skillAssignment.roles["code-review"] ?? [],
+                    roleAssignment: "explicit",
                     // The fixture's catalogue is a repository's own `.rulesync/skills`
                     // directory, so the skill is installed in that repository and
                     // belongs to the workspace that repository is. The scope facts are
@@ -4131,6 +4132,7 @@ function didHandleAgentAndSkillCatalogRead(url: URL, response: ServerResponse): 
                     // it. It is the state an operator is most likely to be confused by,
                     // and a fixture that holds only installed skills never shows it.
                     roles: [],
+                    roleAssignment: "unavailable",
                     scope: null,
                     scopeLocation: null,
                     workspace: null,

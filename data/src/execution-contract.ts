@@ -77,3 +77,23 @@ export function contractSkillRoles(contract: Record<string, unknown>, workspace?
     }
     return roles;
 }
+
+/**
+Whether the skill lists of the global scope, and of one workspace, can be
+trusted to say everything they were written to say. A malformed list may have
+been meant as a restriction, so nothing is granted by default beside it.
+*/
+export function isContractSkillPolicyValid(contract: Record<string, unknown>, workspace: string | null): boolean {
+    const { workspaces } = contract;
+    if (workspaces !== undefined && !isRecord(workspaces)) return false;
+    const section = workspace === null ? undefined : workspaces?.[workspace];
+    if (section !== undefined && (!isRecord(section) || (section.roles !== undefined && !isRecord(section.roles)))) return false;
+    if (!isRecord(contract.roles)) return false;
+    const entries = [...Object.values(contract.roles), ...(workspace === null ? [] : Object.values(contractRoleEntries(contract, workspace)))];
+    return entries.every(
+        (entry) =>
+            isRecord(entry) &&
+            (entry.skills === undefined ||
+                (Array.isArray(entry.skills) && entry.skills.every((skill) => typeof skill === "string" && skill.trim().length > 0)))
+    );
+}

@@ -46,7 +46,7 @@ function renderSkills(isExecutionContractObserved: boolean): string {
         React.createElement(SkillsView, {
             executionContractObserved: isExecutionContractObserved,
             skills: [SKILL],
-            eligibility: [{ skill: SKILL.name, roles: ["worker"] }],
+            eligibility: [{ skill: SKILL.name, roles: ["worker"], roleAssignment: "explicit" }],
             unresolvedAssignments: [],
             sourceValidity: true,
             validationIssues: [],

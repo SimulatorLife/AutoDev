@@ -53,7 +53,7 @@ test("a skill that is installed nowhere says so rather than naming a scope", asy
     await expect(row).toHaveCount(1);
     await expect(row.getByText("Not installed", { exact: true })).toBeVisible();
     await expect(row.getByText("Unreachable", { exact: true })).toBeVisible();
-    await expect(row.getByText("No roles assigned", { exact: true })).toBeVisible();
+    await expect(row.getByText("Unavailable", { exact: true })).toBeVisible();
 
     // Every row states a scope or says the skill is installed nowhere. A row
     // that says neither is a row the operator cannot act on.

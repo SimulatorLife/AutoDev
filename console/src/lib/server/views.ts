@@ -134,7 +134,8 @@ export function skillTelemetryFromControlApi(response: ControlApiSkillsResponse)
 export function skillEligibilityFromControlApi(response: ControlApiSkillsResponse): readonly SkillEligibility[] {
     return response.skills.map((skill) => ({
         skill: skill.name,
-        roles: skill.roles
+        roles: skill.roles,
+        roleAssignment: skill.roleAssignment
     }));
 }
 
@@ -145,7 +146,8 @@ export function unresolvedSkillAssignmentsFromControlApi(response: ControlApiSki
     if (response.unresolvedAssignments === null) return null;
     return response.unresolvedAssignments.map(({ name, roles }) => ({
         skill: name,
-        roles
+        roles,
+        roleAssignment: "explicit"
     }));
 }
 

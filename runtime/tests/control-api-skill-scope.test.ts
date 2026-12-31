@@ -43,6 +43,7 @@ function request(method: string, url: string, actor: string, body?: Record<strin
 interface SkillRow {
     readonly name: string;
     readonly roles: string[];
+    readonly roleAssignment: string;
     readonly scope: string | null;
     readonly scopeLocation: string | null;
     readonly workspace: string | null;
@@ -85,9 +86,9 @@ function harness(t: TestContext): Harness {
     }
     // The repo scope: a real directory inside the repository, which is where
     // Codex looks for a project's own skills.
-    mkdirSync(join(repositoryRoot, ".agents", "skills", "repo-only"), {
-        recursive: true
-    });
+    const installed = join(repositoryRoot, ".agents", "skills", "repo-only");
+    mkdirSync(installed, { recursive: true });
+    writeFileSync(join(installed, "SKILL.md"), "---\nname: repo-only\ndescription: The repo-only skill.\n---\n\nBody.\n", "utf8");
     mkdirSync(join(repositoryRoot, ".git"), { recursive: true });
     writeFileSync(join(repositoryRoot, ".git", "config"), '[remote "origin"]\n\turl = https://github.com/SimulatorLife/AutoDev.git\n', "utf8");
     // The workspace catalogue: a remote names a project, and the catalogue is
@@ -203,12 +204,17 @@ test("the read says where a skill is installed and which workspace it belongs to
         assert.equal(repositoryOnly?.scope, "repo");
         assert.equal(repositoryOnly?.scopeLocation, join(h.repositoryRoot, ".agents", "skills", "repo-only"));
         assert.equal(repositoryOnly?.workspace, WORKSPACE);
+        // Its repository installs it and no role list names it.
+        assert.equal(repositoryOnly?.roleAssignment, "default");
+        assert.deepEqual(repositoryOnly?.roles, ["orchestrator", "worker"]);
 
         // In the catalogue and installed nowhere: a skill no agent can reach.
         const uninstalled = skillRow(response.body, "release-checklist");
         assert.equal(uninstalled?.scope, null);
         assert.equal(uninstalled?.scopeLocation, null);
         assert.equal(uninstalled?.workspace, null);
+        assert.equal(uninstalled?.roleAssignment, "unavailable");
+        assert.deepEqual(uninstalled?.roles, []);
     } finally {
         h.restore();
     }

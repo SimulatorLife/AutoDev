@@ -12422,6 +12422,10 @@ export interface operations {
                                 description: string;
                                 path: string;
                                 readonly roles: string[];
+                                /**
+                                @enum {string}
+                                */
+                                roleAssignment: "explicit" | "default" | "unavailable";
                                 scope: ("repo" | "user" | "admin" | "system") | null;
                                 scopeLocation: string | null;
                                 workspace: string | null;

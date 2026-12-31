@@ -78,7 +78,8 @@ function renderSkills(skills: readonly ScopedSkillDefinition[], telemetry: Skill
             skills,
             eligibility: skills.map((skill) => ({
                 skill: skill.name,
-                roles: skill.scope === null ? [] : ["worker"]
+                roles: skill.scope === null ? [] : ["worker"],
+                roleAssignment: "explicit" as const
             })),
             unresolvedAssignments: [],
             sourceValidity: true,
@@ -160,6 +161,7 @@ test("the control API mapping carries the scope facts through", () => {
                 description: "Instrument the runtime.",
                 path: ".rulesync/skills/opentelemetry/SKILL.md",
                 roles: ["worker"],
+                roleAssignment: "explicit",
                 scope: "repo",
                 scopeLocation: "/repo/.agents/skills/opentelemetry",
                 workspace: "SimulatorLife/AutoDev",
@@ -171,6 +173,7 @@ test("the control API mapping carries the scope facts through", () => {
                 description: "Installed nowhere.",
                 path: ".rulesync/skills/playtest-analysis/SKILL.md",
                 roles: [],
+                roleAssignment: "explicit",
                 scope: null,
                 scopeLocation: null,
                 workspace: null,
@@ -260,6 +263,7 @@ test("the telemetry mapping keeps a null apart from a zero", () => {
                 description: "Seen, never used.",
                 path: ".rulesync/skills/seen-never-used/SKILL.md",
                 roles: ["worker"],
+                roleAssignment: "explicit",
                 scope: "user",
                 scopeLocation: "/home/operator/.agents/skills/seen-never-used",
                 workspace: null,
@@ -271,6 +275,7 @@ test("the telemetry mapping keeps a null apart from a zero", () => {
                 description: "Never seen.",
                 path: ".rulesync/skills/never-seen/SKILL.md",
                 roles: [],
+                roleAssignment: "explicit",
                 scope: "user",
                 scopeLocation: "/home/operator/.agents/skills/never-seen",
                 workspace: null,
