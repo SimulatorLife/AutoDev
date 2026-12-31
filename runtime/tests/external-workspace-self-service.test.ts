@@ -49,6 +49,7 @@ import { CommandsServiceClientTransport } from "../src/mcp/commands-service-tran
 import { createExternalProjectPolicy } from "../src/mcp/external-project-policy.ts";
 import { readExternalWorkspaceState, resolveSelectedExternalWorkspace, selectExternalWorkspace } from "../src/mcp/external-workspace-state.ts";
 import { createGatewayAdmission, ensureLocalAdmission, gatewayXacpxCoordinatorSession, issueLaunchGrant } from "../src/mcp/gateway-admission.ts";
+import { GatewayCallObservations } from "../src/mcp/gateway-observations.ts";
 import { SESSION_GRANT_META_KEY, SESSION_GRANT_TTL_MS } from "../src/mcp/session-grant.ts";
 import { createWorkspaceControlOperations, nominatedWorkspacePaths, WORKSPACE_CONTROL_TOOLS } from "../src/mcp/workspace-control.ts";
 import { createWorkspaceGoalOperations, type WorkspaceGoalOperationsContext } from "../src/operations/workspace-goals.ts";
@@ -4348,6 +4349,7 @@ test("the ChatGPT gateway exposes workspace and goal operations on their role-sc
         catalogueWorkspace: f.projectA,
         runtimeSource: path.resolve(import.meta.dirname, "../src")
     });
+    const observations = new GatewayCallObservations();
     const explorerTools = ["list_workspaces", "get_workspace", "bind_role"] as const;
     const pool = await startChatgptBackendPool(
         {
@@ -4370,7 +4372,7 @@ test("the ChatGPT gateway exposes workspace and goal operations on their role-sc
                 }
             }
         },
-        { gatewayEnv: { HOME: f.home, CODEX_HOME: f.codexHome }, admission }
+        { gatewayEnv: { HOME: f.home, CODEX_HOME: f.codexHome }, admission, observations }
     );
     const workspaceClient = new Client({ name: "conversation-role-workspace", version: "1.0.0" });
     const goalClient = new Client({ name: "conversation-role-goals", version: "1.0.0" });
@@ -4430,6 +4432,15 @@ test("the ChatGPT gateway exposes workspace and goal operations on their role-sc
             (JSON.parse(text(await call(conversation, "get_workspace", {}))) as { readonly access: RoleAccess }).access;
         assert.deepEqual(await access("role-turn-conversation"), describeRoleAccess("explorer", null));
         assert.deepEqual(await access("operator-conversation"), describeRoleAccess(ROLE, null));
+
+        // A server the role called says how that went, and one it never called says nothing.
+        observations.record({ server: "lsp", tool: "lsp_hover", role: "explorer", status: "error", durationMs: 1 });
+        const lastCall = observations.lastCall("lsp", "explorer");
+        assert.equal(lastCall?.status, "error");
+        const tried = (await access("role-turn-conversation")).servers.filter((entry) => "lastCall" in entry);
+        const { tools } = describeRoleAccess("explorer", null).servers.find(({ server }) => server === "lsp")!;
+        assert.deepEqual(tried, [{ server: "lsp", ...(tools && { tools }), lastCall }]);
+        assert.deepEqual(await access("operator-conversation"), describeRoleAccess(ROLE, null), "another role's call is not this role's");
 
         // A conversation with no binding is the operator's own: the primary role.
         const assigned = await call("operator-conversation", "set_workspace", { workspace: "AutoDev" });

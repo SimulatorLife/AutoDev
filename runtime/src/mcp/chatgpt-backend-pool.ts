@@ -1997,14 +1997,16 @@ class PooledBackendController {
         }
         if (this.spec.kind === WORKSPACE_CONTROL_BACKEND_KIND) {
             if (!this.workspaceControl) throw new Error("Workspace control is unavailable.");
+            const { role } = this.spec;
             return connectWorkspaceControlBackend(transportHost, {
-                role: this.spec.role,
+                role,
                 tools: this.spec.tools,
                 control: this.workspaceControl,
                 conversationKey: chatgptConversationKey,
                 conversationIdentity: chatgptConversationIdentity,
                 isExternalSwitching: this.isExternalSwitching,
                 inspectScopeActivity: this.inspectScopeActivity,
+                lastServerCall: (server) => this.observations?.lastCall(server, role) ?? null,
                 changeExternalWorkspace: this.changeExternalWorkspace,
                 browserDriver: this.browserDriver
             });

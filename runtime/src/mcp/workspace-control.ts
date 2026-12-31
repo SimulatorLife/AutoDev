@@ -48,6 +48,7 @@ import {
     type GoalProbeScope,
     requestContinuationInputSchema
 } from "./chatgpt-goals.ts";
+import { gatewayCallStatusSchema, type GatewayLastCall } from "./gateway-observations.ts";
 
 export const WORKSPACE_CONTROL_SERVER = "workspace";
 export const WORKSPACE_CONTROL_TOOLS = [
@@ -216,7 +217,8 @@ const listWorkspacesOutputSchema = z.strictObject({
 });
 
 const namesSchema = z.array(z.string());
-const grantedServerSchema = z.strictObject({ server: z.string(), tools: namesSchema.optional() });
+const lastCallSchema = z.strictObject({ at: z.iso.datetime(), status: gatewayCallStatusSchema });
+const grantedServerSchema = z.strictObject({ server: z.string(), tools: namesSchema.optional(), lastCall: lastCallSchema.optional() });
 const otherServerSchema = z.strictObject({ server: z.string(), roles: namesSchema });
 const grantedSkillSchema = z.strictObject({ name: z.string(), scope: skillScopeSchema.optional(), instructions: z.string().optional() });
 const roleAccessSchema = z.strictObject({
@@ -386,6 +388,10 @@ export interface WorkspaceControlOperationsOptions {
     readonly browserDriver?: ChatgptBrowserTabDriver;
     readonly isWorkspaceChanging?: (key: string, role: string) => boolean;
     readonly inspectScopeActivity?: InspectWorkspaceScopeActivity;
+    /**
+    How this role's last call to a server ended, when the gateway saw one.
+    */
+    readonly lastServerCall?: (server: string) => GatewayLastCall | null;
     readonly changeWorkspace: (key: string, role: string, nomination: string, metadata: unknown) => Promise<{ workspace: string; session: string }>;
 }
 
@@ -449,7 +455,7 @@ export function createWorkspaceControlOperations(options: WorkspaceControlOperat
     if (allowed.has("get_workspace")) {
         cli = cli.command("get-workspace", {
             description:
-                "Return this conversation's assigned workspace or unbound status, and what its role is granted: servers, tools and skills, and the roles that hold the servers it lacks. The app lists every role's tools, so check here before relying on one. A grant is not evidence that a backend is running. To use a listed skill, read its `instructions` file with the filesystem server; a skill without one cannot be read here. `repositorySkills` are the project's own, each at `<directory>/<name>/SKILL.md`.",
+                "Return this conversation's assigned workspace or unbound status, and what its role is granted: servers, tools and skills, and the roles that hold the servers it lacks. The app lists every role's tools, so check here before relying on one. A grant is not evidence that a server works: `lastCall` is when this role last called it since the gateway started, in any workspace, and how that call ended. A server without one has not been tried. To use a listed skill, read its `instructions` file with the filesystem server; a skill without one cannot be read here. `repositorySkills` are the project's own, each at `<directory>/<name>/SKILL.md`.",
             options: z.strictObject({}),
             output: getWorkspaceOutputSchema,
             mcp: {
@@ -459,7 +465,12 @@ export function createWorkspaceControlOperations(options: WorkspaceControlOperat
             run: ({ error, mcp }) =>
                 execute(error, mcp, (key) => {
                     const binding = options.control.get(key, options.role);
-                    const access = describeRoleAccess(options.role, binding?.workspace ?? null);
+                    const granted = describeRoleAccess(options.role, binding?.workspace ?? null);
+                    const servers = granted.servers.map((entry) => {
+                        const lastCall = options.lastServerCall?.(entry.server);
+                        return { ...entry, ...(lastCall && { lastCall }) };
+                    });
+                    const access = { ...granted, servers };
                     return binding ? { status: "assigned" as const, workspace: binding.workspace, access } : { status: "unbound" as const, access };
                 })
         });

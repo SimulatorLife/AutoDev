@@ -60,6 +60,11 @@ const OBSERVATION_MAX_AGE_MS = 10_000;
 
 export type GatewayCallStatus = "ok" | "error";
 
+export interface GatewayLastCall {
+    readonly at: string;
+    readonly status: GatewayCallStatus;
+}
+
 /**
 One completed `tools/call`, as the gateway saw it.
 */
@@ -95,14 +100,14 @@ export function gatewayInvocation(invocation: GatewayInvocation): GatewayInvocat
     };
 }
 
-const statusSchema = z.enum(["ok", "error"]);
+export const gatewayCallStatusSchema = z.enum(["ok", "error"]);
 const countSchema = z.number().int().nonnegative();
 
 const roleSchema = z
     .object({
         role: z.string().min(1),
         lastCallAt: z.iso.datetime(),
-        lastStatus: statusSchema
+        lastStatus: gatewayCallStatusSchema
     })
     .strict();
 
@@ -121,7 +126,7 @@ const serverSchema = z
         failures: countSchema,
         totalDurationMs: z.number().nonnegative(),
         lastCallAt: z.iso.datetime(),
-        lastStatus: statusSchema,
+        lastStatus: gatewayCallStatusSchema,
         roles: z.array(roleSchema),
         tools: z.array(toolSchema)
     })
@@ -326,6 +331,15 @@ export class GatewayCallObservations {
             });
         }
         this.#onRecord();
+    }
+
+    /**
+    How a role's last call to a server ended since this gateway started, in
+    whichever workspace it was, or null when there was none.
+    */
+    lastCall(server: string, role: string): GatewayLastCall | null {
+        const seen = this.#servers.get(server)?.roles.get(role);
+        return seen ? { at: seen.lastCallAt, status: seen.lastStatus } : null;
     }
 
     snapshot(
