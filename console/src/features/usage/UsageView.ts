@@ -1285,6 +1285,7 @@ interface UsageMcpToolActivityRow {
     readonly tool: string;
     readonly calls: number | null;
     readonly errors: number | null;
+    readonly p50DurationMs: number | null;
     readonly p95DurationMs: number | null;
     readonly callsPartial: boolean;
     readonly errorsPartial: boolean;
@@ -2056,6 +2057,7 @@ function mcpToolActivityRows(metrics: UsageMetricsData): readonly UsageMcpToolAc
             ...pair,
             calls: callCount,
             errors: errorCount,
+            p50DurationMs: metrics.mcpToolCallsByServerAndToolPartial ? null : (callRow?.p50DurationMs ?? null),
             p95DurationMs: metrics.mcpToolCallsByServerAndToolPartial ? null : (callRow?.p95DurationMs ?? null),
             callsPartial: callCount !== null && metrics.mcpToolCallsByServerAndToolPartial,
             errorsPartial: errorCount !== null && metrics.mcpToolErrorsByServerAndToolPartial
@@ -2125,6 +2127,12 @@ function renderMcpToolBreakdown(metrics: UsageMetricsData): React.JSX.Element {
             meta: { align: "tokens", weight: 95 }
         },
         {
+            id: "p50",
+            header: "P50 gateway duration",
+            cell: ({ row: { original } }) => formatLatencyMs(original.p50DurationMs),
+            meta: { align: "tokens", weight: 135 }
+        },
+        {
             id: "p95",
             header: "P95 gateway duration",
             cell: ({ row: { original } }) => formatLatencyMs(original.p95DurationMs),
@@ -2141,12 +2149,12 @@ function renderMcpToolBreakdown(metrics: UsageMetricsData): React.JSX.Element {
                     ? "No verified server/tool rows are available; the source remains partial."
                     : "No MCP tool calls were recorded in this range."
                 : "Per-tool telemetry is unavailable.",
-        label: "MCP calls, errors, and P95 by server and backend tool"
+        label: "MCP calls, errors and durations by server and backend tool"
     };
     const callNote = isCallsObserved
         ? callsPartial
-            ? "Call counts marked ≥ are lower bounds; per-tool P95 is unknown until call coverage is complete."
-            : "Calls use the exact admitted server/tool pair; P95 is gateway span round-trip duration."
+            ? "Call counts marked ≥ are lower bounds; per-tool durations are unknown until call coverage is complete."
+            : "Durations are measured at the gateway, from request to answer."
         : "The per-tool call breakdown is unavailable.";
     const errorNote = isErrorsObserved
         ? errorsPartial

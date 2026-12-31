@@ -15,6 +15,7 @@ export function toolUsageEvidence(source: AvailableToolUsageSource, tool: Pick<T
         return {
             calls: null,
             errors: null,
+            p50DurationMs: null,
             p95DurationMs: null,
             callsPartial: false,
             errorsPartial: false,
@@ -30,6 +31,7 @@ export function toolUsageEvidence(source: AvailableToolUsageSource, tool: Pick<T
     return {
         calls,
         errors,
+        p50DurationMs: source.callsPartial ? null : (callRow?.p50DurationMs ?? null),
         p95DurationMs: source.callsPartial ? null : (callRow?.p95DurationMs ?? null),
         callsPartial: calls !== null && source.callsPartial,
         errorsPartial: errors !== null && source.errorsPartial,

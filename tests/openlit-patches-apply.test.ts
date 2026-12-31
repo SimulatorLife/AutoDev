@@ -1554,7 +1554,6 @@ test("[host] openlit patch set applies cleanly to pinned commit", { timeout: 180
         "MCP tool calls",
         "P95 tool-call duration",
         "MCP tool-call errors",
-        "MCP tool calls by tool name",
         "MCP tool calls by server",
         "MCP tool calls by server and tool",
         "MCP tool errors by server and tool"

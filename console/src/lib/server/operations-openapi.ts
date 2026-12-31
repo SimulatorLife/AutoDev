@@ -11266,6 +11266,7 @@ export interface operations {
                                 readonly usage?: {
                                     calls: number | null;
                                     errors: number | null;
+                                    p50DurationMs: number | null;
                                     p95DurationMs: number | null;
                                     callsPartial: boolean;
                                     errorsPartial: boolean;
@@ -19319,6 +19320,7 @@ export interface operations {
                                                     server: string;
                                                     tool: string;
                                                     calls: number;
+                                                    p50DurationMs: number | null;
                                                     p95DurationMs: number | null;
                                                 }[]
                                               | null;
@@ -19723,6 +19725,7 @@ export interface operations {
                                                       server: string;
                                                       tool: string;
                                                       calls: number;
+                                                      p50DurationMs: number | null;
                                                       p95DurationMs: number | null;
                                                   }[]
                                                 | null;

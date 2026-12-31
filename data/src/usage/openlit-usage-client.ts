@@ -1147,6 +1147,14 @@ interface ParsedMcpToolCallRows {
     readonly partial: boolean;
 }
 
+/**
+A measured duration in seconds as milliseconds, or null when there is none.
+*/
+function measuredMilliseconds(value: unknown): number | null {
+    const seconds = numberValue(value);
+    return seconds === null || seconds < 0 ? null : milliseconds(seconds);
+}
+
 function mcpToolCallRows(widget: OpenLITWidgetResult | undefined): ParsedMcpToolCallRows | null {
     if (!widget?.observed || !widget.yAxis) return null;
     const axes = widget.groupAxes;
@@ -1178,9 +1186,13 @@ function mcpToolCallRows(widget: OpenLITWidgetResult | undefined): ParsedMcpTool
             partial = true;
             continue;
         }
-        const p95Seconds = numberValue(candidate.p95_seconds);
-        const p95DurationMs = p95Seconds === null || p95Seconds < 0 ? null : milliseconds(p95Seconds);
-        rows.push({ server, tool, calls, p95DurationMs });
+        rows.push({
+            server,
+            tool,
+            calls,
+            p50DurationMs: measuredMilliseconds(candidate.p50_seconds),
+            p95DurationMs: measuredMilliseconds(candidate.p95_seconds)
+        });
     }
     return { rows, partial };
 }

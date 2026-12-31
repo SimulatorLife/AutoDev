@@ -68,7 +68,7 @@ test("a row validates its complete shared contract and preserves optional eviden
         ...ROW,
         description: "Search the code graph.",
         canonicalEditSurface: { section: "mcps", identifier: "codegraph" },
-        usage: { calls: null, errors: null, p95DurationMs: null, callsPartial: false, errorsPartial: false, observed: false }
+        usage: { calls: null, errors: null, p50DurationMs: null, p95DurationMs: null, callsPartial: false, errorsPartial: false, observed: false }
     };
     const parsed = controlApiToolsResponseSchema.parse(response({ tools: [row] }));
     assert.deepEqual(parsed.tools[0], row);

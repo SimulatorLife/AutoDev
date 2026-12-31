@@ -1,3 +1,40 @@
+diff --git a/src/client/src/__tests__/app/api/autodev/usage/goal/route.test.ts b/src/client/src/__tests__/app/api/autodev/usage/goal/route.test.ts
+index 760466c..3fadf83 100644
+--- a/src/client/src/__tests__/app/api/autodev/usage/goal/route.test.ts
++++ b/src/client/src/__tests__/app/api/autodev/usage/goal/route.test.ts
+@@ -1,3 +1,5 @@
++/** @jest-environment node */
++
+ const mockResolveTelemetrySourceDescriptor = jest.fn();
+ const mockGetTelemetryAdapter = jest.fn();
+ const mockAggregateSpans = jest.fn();
+@@ -9,11 +11,13 @@ jest.mock("@/lib/telemetry-source", () => ({
+ 		mockGetTelemetryAdapter(...args),
+ }));
+ 
++const TOKEN = "private-service-token";
++const previousUsageToken = process.env.AUTODEV_OPENLIT_USAGE_TOKEN;
++process.env.AUTODEV_OPENLIT_USAGE_TOKEN = TOKEN;
+ const { POST } = require("@/app/api/autodev/usage/goal/route") as {
+ 	POST: (request: Request) => Promise<Response>;
+ };
+ 
+-const TOKEN = "private-service-token";
+ const GOAL_ID = "45ea1579-ef8a-4706-a3d9-b251e65fccd3";
+ const SESSION_ID = "native:chatgpt:0123456789abcdef01234567";
+ 
+@@ -28,6 +32,11 @@ function request(body: unknown, token = TOKEN): Request {
+ 	});
+ }
+ 
++afterAll(() => {
++	if (previousUsageToken === undefined) delete process.env.AUTODEV_OPENLIT_USAGE_TOKEN;
++	else process.env.AUTODEV_OPENLIT_USAGE_TOKEN = previousUsageToken;
++});
++
+ beforeEach(() => {
+ 	mockResolveTelemetrySourceDescriptor.mockReset();
+ 	mockResolveTelemetrySourceDescriptor.mockResolvedValue({ id: "source-1" });
 diff --git a/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts b/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts
 index d6716dc..7414d51 100644
 --- a/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts
@@ -109,6 +146,59 @@ index d6716dc..7414d51 100644
  			status: "unavailable",
  			partial: false,
  			total: null,
+diff --git a/src/client/src/__tests__/clickhouse/seed/autodev-usage-dashboard.test.ts b/src/client/src/__tests__/clickhouse/seed/autodev-usage-dashboard.test.ts
+index 67b9d91..e1e5de9 100644
+--- a/src/client/src/__tests__/clickhouse/seed/autodev-usage-dashboard.test.ts
++++ b/src/client/src/__tests__/clickhouse/seed/autodev-usage-dashboard.test.ts
+@@ -196,7 +196,6 @@ describe("AutoDev Usage dashboard seed", () => {
+ 			"MCP tool calls",
+ 			"P95 tool-call duration",
+ 			"MCP tool-call errors",
+-			"MCP tool calls by tool name",
+ 			"MCP tool calls by server",
+ 			"MCP tool calls by server and tool",
+ 			"MCP tool errors by server and tool",
+@@ -240,7 +239,6 @@ describe("AutoDev Usage dashboard seed", () => {
+ 			"MCP tool calls",
+ 			"P95 tool-call duration",
+ 			"MCP tool-call errors",
+-			"MCP tool calls by tool name",
+ 			"MCP tool calls by server",
+ 			"MCP tool calls by server and tool",
+ 			"MCP tool errors by server and tool",
+@@ -314,24 +312,6 @@ describe("AutoDev Usage dashboard seed", () => {
+ 		]);
+ 	});
+ 
+-	it("groups MCP tool calls by gen_ai.tool.name without filtering raw tool content", () => {
+-		const grouped = widgets.find(
+-			(candidate) => candidate.title === "MCP tool calls by tool name",
+-		);
+-		expect(grouped?.properties.xAxis).toBe("g0");
+-		expect(grouped?.properties.yAxis).toBe("calls");
+-		expect(grouped?.config.structuredQuery?.query?.groupBy).toEqual([
+-			"gen_ai.tool.name",
+-		]);
+-		expect(grouped?.config.structuredQuery?.query?.limit).toBe(20);
+-		expect(grouped?.config.structuredQuery?.query?.aggregations).toEqual([
+-			{
+-				fn: "count",
+-				as: "calls",
+-			},
+-		]);
+-	});
+-
+ 	it("groups MCP tool calls by the server that served them and the role that called them", () => {
+ 		// The gateway serves many roles from one process, so the server
+ 		// and the role are per-call facts on the span. The Console
+@@ -369,6 +349,7 @@ describe("AutoDev Usage dashboard seed", () => {
+ 		]);
+ 		expect(calls?.config.structuredQuery?.query?.aggregations).toEqual([
+ 			{ fn: "count", as: "calls" },
++			{ fn: "p50", field: "duration", as: "p50_seconds" },
+ 			{ fn: "p95", field: "duration", as: "p95_seconds" },
+ 		]);
+ 
 diff --git a/src/client/src/__tests__/lib/platform/datasource/clickhouse-adapter.test.ts b/src/client/src/__tests__/lib/platform/datasource/clickhouse-adapter.test.ts
 index 781331d..0aef159 100644
 --- a/src/client/src/__tests__/lib/platform/datasource/clickhouse-adapter.test.ts
@@ -370,6 +460,98 @@ index a4cf338..7dff70e 100644
  			skillReads,
  			providerToolActivity,
  		});
+diff --git a/src/client/src/clickhouse/seed-data/openlit-dashboard-AutoDev-Usage-layout.json b/src/client/src/clickhouse/seed-data/openlit-dashboard-AutoDev-Usage-layout.json
+index a4e270c..70f22f7 100644
+--- a/src/client/src/clickhouse/seed-data/openlit-dashboard-AutoDev-Usage-layout.json
++++ b/src/client/src/clickhouse/seed-data/openlit-dashboard-AutoDev-Usage-layout.json
+@@ -693,61 +693,6 @@
+         }
+       }
+     },
+-    "47c52af8-0c4a-4e85-8a9e-a8f85745b204": {
+-      "id": "47c52af8-0c4a-4e85-8a9e-a8f85745b204",
+-      "title": "MCP tool calls by tool name",
+-      "description": "Source-owned MCP `tools/call` spans grouped by `gen_ai.tool.name` (service.name=autodev-chatgpt-mcp, mcp.method.name=tools/call). Each tool name comes from the bounded MCP tool list exposed by the bridge; arguments and results are never exported. The widget opts into the workspace and agent/role variables at Span scope override; provider and requested-model variables are intentionally excluded because the gateway does not emit them.",
+-      "type": "BAR_CHART",
+-      "properties": {
+-        "xAxis": "g0",
+-        "yAxis": "calls",
+-        "color": "#0ea5e9",
+-        "optInVariables": [
+-          "workspace",
+-          "agent"
+-        ],
+-        "variableScopeOverrides": {
+-          "workspace": "span",
+-          "agent": "span"
+-        }
+-      },
+-      "config": {
+-        "signal": "traces",
+-        "structuredQuery": {
+-          "mode": "aggregate",
+-          "query": {
+-            "signal": "traces",
+-            "aiSelector": false,
+-            "filters": [
+-              {
+-                "target": "attribute",
+-                "scope": "resource",
+-                "key": "service.name",
+-                "op": "eq",
+-                "value": "autodev-chatgpt-mcp"
+-              },
+-              {
+-                "target": "attribute",
+-                "scope": "span",
+-                "key": "mcp.method.name",
+-                "op": "eq",
+-                "value": "tools/call"
+-              }
+-            ],
+-            "groupBy": [
+-              "gen_ai.tool.name"
+-            ],
+-            "aggregations": [
+-              {
+-                "fn": "count",
+-                "as": "calls"
+-              }
+-            ],
+-            "limit": 1000
+-          }
+-        }
+-      }
+-    },
+     "47c52af8-0c4a-4e85-8a9e-a8f85745b209": {
+       "id": "47c52af8-0c4a-4e85-8a9e-a8f85745b209",
+       "title": "MCP tool calls by server",
+@@ -864,6 +809,11 @@
+                 "fn": "count",
+                 "as": "calls"
+               },
++              {
++                "fn": "p50",
++                "field": "duration",
++                "as": "p50_seconds"
++              },
+               {
+                 "fn": "p95",
+                 "field": "duration",
+@@ -1666,13 +1616,6 @@
+         "w": 1,
+         "h": 1
+       },
+-      {
+-        "i": "47c52af8-0c4a-4e85-8a9e-a8f85745b204",
+-        "x": 0,
+-        "y": 6,
+-        "w": 4,
+-        "h": 2
+-      },
+       {
+         "i": "47c52af8-0c4a-4e85-8a9e-a8f85745b108",
+         "x": 0,
 diff --git a/src/client/src/lib/platform/connectors/datasource/clickhouse/adapter.ts b/src/client/src/lib/platform/connectors/datasource/clickhouse/adapter.ts
 index 2b98d47..2853572 100644
 --- a/src/client/src/lib/platform/connectors/datasource/clickhouse/adapter.ts

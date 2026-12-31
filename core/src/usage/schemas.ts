@@ -133,6 +133,7 @@ const usageMcpToolCallCountSchema = z.strictObject({
     server: z.string(),
     tool: z.string(),
     calls: countSchema,
+    p50DurationMs: nullableNumberSchema,
     p95DurationMs: nullableNumberSchema
 });
 
@@ -338,6 +339,7 @@ const usageOperationToolCallRowSchema = z.strictObject({
     server: z.string().min(1),
     tool: z.string().min(1),
     calls: z.number().int().nonnegative(),
+    p50DurationMs: nullableNumberSchema,
     p95DurationMs: nullableNumberSchema
 });
 const usageOperationToolErrorRowSchema = z.strictObject({

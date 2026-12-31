@@ -18,6 +18,14 @@ function formatCount(value: number | null, isPartial: boolean): string {
 }
 
 /**
+A duration as the shared owner renders it, so it reads the same here as in a
+trace span.
+*/
+function durationText(milliseconds: number | null): React.ReactNode {
+    return milliseconds === null ? NOT_OBSERVED_VALUE : formatDurationMs(milliseconds);
+}
+
+/**
 The tool's historical use evidence.
 
 The view renders a state; it does not read it. The read is the browser's
@@ -99,9 +107,8 @@ export function toolUsageView({ state, usageLink }: { readonly state: ToolUsageS
     const { evidence } = state;
     const callsText = formatCount(evidence.calls, evidence.callsPartial);
     const errorsText = formatCount(evidence.errors, evidence.errorsPartial);
-    // The latency is rendered by the shared duration owner, so a p95 duration
-    // reads the same here as it does in a trace span.
-    const durationText = evidence.p95DurationMs === null ? NOT_OBSERVED_VALUE : formatDurationMs(evidence.p95DurationMs);
+    const p50Text = durationText(evidence.p50DurationMs);
+    const p95Text = durationText(evidence.p95DurationMs);
     const hasPartialCounts = evidence.callsPartial || evidence.errorsPartial;
     return React.createElement(
         "div",
@@ -111,14 +118,15 @@ export function toolUsageView({ state, usageLink }: { readonly state: ToolUsageS
             { className: "flex flex-wrap items-center gap-3" },
             React.createElement(FieldBox, { label: "Calls (24h)" }, callsText),
             React.createElement(FieldBox, { label: "Errors (24h)" }, errorsText),
-            React.createElement(FieldBox, { label: "P95 gateway duration (24h)" }, durationText)
+            React.createElement(FieldBox, { label: "P50 gateway duration (24h)" }, p50Text),
+            React.createElement(FieldBox, { label: "P95 gateway duration (24h)" }, p95Text)
         ),
         React.createElement(
             "p",
             { className: MUTED_META_CLASS },
             hasPartialCounts
-                ? "Counts marked ≥ are lower bounds because some gateway spans lack verified server/tool identity or the grouped result is incomplete. P95 is unknown until call coverage is complete."
-                : "Counts and P95 are matched by the admitted server/tool pair. P95 is the gateway span round-trip, including bridge overhead."
+                ? "Counts marked ≥ are lower bounds because some gateway spans lack verified server/tool identity or the grouped result is incomplete. P50 and P95 are unknown until call coverage is complete."
+                : "Durations are measured at the gateway, from request to answer."
         ),
         openUsage
     );

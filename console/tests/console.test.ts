@@ -4026,8 +4026,8 @@ test("Usage values stay readable at large scales and keep unattributed groups ex
                 mcpCallsByServer: [{ server: "filesystem", role: "orchestrator", count: 5 }],
                 mcpCallsByServerPartial: true,
                 mcpToolCallsByServerAndTool: [
-                    { server: "filesystem", tool: "read_text_file", calls: 5, p95DurationMs: 84.3 },
-                    { server: "lsp", tool: "read_text_file", calls: 2, p95DurationMs: 31.5 }
+                    { server: "filesystem", tool: "read_text_file", calls: 5, p50DurationMs: 42.15, p95DurationMs: 84.3 },
+                    { server: "lsp", tool: "read_text_file", calls: 2, p50DurationMs: 15.75, p95DurationMs: 31.5 }
                 ],
                 mcpToolCallsByServerAndToolPartial: false,
                 mcpToolErrorsByServerAndTool: [{ server: "filesystem", tool: "read_text_file", errors: 1 }],
@@ -14226,8 +14226,8 @@ test("tool usage joins historical evidence by exact server and backend tool iden
     const source = {
         kind: "available" as const,
         callsByServerAndTool: [
-            { server: "filesystem", tool: "read_file", calls: 18, p95DurationMs: 24.5 },
-            { server: "lsp", tool: "read_file", calls: 4, p95DurationMs: 11.2 }
+            { server: "filesystem", tool: "read_file", calls: 18, p50DurationMs: 12.25, p95DurationMs: 24.5 },
+            { server: "lsp", tool: "read_file", calls: 4, p50DurationMs: 5.6, p95DurationMs: 11.2 }
         ],
         callsPartial: false,
         errorsByServerAndTool: [{ server: "lsp", tool: "read_file", errors: 1 }],
@@ -14237,6 +14237,7 @@ test("tool usage joins historical evidence by exact server and backend tool iden
     assert.deepEqual(toolUsageEvidence(source, { server: "lsp", name: "read_file" }), {
         calls: 4,
         errors: 1,
+        p50DurationMs: 5.6,
         p95DurationMs: 11.2,
         callsPartial: false,
         errorsPartial: false,
@@ -14245,6 +14246,7 @@ test("tool usage joins historical evidence by exact server and backend tool iden
     assert.deepEqual(toolUsageEvidence(source, { server: "commands", name: "read_file" }), {
         calls: 0,
         errors: 0,
+        p50DurationMs: null,
         p95DurationMs: null,
         callsPartial: false,
         errorsPartial: false,
@@ -14261,6 +14263,7 @@ test("tool usage joins historical evidence by exact server and backend tool iden
     assert.deepEqual(partial, {
         calls: null,
         errors: null,
+        p50DurationMs: null,
         p95DurationMs: null,
         callsPartial: false,
         errorsPartial: false,
@@ -14293,6 +14296,7 @@ test("ToolDetailView surfaces observed historical use and falls back to Unavaila
                     evidence: {
                         calls: 12,
                         errors: 2,
+                        p50DurationMs: 1.3,
                         p95DurationMs: 4.2,
                         callsPartial: false,
                         errorsPartial: false,
@@ -14307,6 +14311,7 @@ test("ToolDetailView surfaces observed historical use and falls back to Unavaila
     assert.match(observedMarkup, /Calls \(24h\)/);
     assert.match(observedMarkup, /12/);
     assert.match(observedMarkup, /Errors \(24h\)/);
+    assert.match(observedMarkup, /P50 gateway duration \(24h\)/);
     assert.match(observedMarkup, /P95 gateway duration \(24h\)/);
     assert.match(observedMarkup, /4\.2 ms/);
 
@@ -14345,6 +14350,7 @@ test("ToolUsageView labels partial calls as a lower bound and withholds P95", ()
                 evidence: {
                     calls: 12,
                     errors: null,
+                    p50DurationMs: null,
                     p95DurationMs: null,
                     callsPartial: true,
                     errorsPartial: false,

@@ -184,7 +184,7 @@ const observedMetrics: UsageMetricsData = {
     ],
     mcpCallsByServer: null,
     mcpCallsByServerPartial: false,
-    mcpToolCallsByServerAndTool: [{ server: "playwright", tool: "browser_snapshot", calls: 5, p95DurationMs: 30 }],
+    mcpToolCallsByServerAndTool: [{ server: "playwright", tool: "browser_snapshot", calls: 5, p50DurationMs: 12, p95DurationMs: 30 }],
     mcpToolCallsByServerAndToolPartial: false,
     mcpToolErrorsByServerAndTool: [],
     mcpToolErrorsByServerAndToolPartial: false

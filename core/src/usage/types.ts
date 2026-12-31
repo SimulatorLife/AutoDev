@@ -129,14 +129,15 @@ export interface UsageMcpServerCallCount {
 }
 
 /**
-One MCP tool's source-owned calls and gateway round-trip P95, joined by the
-server and tool identities verified at admission. The percentile is null
+One MCP tool's source-owned calls and gateway round-trip P50 and P95, joined
+by the server and tool identities verified at admission. A percentile is null
 when the source had calls but no duration measurement.
 */
 export interface UsageMcpToolCallCount {
     readonly server: string;
     readonly tool: string;
     readonly calls: number;
+    readonly p50DurationMs: number | null;
     readonly p95DurationMs: number | null;
 }
 

@@ -160,9 +160,9 @@ const partialPayload = {
         makeWidget("mcp-tool-calls-by-server-and-tool", {
             observed: true,
             rows: [
-                { g0: "filesystem", g1: "read_text_file", calls: "13", p95_seconds: "0.055" },
-                { g0: "xacpx", g1: "task_list", calls: "8", p95_seconds: "0.015" },
-                { g0: "playtest", g1: "playtest.readEpisode", calls: "1", p95_seconds: "0.1" }
+                { g0: "filesystem", g1: "read_text_file", calls: "13", p50_seconds: "0.02", p95_seconds: "0.055" },
+                { g0: "xacpx", g1: "task_list", calls: "8", p50_seconds: "0.005", p95_seconds: "0.015" },
+                { g0: "playtest", g1: "playtest.readEpisode", calls: "1", p50_seconds: "0.1", p95_seconds: "0.1" }
             ],
             xAxis: "g0",
             yAxis: "calls",
@@ -421,9 +421,9 @@ test("OpenLITUsageClient sends typed URL filter state with server credentials", 
     // remain useful lower bounds but cannot claim complete coverage.
     assert.equal(result.data.metrics.mcpCallsByServerPartial, true);
     assert.deepEqual(result.data.metrics.mcpToolCallsByServerAndTool, [
-        { server: "filesystem", tool: "read_text_file", calls: 13, p95DurationMs: 55 },
-        { server: "xacpx", tool: "task_list", calls: 8, p95DurationMs: 15 },
-        { server: "playtest", tool: "playtest.readEpisode", calls: 1, p95DurationMs: 100 }
+        { server: "filesystem", tool: "read_text_file", calls: 13, p50DurationMs: 20, p95DurationMs: 55 },
+        { server: "xacpx", tool: "task_list", calls: 8, p50DurationMs: 5, p95DurationMs: 15 },
+        { server: "playtest", tool: "playtest.readEpisode", calls: 1, p50DurationMs: 100, p95DurationMs: 100 }
     ]);
     assert.equal(result.data.metrics.mcpToolCallsByServerAndToolPartial, false);
     assert.deepEqual(result.data.metrics.mcpToolErrorsByServerAndTool, [
@@ -491,9 +491,9 @@ test("OpenLITUsageClient retains valid MCP groups and reconciles server rows wit
     if (result.kind !== "ok") return;
 
     assert.deepEqual(result.data.metrics.mcpToolCallsByServerAndTool, [
-        { server: "filesystem", tool: "read_text_file", calls: 13, p95DurationMs: 55 },
-        { server: "xacpx", tool: "task_list", calls: 8, p95DurationMs: 15 },
-        { server: "playtest", tool: "playtest.readEpisode", calls: 1, p95DurationMs: 100 }
+        { server: "filesystem", tool: "read_text_file", calls: 13, p50DurationMs: 20, p95DurationMs: 55 },
+        { server: "xacpx", tool: "task_list", calls: 8, p50DurationMs: 5, p95DurationMs: 15 },
+        { server: "playtest", tool: "playtest.readEpisode", calls: 1, p50DurationMs: 100, p95DurationMs: 100 }
     ]);
     assert.equal(result.data.metrics.mcpToolCallsByServerAndToolPartial, true);
     assert.deepEqual(result.data.metrics.mcpCallsByServer, [

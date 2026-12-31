@@ -48,6 +48,7 @@ export const toolUsageEvidenceSchema = z
     .object({
         calls: z.number().nullable(),
         errors: z.number().nullable(),
+        p50DurationMs: z.number().nullable(),
         p95DurationMs: z.number().nullable(),
         callsPartial: z.boolean(),
         errorsPartial: z.boolean(),
