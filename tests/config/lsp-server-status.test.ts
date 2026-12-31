@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -455,6 +455,70 @@ process.stdin.on("data", chunk => {
             );
         } finally {
             rmSync(root, { recursive: true, force: true });
+        }
+    }
+);
+
+test(
+    "C++ answers cross files, stop at the workspace and return after a restart",
+    { timeout: 60_000, skip: spawnSync("clangd", ["--version"]).status === 0 ? false : "clangd is not installed" },
+    async () => {
+        const temporary = mkdtempSync(join(tmpdir(), "autodev-lsp-cpp-"));
+        const root = realpathSync(temporary);
+        const workspace = join(root, "workspace");
+        const sdk = join(root, "sdk");
+        mkdirSync(workspace);
+        mkdirSync(sdk);
+        const header = join(workspace, "lib.h");
+        const library = join(workspace, "lib.cpp");
+        const main = join(workspace, "main.cpp");
+        const outside = join(sdk, "outside.h");
+        writeFileSync(outside, "int outsideWitness();\n");
+        writeFileSync(header, "int addWitness(int a, int b);\n");
+        writeFileSync(library, '#include "lib.h"\nint addWitness(int a, int b) { return a + b; }\n');
+        writeFileSync(
+            main,
+            '#include "lib.h"\n#include "outside.h"\nint main() { return addWitness(1, 2) + outsideWitness(); }\nint broken() { return missingName; }\n'
+        );
+        const commands = [library, main].map((file) => ({ directory: workspace, file, arguments: ["clang++", "-I" + sdk, "-c", file] }));
+        writeFileSync(join(workspace, "compile_commands.json"), JSON.stringify(commands));
+        try {
+            await withLspMcpSession(async (send) => {
+                const call = async (name: string, arguments_: Record<string, unknown>) => {
+                    const { result } = await send("tools/call", { name, arguments: arguments_ });
+                    return { isError: result?.isError === true, payload: JSON.parse(result?.content?.[0]?.text ?? "") as Record<string, any> };
+                };
+                const paths = (items: readonly { readonly path: string }[]) => new Set(items.map((item) => item.path));
+                const references = async () =>
+                    paths((await call("lsp_find_references", { file_path: header, line: 1, column: 6 })).payload.references);
+
+                const { payload: diagnostics } = await call("lsp_diagnostics", { file_path: main });
+                assert.deepEqual(
+                    diagnostics.diagnostics.map((entry: { readonly code: string }) => entry.code),
+                    ["undeclared_var_use"]
+                );
+                await call("lsp_document_symbols", { file_path: library });
+                assert.deepEqual(await references(), new Set([header, library, main]));
+
+                // A definition may name a header outside the workspace, as a compiler
+                // error would; a search never lists it and no tool opens it.
+                const definition = await call("lsp_goto_definition", { file_path: main, line: 3, column: 42 });
+                assert.deepEqual(paths(definition.payload.definitions), new Set([outside]));
+                const search = await call("lsp_find_symbol", { name: "outsideWitness" });
+                assert.equal(search.payload.matches_found, 0);
+                assert.equal(search.payload.query_coverage[0].outside_scope_filtered, 1);
+                assert.equal((await call("lsp_document_symbols", { file_path: outside })).isError, true);
+
+                const stopped = await call("lsp_stop_server", { server_id: "cpp", workspace_root: workspace });
+                assert.equal(stopped.payload.was_running, true);
+                assert.equal((await call("lsp_find_symbol", { name: "addWitness" })).payload.reason, "no_active_server");
+                await call("lsp_document_symbols", { file_path: main });
+                await call("lsp_document_symbols", { file_path: library });
+                assert.deepEqual(await references(), new Set([header, library, main]), "the same answer after a restart");
+                await call("lsp_stop_server", { server_id: "cpp", workspace_root: workspace });
+            }, workspace);
+        } finally {
+            rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
         }
     }
 );
