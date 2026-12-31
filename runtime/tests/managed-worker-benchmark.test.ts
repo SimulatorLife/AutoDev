@@ -118,7 +118,7 @@ const ATTEMPT = {
     inputTokens: 100,
     outputTokens: 20,
     cacheReadInputTokens: null,
-    costUsd: null,
+    costUsd: 0.02,
     compactionProvider: null
 } as const;
 
@@ -138,7 +138,8 @@ test("a sample keeps unreported figures unknown and refuses another task's usage
         toolCalls: null,
         inputTokens: 100,
         outputTokens: 20,
-        cacheReadInputTokens: null
+        cacheReadInputTokens: null,
+        costUsd: 0.02
     });
     assert.equal(workerBenchmarkSample("edit", TASK, { ...USAGE, hasMore: true }, null).inputTokens, null, "part of a session is not its total");
     assert.equal(workerBenchmarkSample("edit", { ...TASK, status: "failed" }, USAGE, null).fault, "The task failed.");

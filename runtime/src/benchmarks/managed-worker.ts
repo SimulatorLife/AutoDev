@@ -184,9 +184,10 @@ export interface WorkerBenchmarkSample {
     readonly inputTokens: number | null;
     readonly outputTokens: number | null;
     readonly cacheReadInputTokens: number | null;
+    readonly costUsd: number | null;
 }
 
-type AttemptFigures = "cacheReadInputTokens" | "inputTokens" | "operationName" | "outputTokens" | "provider" | "requestedModel";
+type AttemptFigures = "cacheReadInputTokens" | "costUsd" | "inputTokens" | "operationName" | "outputTokens" | "provider" | "requestedModel";
 
 type BenchmarkUsage = Pick<UsageSessionEvidence, "hasMore" | "partial" | "providerToolActivity"> & {
     readonly spans: readonly Pick<UsageSessionSpanSummary, AttemptFigures>[];
@@ -233,11 +234,12 @@ export function workerBenchmarkSample(
         toolCalls: activity === null || activity.partial ? null : activity.observedCalls,
         inputTokens: total(counted.map((span) => span.inputTokens)),
         outputTokens: total(counted.map((span) => span.outputTokens)),
-        cacheReadInputTokens: total(counted.map((span) => span.cacheReadInputTokens))
+        cacheReadInputTokens: total(counted.map((span) => span.cacheReadInputTokens)),
+        costUsd: total(counted.map((span) => span.costUsd))
     };
 }
 
-const MEASURES = ["durationMs", "toolMs", "waitingMs", "toolCalls", "inputTokens", "outputTokens", "cacheReadInputTokens"] as const;
+const MEASURES = ["durationMs", "toolMs", "waitingMs", "toolCalls", "inputTokens", "outputTokens", "cacheReadInputTokens", "costUsd"] as const;
 
 function percentile(sorted: readonly number[], quantile: number): number {
     return sorted[Math.min(sorted.length - 1, Math.ceil(quantile * sorted.length) - 1)]!;
