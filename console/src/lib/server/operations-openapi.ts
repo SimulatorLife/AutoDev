@@ -7671,7 +7671,7 @@ export interface operations {
                             /**
                             @constant
                             */
-                            version: 71;
+                            version: 72;
                         };
                         meta: {
                             command: string;
@@ -9866,6 +9866,21 @@ export interface operations {
                                                         agent: number;
                                                         planning: number;
                                                         other: number;
+                                                    };
+                                                };
+                                                investigation: {
+                                                    observed: boolean;
+                                                    firstEditAt: string | null;
+                                                    toolCalls: number;
+                                                    tokens: number | null;
+                                                    filesRead: number;
+                                                    repeatedReads: number;
+                                                    searches: number;
+                                                    repeatedSearches: number;
+                                                    context: {
+                                                        ccc: number;
+                                                        graph: number;
+                                                        lsp: number;
                                                     };
                                                 };
                                             };

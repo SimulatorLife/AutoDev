@@ -22,7 +22,6 @@ import {
     clientSurfaceFromOriginator,
     compareStrings,
     isRecord,
-    type SessionInvestigation,
     type SessionObservedDelegation,
     type SessionThreadEfficiency,
     type SessionThreadTrace
@@ -38,7 +37,8 @@ import {
     summarizeCodexRolloutTurnState
 } from "./codex-native-rollout.ts";
 import { isMcpToolKey, mcpToolKey, observeXacpxCall } from "./delegation.ts";
-import type { MutableFailure, MutableGap, MutableInvestigation, MutableItem, MutableTurn } from "./mutable-session-types.ts";
+import { createInvestigationState, foldInvestigationRecord, type InvestigationState } from "./investigation.ts";
+import type { MutableFailure, MutableGap, MutableItem, MutableTurn } from "./mutable-session-types.ts";
 import { parseSessionMetaPayload, type SessionMetaPayload } from "./rollout-discovery.ts";
 
 const RESPONSE_ITEM_PAYLOAD_TYPES = new Set([
@@ -135,27 +135,6 @@ const FAILURE_EXCERPT = 400;
 const CACHE_DROP_MIN_INPUT = 10_000;
 const CACHE_DROP_THRESHOLD = 0.5;
 const GAP_SECONDS = 60;
-/**
-Codebase-context MCP servers, as the target state names them.
-*/
-const CONTEXT_SERVERS: Readonly<Record<string, keyof SessionInvestigation["context"]>> = {
-    "cocoindex-code": "ccc",
-    "code-graph": "graph",
-    lsp: "lsp"
-};
-/**
-The `filesystem` MCP server's tools, by what they do to the investigation:
-it is the one file surface, so its calls are the file reads, searches and
-edits a thread made.
-*/
-const FILESYSTEM_SERVER = "filesystem";
-const FILESYSTEM_READ_TOOLS = new Set(["read_text_file", "read_file", "read_media_file", "read_multiple_files"]);
-const FILESYSTEM_SEARCH_TOOLS = new Set(["search_files"]);
-const FILESYSTEM_EDIT_TOOLS = new Set(["write_file", "edit_file", "append_file", "create_directory", "move_file", "copy_file"]);
-/**
-`item_completed` kinds that are not tool calls.
-*/
-const NON_TOOL_ITEMS = new Set(["UserMessage", "AgentMessage", "Reasoning", "FileChange"]);
 const TASK_OR_TURN_REGEX = /task_|turn_/u;
 const TAG_ONLY_ASSISTANT_MESSAGE_REGEX = /^<([a-z][a-z0-9_-]*)>\s*<\/([a-z][a-z0-9_-]*)>$/iu;
 const SKILLS_INSTRUCTIONS_REGEX = /<skills_instructions>[\s\S]*?<\/skills_instructions>/u;
@@ -527,13 +506,11 @@ interface ThreadTraceAccumulator {
     tagOnlyMessages: number;
     tagOnlySamples: string[];
     previous: { at: string; label: string } | null;
-    investigation: MutableInvestigation;
+    investigation: InvestigationState;
     tokenState: TokenAccumulatorState;
     compaction: CompactionAccumulatorState;
     prompt: PromptAccumulatorState;
     cwd: string;
-    reads: Set<string>;
-    searchKeys: Set<string>;
 }
 
 function createTraceAccumulator(meta: SessionMetaPayload): ThreadTraceAccumulator {
@@ -553,17 +530,7 @@ function createTraceAccumulator(meta: SessionMetaPayload): ThreadTraceAccumulato
         tagOnlyMessages: 0,
         tagOnlySamples: [],
         previous: null,
-        investigation: {
-            observed: false,
-            firstEditAt: null,
-            toolCalls: 0,
-            tokens: null,
-            filesRead: 0,
-            repeatedReads: 0,
-            searches: 0,
-            repeatedSearches: 0,
-            context: { ccc: 0, graph: 0, lsp: 0 }
-        },
+        investigation: createInvestigationState(typeof meta.cwd === "string" ? meta.cwd : "/"),
         tokenState: {
             observed: false,
             samples: 0,
@@ -601,9 +568,7 @@ function createTraceAccumulator(meta: SessionMetaPayload): ThreadTraceAccumulato
             skillsByRoot: {},
             skillReadCounts: new Map()
         },
-        cwd: typeof meta.cwd === "string" ? meta.cwd : "/",
-        reads: new Set(),
-        searchKeys: new Set()
+        cwd: typeof meta.cwd === "string" ? meta.cwd : "/"
     };
 }
 
@@ -823,91 +788,6 @@ function recordToolUsage(
     }
 }
 
-function recordReadInvestigation(cwd: string, sourcePath: string, accumulator: ThreadTraceAccumulator): void {
-    const file = path.resolve(cwd, sourcePath);
-    if (accumulator.reads.has(file)) accumulator.investigation.repeatedReads += 1;
-    accumulator.reads.add(file);
-    accumulator.investigation.filesRead = accumulator.reads.size;
-}
-
-function recordSearchInvestigation(cwd: string, query: string, sourcePath: string, accumulator: ThreadTraceAccumulator): void {
-    const key = `${query}\0${path.resolve(cwd, sourcePath)}`;
-    accumulator.investigation.searches += 1;
-    if (accumulator.searchKeys.has(key)) accumulator.investigation.repeatedSearches += 1;
-    accumulator.searchKeys.add(key);
-}
-
-function recordCommandInvestigation(item: Record<string, unknown>, accumulator: ThreadTraceAccumulator): void {
-    const cwd = typeof item.cwd === "string" ? item.cwd : accumulator.cwd;
-    const parsed = Array.isArray(item.parsed_cmd) ? item.parsed_cmd : [];
-    for (const entry of parsed) {
-        if (!isRecord(entry)) continue;
-        if (entry.type === "read" && typeof entry.path === "string") {
-            recordReadInvestigation(cwd, entry.path, accumulator);
-        } else if (entry.type === "search") {
-            const query = typeof entry.query === "string" ? entry.query : "";
-            const searchPath = typeof entry.path === "string" ? entry.path : ".";
-            recordSearchInvestigation(cwd, query, searchPath, accumulator);
-        }
-    }
-}
-
-/**
-The tokens a provider reported, when it reported any.
-*/
-function recordTokenUsage(payload: Record<string, unknown>, investigation: MutableInvestigation): void {
-    const info = isRecord(payload.info) ? payload.info : undefined;
-    const usage = isRecord(info?.total_token_usage) ? info.total_token_usage : undefined;
-    // A provider that reports no usage leaves every total at 0: unknown, not zero.
-    if (typeof usage?.total_tokens === "number" && usage.total_tokens > 0) investigation.tokens = usage.total_tokens;
-}
-
-function recordInvestigation(record: RolloutPayload, at: string | null, payload: Record<string, unknown>, accumulator: ThreadTraceAccumulator): void {
-    if (record.type !== "event_msg") return;
-    const investigation = accumulator.investigation;
-    if (investigation.firstEditAt !== null) return;
-    if (payload.type === "token_count") {
-        recordTokenUsage(payload, investigation);
-        return;
-    }
-    if (payload.type !== "item_completed") return;
-    const item = isRecord(payload.item) ? payload.item : {};
-    const kind = typeof item.type === "string" ? item.type : "";
-    investigation.observed = true;
-    if (kind === "FileChange" || isFilesystemEdit(kind, item)) {
-        investigation.firstEditAt = at ?? "";
-        return;
-    }
-    if (NON_TOOL_ITEMS.has(kind)) return;
-    investigation.toolCalls += 1;
-    if (kind === "CommandExecution") recordCommandInvestigation(item, accumulator);
-    else if (kind === "McpToolCall" && typeof item.server === "string") {
-        if (item.server === FILESYSTEM_SERVER) recordFilesystemInvestigation(item, accumulator);
-        const server = CONTEXT_SERVERS[item.server];
-        if (server) investigation.context[server] += 1;
-    }
-}
-
-function isFilesystemEdit(kind: string, item: Record<string, unknown>): boolean {
-    return kind === "McpToolCall" && item.server === FILESYSTEM_SERVER && typeof item.tool === "string" && FILESYSTEM_EDIT_TOOLS.has(item.tool);
-}
-
-/**
-A `filesystem` read or search, counted like the shell's own.
-*/
-function recordFilesystemInvestigation(item: Record<string, unknown>, accumulator: ThreadTraceAccumulator): void {
-    const tool = typeof item.tool === "string" ? item.tool : "";
-    const arguments_ = isRecord(item.arguments) ? item.arguments : {};
-    if (FILESYSTEM_READ_TOOLS.has(tool)) {
-        const paths = Array.isArray(arguments_.paths) ? arguments_.paths : [arguments_.path];
-        for (const file of paths) if (typeof file === "string") recordReadInvestigation(accumulator.cwd, file, accumulator);
-    } else if (FILESYSTEM_SEARCH_TOOLS.has(tool)) {
-        const query = typeof arguments_.pattern === "string" ? arguments_.pattern : "";
-        const searchPath = typeof arguments_.path === "string" ? arguments_.path : ".";
-        recordSearchInvestigation(accumulator.cwd, query, searchPath, accumulator);
-    }
-}
-
 function turnOutcome(payload: EventMessagePayload): string {
     if (payload.type === "turn_aborted") return `aborted:${typeof payload.reason === "string" ? excerpt(payload.reason) : "?"}`;
     return payload.error === undefined ? "completed" : "failed";
@@ -1092,7 +972,7 @@ function accumulateTraceRecord(
         recordMcpToolCall(payload, accumulator);
         if (payload) {
             recordTokenEfficiency(payload, accumulator, at, window);
-            recordInvestigation(record, at, payload, accumulator);
+            foldInvestigationRecord(accumulator.investigation, record.type, at, payload);
         }
         return;
     }
@@ -1205,8 +1085,8 @@ function buildThreadTrace(
     // thread's whole history.
     const investigation =
         options.window !== undefined && efficiency.tokens.observed
-            ? { ...accumulator.investigation, tokens: efficiency.tokens.totalTokens }
-            : accumulator.investigation;
+            ? { ...accumulator.investigation.counts, tokens: efficiency.tokens.totalTokens }
+            : accumulator.investigation.counts;
     const id = typeof meta.id === "string" ? meta.id : file;
     const sessionId = typeof meta.session_id === "string" ? meta.session_id : null;
     const turnEvidence = summarizeThreadTurnEvidence(state, meta, sessionId);

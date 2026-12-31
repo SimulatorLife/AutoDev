@@ -16,7 +16,7 @@ Use the internal `autodev` MCP for admitted operations. Detailed session diagnos
 - Call `list-recent-sessions` when the relevant session ID is unknown.
 - Call `get-session-diagnostics` for one session or thread. Start with default summary fields; request `includeFailures`, `includeEfficiency`, `includeItems`, or `includeEvents` only when they answer a specific question.
 - Call `get-recent-session-scan` to compare bounded fleet-level outcomes or find related failures.
-- Call `list-delegated-tasks` for the newest delegated tasks with totals by status, then `get-delegated-task-lookup` for one of them. With `includeDiagnostics` a gateway session also gets token and operation counts and the hook denials by policy for a completed fresh Codex task. `partial` counts are a lower bound; `unavailable` is unknown, not zero.
+- Call `list-delegated-tasks` for the newest delegated tasks with totals by status, then `get-delegated-task-lookup` for one of them. With `includeDiagnostics` a gateway session also gets, for a completed fresh Codex task, token and operation counts, the hook denials by policy, and `investigation`: files read, searches and code-context calls before the first edit. Compare two tasks by looking up both. `partial` counts are a lower bound; `unavailable` is unknown, not zero.
 - Call `list-hook-denials` for permission and PreToolUse denial patterns.
 - Call `get-session-investigation-comparison` with before/after session IDs to compare observed investigation metrics. It fetches both reports itself; do not save JSON files and run a local comparison script.
 

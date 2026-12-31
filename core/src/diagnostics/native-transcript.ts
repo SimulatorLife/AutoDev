@@ -4,6 +4,8 @@ starts are not managed Router requests, ChatGPT browser turns, or billing.
 */
 import { z } from "zod";
 
+import { sessionInvestigationSchema } from "./investigation.ts";
+
 export const CLAUDE_TRANSCRIPT_VERSION_PATTERN = /^\d{1,4}\.\d{1,4}\.\d{1,5}$/u;
 export const NATIVE_TRANSCRIPT_MODEL_ID_PATTERN = /^[A-Za-z0-9_.:/-]{1,128}$/u;
 export const NATIVE_TRANSCRIPT_PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/u;
@@ -495,7 +497,8 @@ const scopedCodexTurnMetricsSchema = z.strictObject({
     apiErrorRequests: rowCount,
     unknownOutcomeRequests: rowCount,
     usage: nativeUsageEvidence,
-    operations: nativeTurnOperationsEvidenceSchema
+    operations: nativeTurnOperationsEvidenceSchema,
+    investigation: sessionInvestigationSchema
 });
 
 export const scopedCodexTurnDiagnosticsSchema = z

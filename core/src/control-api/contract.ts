@@ -177,12 +177,15 @@ observations remain separate from operator workspace entitlements.
 v71: `list-delegated-tasks` lists the newest retained tasks with totals, and a
 task lookup that asks for diagnostics also counts the task's hook denials by
 policy.
+v72: a scoped task's metrics carry the `investigation` counts of the full
+session report: files read, searches and code-context calls before the first
+edit.
 */
 export const CONTROL_API_CONTRACT_OPERATION_NAME = "get-control-api-contract";
 
 export const CONTROL_API_CONTRACT = {
     schema: "autodev-control-api-contract-v1",
-    version: 71
+    version: 72
 } as const;
 
 export const controlApiContractResponseSchema = z

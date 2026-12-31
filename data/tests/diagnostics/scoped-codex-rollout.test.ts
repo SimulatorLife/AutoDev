@@ -66,6 +66,17 @@ test("one fresh exact completed Codex turn has only bounded numeric metrics, nev
             conflictingOperations: 0,
             unidentifiedOperations: 0,
             byCategory: { file_read: 0, file_write: 1, shell: 0, search: 0, web: 0, mcp: 1, agent: 0, planning: 0, other: 0 }
+        },
+        investigation: {
+            observed: false,
+            firstEditAt: null,
+            toolCalls: 0,
+            tokens: 220,
+            filesRead: 0,
+            repeatedReads: 0,
+            searches: 0,
+            repeatedSearches: 0,
+            context: { ccc: 0, graph: 0, lsp: 0 }
         }
     });
     assert.doesNotMatch(JSON.stringify(observed), /private|PRIVATE|timestamp|thread|session|turn_id|cwd|model|provider|apply_patch/u);
@@ -199,4 +210,33 @@ test("scoped usage refuses unknown nonzero or malformed native cache writes rath
         });
         assert.deepEqual(fold([...records.slice(0, 5), sample, ...records.slice(6)]), cacheWrite === 0 ? original : unavailable);
     }
+});
+
+test("a scoped turn counts what it read and searched before its first edit, without a path or a query", () => {
+    const call = (seconds: number, server: string, tool: string, arguments_: Record<string, unknown> = {}) =>
+        event(seconds, "item_completed", { turn_id: TURN, item: { type: "McpToolCall", server, tool, arguments: arguments_ } });
+    const rows = positive();
+    const observed = fold([
+        ...rows.slice(0, 7),
+        call(6, "filesystem", "read_text_file", { path: SECRET }),
+        call(6, "filesystem", "read_text_file", { path: `${CWD}/${SECRET}` }),
+        call(6, "filesystem", "search_files", { pattern: SECRET }),
+        call(6, "code-graph", "find_callers"),
+        rows[7],
+        call(7, "filesystem", "edit_file", { path: SECRET }),
+        call(8, "filesystem", "read_text_file", { path: "after-the-edit" }),
+        ...rows.slice(8)
+    ]);
+    assert.deepEqual(observed.metrics?.investigation, {
+        observed: true,
+        firstEditAt: at(7),
+        toolCalls: 4,
+        tokens: 220,
+        filesRead: 1,
+        repeatedReads: 1,
+        searches: 1,
+        repeatedSearches: 0,
+        context: { ccc: 0, graph: 1, lsp: 0 }
+    });
+    assert.doesNotMatch(JSON.stringify(observed), /private|PRIVATE|after-the-edit/u);
 });

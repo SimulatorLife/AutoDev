@@ -26,6 +26,8 @@ import {
     scopedCodexTurnDiagnosticsSchema
 } from "@simulatorlife/autodev-core";
 
+import { createInvestigationState, foldInvestigationRecord, type InvestigationState } from "./investigation.ts";
+
 const BOUNDED_ID = /^[A-Za-z0-9_.:-]{1,256}$/u;
 
 const EXPLICIT_ORIGINS = new Set<NativeTurnOrigin>(["human", "host_synthetic", "task_notification", "peer", "unknown"]);
@@ -813,7 +815,12 @@ function finishScopedTurn(window: ScopedTurnWindow, row: ScopedCodexRow): Scoped
     return { stage: "complete", id: window.id };
 }
 
-function foldScopedTurnRow(state: CodexRolloutTurnState, window: ScopedTurnWindow, row: ScopedCodexRow): ScopedTurnWindow | null {
+function foldScopedTurnRow(
+    state: CodexRolloutTurnState,
+    investigation: InvestigationState,
+    window: ScopedTurnWindow,
+    row: ScopedCodexRow
+): ScopedTurnWindow | null {
     const { raw, payload, at, type } = row;
     const event = type === "event_msg" ? payload.type : null;
     if (event === "turn_aborted") return null;
@@ -826,6 +833,7 @@ function foldScopedTurnRow(state: CodexRolloutTurnState, window: ScopedTurnWindo
     if (event === "task_complete") return finishScopedTurn(window, row);
     const id = window.stage === "waiting" ? null : window.id;
     if (payload.turn_id !== undefined && payload.turn_id !== id) return null;
+    if (window.stage === "active") foldInvestigationRecord(investigation, type, at, payload);
     const isMetric =
         event === "token_count" || (type === "response_item" && (payload.type === "function_call" || payload.type === "custom_tool_call"));
     if (!isMetric) return window;
@@ -864,6 +872,7 @@ export function summarizeScopedCodexRolloutTurn(
 ): ScopedCodexTurnDiagnostics {
     if (!isComplete || !hasValidScopedExpectation(expected)) return unavailableScopedCodexTurn();
     const state = createCodexRolloutTurnState();
+    const investigation = createInvestigationState(expected.cwd);
     let rowsRead = 0;
     let previousAt: string | null = null;
     let window: ScopedTurnWindow = { stage: "waiting" };
@@ -881,15 +890,19 @@ export function summarizeScopedCodexRolloutTurn(
         if (row.type === "session_meta") return unavailableScopedCodexTurn();
         if (row.at > expected.endExclusive) continue;
         if (!isScopedRolloutIdentityConsistent(row, expected)) return unavailableScopedCodexTurn();
-        const next = foldScopedTurnRow(state, window, row);
+        const next = foldScopedTurnRow(state, investigation, window, row);
         if (next === null) return unavailableScopedCodexTurn();
         window = next;
     }
     if (window.stage !== "complete") return unavailableScopedCodexTurn();
-    return projectScopedNumericEvidence(state, expected);
+    return projectScopedNumericEvidence(state, investigation, expected);
 }
 
-function projectScopedNumericEvidence(state: CodexRolloutTurnState, expected: ScopedCodexRolloutExpectation): ScopedCodexTurnDiagnostics {
+function projectScopedNumericEvidence(
+    state: CodexRolloutTurnState,
+    investigation: InvestigationState,
+    expected: ScopedCodexRolloutExpectation
+): ScopedCodexTurnDiagnostics {
     const result = summarizeCodexRolloutTurnState(state, expected);
     const segment = result.segments[0];
     if (!segment || result.totalStarts !== 1 || result.unattributedRequests !== 0 || result.truncated || !state.isComplete)
@@ -900,7 +913,8 @@ function projectScopedNumericEvidence(state: CodexRolloutTurnState, expected: Sc
         apiErrorRequests: segment.apiErrorRequests,
         unknownOutcomeRequests: segment.unknownOutcomeRequests,
         usage: segment.usage,
-        operations: segment.operations
+        operations: segment.operations,
+        investigation: investigation.counts
     };
     const evidence = scopedCodexTurnDiagnosticsSchema.safeParse({
         coverage: metrics.usage.coverage === "observed" && metrics.operations.coverage === "observed" ? "observed" : "partial",

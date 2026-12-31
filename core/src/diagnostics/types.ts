@@ -21,6 +21,7 @@ import type { AllocationCandidateVerdict } from "../routing/types.ts";
 import { type AcpPinRecord, acpPinRecordSchema } from "./acp-pins.ts";
 import { type SessionChangeAttributionReport, sessionChangeAttributionReportSchema } from "./change-attribution.ts";
 import { CLIENT_SURFACES, CLIENT_VERSION_SOURCES, type ClientSurface, isClientVersion, type ObservedClientVersion } from "./client-surface.ts";
+import { type SessionInvestigation, sessionInvestigationSchema } from "./investigation.ts";
 import {
     type FleetNativeUsageTotals,
     fleetNativeUsageTotalsSchema,
@@ -253,28 +254,6 @@ export interface SessionThreadItem {
     readonly kind: string;
     readonly detail: string;
     readonly threadId: string;
-}
-
-/**
-How much a thread investigated before it first changed a file.
-
-`observed` is false when the rollout carries no `item_completed` records: the
-counts are then unknown, not zero.
-*/
-export interface SessionInvestigation {
-    readonly observed: boolean;
-    readonly firstEditAt: string | null;
-    readonly toolCalls: number;
-    readonly tokens: number | null;
-    readonly filesRead: number;
-    readonly repeatedReads: number;
-    readonly searches: number;
-    readonly repeatedSearches: number;
-    readonly context: {
-        readonly ccc: number;
-        readonly graph: number;
-        readonly lsp: number;
-    };
 }
 
 /**
@@ -1159,22 +1138,6 @@ const sessionThreadGapSchema = z.object({
     after: z.string(),
     before: z.string(),
     at: z.string()
-});
-
-const sessionInvestigationSchema = z.object({
-    observed: z.boolean(),
-    firstEditAt: nullableStringSchema,
-    toolCalls: finiteNumberSchema,
-    tokens: nullableFiniteNumberSchema,
-    filesRead: finiteNumberSchema,
-    repeatedReads: finiteNumberSchema,
-    searches: finiteNumberSchema,
-    repeatedSearches: finiteNumberSchema,
-    context: z.object({
-        ccc: finiteNumberSchema,
-        graph: finiteNumberSchema,
-        lsp: finiteNumberSchema
-    })
 });
 
 const sessionThreadTokenUsageSchema = z.object({
