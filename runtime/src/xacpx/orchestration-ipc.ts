@@ -1560,7 +1560,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                         provider: attribution.provider,
                         model: attribution.model,
                         transport: attribution.transport,
-                        ...(attribution.transport === "opencli" && {
+                        ...((attribution.transport === "opencli" || executionId !== undefined) && {
                             executionId: executionId ?? id
                         }),
                         admittedAt: new Date().toISOString()

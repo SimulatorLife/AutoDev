@@ -2,7 +2,7 @@ import "./support/isolate-autodev-state.ts";
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeSync } from "node:fs";
 import { createServer as createHttpServer, type Server as HttpServer } from "node:http";
@@ -43,8 +43,9 @@ import {
 } from "../src/shared/xacpx-coordinator-session.ts";
 import {
     inspectCoordinatorCheckpoint,
-    lastOperatorReconciliationAt,
+    lastOperatorExecutorReconciliationAt,
     openXacpxCoordinatorJournal,
+    reconcileCoordinatorCheckpoint,
     xacpxCheckpointRequiredVersion
 } from "../src/xacpx/coordinator-journal.ts";
 import { ExecutorCleanupFailure } from "../src/xacpx/executor-supervisor.ts";
@@ -2119,8 +2120,18 @@ test("recovered receipt-aware coordinator requires exact trusted attestation and
         const audit = JSON.parse(readFileSync(path.join(journalDirectory, auditFile), "utf8"));
         assert.equal(audit.executorReceipts[0].ticketId, ticketId);
         assert.equal(audit.executorReceipts[0].state, "failed");
-        assert.equal(lastOperatorReconciliationAt(journalRoot, coordinatorSession), Date.parse(audit.recordedAt));
-        assert.equal(lastOperatorReconciliationAt(journalRoot, "another-coordinator"), null);
+        assert.deepEqual(audit.acpExecutors, [], "legacy tickets contain no trusted executor binding");
+        assert.equal(
+            lastOperatorExecutorReconciliationAt(journalRoot, {
+                coordinatorSession,
+                executorId: ticketId,
+                workerSession: original.workerSession,
+                provider: "fixture",
+                model: "fixture",
+                receiptDigest: audit.executorReceipts[0].recordDigest
+            }),
+            null
+        );
         const restored = await rpcOk<{ resultText: string }>(socketPath, "task.get", { coordinatorSession, taskId: original.taskId });
         assert.equal(restored.resultText, "RESULT_1");
         const retired = await sendIpc(socketPath, "coordinator.close", {
@@ -2490,6 +2501,77 @@ test("workspace switch requires owner-acknowledged idle close even when MCP task
         await pool?.close();
         await proxy.close();
         await ipc?.close();
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("operator audit binds the exact failed ACP executor and never infers a legacy ticket identity", () => {
+    const root = realpathSync(createShortTemporaryDirectory("adbind-", DAEMON_SOCKET_RESERVED_BYTES));
+    const journalRoot = path.join(root, "journal");
+    const coordinatorSession = "bound-operator";
+    const journal = openXacpxCoordinatorJournal(journalRoot, coordinatorSession, root);
+    const executorId = randomUUID();
+    let ticketId = "";
+    let legacyId = "";
+    try {
+        const save = () =>
+            journal.save({
+                version: 1,
+                coordinatorSession,
+                workspaceRoot: root,
+                createdAt: new Date().toISOString(),
+                mayHaveExecuted: true,
+                recoveryTickets: legacyId ? [ticketId, legacyId] : [ticketId],
+                ticketMetadata: {
+                    [ticketId]: {
+                        ticketId,
+                        workerSession: "worker-a",
+                        taskId: null,
+                        role: "explorer",
+                        cwd: root,
+                        readOnly: true,
+                        provider: "fixture",
+                        model: "fixture",
+                        transport: "acp",
+                        executionId: executorId,
+                        admittedAt: new Date().toISOString()
+                    }
+                },
+                tasks: [],
+                groups: [],
+                peers: []
+            });
+        const bound = journal.createTicket((id) => {
+            ticketId = id;
+            save();
+        });
+        const legacy = journal.createTicket((id) => {
+            legacyId = id;
+            save();
+        });
+        for (const fd of [bound, legacy]) {
+            writeSync(fd, "failed=observation_failed\n");
+            closeSync(fd);
+        }
+        const snapshot = journal.readCurrent();
+        assert.ok(snapshot);
+        const receipts = journal.inspectTickets(snapshot.recoveryTickets);
+        const report = inspectCoordinatorCheckpoint(snapshot, receipts);
+        reconcileCoordinatorCheckpoint(journal, snapshot, report.checkpointDigest, "fixture independently verified executor cleanup");
+        const query = {
+            coordinatorSession,
+            executorId,
+            workerSession: "worker-a",
+            provider: "fixture",
+            model: "fixture",
+            receiptDigest: createHash("sha256").update("failed=observation_failed").digest("hex")
+        };
+        assert.ok(lastOperatorExecutorReconciliationAt(journalRoot, query));
+        assert.equal(lastOperatorExecutorReconciliationAt(journalRoot, { ...query, executorId: legacyId }), null);
+        assert.equal(lastOperatorExecutorReconciliationAt(journalRoot, { ...query, workerSession: "worker-b" }), null);
+        assert.equal(lastOperatorExecutorReconciliationAt(journalRoot, { ...query, receiptDigest: "0".repeat(64) }), null);
+    } finally {
+        journal.close();
         rmSync(root, { recursive: true, force: true });
     }
 });

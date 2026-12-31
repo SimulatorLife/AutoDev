@@ -681,7 +681,7 @@ export class XacpxSessionManager {
         if (existing) return existing;
 
         this.reportTurnProgress(request.sessionId, "Starting ACP executor and negotiating session");
-        const ticket = this.recoveryTicket(plan.session, "acp");
+        const ticket = this.recoveryTicket(plan.session, "acp", binding?.id);
         let handle: LiveAcpSessionHandle;
         try {
             handle = await connectLiveAcpSession(

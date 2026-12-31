@@ -35,6 +35,7 @@ import {
     type SharedRouterStateAction
 } from "../shared/router-ingress-client.ts";
 import { listenOnOwnedIpcEndpoint } from "../shared/unix-socket-ownership.ts";
+import type { ReconciledAcpExecutorQuery } from "../xacpx/coordinator-journal.ts";
 import {
     type CooldownRevisionObservation,
     createCooldownDeltaRequest,
@@ -301,7 +302,7 @@ export class SharedRouterStateServer {
     private readonly closedGenerationAdmissions = new Set<string>();
     private admission: IngressAdmission = "open";
     private readonly recoveryDirectory: string;
-    private readonly reconciledAt: (coordinatorSession: string) => number | null;
+    private readonly reconciledAt: (query: ReconciledAcpExecutorQuery) => number | null;
     private specializedRecovery: SpecializedTurnRecovery | null = null;
     private recoveryTimer: NodeJS.Timeout | undefined;
     private readonly quotaPoll = new QuotaPoll();
@@ -317,7 +318,7 @@ export class SharedRouterStateServer {
         /**
         When an operator last attested a coordinator's cleanup; null if never.
         */
-        reconciledAt?: (coordinatorSession: string) => number | null;
+        reconciledAt?: (query: ReconciledAcpExecutorQuery) => number | null;
     }) {
         this.reconciledAt = options.reconciledAt ?? (() => null);
         this.isActiveGeneration = options.isActiveGeneration ?? (() => false);

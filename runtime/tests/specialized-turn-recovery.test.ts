@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
-import { closeSync, existsSync, mkdtempSync, openSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { closeSync, existsSync, mkdtempSync, openSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -390,45 +390,76 @@ test("ACP pre-binding and pre-registration worker crashes never launch; missing 
     }
 });
 
-test("a slot whose cleanup failed is freed by a later operator attestation for its own coordinator, and by nothing else", (t) => {
+test("operator reconciliation covers one exact failed ACP executor, not every turn of its coordinator", (t) => {
     const directory = mkdtempSync(path.join(tmpdir(), "autodev-managed-acp-"));
     t.after(() => rmSync(directory, { recursive: true, force: true }));
-    const live = new Set([123, 456]);
+    const live = new Set([123, 456, 457]);
     const attestations = new Map<string, number>();
     const capacity = new ManagedTurnReservations();
     const store = new SpecializedTurnRecovery(
         directory,
         capacity,
         { readStart: () => "start", isAlive: (pid) => live.has(pid) },
-        (session) => attestations.get(session) ?? null
+        (query) => attestations.get(JSON.stringify(query)) ?? null
     );
     t.after(() => store.close());
-    const turn = reservation();
-    assert.equal(capacity.acquire(turn, LIMIT), null);
-    const fd = openManagedTurnReceipt(store.reserveManaged(turn, 123, "acp"), turn.id);
-    authorizeManagedTurnReceipt(fd);
-    const executor = store.bindExecutor(turn.id, turn.owner);
-    assert.equal(store.registerExecutor(turn.id, turn.owner, 456), true);
-    writeFileSync(executor.receiptPath, "failed=observation_failed\n");
-    settleManagedTurnReceipt(fd, false);
-    closeSync(fd);
-    const isHeld = () => {
-        store.reconcile(() => false);
-        return store.owns(turn.id);
+    const coordinator = "coordinator";
+    const failure = "failed=observation_failed";
+    const admit = (pid: number) => {
+        const turn = { ...reservation(), sessionId: coordinator };
+        assert.equal(capacity.acquire(turn, { perSession: null, acrossSessions: 2 }), null);
+        const fd = openManagedTurnReceipt(store.reserveManaged(turn, 123, "acp"), turn.id);
+        authorizeManagedTurnReceipt(fd);
+        const executor = store.bindExecutor(turn.id, turn.owner);
+        assert.equal(store.registerExecutor(turn.id, turn.owner, pid), true);
+        writeFileSync(executor.receiptPath, failure + "\n");
+        settleManagedTurnReceipt(fd, false);
+        closeSync(fd);
+        return { turn, executor };
     };
-
+    const a = admit(456);
+    const b = admit(457);
+    const query = {
+        coordinatorSession: coordinator,
+        executorId: a.executor.id,
+        workerSession: a.turn.subject,
+        provider: a.turn.provider,
+        model: a.turn.model,
+        receiptDigest: createHash("sha256").update(failure).digest("hex")
+    };
+    const isHeld = (id: string) => {
+        store.reconcile(() => false);
+        return store.owns(id);
+    };
+    const attest = (at: number, overrides = {}) => {
+        attestations.clear();
+        attestations.set(JSON.stringify({ ...query, ...overrides }), at);
+    };
     live.delete(123);
-    attestations.set(turn.sessionId, Date.now() + 1000);
-    assert.equal(isHeld(), true, "a running supervisor outranks an attestation");
+    attest(Date.now() + 1000);
+    assert.equal(isHeld(a.turn.id), true, "a running supervisor outranks an attestation");
     live.delete(456);
-    attestations.set(turn.sessionId, Date.now() - 60_000);
-    assert.equal(isHeld(), true, "an attestation made before the turn ended does not cover it");
-    attestations.clear();
-    attestations.set("another-coordinator", Date.now() + 1000);
-    assert.equal(isHeld(), true);
+    live.delete(457);
+    attest(Date.now() - 60_000);
+    assert.equal(isHeld(a.turn.id), true, "an earlier attestation does not cover this registration");
+    attest(Date.now() + 1000, { coordinatorSession: "another-coordinator" });
+    assert.equal(isHeld(a.turn.id), true);
+    attest(Date.now() + 1000, { workerSession: b.turn.subject });
+    assert.equal(isHeld(a.turn.id), true);
+    writeFileSync(a.executor.receiptPath, "");
+    attest(Date.now() + 1000, { receiptDigest: createHash("sha256").update("").digest("hex") });
+    assert.equal(isHeld(a.turn.id), true, "empty receipt is not matching failure evidence");
+    writeFileSync(a.executor.receiptPath, "malformed");
+    attest(Date.now() + 1000, { receiptDigest: createHash("sha256").update("malformed").digest("hex") });
+    assert.equal(isHeld(a.turn.id), true, "malformed receipt is not matching failure evidence");
+    writeFileSync(a.executor.receiptPath, failure + "\n");
+    attest(Date.now() + 1000);
+    const registration = path.join(directory, "executors", a.executor.id + ".json");
+    const future = new Date(Date.now() + 2000);
+    utimesSync(registration, future, future);
+    assert.equal(isHeld(a.turn.id), true, "registration after attestation is not covered");
+    attest(Date.now() + 3000);
+    assert.equal(isHeld(a.turn.id), false);
+    assert.equal(isHeld(b.turn.id), true);
     assert.match(inspectSpecializedTurns(directory).reservations[0]?.recommendedAction ?? "", /autodev xacpx reconcile/u);
-
-    attestations.set(turn.sessionId, Date.now() + 1000);
-    assert.equal(isHeld(), false);
-    assert.equal(capacity.denial(reservation(), LIMIT), null);
 });

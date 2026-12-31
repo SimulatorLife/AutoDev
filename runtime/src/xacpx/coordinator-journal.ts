@@ -440,7 +440,7 @@ export function reconcileCoordinatorCheckpoint(
     // operator must independently verify every prior executor and remote turn.
     // Preserve the original receipts and record their observations in the audit;
     // never fabricate a machine settlement receipt or replay prior work.
-    journal.recordOperatorReconciliation(digest, evidence, receipts);
+    journal.recordOperatorReconciliation(digest, evidence, receipts, snapshot);
     const { ticketMetadata: _discarded, ...rest } = snapshot;
     journal.save({ ...rest, mayHaveExecuted: false, recoveryTickets: [] });
 }
@@ -569,21 +569,92 @@ function inspectTicketInDirectory(journalDirectory: string, ticketId: string): E
 }
 
 const OPERATOR_RECONCILIATION_PREFIX = "operator-reconciliation-";
-const operatorReconciliationSchema = z.object({ coordinatorSession: z.string(), evidence: z.string().min(1), recordedAt: z.iso.datetime() });
+const operatorDigestSchema = z.string().regex(/^[a-f0-9]{64}$/u);
+const reconciledAcpExecutorSchema = z.strictObject({
+    executorId: z.uuid(),
+    ticketId: z.uuid(),
+    workerSession: z.string().min(1),
+    provider: z.string().min(1),
+    model: z.string().min(1),
+    receiptDigest: operatorDigestSchema
+});
+
+export type ReconciledAcpExecutorQuery = Omit<z.infer<typeof reconciledAcpExecutorSchema>, "ticketId"> & {
+    readonly coordinatorSession: string;
+};
+
+const operatorExecutorReceiptSchema = z.object({
+    ticketId: z.uuid(),
+    state: z.string(),
+    recordDigest: operatorDigestSchema.optional()
+});
+
+const operatorReconciliationSchema = z.object({
+    coordinatorSession: z.string().min(1),
+    workspaceRoot: z.string().min(1),
+    checkpointDigest: operatorDigestSchema,
+    evidence: z.string().min(1),
+    recordedAt: z.iso.datetime(),
+    executorReceipts: z.array(operatorExecutorReceiptSchema).nullable(),
+    acpExecutors: z.array(reconciledAcpExecutorSchema).optional()
+});
+
+function reconciledAcpExecutors(snapshot: XacpxCoordinatorCheckpoint, receipts: readonly ExecutorReceiptEvidence[] | null) {
+    return (receipts ?? []).flatMap((receipt) => {
+        const meta = snapshot.ticketMetadata?.[receipt.ticketId];
+        if (meta?.transport !== "acp" || !meta.executionId || receipt.state !== "failed" || !receipt.recordDigest) return [];
+        return [
+            reconciledAcpExecutorSchema.parse({
+                executorId: meta.executionId,
+                ticketId: receipt.ticketId,
+                workerSession: meta.workerSession,
+                provider: meta.provider,
+                model: meta.model,
+                receiptDigest: receipt.recordDigest
+            })
+        ];
+    });
+}
 
 /**
-When an operator last attested that everything this coordinator had run was
-cleaned up, or null when no readable attestation names it.
+Only an exact, failed receipt bound to the admitted ACP executor can cover
+its cleanup. Coordinator-wide and legacy unbound attestations alone cannot
+free ingress capacity.
 */
-export function lastOperatorReconciliationAt(root: string, session: string): number | null {
-    const journalDirectory = directory(root, session);
+export function lastOperatorExecutorReconciliationAt(root: string, query: ReconciledAcpExecutorQuery): number | null {
+    const journalDirectory = directory(root, query.coordinatorSession);
     try {
         assertPrivateDirectory(journalDirectory);
         const times = readdirSync(journalDirectory)
             .filter((entry) => entry.startsWith(OPERATOR_RECONCILIATION_PREFIX))
-            .map((entry) => privateRead(path.join(journalDirectory, entry)))
-            .map((raw) => operatorReconciliationSchema.parse(JSON.parse(raw)))
-            .filter((record) => record.coordinatorSession === session)
+            .flatMap((entry) => {
+                try {
+                    const raw = privateRead(path.join(journalDirectory, entry));
+                    const result = operatorReconciliationSchema.safeParse(JSON.parse(raw));
+                    return result.success ? [result.data] : [];
+                } catch {
+                    return [];
+                }
+            })
+            .filter(
+                (record) =>
+                    record.coordinatorSession === query.coordinatorSession &&
+                    path.isAbsolute(record.workspaceRoot) &&
+                    record.acpExecutors?.some(
+                        (executor) =>
+                            executor.executorId === query.executorId &&
+                            executor.workerSession === query.workerSession &&
+                            executor.provider === query.provider &&
+                            executor.model === query.model &&
+                            executor.receiptDigest === query.receiptDigest &&
+                            record.executorReceipts?.some(
+                                (receipt) =>
+                                    receipt.ticketId === executor.ticketId &&
+                                    receipt.state === "failed" &&
+                                    receipt.recordDigest === executor.receiptDigest
+                            )
+                    )
+            )
             .map((record) => Date.parse(record.recordedAt));
         return times.length > 0 ? Math.max(...times) : null;
     } catch {
@@ -683,7 +754,12 @@ export function openXacpxCoordinatorJournal(
     inspectTickets(ids: readonly string[] | undefined): ExecutorReceiptEvidence[] | null;
     recordAuthoritativeSettlement(ticketId: string, source: "opencli", reason?: string): boolean;
     discardTickets(ids: readonly string[]): void;
-    recordOperatorReconciliation(digest: string, evidence: string, receipts: readonly ExecutorReceiptEvidence[] | null): void;
+    recordOperatorReconciliation(
+        digest: string,
+        evidence: string,
+        receipts: readonly ExecutorReceiptEvidence[] | null,
+        snapshot: XacpxCoordinatorCheckpoint
+    ): void;
     recordTaskNativeCodexOrigin(task: XacpxTaskRecord, origin: NativeCodexOrigin): void;
     close(): void;
 } {
@@ -835,7 +911,7 @@ export function openXacpxCoordinatorJournal(
                     }
                 }
             },
-            recordOperatorReconciliation(digest, evidence, receipts) {
+            recordOperatorReconciliation(digest, evidence, receipts, snapshot) {
                 if (isClosed) throw new Error(JOURNAL_CLOSED_MESSAGE);
                 privateWrite(
                     path.join(journalDirectory, `${OPERATOR_RECONCILIATION_PREFIX}${randomUUID()}.json`),
@@ -845,6 +921,7 @@ export function openXacpxCoordinatorJournal(
                         checkpointDigest: digest,
                         evidence,
                         executorReceipts: receipts,
+                        acpExecutors: reconciledAcpExecutors(snapshot, receipts),
                         recordedAt: new Date().toISOString()
                     })
                 );
