@@ -154,6 +154,27 @@ therefore live only after the next install.
 
 Provider-specific `ensure-*` and `run-*` scripts are intentionally separate so a machine can enable only the providers it has credentials for. Use environment variables documented in each script to override local binary paths and project roots; do not add machine secrets or generated logs to this repository.
 
+### Qualifying an installation
+
+`pnpm autodev qualify` checks whether the installed system works, not only
+whether its files match. It never installs, restarts or changes anything. Pass
+`--area <name>` to check one part; the last run is kept, and Overview in the
+Console shows it.
+
+The `gateway` area includes one safe call to each local code tool: Filesystem,
+Commands, the language server, the code graph and semantic search. Each goes
+through a role's own gateway surface into the first enabled workspace that has
+a checkout. The report names the role, workspace and time taken, never the
+answer. It calls no outside documentation server and starts no provider turn.
+
+| Verdict       | Meaning                                                |
+| ------------- | ------------------------------------------------------ |
+| `passed`      | It was seen working.                                   |
+| `failed`      | It answered with a failure, or its surface is missing. |
+| `blocked`     | Something it depends on is missing or did not answer.  |
+| `untested`    | Nothing was observed, such as when no checkout exists. |
+| `unsupported` | This host has no supported way to provide it.          |
+
 ### Module compile cache
 
 AutoDev runs from TypeScript sources with Node.js type stripping, so every

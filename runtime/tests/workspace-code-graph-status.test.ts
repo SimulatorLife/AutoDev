@@ -1,46 +1,32 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempDisposableSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import {
     CONTROL_API_WORKSPACE_CODE_GRAPH_STATUS_OPERATION_NAME,
     CONTROL_API_WORKSPACE_CODE_GRAPH_STATUS_SCHEMA_ID
 } from "@simulatorlife/autodev-core";
-import { z } from "zod";
 
 import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
-import { SESSION_GRANT_META_KEY, verifySessionGrant } from "../src/mcp/session-grant.ts";
 import { createAutoDevelopmentControlCli } from "../src/operations/control-api.ts";
 import { getDefaultExecutionContract, setExecutionContractForTests } from "../src/shared/execution-contract.ts";
-import { mcpGatewayDirectory, readLocalAdmission } from "../src/shared/local-admission.ts";
+import { mcpGatewayDirectory } from "../src/shared/local-admission.ts";
+import { createWorkspaceCatalogFixture, startLocalGatewayFixture } from "./support/local-gateway-fixture.ts";
 
 const OPERATION_PATH = `/${CONTROL_API_WORKSPACE_CODE_GRAPH_STATUS_OPERATION_NAME}`;
 
-function createWorkspaceCatalogFixture(directory: string, workspaces: readonly Record<string, unknown>[]) {
-    const root = realpathSync(directory);
-    const repository = path.join(root, "autodev-repo");
-    const home = path.join(root, "home");
-    const codexHome = path.join(home, ".codex");
-    mkdirSync(path.join(repository, "config"), { recursive: true });
-    mkdirSync(codexHome, { recursive: true });
-    writeFileSync(path.join(repository, "config", "workspaces.json"), JSON.stringify({ schema: "autodev-workspaces-v1", workspaces }, null, 2));
+function createStatusFixture(directory: string, workspaces: readonly Record<string, unknown>[]) {
+    const fixture = createWorkspaceCatalogFixture(directory, workspaces);
     return {
-        root,
-        repository,
-        home,
-        codexHome,
+        ...fixture,
         environment: {
-            HOME: home,
-            CODEX_HOME: codexHome,
+            HOME: fixture.home,
+            CODEX_HOME: fixture.codexHome,
             AUTODEV_AGENT_ROLE: "orchestrator",
-            AUTODEV_MCP_WORKSPACE: repository,
-            AUTODEV_INTERNAL_REPO_ROOT: repository,
+            AUTODEV_MCP_WORKSPACE: fixture.repository,
+            AUTODEV_INTERNAL_REPO_ROOT: fixture.repository,
             AUTODEV_XACPX_COORDINATOR_SESSION: "test-coordinator"
         } as NodeJS.ProcessEnv
     };
@@ -59,7 +45,7 @@ async function callOperation(
 
 test("get-workspace-code-graph-status returns no_checkout when localPath is missing and rejects unknown workspaces or caller paths", async () => {
     using directory = mkdtempDisposableSync(path.join(tmpdir(), "autodev-code-graph-status-"));
-    const fixture = createWorkspaceCatalogFixture(directory.path, [
+    const fixture = createStatusFixture(directory.path, [
         {
             id: "owner/remote-only",
             baseBranch: "main",
@@ -89,7 +75,7 @@ test("get-workspace-code-graph-status returns role_policy_denied when no read-on
     using directory = mkdtempDisposableSync(path.join(tmpdir(), "autodev-code-graph-policy-"));
     const checkout = path.join(realpathSync(directory.path), "project");
     mkdirSync(path.join(checkout, ".git"), { recursive: true });
-    const fixture = createWorkspaceCatalogFixture(directory.path, [
+    const fixture = createStatusFixture(directory.path, [
         {
             id: "owner/restricted",
             baseBranch: "main",
@@ -150,7 +136,7 @@ test("get-workspace-code-graph-status returns gateway_not_installed and workspac
     const root = realpathSync(directory.path);
     const checkout = path.join(root, "project");
     mkdirSync(path.join(checkout, ".git"), { recursive: true });
-    const fixture = createWorkspaceCatalogFixture(directory.path, [
+    const fixture = createStatusFixture(directory.path, [
         {
             id: "owner/project",
             baseBranch: "main",
@@ -188,7 +174,7 @@ test("get-workspace-code-graph-status queries the installed gateway with a signe
     const checkoutAlias = path.join(realpathSync(directory.path), "project-alias");
     mkdirSync(path.join(checkout, ".git"), { recursive: true });
     symlinkSync(checkout, checkoutAlias);
-    const fixture = createWorkspaceCatalogFixture(directory.path, [
+    const fixture = createStatusFixture(directory.path, [
         {
             id: "owner/project",
             baseBranch: "main",
@@ -205,52 +191,12 @@ test("get-workspace-code-graph-status queries the installed gateway with a signe
         }
     ]);
 
-    ensureLocalAdmission(fixture.codexHome);
-    const admission = readLocalAdmission(fixture.codexHome);
-    assert.ok(admission);
-
     const mockGateway: { payload: Record<string, unknown> } = { payload: {} };
-    const observedGrants: Array<{ workspace: string; role: string }> = [];
-
-    const httpServer = createServer(async (request: IncomingMessage, response: ServerResponse) => {
-        if (request.url !== "/local/explorer/code-graph/mcp") {
-            response.statusCode = 404;
-            response.end();
-            return;
-        }
-        if (request.headers.authorization !== `Bearer ${admission.key}`) {
-            response.statusCode = 401;
-            response.end();
-            return;
-        }
-        const server = new McpServer({ name: "code-graph", version: "1.0.0" }, { capabilities: { tools: {} } });
-        server.registerTool(
-            "graph_status",
-            {
-                description: "Test graph_status",
-                inputSchema: z.object({})
-            },
-            (_arguments, extra) => {
-                const token = extra._meta?.[SESSION_GRANT_META_KEY];
-                assert.equal(typeof token, "string");
-                const claims = verifySessionGrant(admission.secret, token as string);
-                assert.ok(claims);
-                observedGrants.push({ workspace: claims.workspace, role: claims.role });
-                return {
-                    content: [{ type: "text", text: JSON.stringify(mockGateway.payload) }]
-                };
-            }
-        );
-        const transport = new StreamableHTTPServerTransport({});
-        await server.connect(transport);
-        await transport.handleRequest(request, response);
-    });
-    await new Promise<void>((resolve) => httpServer.listen(0, "127.0.0.1", resolve));
-    t.after(async () => {
-        await new Promise<void>((resolve) => httpServer.close(() => resolve()));
-    });
-    const { port } = httpServer.address() as AddressInfo;
-    writeFileSync(path.join(mcpGatewayDirectory(fixture.codexHome), "gateway.json"), JSON.stringify({ mcpPort: port }), { mode: 0o600 });
+    const gateway = await startLocalGatewayFixture(fixture.codexHome, { "code-graph": "graph_status" }, () => ({
+        content: [{ type: "text", text: JSON.stringify(mockGateway.payload) }]
+    }));
+    t.after(() => gateway.close());
+    const observedGrants = () => gateway.calls.map(({ workspace, role }) => ({ workspace, role }));
 
     // Ready state with full coverage, build timing, and absolute root omitted
     const readyPayload = {
@@ -283,7 +229,7 @@ test("get-workspace-code-graph-status queries the installed gateway with a signe
         pendingChangedFiles: 0
     });
     assert.equal(JSON.stringify(ready.body).includes(checkout), false);
-    assert.deepEqual(observedGrants, [{ workspace: checkout, role: "explorer" }]);
+    assert.deepEqual(observedGrants(), [{ workspace: checkout, role: "explorer" }]);
 
     // Indexing state with progress and elapsed time
     mockGateway.payload = {
@@ -356,5 +302,5 @@ test("get-workspace-code-graph-status queries the installed gateway with a signe
         }
     });
     assert.equal(JSON.stringify(failedWithoutReportedRoot.body).includes(checkout), false);
-    assert.deepEqual(observedGrants.at(-1), { workspace: checkout, role: "explorer" });
+    assert.deepEqual(observedGrants().at(-1), { workspace: checkout, role: "explorer" });
 });

@@ -1,10 +1,5 @@
-import { homedir } from "node:os";
-
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { type CallToolResult, CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
-    compareStrings,
     CONTROL_API_WORKSPACE_CODE_GRAPH_STATUS_SCHEMA_ID,
     type ControlApiWorkspaceCodeGraphStatusResponse,
     controlApiWorkspaceCodeGraphStatusResponseSchema,
@@ -15,16 +10,19 @@ import {
 } from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
-import { issueLaunchGrant, localSurfaceUrl } from "../mcp/gateway-admission.ts";
-import { SESSION_GRANT_META_KEY } from "../mcp/session-grant.ts";
-import { closeToolDiscoverySession } from "../mcp/tool-discovery.ts";
-import { getDefaultExecutionContract } from "../shared/execution-contract.ts";
-import { readLocalAdmission } from "../shared/local-admission.ts";
+import { callGatewayTool, type GatewayToolCallRefusal, rolesGrantedTool } from "../mcp/gateway-tool-call.ts";
 import { MCP_SERVER_CODE_GRAPH } from "../shared/tool-names.ts";
 import { resolveAutoDevelopmentCodexHome } from "./autodev-diagnostics.ts";
 
 const GATEWAY_CODE_GRAPH_STATUS_TIMEOUT_MS = 10_000;
 const GRAPH_STATUS_TOOL = "graph_status";
+
+const REFUSAL_MESSAGES: Readonly<Record<GatewayToolCallRefusal, string>> = {
+    gateway_not_installed: "The AutoDev MCP gateway is not installed.",
+    workspace_not_admitted: "This workspace checkout could not be admitted by the MCP gateway.",
+    surface_unavailable: "The MCP gateway does not publish the code-graph surface for this read-only role.",
+    gateway_unreachable: "The MCP gateway could not be reached for code-graph status."
+};
 
 const rawGatewayCodeGraphStatusSchema = z.object({
     root: z.string().optional(),
@@ -57,24 +55,6 @@ function sanitizeFailureMessage(message: string, roots: readonly (string | undef
     return [...new Set(roots.filter((root): root is string => root !== undefined && root.length > 0))]
         .sort((left, right) => right.length - left.length)
         .reduce((sanitized, root) => sanitized.replaceAll(root, "<workspace>"), message);
-}
-
-/**
-Select a read-only role permitted by the execution contract and workspace role
-scope to invoke `code-graph`'s `graph_status` tool. Never widens grants or
-falls back to a write-capable role.
-*/
-function selectReadOnlyCodeGraphRole(workspaceRoles: readonly string[] | null): string | null {
-    const roles = getDefaultExecutionContract().roles ?? {};
-    const eligible = Object.entries(roles)
-        .filter(([name, contract]) => {
-            if (contract.readOnly !== true || !Array.isArray(contract.mcp) || !contract.mcp.includes(MCP_SERVER_CODE_GRAPH)) return false;
-            const tools = contract.mcpTools?.[MCP_SERVER_CODE_GRAPH];
-            return !((tools !== undefined && !tools.includes(GRAPH_STATUS_TOOL)) || (workspaceRoles !== null && !workspaceRoles.includes(name)));
-        })
-        .map(([name]) => name)
-        .sort(compareStrings);
-    return eligible[0] ?? null;
 }
 
 /**
@@ -144,7 +124,7 @@ export async function readWorkspaceCodeGraphStatus(
         return unavailableCodeGraphStatus(options.workspaceId, "no_local_checkout", "This workspace has no configured local checkout path.");
     }
 
-    const role = selectReadOnlyCodeGraphRole(options.agentRoles);
+    const role = rolesGrantedTool(MCP_SERVER_CODE_GRAPH, GRAPH_STATUS_TOOL, options.agentRoles).find((candidate) => candidate.isReadOnly);
     if (!role) {
         return unavailableCodeGraphStatus(
             options.workspaceId,
@@ -153,75 +133,18 @@ export async function readWorkspaceCodeGraphStatus(
         );
     }
 
-    const codexHome = resolveAutoDevelopmentCodexHome(options.environment);
-    const home = options.environment.HOME?.trim() || homedir();
-    const admission = readLocalAdmission(codexHome);
-    const url = localSurfaceUrl(codexHome, role, MCP_SERVER_CODE_GRAPH);
-    if (!admission || !url) {
-        return unavailableCodeGraphStatus(options.workspaceId, "gateway_not_installed", "The AutoDev MCP gateway is not installed.");
-    }
-
-    let grant: string;
-    let admittedWorkspacePath: string;
-    try {
-        const launch = issueLaunchGrant({
-            env: {
-                ...options.environment,
-                HOME: home,
-                CODEX_HOME: codexHome
-            },
-            launchDirectory: checkout,
-            role
-        });
-        grant = launch.grant;
-        admittedWorkspacePath = launch.workspace;
-    } catch {
-        return unavailableCodeGraphStatus(
-            options.workspaceId,
-            "workspace_not_admitted",
-            "This workspace checkout could not be admitted by the MCP gateway."
-        );
-    }
-
-    const client = new Client({
-        name: "autodev-control-code-graph-status",
-        version: "1.0.0"
+    const outcome = await callGatewayTool({
+        clientName: "autodev-control-code-graph-status",
+        codexHome: resolveAutoDevelopmentCodexHome(options.environment),
+        environment: options.environment,
+        role: role.name,
+        server: MCP_SERVER_CODE_GRAPH,
+        tool: GRAPH_STATUS_TOOL,
+        checkout,
+        timeoutMs: GATEWAY_CODE_GRAPH_STATUS_TIMEOUT_MS,
+        signal: options.signal
     });
-    const transport = new StreamableHTTPClientTransport(url, {
-        requestInit: {
-            headers: {
-                Authorization: `Bearer ${admission.key}`
-            }
-        }
-    });
-    const requestOptions = {
-        timeout: GATEWAY_CODE_GRAPH_STATUS_TIMEOUT_MS,
-        ...(options.signal && { signal: options.signal })
-    };
-    try {
-        await client.connect(transport, requestOptions);
-        const result = CallToolResultSchema.parse(
-            await client.callTool(
-                {
-                    name: GRAPH_STATUS_TOOL,
-                    arguments: {},
-                    _meta: { [SESSION_GRANT_META_KEY]: grant }
-                },
-                CallToolResultSchema,
-                requestOptions
-            )
-        );
-        return projectCodeGraphToolResult(options.workspaceId, result, [checkout, admittedWorkspacePath]);
-    } catch (error) {
-        if (error instanceof StreamableHTTPError && error.code === 404) {
-            return unavailableCodeGraphStatus(
-                options.workspaceId,
-                "surface_unavailable",
-                "The MCP gateway does not publish the code-graph surface for this read-only role."
-            );
-        }
-        return unavailableCodeGraphStatus(options.workspaceId, "gateway_unreachable", "The MCP gateway could not be reached for code-graph status.");
-    } finally {
-        await closeToolDiscoverySession(client, transport);
-    }
+    return outcome.status === "answered"
+        ? projectCodeGraphToolResult(options.workspaceId, outcome.result, [checkout, outcome.workspace])
+        : unavailableCodeGraphStatus(options.workspaceId, outcome.status, REFUSAL_MESSAGES[outcome.status]);
 }
