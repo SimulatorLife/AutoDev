@@ -21,7 +21,7 @@ test("tokenize keeps a single-quoted run literal, including backslashes", () => 
     assert.deepEqual(tokenize("echo 'a b'"), ["echo", "a b"]);
 });
 
-test("tokenize honors double-quote escapes for \", \\, $, and ` only", () => {
+test('tokenize honors double-quote escapes for ", \\, $, and ` only', () => {
     assert.deepEqual(tokenize(String.raw`echo "a\"b"`), ["echo", 'a"b']);
     assert.deepEqual(tokenize(String.raw`echo "a\\b"`), ["echo", String.raw`a\b`]);
     assert.deepEqual(tokenize(String.raw`echo "a\nb"`), ["echo", String.raw`a\nb`]);

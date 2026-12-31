@@ -457,9 +457,7 @@ function yamlStringMapping(value: unknown, location: string): ReadonlyMap<string
 
 function readWorkspaceConfig(workspaceYaml: string): WorkspaceConfig {
     const root = yamlMapping(parse(workspaceYaml) as unknown, "pnpm-workspace.yaml");
-    const catalogs = new Map<string, ReadonlyMap<string, string>>([
-        ["default", yamlStringMapping(root.catalog, "pnpm-workspace.yaml catalog")]
-    ]);
+    const catalogs = new Map<string, ReadonlyMap<string, string>>([["default", yamlStringMapping(root.catalog, "pnpm-workspace.yaml catalog")]]);
     const namedCatalogs = yamlMapping(root.catalogs, "pnpm-workspace.yaml catalogs");
     for (const [name, entries] of Object.entries(namedCatalogs)) {
         if (name.length === 0 || catalogs.has(name)) {
@@ -514,10 +512,7 @@ function workspaceOverrideSpecifiers(workspaceYaml: string): WorkspaceDependency
         const extension = yamlMapping(value, `pnpm-workspace.yaml packageExtensions.${extensionName}`);
         for (const section of ["dependencies", "optionalDependencies", "peerDependencies"] as const) {
             if (!Object.hasOwn(extension, section)) continue;
-            const dependencies = yamlStringMapping(
-                extension[section],
-                `pnpm-workspace.yaml packageExtensions.${extensionName}.${section}`
-            );
+            const dependencies = yamlStringMapping(extension[section], `pnpm-workspace.yaml packageExtensions.${extensionName}.${section}`);
             for (const [name, specifier] of dependencies) {
                 specifiers.push({ section: "packageExtensions", name: `${extensionName}>${section}>${name}`, specifier });
             }
@@ -652,11 +647,7 @@ function catalogReleaseVersion(
     return catalogName === undefined ? undefined : catalogs.get(catalogName)?.get(packageName);
 }
 
-function hasCatalogReference(
-    specifier: string,
-    packageName: string,
-    catalogs: ReadonlyMap<string, ReadonlyMap<string, string>>
-): boolean {
+function hasCatalogReference(specifier: string, packageName: string, catalogs: ReadonlyMap<string, ReadonlyMap<string, string>>): boolean {
     const version = catalogReleaseVersion(specifier, packageName, catalogs);
     return version !== undefined && hasExactReleaseSpecifier(version);
 }
@@ -693,16 +684,11 @@ function resolvedWorkspaceOverrides(
         }
         const nested = yamlMapping(value, `pnpm-workspace.yaml overrides.${selector}`);
         return Object.fromEntries(
-            Object.entries(nested).map(([nestedSelector, nestedValue]) => [
-                nestedSelector,
-                resolve(`${selector}>${nestedSelector}`, nestedValue)
-            ])
+            Object.entries(nested).map(([nestedSelector, nestedValue]) => [nestedSelector, resolve(`${selector}>${nestedSelector}`, nestedValue)])
         );
     };
 
-    return Object.fromEntries(
-        Object.entries(config.overrides).map(([selector, value]) => [selector, resolve(selector, value)])
-    );
+    return Object.fromEntries(Object.entries(config.overrides).map(([selector, value]) => [selector, resolve(selector, value)]));
 }
 
 function nonExactWorkspaceSpecifiers(workspaceYaml: string): string[] {
@@ -787,14 +773,8 @@ test("parsed workspace pins report ranged flow, block, and package-extension val
 
 test("workspace pin parsing fails closed on malformed YAML and missing sections", () => {
     assert.throws(() => readWorkspaceConfig("catalog: [unclosed"));
-    assert.throws(
-        () => readWorkspaceConfig("catalog: {}\noverrides: {}\npackageExtensions: {}"),
-        /pnpm-workspace.yaml catalogs/u
-    );
-    assert.throws(
-        () => readWorkspaceConfig("catalog: {}\ncatalogs: {}\npackageExtensions: {}"),
-        /pnpm-workspace.yaml overrides/u
-    );
+    assert.throws(() => readWorkspaceConfig("catalog: {}\noverrides: {}\npackageExtensions: {}"), /pnpm-workspace.yaml catalogs/u);
+    assert.throws(() => readWorkspaceConfig("catalog: {}\ncatalogs: {}\npackageExtensions: {}"), /pnpm-workspace.yaml overrides/u);
     assert.throws(
         () => readWorkspaceConfig("catalog: {}\ncatalogs: {}\noverrides: []\npackageExtensions: {}"),
         /pnpm-workspace.yaml overrides must be a YAML mapping/u
@@ -848,8 +828,7 @@ test("workspace manifests and parsed pin config agree with the pnpm lockfile", (
         "pnpm-lock.yaml preserves resolved workspace overrides"
     );
     assert.ok(
-        typeof lockfile.packageExtensionsChecksum === "string" &&
-            /^sha256-[A-Za-z0-9+/]+={0,2}$/u.test(lockfile.packageExtensionsChecksum),
+        typeof lockfile.packageExtensionsChecksum === "string" && /^sha256-[A-Za-z0-9+/]+={0,2}$/u.test(lockfile.packageExtensionsChecksum),
         "pnpm-lock.yaml records a package extension checksum"
     );
 
@@ -859,9 +838,7 @@ test("workspace manifests and parsed pin config agree with the pnpm lockfile", (
         const importerName = workspace.directory || ".";
         const importer = yamlMapping(importers[importerName], `pnpm-lock.yaml importers.${importerName}`);
         for (const section of ["dependencies", "devDependencies", "optionalDependencies"] as const) {
-            const expected = declarations.filter(
-                (declaration) => declaration.workspace === workspace.directory && declaration.section === section
-            );
+            const expected = declarations.filter((declaration) => declaration.workspace === workspace.directory && declaration.section === section);
             const lockedValue = importer[section];
             const lockedEntries = lockedValue === undefined ? {} : yamlMapping(lockedValue, `pnpm-lock.yaml importers.${importerName}.${section}`);
             assert.deepEqual(
@@ -874,11 +851,7 @@ test("workspace manifests and parsed pin config agree with the pnpm lockfile", (
                     lockedEntries[declaration.name],
                     `pnpm-lock.yaml importers.${importerName}.${section}.${declaration.name}`
                 );
-                assert.equal(
-                    locked.specifier,
-                    declaration.specifier,
-                    `${importerName} ${section} specifier for ${declaration.name}`
-                );
+                assert.equal(locked.specifier, declaration.specifier, `${importerName} ${section} specifier for ${declaration.name}`);
             }
         }
     }
