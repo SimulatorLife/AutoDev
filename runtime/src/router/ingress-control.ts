@@ -1415,17 +1415,21 @@ export class RouterIngressSupervisor {
             return;
         }
         if (pathname === ROTATE_SECRET_PATH && request.method === "POST") {
-            const length = request.headers["content-length"];
-            if ((length && length !== "0") || request.headers["transfer-encoding"]) {
-                this.json(response, 400, { error: "unexpected_request_body" });
-                return;
-            }
-            // Authorization and the atomic write run in the same event-loop turn.
-            replaceControlTokenFile(this.controlTokenFile);
-            this.json(response, 200, { rotated: true });
+            this.handleSecretRotation(request, response);
             return;
         }
         this.json(response, 404, { error: "not_found" });
+    }
+
+    private handleSecretRotation(request: IncomingMessage, response: ServerResponse): void {
+        const length = request.headers["content-length"];
+        if ((length && length !== "0") || request.headers["transfer-encoding"]) {
+            this.json(response, 400, { error: "unexpected_request_body" });
+            return;
+        }
+        // Authorization and the atomic write run in the same event-loop turn.
+        replaceControlTokenFile(this.controlTokenFile);
+        this.json(response, 200, { rotated: true });
     }
 
     private async handleMaintenance(action: string, request: IncomingMessage, response: ServerResponse): Promise<void> {

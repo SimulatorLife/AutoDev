@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, existsSync, linkSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, linkSync, mkdtempSync, openSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -530,22 +530,14 @@ test("an operator settles exactly one inspected turn, and only while its evidenc
     assert.equal(store.owns(a.turn.id), true);
     assert.equal(existsSync(path.join(directory, "attestations", a.turn.id + ".json")), false, "a refusal records nothing");
 
-    const index = readFileSync(path.join(directory, "reservations.json"), "utf8");
-    const receipt = path.join(directory, a.turn.id + ".receipt");
-    const keptReceipt = path.join(directory, "kept");
-    linkSync(receipt, keptReceipt);
-    settle(inspect().evidenceDigest);
-    assert.equal(store.owns(a.turn.id), false);
-    assert.equal(store.owns(b.turn.id), true, "the coordinator's other turn keeps its slot");
-    assert.equal(capacity.denial(reservation(), { perSession: null, acrossSessions: 2 }), null);
-    settle(ready.evidenceDigest);
-    assert.throws(() => settle("f".repeat(64)), /No such retained turn/u);
-    assert.equal(store.inspectTurn(a.turn.id), null);
-
     // A stop between recording the statement and releasing the slot.
+    const index = path.join(directory, "reservations.json");
+    const secondName = path.join(directory, "second-name");
+    linkSync(index, secondName);
+    assert.throws(() => settle(ready.evidenceDigest), /non-private/u);
+    assert.equal(store.owns(a.turn.id), true);
+    rmSync(secondName);
     store.close();
-    writeFileSync(path.join(directory, "reservations.json"), index);
-    renameSync(keptReceipt, receipt);
     checkpointDigest = "3".repeat(64);
     capacity = new ManagedTurnReservations();
     store = open(capacity);
@@ -553,7 +545,13 @@ test("an operator settles exactly one inspected turn, and only while its evidenc
     checkpointDigest = "1".repeat(64);
     store.reconcile(() => false);
     assert.equal(store.owns(a.turn.id), false);
-    assert.equal(store.owns(b.turn.id), true);
+    assert.equal(store.owns(b.turn.id), true, "the coordinator's other turn keeps its slot");
+    assert.equal(capacity.denial(reservation(), { perSession: null, acrossSessions: 2 }), null);
+    settle(ready.evidenceDigest);
+    assert.throws(() => settle("f".repeat(64)), /No such retained turn/u);
+    assert.equal(store.inspectTurn(a.turn.id), null);
+    settle(inspect(b.turn.id).evidenceDigest, b.turn.id);
+    assert.equal(store.owns(b.turn.id), false);
 });
 
 test("an operator cannot settle a turn that nothing identifies", (t) => {

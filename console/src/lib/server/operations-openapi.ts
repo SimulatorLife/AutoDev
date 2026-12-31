@@ -2759,6 +2759,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/host/xacpx/inspect-turn/{reservationId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Read the evidence behind one retained turn reservation, and whether an operator may settle it.
+        */
+        post: operations["postHostXacpxInspectTurnReservationId"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/host/xacpx/settle-turn/{reservationId}/{evidenceDigest}/{evidence}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Free the capacity of one inspected turn after you verified that nothing it started is still running.
+        */
+        post: operations["postHostXacpxSettleTurnReservationIdEvidenceDigestEvidence"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/host/xacpx/reconcile/{coordinatorSession}/{workspace}/{checkpointDigest}/{evidence}": {
         parameters: {
             query?: never;
@@ -30980,6 +31018,228 @@ export interface operations {
                         */
                         ok: true;
                         data: unknown;
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postHostXacpxInspectTurnReservationId: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reservationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            /**
+                            Format: uuid
+                            */
+                            reservationId: string;
+                            provider: string;
+                            model: string;
+                            role: string | null;
+                            workerSession: string;
+                            coordinatorSession: string;
+                            coordinator: {
+                                workspace: string;
+                                checkpointDigest: string;
+                            } | null;
+                            worker: {
+                                pid: number;
+                                start: string | null;
+                                isAlive: boolean;
+                            } | null;
+                            /**
+                            @enum {string}
+                            */
+                            turnReceipt: "not_started" | "authorized" | "settled" | "uncertain" | "failed" | "unreadable";
+                            executor: {
+                                /**
+                                Format: uuid
+                                */
+                                id: string;
+                                registrationDigest: string;
+                                supervisor: {
+                                    pid: number;
+                                    start: string | null;
+                                    isAlive: boolean;
+                                } | null;
+                                receiptDigest: string | null;
+                                failure: string | null;
+                            } | null;
+                            readonly blockers: string[];
+                            recommendedAction: string;
+                            evidenceDigest: string;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postHostXacpxSettleTurnReservationIdEvidenceDigestEvidence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reservationId: string;
+                evidenceDigest: string;
+                evidence: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: string;
                         meta: {
                             command: string;
                             duration: string;

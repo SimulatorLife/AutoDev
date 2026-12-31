@@ -163,20 +163,25 @@ function describeTurnReceipt(receipt: string | null): TurnInspection["turnReceip
     return failureReason(receipt) === null ? "unreadable" : "failed";
 }
 
+const TURN_RECEIPT_BLOCKERS: Partial<Record<TurnInspection["turnReceipt"], string>> = {
+    unreadable: "The turn's own receipt is missing, replaced or unreadable.",
+    settled: "The turn settled; the ingress reclaims it by itself.",
+    not_started: "The turn was never authorized to start; the ingress reclaims it when its owner is gone."
+};
+
 /**
 What still stands between a retained turn and an operator's settlement. The
 operator vouches only for a cleanup that a supervisor tried and could not prove.
 */
 function settlementBlockers({ worker, turnReceipt, executor }: Pick<TurnInspection, "worker" | "turnReceipt" | "executor">): string[] {
-    const blockers: string[] = [];
-    if (turnReceipt === "unreadable") blockers.push("The turn's own receipt is missing, replaced or unreadable.");
-    if (turnReceipt === "settled") blockers.push("The turn settled; the ingress reclaims it by itself.");
-    if (turnReceipt === "not_started") blockers.push("The turn was never authorized to start; the ingress reclaims it when its owner is gone.");
+    const receiptBlocker = TURN_RECEIPT_BLOCKERS[turnReceipt];
+    const blockers = receiptBlocker ? [receiptBlocker] : [];
     if (turnReceipt === "authorized" && worker?.isAlive) blockers.push("The worker that owns the turn is still running it.");
     if (!executor) return [...blockers, "No executor record matches this turn, so nothing identifies what it started."];
-    if (!executor.supervisor) blockers.push("No supervisor registered for the executor.");
-    else if (executor.supervisor.isAlive) blockers.push("The executor's supervisor is still running, or its process cannot be observed.");
-    if (executor.failure === null) blockers.push("The executor left no readable failed-cleanup receipt.");
+    const { supervisor, failure } = executor;
+    if (!supervisor) blockers.push("No supervisor registered for the executor.");
+    if (supervisor?.isAlive) blockers.push("The executor's supervisor is still running, or its process cannot be observed.");
+    if (failure === null) blockers.push("The executor left no readable failed-cleanup receipt.");
     return blockers;
 }
 
@@ -422,38 +427,6 @@ export class SpecializedTurnRecovery {
                 ? "Keep the reservation. It cannot be settled by an operator while a blocker remains; inspect it again once that changes."
                 : `The supervisor could not prove that everything it started has ended. Verify that no process from this turn is still running${evidence.coordinator ? ` in ${evidence.coordinator.workspace}` : ""}, including detached and remote ones; a supervisor that is gone does not show it. Then run \`autodev xacpx settle-turn ${reservation.id} ${evidenceDigest} "<what you checked>"\`.`;
         return { ...evidence, blockers, recommendedAction, evidenceDigest };
-    }
-
-    /**
-    One reservation's evidence and whether an operator may settle it; null when
-    this ingress holds no such reservation.
-    */
-    inspectTurn(id: string): TurnInspection | null {
-        const record = this.records.get(id);
-        return record ? this.inspectRecord(record) : null;
-    }
-
-    /**
-    Release one reservation on an operator's word that its cleanup is complete.
-    The evidence is read again here, without yielding, and must be exactly what
-    was inspected. The word is recorded first; repeating a settlement whose
-    answer was lost succeeds without a second effect.
-    */
-    settleTurn(settlement: TurnSettlement): void {
-        this.assertOwnedDirectory();
-        const { reservationId, evidenceDigest } = settlement;
-        const record = this.records.get(reservationId);
-        if (!record) {
-            if (readAttestation(this.directory, reservationId)?.evidenceDigest === evidenceDigest) return;
-            throw new Error("No such retained turn reservation; nothing was changed.");
-        }
-        const inspection = this.inspectRecord(record);
-        if (inspection.blockers.length > 0) throw new Error(`This turn cannot be settled: ${inspection.blockers.join(" ")}`);
-        if (inspection.evidenceDigest !== evidenceDigest)
-            throw new Error("The evidence changed since it was inspected; inspect the turn again. Nothing was changed.");
-        const attestation = attestationSchema.parse({ ...settlement, recordedAt: new Date().toISOString(), inspection });
-        privateWrite(attestationPath(this.directory, reservationId), JSON.stringify(attestation));
-        this.remove(record);
     }
 
     private isSettled(record: RecoveryRecord): boolean {
@@ -726,6 +699,38 @@ export class SpecializedTurnRecovery {
         // can accompany the current owner's successful settlement report.
         this.remove(record, isSuccessful && !!record.worker && this.readReceipt(record) === MANAGED_TURN_SETTLED);
         return true;
+    }
+
+    /**
+    One reservation's evidence and whether an operator may settle it; null when
+    this ingress holds no such reservation.
+    */
+    inspectTurn(id: string): TurnInspection | null {
+        const record = this.records.get(id);
+        return record ? this.inspectRecord(record) : null;
+    }
+
+    /**
+    Release one reservation on an operator's word that its cleanup is complete.
+    The evidence is read again here, without yielding, and must be exactly what
+    was inspected. The word is recorded first; repeating a settlement whose
+    answer was lost succeeds without a second effect.
+    */
+    settleTurn(settlement: TurnSettlement): void {
+        this.assertOwnedDirectory();
+        const { reservationId, evidenceDigest } = settlement;
+        const record = this.records.get(reservationId);
+        if (!record) {
+            if (readAttestation(this.directory, reservationId)?.evidenceDigest === evidenceDigest) return;
+            throw new Error("No such retained turn reservation; nothing was changed.");
+        }
+        const inspection = this.inspectRecord(record);
+        if (inspection.blockers.length > 0) throw new Error(`This turn cannot be settled: ${inspection.blockers.join(" ")}`);
+        if (inspection.evidenceDigest !== evidenceDigest)
+            throw new Error("The evidence changed since it was inspected; inspect the turn again. Nothing was changed.");
+        const attestation = attestationSchema.parse({ ...settlement, recordedAt: new Date().toISOString(), inspection });
+        privateWrite(attestationPath(this.directory, reservationId), JSON.stringify(attestation));
+        this.remove(record);
     }
 
     reconcile(isConnected: (owner: string) => boolean): void {

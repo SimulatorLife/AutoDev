@@ -245,11 +245,32 @@ records from disk and keeps the same hold:
 - a coordinator whose executions all ended and whose unsettled receipts are
   final failures. It still needs `autodev xacpx reconcile`;
 - a turn reservation whose owner is gone or has given up on it. It keeps its
-  provider slot until its own evidence settles it.
+  provider slot until its own evidence settles it, or until you
+  [settle it](#freeing-a-stuck-turn).
 
 A refusal names each `xacpx_coordinator`. `autodev xacpx list` gives its
 workspace, and `autodev xacpx inspect <coordinator> <workspace>` the evidence
 it needs.
+
+#### Freeing a stuck turn
+
+When a turn's supervisor could not prove that everything it started has ended,
+the turn keeps its provider slot. The Console lists it under execution turn
+recovery with its reservation ID. To free it:
+
+1. Run `autodev xacpx inspect-turn <reservation-id>`. It shows the worker and
+   coordinator, the workspace, the supervisor's process identity, the failed
+   cleanup receipt, and every reason why the turn cannot be settled yet.
+2. Check that nothing the turn started is still running, including detached and
+   remote processes. A supervisor that is gone does not show that.
+3. Run the `settle-turn` command that the inspection prints, with a short note of
+   what you checked.
+
+Settling frees that one slot, keeps your note with the inspected evidence, and
+replays nothing. It is refused while the supervisor runs, when no supervisor or
+failed cleanup receipt identifies what the turn started, and when anything
+changed since the inspection; inspect again then. Repeating a settlement whose
+answer you did not see is safe. Agents are not offered either command, except a client you gave the host-admin capability.
 
 #### Replacing the services that run commands
 
@@ -293,7 +314,7 @@ Commands:
   install
   lease list|release
   gateway check-tasks|check-tools|check-xacpx|goal-tabs
-  xacpx list|inspect|reconcile|inspect-live|reconcile-live|inspect-offline|reconcile-offline
+  xacpx list|inspect|reconcile|inspect-live|reconcile-live|inspect-offline|reconcile-offline|inspect-turn|settle-turn
 ```
 
 Render target arguments (after `render`; bracketed options are optional):

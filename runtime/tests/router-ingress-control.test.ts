@@ -127,7 +127,16 @@ test("one stuck turn is inspected and settled only through the authenticated con
     });
     await client.connectAndSync();
     const id = randomUUID();
-    const turn = { id, role: "worker", subject: "stuck", sessionId: "coordinator", provider: "claude", model: "sonnet", pid: process.pid };
+    const turn = {
+        id,
+        role: "worker",
+        subject: "stuck",
+        sessionId: "coordinator",
+        provider: "claude",
+        model: "sonnet",
+        pid: process.pid,
+        transport: "acp"
+    };
     const { receiptPath } = (await client.call("reserve_managed_turn", turn)) as { receiptPath: string };
     const fd = openManagedTurnReceipt(receiptPath, id);
     authorizeManagedTurnReceipt(fd);
@@ -137,7 +146,7 @@ test("one stuck turn is inspected and settled only through the authenticated con
     settleManagedTurnReceipt(fd, false);
     closeSync(fd);
 
-    const recover = (request: object, token: string | undefined = TOKEN) => controlRequest(socket, "POST", "/v1/turns/recovery", token, request);
+    const recover = (request: object) => controlRequest(socket, "POST", "/v1/turns/recovery", TOKEN, request);
     const inspect = { action: "inspect", reservationId: id };
     assert.equal((await controlRequest(socket, "POST", "/v1/turns/recovery", undefined, inspect)).status, 401);
     assert.equal((await recover({ ...inspect, reservationId: "not-an-id" })).status, 400);

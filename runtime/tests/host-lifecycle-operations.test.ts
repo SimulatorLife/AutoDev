@@ -219,5 +219,5 @@ test("XACPX recovery uses shared validated arguments and injected local/live aut
     ]);
     const commands = Cli.toCommands.get(cli);
     assert.ok(commands);
-    assert.deepEqual(Mcp.collectTools(commands, []), [], "no agent can inspect or settle a turn");
+    assert.deepEqual(Mcp.collectTools(commands, []), [], "turn recovery is hidden without the host-admin capability");
 });
