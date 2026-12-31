@@ -81,15 +81,15 @@ const PRESET_WINDOW_MS: Readonly<Record<Exclude<UsageHistoricalTimeRange, "CUSTO
 
 /**
 Resolve a historical Usage selection into inclusive ISO-8601 `since`/`until`
-bounds for file-change and commit attribution reads.
+bounds.
 
 Preset ranges (`24H`, `7D`, `1M`, `3M`) anchor on `now` rather than reusing the
 hidden default `customRange`. Custom date-only bounds expand `startDate` to
 UTC start-of-day and `endDate` to UTC end-of-day so events on the end date are
 included.
 */
-export function changeAttributionWindowForSelection(
-    selection: UsageFilterSelection,
+export function usageSelectionWindow(
+    selection: { readonly range: "CUSTOM"; readonly customRange: UsageCustomRange } | { readonly range: Exclude<UsageTimeRange, "CUSTOM"> },
     now = new Date()
 ): { readonly since?: string | undefined; readonly until?: string | undefined } {
     if (selection.range === "ACTIVE_SESSIONS") return {};

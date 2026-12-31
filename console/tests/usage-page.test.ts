@@ -951,9 +951,33 @@ test("native ChatGPT session renders direct MCP activity, measured child usage, 
                         status: "observed",
                         partial: false,
                         rows: [
-                            { server: "commands", tool: "test", calls: 12, errors: 1, totalDurationMs: 240_000, slowestDurationMs: 60_000 },
-                            { server: "filesystem", tool: "read_text_file", calls: 30, errors: 0, totalDurationMs: 600, slowestDurationMs: 40 },
-                            { server: "filesystem", tool: "list_directory", calls: 5, errors: 0, totalDurationMs: null, slowestDurationMs: null }
+                            {
+                                server: "commands",
+                                tool: "test",
+                                calls: 12,
+                                errors: 1,
+                                totalDurationMs: 240_000,
+                                slowestDurationMs: 60_000,
+                                firstCalledAt: "2026-12-03T12:00:30.000Z"
+                            },
+                            {
+                                server: "filesystem",
+                                tool: "read_text_file",
+                                calls: 30,
+                                errors: 0,
+                                totalDurationMs: 600,
+                                slowestDurationMs: 40,
+                                firstCalledAt: "2026-12-03T12:00:30.000Z"
+                            },
+                            {
+                                server: "filesystem",
+                                tool: "list_directory",
+                                calls: 5,
+                                errors: 0,
+                                totalDurationMs: null,
+                                slowestDurationMs: null,
+                                firstCalledAt: null
+                            }
                         ]
                     },
                     providerToolActivity: { status: "not-reported" },

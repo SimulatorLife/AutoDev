@@ -619,6 +619,10 @@ export interface UsageSessionToolCallRow {
     */
     readonly totalDurationMs: number | null;
     readonly slowestDurationMs: number | null;
+    /**
+    When the earliest of the calls started; null when its time was not recorded.
+    */
+    readonly firstCalledAt: string | null;
 }
 
 /**

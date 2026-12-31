@@ -224,6 +224,10 @@ export interface SessionDiagnosticsViewProperties {
   The delegated task's own record, when the page answers for a task.
   */
     readonly task?: DelegatedTaskEvidence | null;
+    /**
+  The start of the period the session's tool calls were read for.
+  */
+    readonly spansSince?: string | undefined;
 }
 
 const COUNT_FORMATTER = new Intl.NumberFormat("en-US", {
@@ -691,24 +695,41 @@ const TASK_FAILURE_KIND_LABELS: Readonly<Record<TaskFailureKind, string>> = {
 };
 
 /**
-How long the task ran before its worker's first recorded file change. Records
-that start after the task did may have lost an earlier one, so the time is
+How long the task ran before its worker first did something. Records that
+start after the task did may have lost an earlier occurrence, so the time is
 then an upper bound.
 */
+function firstOccurrenceValue(task: DelegatedTaskEvidence, firstAt: string | null, recordedSince: string | null | undefined): string {
+    const startedMs = Date.parse(task.createdAt);
+    const isStartCovered = typeof recordedSince === "string" && Date.parse(recordedSince) <= startedMs;
+    if (firstAt === null) return isStartCovered ? "None recorded" : NOT_OBSERVED_LABEL;
+    const elapsed = formatDurationMs(Math.max(0, Date.parse(firstAt) - startedMs));
+    return isStartCovered ? `After ${elapsed}` : `Within ${elapsed}`;
+}
+
+/**
+The gateway times each tool's first call per worker session. A call from
+before this task belongs to an earlier one and hides this task's own.
+*/
+function firstTestRunValue(task: DelegatedTaskEvidence, spans: UsageSessionEvidence | null, since: string | undefined): string {
+    if (spans?.toolCalls.status !== "observed") return NOT_OBSERVED_LABEL;
+    const { rows, partial } = spans.toolCalls;
+    const tests = rows.find((row) => row.server === "commands" && row.tool === "test");
+    if (!tests) return partial ? NOT_OBSERVED_LABEL : firstOccurrenceValue(task, null, since);
+    const { firstCalledAt } = tests;
+    if (firstCalledAt === null || Date.parse(firstCalledAt) < Date.parse(task.createdAt)) return NOT_OBSERVED_LABEL;
+    const isAfterTask = task.endedAt !== null && Date.parse(firstCalledAt) > Date.parse(task.endedAt);
+    return firstOccurrenceValue(task, isAfterTask ? null : firstCalledAt, since);
+}
+
 function firstFileChangeValue(task: DelegatedTaskEvidence, changes: SessionDiagnosticsReport["changeAttribution"]): string {
     if (!changes || changes.coverage.status === "unavailable") return NOT_OBSERVED_LABEL;
-    const startedMs = Date.parse(task.createdAt);
-    const { firstMutationAt } = changes.direct;
-    const { retainedSince } = changes.coverage;
-    const isStartRetained = retainedSince !== null && Date.parse(retainedSince) <= startedMs;
-    if (firstMutationAt === null) return isStartRetained ? "None recorded" : NOT_OBSERVED_LABEL;
-    const elapsed = formatDurationMs(Math.max(0, Date.parse(firstMutationAt) - startedMs));
-    return isStartRetained ? `After ${elapsed}` : `Within ${elapsed}`;
+    return firstOccurrenceValue(task, changes.direct.firstMutationAt, changes.coverage.retainedSince);
 }
 
 function renderTaskScopePanel(
     task: DelegatedTaskEvidence,
-    changes: SessionDiagnosticsReport["changeAttribution"],
+    firsts: { readonly fileChange: string; readonly testRun: string },
     state: SessionDiagnosticsViewState,
     workspaces: ObservedProjectCatalog
 ): React.JSX.Element {
@@ -735,7 +756,6 @@ function renderTaskScopePanel(
     const statusValue = task.failureKind
         ? `${task.status.replaceAll("_", " ")} (${TASK_FAILURE_KIND_LABELS[task.failureKind]})`
         : task.status.replaceAll("_", " ");
-    const firstChangeValue = firstFileChangeValue(task, changes);
     const eventsValue = String(task.events.length);
     const startedValue = React.createElement(InstantDisplay, { value: task.createdAt, label: "Started" });
     // The role is a named agent with its own page, and the workspace is a
@@ -778,7 +798,8 @@ function renderTaskScopePanel(
             React.createElement(DetailValue, { label: "Started" }, startedValue),
             React.createElement(DetailValue, { label: "Ended" }, endedValue),
             React.createElement(DetailValue, { label: "Duration" }, durationValue),
-            React.createElement(DetailValue, { label: "First file change" }, firstChangeValue),
+            React.createElement(DetailValue, { label: "First file change" }, firsts.fileChange),
+            React.createElement(DetailValue, { label: "First test run" }, firsts.testRun),
             React.createElement(DetailValue, { label: "Lifecycle events" }, eventsValue)
         ),
         sharedNotice
@@ -3596,7 +3617,8 @@ export function SessionDiagnosticsView({
     goalMcpUsage,
     observedProjectCatalog = unavailableObservedProjectCatalog(),
     spanHrefFor,
-    task
+    task,
+    spansSince
 }: SessionDiagnosticsViewProperties): React.JSX.Element {
     // The page is rendered per request, so its live state is read against the
     // instant it is rendered.
@@ -3688,7 +3710,17 @@ export function SessionDiagnosticsView({
             catalog: observedProjectCatalog,
             identityValue: projectIdentity
         }),
-        task === null || task === undefined ? null : renderTaskScopePanel(task, report?.changeAttribution, state, observedProjectCatalog),
+        task === null || task === undefined
+            ? null
+            : renderTaskScopePanel(
+                  task,
+                  {
+                      fileChange: firstFileChangeValue(task, report?.changeAttribution),
+                      testRun: firstTestRunValue(task, spans, spansSince)
+                  },
+                  state,
+                  observedProjectCatalog
+              ),
         report === null
             ? React.createElement("div")
             : React.createElement(

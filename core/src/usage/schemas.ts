@@ -405,7 +405,8 @@ export const usageSessionToolCallRowSchema = z
         calls: z.number().int().positive(),
         errors: z.number().int().nonnegative(),
         totalDurationMs: z.number().int().nonnegative().nullable(),
-        slowestDurationMs: z.number().int().nonnegative().nullable()
+        slowestDurationMs: z.number().int().nonnegative().nullable(),
+        firstCalledAt: z.string().datetime().nullable()
     })
     .refine((row) => row.errors <= row.calls)
     .refine(({ totalDurationMs, slowestDurationMs }) =>

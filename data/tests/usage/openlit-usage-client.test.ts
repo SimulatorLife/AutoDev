@@ -1556,7 +1556,17 @@ test("OpenLITUsageClient rejects malformed or contradictory v7 session pages", a
             toolCalls: {
                 status: "observed",
                 partial: false,
-                rows: [{ server: "filesystem", tool: "read_text_file", calls: 2, errors: 3, totalDurationMs: 4, slowestDurationMs: 2 }]
+                rows: [
+                    {
+                        server: "filesystem",
+                        tool: "read_text_file",
+                        calls: 2,
+                        errors: 3,
+                        totalDurationMs: 4,
+                        slowestDurationMs: 2,
+                        firstCalledAt: "2026-12-03T12:00:30.000Z"
+                    }
+                ]
             }
         },
         {
@@ -1564,7 +1574,17 @@ test("OpenLITUsageClient rejects malformed or contradictory v7 session pages", a
             toolCalls: {
                 status: "observed",
                 partial: false,
-                rows: [{ server: "filesystem", tool: "private arguments", calls: 1, errors: 0, totalDurationMs: 4, slowestDurationMs: 2 }]
+                rows: [
+                    {
+                        server: "filesystem",
+                        tool: "private arguments",
+                        calls: 1,
+                        errors: 0,
+                        totalDurationMs: 4,
+                        slowestDurationMs: 2,
+                        firstCalledAt: "2026-12-03T12:00:30.000Z"
+                    }
+                ]
             }
         },
         {
@@ -1572,13 +1592,23 @@ test("OpenLITUsageClient rejects malformed or contradictory v7 session pages", a
             toolCalls: {
                 status: "observed",
                 partial: false,
-                rows: [{ server: "filesystem", tool: "read_text_file", calls: 0, errors: 0, totalDurationMs: 4, slowestDurationMs: 2 }]
+                rows: [
+                    {
+                        server: "filesystem",
+                        tool: "read_text_file",
+                        calls: 0,
+                        errors: 0,
+                        totalDurationMs: 4,
+                        slowestDurationMs: 2,
+                        firstCalledAt: "2026-12-03T12:00:30.000Z"
+                    }
+                ]
             }
         },
         ...[
-            { totalDurationMs: 1, slowestDurationMs: 2 },
-            { totalDurationMs: 4, slowestDurationMs: null },
-            { totalDurationMs: -1, slowestDurationMs: -1 },
+            { totalDurationMs: 1, slowestDurationMs: 2, firstCalledAt: "2026-12-03T12:00:30.000Z" },
+            { totalDurationMs: 4, slowestDurationMs: null, firstCalledAt: null },
+            { totalDurationMs: -1, slowestDurationMs: -1, firstCalledAt: "2026-12-03T12:00:30.000Z" },
             {}
         ].map((durations) => ({
             ...valid,
@@ -1615,8 +1645,16 @@ test("OpenLITUsageClient reads the separate session-wide MCP, skill, and provide
             status: "observed",
             partial: true,
             rows: [
-                { server: "filesystem", tool: "read_text_file", calls: 9, errors: 2, totalDurationMs: 7400, slowestDurationMs: 4000 },
-                { server: null, tool: "echo", calls: 1, errors: 0, totalDurationMs: null, slowestDurationMs: null }
+                {
+                    server: "filesystem",
+                    tool: "read_text_file",
+                    calls: 9,
+                    errors: 2,
+                    totalDurationMs: 7400,
+                    slowestDurationMs: 4000,
+                    firstCalledAt: "2026-12-03T12:00:30.000Z"
+                },
+                { server: null, tool: "echo", calls: 1, errors: 0, totalDurationMs: null, slowestDurationMs: null, firstCalledAt: null }
             ]
         },
         providerToolActivity: {

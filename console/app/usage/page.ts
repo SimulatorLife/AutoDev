@@ -73,11 +73,7 @@ import {
     fetchWorkspaces
 } from "../../src/lib/server/control-api.ts";
 import { loadUsageActiveSessions } from "../../src/lib/server/usage-active-sessions.ts";
-import {
-    changeAttributionWindowForSelection,
-    type UsageSearchParameters,
-    usageViewStateFromSearchParameters
-} from "../../src/lib/server/usage-page-state.ts";
+import { type UsageSearchParameters, usageSelectionWindow, usageViewStateFromSearchParameters } from "../../src/lib/server/usage-page-state.ts";
 import { ConsolePageShell, readNodeContext } from "../_console.ts";
 
 export const dynamic = "force-dynamic";
@@ -552,6 +548,7 @@ async function renderTaskScopedPage(
         spansFailure: spansFailureValue,
         childUsage: null,
         task,
+        spansSince: usageSelectionWindow(querySelection).since,
         observedProjectCatalog,
         spanHrefFor: (offset: number): string =>
             usageScopeHref(scope, viewState, {
@@ -655,7 +652,7 @@ async function loadFleetChangeAttribution(
             pageHrefFor
         };
     }
-    const window = changeAttributionWindowForSelection(state.selection);
+    const window = usageSelectionWindow(state.selection);
     const result = await fetchChangeAttribution(
         {
             workspace: state.selection.values.workspace,

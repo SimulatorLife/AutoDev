@@ -19846,6 +19846,7 @@ export interface operations {
                                                               errors: number;
                                                               totalDurationMs: number | null;
                                                               slowestDurationMs: number | null;
+                                                              firstCalledAt: string | null;
                                                           }[];
                                                       };
                                                 skillReads:

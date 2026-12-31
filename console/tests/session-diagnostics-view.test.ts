@@ -286,8 +286,16 @@ test("session activity links attributed MCP and skill names to their detail page
             status: "observed",
             partial: false,
             rows: [
-                { server: "filesystem server", tool: "read_file", calls: 2, errors: 0, totalDurationMs: 3000, slowestDurationMs: 2500 },
-                { server: null, tool: "unknown", calls: 1, errors: 0, totalDurationMs: null, slowestDurationMs: null }
+                {
+                    server: "filesystem server",
+                    tool: "read_file",
+                    calls: 2,
+                    errors: 0,
+                    totalDurationMs: 3000,
+                    slowestDurationMs: 2500,
+                    firstCalledAt: "2026-12-03T12:00:30.000Z"
+                },
+                { server: null, tool: "unknown", calls: 1, errors: 0, totalDurationMs: null, slowestDurationMs: null, firstCalledAt: null }
             ]
         },
         providerToolActivity: {

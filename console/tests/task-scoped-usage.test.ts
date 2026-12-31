@@ -82,7 +82,17 @@ function evidence(spans: readonly UsageSessionSpanSummary[], total: number | nul
         toolCalls: {
             status: "observed",
             partial: false,
-            rows: [{ server: "filesystem", tool: "read_text_file", calls: 3, errors: 1, totalDurationMs: 90, slowestDurationMs: 60 }]
+            rows: [
+                {
+                    server: "filesystem",
+                    tool: "read_text_file",
+                    calls: 3,
+                    errors: 1,
+                    totalDurationMs: 90,
+                    slowestDurationMs: 60,
+                    firstCalledAt: "2026-12-03T12:00:30.000Z"
+                }
+            ]
         },
         providerToolActivity: { status: "not-reported" },
         skillReads: { status: "observed", partial: false, rows: [{ skill: "bug-fix", reads: 2, errors: 0 }] }
@@ -333,4 +343,42 @@ test("the task page says how long the worker took to change its first file, and 
     assert.equal(shown(null, before), "None recorded");
     assert.equal(shown(null, after), "–Unknown");
     assert.equal(shown(null, null, "unavailable"), "–Unknown");
+});
+
+test("the task page says how long the worker took to run its first test, and leaves out another task's", () => {
+    const base = sessionDiagnosticsReport();
+    assert.ok(isSessionDiagnosticsReport(base));
+    const shown = (firstCalledAt: string | null, { since = "2026-12-01T00:00:00.000Z", tool = "test", partial = false } = {}) => {
+        const markup = renderToStaticMarkup(
+            SessionDiagnosticsView({
+                state: TASK_STATE,
+                report: base,
+                observedProjectCatalog: { readOnly: true, status: "available", projects: [] },
+                diagnosticsFailure: null,
+                spans: {
+                    ...evidence([]),
+                    toolCalls: {
+                        status: "observed",
+                        partial,
+                        rows: [{ server: "commands", tool, calls: 1, errors: 0, totalDurationMs: 5, slowestDurationMs: 5, firstCalledAt }]
+                    }
+                },
+                spansFailure: null,
+                childUsage: null,
+                task: TASK,
+                spansSince: since,
+                spanHrefFor: () => "/usage"
+            })
+        );
+        const [, value = ""] = /First test run<\/dt><dd[^>]*>(.*?)<\/dd>/u.exec(markup) ?? [];
+        return value.replaceAll(/<[^>]*>/gu, "");
+    };
+    const during = "2026-12-03T12:00:42.000Z";
+    assert.equal(shown(during), "After 42 s");
+    assert.equal(shown(during, { since: "2026-12-03T12:00:10.000Z" }), "Within 42 s", "the page's period starts after the task");
+    assert.equal(shown(during, { tool: "typecheck" }), "None recorded");
+    assert.equal(shown(during, { tool: "typecheck", partial: true }), "–Unknown");
+    assert.equal(shown("2026-12-02T00:00:00.000Z"), "–Unknown", "an earlier task's test hides this one's");
+    assert.equal(shown("2027-01-01T00:00:00.000Z"), "None recorded", "a later task ran it");
+    assert.equal(shown(null), "–Unknown");
 });
