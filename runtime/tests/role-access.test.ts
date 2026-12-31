@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempDisposableSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 
 import { compareStrings } from "@simulatorlife/autodev-core";
@@ -32,7 +35,7 @@ test("a tool no role holds is refused without inventing a handoff", () => {
 test("a role's access is exactly its contract, and every server it lacks names its holders", () => {
     const { roles } = getDefaultExecutionContract();
     for (const [role, contract] of Object.entries(roles)) {
-        const access = describeRoleAccess(role);
+        const access = describeRoleAccess(role, null);
         assert.deepEqual(access.servers.map(({ server }) => server).sort(compareStrings), [...contract.mcp].sort(compareStrings), role);
         for (const { server, tools } of access.servers) {
             assert.deepEqual(tools, contract.mcpTools?.[server] && [...contract.mcpTools[server]].sort(compareStrings), `${role} ${server}`);
@@ -42,5 +45,36 @@ test("a role's access is exactly its contract, and every server it lacks names i
             assert.ok(holders.length > 0 && holders.every((holder) => roles[holder]?.mcp.includes(server)));
         }
     }
-    assert.deepEqual(describeRoleAccess("no-such-role").servers, []);
+    assert.deepEqual(describeRoleAccess("no-such-role", null).servers, []);
+});
+
+test("a granted skill names the instructions an agent in that workspace can read, or that it is not installed", (t) => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-role-skills-"));
+    const previous = { HOME: process.env.HOME, CODEX_HOME: process.env.CODEX_HOME };
+    t.after(() => {
+        for (const [name, value] of Object.entries(previous)) {
+            if (value === undefined) delete process.env[name];
+            else process.env[name] = value;
+        }
+    });
+    process.env.HOME = root.path;
+    process.env.CODEX_HOME = path.join(root.path, ".codex");
+    const workspace = path.join(root.path, "project");
+    const install = (directory: string, name: string): string => {
+        const instructions = path.join(directory, name, "SKILL.md");
+        mkdirSync(path.dirname(instructions), { recursive: true });
+        writeFileSync(instructions, "# Skill\n");
+        return instructions;
+    };
+    const user = install(path.join(root.path, ".agents", "skills"), "ccc");
+    const local = install(path.join(workspace, ".agents", "skills"), "ccc");
+    // A directory without instructions is not an installed skill, and one the role lacks is not reported.
+    mkdirSync(path.join(workspace, ".agents", "skills", "lsp-mcp-server"));
+    install(path.join(workspace, ".agents", "skills"), "orchestration");
+
+    assert.deepEqual(describeRoleAccess("explorer", null).skills, [{ name: "ccc", scope: "user", instructions: user }, { name: "lsp-mcp-server" }]);
+    assert.deepEqual(describeRoleAccess("explorer", workspace).skills, [
+        { name: "ccc", scope: "repo", instructions: local },
+        { name: "lsp-mcp-server" }
+    ]);
 });

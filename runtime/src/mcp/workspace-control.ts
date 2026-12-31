@@ -5,7 +5,7 @@ eligible project.
 */
 import path from "node:path";
 
-import { chatgptGoalProbeAmbiguitySchema, isRecord } from "@simulatorlife/autodev-core";
+import { chatgptGoalProbeAmbiguitySchema, isRecord, skillScopeSchema } from "@simulatorlife/autodev-core";
 import { Cli, z } from "incur";
 
 import { type ChatgptConversationRoleStore, ROLE_BINDING_CHALLENGE_PATTERN } from "../shared/chatgpt-conversation-roles.ts";
@@ -218,10 +218,11 @@ const listWorkspacesOutputSchema = z.strictObject({
 const namesSchema = z.array(z.string());
 const grantedServerSchema = z.strictObject({ server: z.string(), tools: namesSchema.optional() });
 const otherServerSchema = z.strictObject({ server: z.string(), roles: namesSchema });
+const grantedSkillSchema = z.strictObject({ name: z.string(), scope: skillScopeSchema.optional(), instructions: z.string().optional() });
 const roleAccessSchema = z.strictObject({
     role: z.string(),
     servers: z.array(grantedServerSchema),
-    skills: namesSchema,
+    skills: z.array(grantedSkillSchema),
     heldByOtherRoles: z.array(otherServerSchema)
 });
 
@@ -447,7 +448,7 @@ export function createWorkspaceControlOperations(options: WorkspaceControlOperat
     if (allowed.has("get_workspace")) {
         cli = cli.command("get-workspace", {
             description:
-                "Return this conversation's assigned workspace or unbound status, and what its role is granted: servers, tools and skills, and the roles that hold the servers it lacks. The app lists every role's tools, so check here before relying on one. A grant is not evidence that a backend is running.",
+                "Return this conversation's assigned workspace or unbound status, and what its role is granted: servers, tools and skills, and the roles that hold the servers it lacks. The app lists every role's tools, so check here before relying on one. A grant is not evidence that a backend is running. To use a listed skill, read its `instructions` file with the filesystem server; a skill without one is granted but not installed.",
             options: z.strictObject({}),
             output: getWorkspaceOutputSchema,
             mcp: {
@@ -457,7 +458,7 @@ export function createWorkspaceControlOperations(options: WorkspaceControlOperat
             run: ({ error, mcp }) =>
                 execute(error, mcp, (key) => {
                     const binding = options.control.get(key, options.role);
-                    const access = describeRoleAccess(options.role);
+                    const access = describeRoleAccess(options.role, binding?.workspace ?? null);
                     return binding ? { status: "assigned" as const, workspace: binding.workspace, access } : { status: "unbound" as const, access };
                 })
         });

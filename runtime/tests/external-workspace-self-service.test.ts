@@ -4428,8 +4428,8 @@ test("the ChatGPT gateway exposes workspace and goal operations on their role-sc
         // Each conversation is told what its own role holds, not what the app lists.
         const access = async (conversation: string) =>
             (JSON.parse(text(await call(conversation, "get_workspace", {}))) as { readonly access: RoleAccess }).access;
-        assert.deepEqual(await access("role-turn-conversation"), describeRoleAccess("explorer"));
-        assert.deepEqual(await access("operator-conversation"), describeRoleAccess(ROLE));
+        assert.deepEqual(await access("role-turn-conversation"), describeRoleAccess("explorer", null));
+        assert.deepEqual(await access("operator-conversation"), describeRoleAccess(ROLE, null));
 
         // A conversation with no binding is the operator's own: the primary role.
         const assigned = await call("operator-conversation", "set_workspace", { workspace: "AutoDev" });
