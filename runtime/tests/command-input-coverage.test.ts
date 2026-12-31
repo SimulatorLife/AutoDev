@@ -213,12 +213,12 @@ test(
 );
 
 test(
-    "[host] an uncertain unselected package input keeps full workspace coverage",
+    "[host] a link beside an unselected package's source keeps full workspace coverage",
     { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec") },
     () => {
         const fixture = createFixture();
         try {
-            writeFileSync(path.join(fixture.workspace, "packages", "unused", "settings.mjs"), "export default {};");
+            symlinkSync(fixture.outsideFile, path.join(fixture.workspace, "packages", "unused", "settings.mjs"), "file");
             assert.equal(commandAwareInputCoverage(fixture.workspace, ["packages/app"], [], fixture.scope.toolchainRoots), null);
             const observation = commandInputObservation(
                 "fixture-catalogue",
@@ -233,6 +233,51 @@ test(
             assert.ok(observation);
             assert.deepEqual(observation.coverage?.roots, ["."]);
             assert.equal(observation.workspaceReadRoots, undefined);
+        } finally {
+            fixture.dispose();
+        }
+    }
+);
+
+test(
+    "[host] an unselected package's configuration is an input, and its source is not",
+    { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec") },
+    async () => {
+        const fixture = createFixture();
+        try {
+            const unused = path.join(fixture.workspace, "packages", "unused");
+            const config = path.join(unused, "tsconfig.json");
+            writeFileSync(config, "{}");
+            mkdirSync(path.join(unused, "presets"));
+            writeFileSync(path.join(unused, "presets", "base.mjs"), "export default {};");
+            // The probe refuses a link that leaves the covered roots.
+            unlinkSync(fixture.outsideAlias);
+            const observe = async () => {
+                const observation = commandInputObservation(
+                    "fixture-catalogue",
+                    "validate",
+                    validationDefinition,
+                    selectedArguments("packages/app"),
+                    fixture.scope,
+                    false,
+                    [],
+                    ["packages/app"]
+                );
+                assert.ok(observation?.coverage?.commandAware);
+                const unusedRoots = observation.coverage.roots.filter((root) => root.startsWith("packages/unused"));
+                assert.deepEqual(
+                    unusedRoots,
+                    ["package.json", "presets", "tsconfig.json"].map((name) => `packages/unused/${name}`)
+                );
+                const revision = await observation.revision(AbortSignal.timeout(20_000));
+                assert.ok(revision, observation.failure?.() ?? "no revision");
+                return revision;
+            };
+            const before = await observe();
+            writeFileSync(fixture.unusedSource, "export const unused = false;");
+            assert.equal(await observe(), before);
+            writeFileSync(config, JSON.stringify({ compilerOptions: { strict: false } }));
+            assert.notEqual(await observe(), before);
         } finally {
             fixture.dispose();
         }

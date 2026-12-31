@@ -34,19 +34,6 @@ const NON_SHARED_PACKAGE_DIRECTORIES = new Set([
     "types",
     "__tests__"
 ]);
-const WORKSPACE_CONFIG_NAMES = [
-    /^\./u,
-    /(?:^|[.-])(?:config|configs|conf|rc)(?:[.-]|$)/iu,
-    /^biome\.jsonc?$/u,
-    /^browserslist(?:rc)?(?:\.|$)/iu,
-    /^lerna\.json$/u,
-    /^nx\.json$/u,
-    /^rush\.json$/u,
-    /^turbo\.json$/u,
-    /\.(?:jsonc?|ya?ml|toml)$/iu,
-    /^tsconfig(?:\.|$)/u
-] as const;
-
 export interface CommandAwareInputCoveragePlan {
     readonly coverage: CommandInputCoverage;
     /**
@@ -96,10 +83,13 @@ function hasExcludedDescendant(relative: string, excluded: readonly ExcludedInpu
     return excluded.some((entry) => entry.path.startsWith(prefix) && entry.path !== relative);
 }
 
-function isPotentialSharedWorkspaceConfig(entry: Dirent): boolean {
-    if (entry.name === "package.json") return false;
-    if (WORKSPACE_CONFIG_NAMES.some((pattern) => pattern.test(entry.name))) return true;
-    return !entry.isDirectory() || !NON_SHARED_PACKAGE_DIRECTORIES.has(entry.name);
+/**
+Whether an entry of a package the command did not select belongs to that
+package alone. Anything else, such as a compiler or linter configuration, may
+be read on behalf of a selected package.
+*/
+function isPackageOwnContent(entry: Dirent): boolean {
+    return entry.isDirectory() && NON_SHARED_PACKAGE_DIRECTORIES.has(entry.name);
 }
 
 function canConsumeRootEntry(state: WorkspaceRootCollection): boolean {
@@ -165,10 +155,14 @@ function canCoverWorkspacePackage(state: WorkspaceRootCollection, absolute: stri
         return true;
     }
 
-    state.roots.push(`${relative}/package.json`);
     const entries = readdirSync(absolute, { withFileTypes: true });
     for (const entry of entries) {
-        if (!canConsumeRootEntry(state) || isPotentialSharedWorkspaceConfig(entry)) return false;
+        if (!canConsumeRootEntry(state)) return false;
+        const entryRelative = `${relative}/${entry.name}`;
+        if (isPackageOwnContent(entry) || isExcluded(entryRelative, state.excluded)) continue;
+        // What a link or a special file leads to is not established here.
+        if (!entry.isFile() && !entry.isDirectory()) return false;
+        state.roots.push(entryRelative);
     }
     return true;
 }
@@ -295,8 +289,9 @@ function dependencyClosureIdentity(workspace: string, { closure, includedPackage
 /**
 Build a partial workspace read boundary from normalized package directories.
 
-All workspace package manifests and every non-package shared workspace path
-remain inputs. Only unselected package contents are omitted, and only after
+All workspace package manifests, every package's own configuration and every
+non-package shared workspace path remain inputs. Only the source, tests and
+output of unselected packages are omitted, and only after
 the selected packages' installed transitive dependency closure is complete.
 */
 export function commandAwareInputCoverage(
