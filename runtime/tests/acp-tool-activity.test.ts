@@ -46,7 +46,13 @@ test("running tool progress counts distinct calls and ignores replays from an ea
     first.observe({ sessionUpdate: "tool_call", toolCallId: "two", title: "Read file", status: "pending" });
     t.mock.timers.setTime(2000);
     first.observe({ sessionUpdate: "tool_call_update", toolCallId: "one", status: "completed" });
-    assert.deepEqual(first.progress(), { toolCalls: 2, lastToolActivityAt: new Date(2000).toISOString() });
+    assert.deepEqual(first.progress(), { toolCalls: 2, lastToolActivityAt: new Date(2000).toISOString(), openToolCalls: 1 });
+    // A repeated outcome closes nothing twice, and an outcome with no start opens nothing.
+    first.observe({ sessionUpdate: "tool_call_update", toolCallId: "one", status: "completed" });
+    first.observe({ sessionUpdate: "tool_call_update", toolCallId: "unannounced", status: "in_progress" });
+    assert.equal(first.progress()?.openToolCalls, 1);
+    first.observe({ sessionUpdate: "tool_call_update", toolCallId: "two", status: "failed" });
+    assert.equal(first.progress()?.openToolCalls, 0);
 
     const second = collector.startTurn();
     second.observe({ sessionUpdate: "tool_call_update", toolCallId: "two", status: "completed" });

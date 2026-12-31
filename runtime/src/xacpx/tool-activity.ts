@@ -39,6 +39,10 @@ received the update, so provider timestamps cannot reorder it.
 export interface TurnToolProgress {
     readonly toolCalls: number;
     readonly lastToolActivityAt: string;
+    /**
+    Calls the agent started and has not reported an outcome for.
+    */
+    readonly openToolCalls: number;
 }
 
 export class AcpToolActivityCollector {
@@ -71,8 +75,14 @@ export class AcpToolActivityCollector {
                 }
                 const isNewCall = update.sessionUpdate === "tool_call" && !entry.created;
                 if (isNewCall) entry.created = true;
-                progress = { toolCalls: (progress?.toolCalls ?? 0) + (isNewCall ? 1 : 0), lastToolActivityAt: new Date().toISOString() };
                 const terminal = terminalStatus(update.status);
+                const wasOpen = !isNewCall && entry.created && entry.terminal === null;
+                const isOpen = entry.created && entry.terminal === null && terminal === null;
+                progress = {
+                    toolCalls: (progress?.toolCalls ?? 0) + (isNewCall ? 1 : 0),
+                    lastToolActivityAt: new Date().toISOString(),
+                    openToolCalls: (progress?.openToolCalls ?? 0) + Number(isOpen) - Number(wasOpen)
+                };
                 if (terminal === null) return;
                 if (entry.terminal !== null && entry.terminal !== terminal) {
                     entry.conflicting = true;

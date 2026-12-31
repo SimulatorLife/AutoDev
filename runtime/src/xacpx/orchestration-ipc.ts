@@ -1091,7 +1091,10 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         task.updatedAt = progress.at;
         task.lastProgressAt = progress.at;
         task.lastProgressSummary = progress.summary;
-        if (progress.tools) Object.assign(task, progress.tools);
+        if (progress.tools) {
+            task.toolCalls = progress.tools.toolCalls;
+            task.lastToolActivityAt = progress.tools.lastToolActivityAt;
+        }
         if (!isRepeat) appendEvent(task, { type: "progress", status: task.status, summary: progress.summary });
         else if (isCheckpointDue) persistCoordinator(task.coordinatorSession, false);
     }
@@ -2192,6 +2195,19 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
     }
 
     /**
+    Whether a running worker is using tools, for a coordinator deciding if a
+    checkpoint was missed. A call still open is work however long it runs, so
+    idle time counts only from the last update once every call has settled.
+    Null: the turn has reported no tool activity, which proves nothing.
+    */
+    function runningToolActivity(task: XacpxTaskRecord): { readonly openCalls: number; readonly idleMs: number | null } | null {
+        const tools = task.status === "running" ? manager.getSessionProgress(task.workerSession)?.tools : null;
+        if (!tools) return null;
+        const idleMs = Math.max(0, Date.now() - Date.parse(tools.lastToolActivityAt));
+        return { openCalls: tools.openToolCalls, idleMs: tools.openToolCalls > 0 ? null : idleMs };
+    }
+
+    /**
     Watch one delegated task until it reports an event or reaches
     its terminal state.
     */
@@ -2227,6 +2243,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                 task: outcome satisfies XacpxTaskOutcome,
                 events: events.filter((event) => event.seq > afterSeq),
                 nextAfterSeq: task.eventSeq,
+                toolActivity: runningToolActivity(task),
                 // The wait this server applied, which can be shorter than the one asked for.
                 timeoutMs
             };

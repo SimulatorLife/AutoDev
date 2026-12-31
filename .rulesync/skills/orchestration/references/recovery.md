@@ -6,7 +6,11 @@ Follow the ownership and lifecycle requirements in `references/runtime-contract.
 
 When delegating a bounded implementation with a confirmed reproducer, name the first useful result in the brief. Ask for a reviewable diff, a failing regression check, or a specific blocker with evidence. Set a checkpoint sized to the work when dispatching it and use the task's event stream to follow progress.
 
-At the checkpoint, use the evidence already available to decide whether to continue, narrow the assignment, or hand it off. A watch timeout alone never justifies cancellation or duplicate work. If a handoff is warranted, preserve the verified partial work and settle edit ownership through the coordinator. When taking over after cancellation, wait for the task to settle before editing the same files.
+At the checkpoint, use the evidence already available to decide whether to continue, narrow the assignment, or hand it off. A watch timeout alone never justifies cancellation or duplicate work.
+
+Name an idle limit with the checkpoint, sized to the work, and compare it with `toolActivity` in the watch reply. `idleMs` is the time since the worker last used a tool and is null while a call is still open, so a long build never counts. A null `toolActivity` means the provider reported no tool use and proves nothing. Past the checkpoint and the limit without the first useful result, ask the worker for its findings and blocker with `agent_send`. Hand the work off only if that brings no result either; long reasoning alone is not a failure.
+
+If a handoff is warranted, preserve the verified partial work and settle edit ownership through the coordinator. When taking over after cancellation, wait for the task to settle before editing the same files.
 
 ## Admission and capacity
 

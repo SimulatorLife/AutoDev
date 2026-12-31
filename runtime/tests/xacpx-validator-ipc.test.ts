@@ -68,7 +68,7 @@ test("repeated progress refreshes the task and its tool activity without adding 
     const manager = createScriptedAcpManager(async () => "unused");
     const coordinatorSession = "repeated-progress-coordinator";
     const at = (seconds: number): string => new Date(Date.UTC(2099, 0, 1, 0, 0, seconds)).toISOString();
-    const tools = (toolCalls: number, seconds: number) => ({ toolCalls, lastToolActivityAt: at(seconds) });
+    const tools = (toolCalls: number, seconds: number) => ({ toolCalls, lastToolActivityAt: at(seconds), openToolCalls: 0 });
     const reports: readonly XacpxTurnProgress[] = [
         { at: at(0), summary: "Reasoning", tools: null },
         { at: at(5), summary: "Reasoning", tools: null },
@@ -112,6 +112,56 @@ test("repeated progress refreshes the task and its tool activity without adding 
         assert.deepEqual([watched.task.toolCalls, watched.task.lastToolActivityAt], [2, at(15)]);
         assert.deepEqual(journaled, [at(80)], "a restart must not make a long reasoning stretch look older than it was");
     } finally {
+        await ipc.close();
+        await manager.closeAllSessions();
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("a watch tells a worker that stopped using tools from one whose tool is still running", async (t) => {
+    const root = realpathSync(createShortTemporaryDirectory("adti-", DAEMON_SOCKET_RESERVED_BYTES));
+    const socketPath = path.join(root, "ipc.sock");
+    const release = Promise.withResolvers<string>();
+    const manager = createScriptedAcpManager(() => release.promise);
+    const lastToolActivityAt = new Date(Date.now() - 600_000).toISOString();
+    let tools: XacpxTurnProgress["tools"] = null;
+    t.mock.method(manager, "getSessionProgress", () => ({ at: new Date().toISOString(), summary: "Reasoning", tools }));
+    const ipc = await startXacpxOrchestrationIpcServer({
+        socketPath,
+        manager,
+        authorizedWorkspaceRoot: root,
+        coordinatorJournalDirectory: path.join(root, "journal"),
+        repositoryRoot: REPO_ROOT
+    });
+    try {
+        const coordinatorSession = "tool-idle-coordinator";
+        await rpcOk(socketPath, "coordinator.register_external", { coordinatorSession, workspace: root });
+        const { taskId } = await rpcOk<{ taskId: string }>(socketPath, "delegate.request", {
+            sourceHandle: coordinatorSession,
+            targetAgent: "explorer",
+            cwd: root,
+            task: "Look around.",
+            executionContext: issueTestDelegationContext(coordinatorSession, root)
+        });
+        const watch = async (timeoutMs: number) => {
+            const reply = await rpcOk<{ toolActivity: { openCalls: number; idleMs: number | null } | null }>(socketPath, "task.watch", {
+                coordinatorSession,
+                taskId,
+                timeoutMs
+            });
+            return reply.toolActivity;
+        };
+        assert.equal(await watch(0), null, "no reported tool activity is not idleness");
+        tools = { toolCalls: 3, lastToolActivityAt, openToolCalls: 1 };
+        assert.deepEqual(await watch(0), { openCalls: 1, idleMs: null });
+        tools = { toolCalls: 3, lastToolActivityAt, openToolCalls: 0 };
+        const idle = await watch(0);
+        assert.equal(idle?.openCalls, 0);
+        assert.ok(idle.idleMs !== null && idle.idleMs >= 600_000);
+        release.resolve("done");
+        assert.equal(await watch(5000), null, "a finished task is not idle");
+    } finally {
+        release.resolve("done");
         await ipc.close();
         await manager.closeAllSessions();
         rmSync(root, { recursive: true, force: true });
