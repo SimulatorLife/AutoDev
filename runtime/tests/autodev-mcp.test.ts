@@ -160,8 +160,6 @@ const OPERATOR_ONLY_CONVERSATION_WORKSPACE_MUTATIONS = [
     CONTROL_API_WORKSPACE_CATALOG_REMOVE_OPERATION_NAME,
     CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME,
     "update-workspace-catalog-entry",
-    "admit-external-workspace",
-    "revoke-external-workspace",
     "update-github-workflow-enablement",
     "update-github-managed-job-enablement"
 ] as const;
@@ -1006,7 +1004,6 @@ test("operator-only workspace and conversation tools are omitted from ordinary M
     const { result } = await client.request("tools/list");
     const names = result?.tools?.map((tool) => tool.name) ?? [];
     assert.ok(result);
-    assert.ok(names.includes("list-external-workspace-admissions"));
     assert.ok(names.includes("list-workspace-catalog"));
     for (const name of OPERATOR_ONLY_CONVERSATION_WORKSPACE_MUTATIONS) {
         assert.ok(!names.includes(name), `ordinary MCP omits operator-only mutation ${name}`);

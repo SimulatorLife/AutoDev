@@ -1,6 +1,5 @@
 /**
-ChatGPT conversation verification, goal operator, external workspace admission,
-and investigation comparison operations for the canonical AutoDev CLI.
+ChatGPT conversation verification, goal operator and investigation comparison operations for the canonical AutoDev CLI.
 */
 
 import {
@@ -9,10 +8,6 @@ import {
     chatgptGoalOperatorMutationSchema,
     chatgptGoalProbeEvidenceListSchema,
     chatgptGoalsStatusSchema,
-    EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID,
-    externalWorkspaceAdmissionInputSchema,
-    externalWorkspaceAdmissionsStatusSchema,
-    externalWorkspaceRevocationInputSchema,
     parseChatgptConversationReference,
     type SessionDiagnosticsReport,
     sessionDiagnosticsReportSchema
@@ -35,19 +30,11 @@ import {
     readGatewayOperatorGoalStatus
 } from "../mcp/chatgpt-goal-operator.ts";
 import { type ChatgptGoalOperatorAction, chatgptGoalOperatorClearReceiptSchema } from "../mcp/chatgpt-goals.ts";
-import { admitExternalWorkspace, revokeExternalWorkspace } from "../mcp/external-workspace-admission.ts";
-import { ExternalWorkspaceAdmissionError, readExternalWorkspaceState, toBindingView } from "../mcp/external-workspace-state.ts";
 import { errorMessage } from "../shared/error-message.ts";
 import { mcpGatewayDirectory } from "../shared/local-admission.ts";
 import { nativeSessionIdentity } from "../shared/native-session-observation.ts";
 import { AutoDevelopmentDiagnosticsError, resolveAutoDevelopmentCodexHome } from "./autodev-diagnostics.ts";
-import {
-    execute,
-    OPERATOR_MUTATION_MCP_ANNOTATIONS,
-    READ_ONLY_MCP_ANNOTATIONS,
-    requireOperatorActor,
-    resolveAutoDevelopmentMcpScope
-} from "./autodev-helpers.ts";
+import { execute, OPERATOR_MUTATION_MCP_ANNOTATIONS, READ_ONLY_MCP_ANNOTATIONS, resolveAutoDevelopmentMcpScope } from "./autodev-helpers.ts";
 import { registerAutoDevelopmentOperationPolicy } from "./policy-metadata.ts";
 
 const CHATGPT_GOAL_RECORD_KEY_PATTERN = /^[0-9a-f]{64}$/u;
@@ -66,17 +53,6 @@ const CHATGPT_GOAL_OPERATOR_OPERATION_NAMES = {
 const CHATGPT_CONVERSATION_VERIFICATION_ERROR_STATUSES = {
     autodev_chatgpt_verification_unavailable: 503,
     autodev_chatgpt_verification_failed: 409
-} as const;
-
-const EXTERNAL_WORKSPACE_ERROR_STATUSES = {
-    autodev_external_workspace_invalid_input: 400,
-    autodev_external_workspace_workspace_refused: 400,
-    autodev_external_workspace_already_bound: 409,
-    autodev_external_workspace_revision_mismatch: 409,
-    autodev_external_workspace_capacity_exceeded: 409,
-    autodev_external_workspace_gateway_uninstalled: 503,
-    autodev_external_workspace_store_unreadable: 503,
-    autodev_external_workspace_admissions_unavailable: 503
 } as const;
 
 const operationBooleanOptionSchema = z
@@ -271,54 +247,10 @@ function applyChatgptGoalOperatorAction(
     return readChatgptGoalStatus(environment);
 }
 
-function externalWorkspaceAdmissionsView(environment: NodeJS.ProcessEnv): z.output<typeof externalWorkspaceAdmissionsStatusSchema> {
-    const codexHome = resolveAutoDevelopmentCodexHome(environment);
-    try {
-        const state = readExternalWorkspaceState(codexHome);
-        return externalWorkspaceAdmissionsStatusSchema.parse({
-            schema: EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID,
-            revision: state.revision,
-            bindings: state.bindings.map(toBindingView),
-            pending: state.pending
-        });
-    } catch (error) {
-        if (error instanceof ExternalWorkspaceAdmissionError) throw error;
-        throw new AutoDevelopmentDiagnosticsError(
-            "autodev_external_workspace_admissions_unavailable",
-            "External workspace admission state is unavailable or invalid."
-        );
-    }
-}
-
-function requireExternalWorkspaceOperator(operatorActor: string | null | undefined): string {
-    return requireOperatorActor(operatorActor, "External workspace admission controls require an operator.");
-}
-
 function requireChatgptConversationOperator(operatorActor: string | null | undefined): void {
     if (!operatorActor?.trim()) {
         throw new AutoDevelopmentDiagnosticsError("autodev_control_api_forbidden", "ChatGPT conversation identity operations require an operator.");
     }
-}
-
-function registerExternalWorkspacePolicy<Schema extends z.ZodType>(schema: Schema): Schema {
-    return registerAutoDevelopmentOperationPolicy(schema, {
-        requiredRole: "operator",
-        maxRequestBodyBytes: 32_768,
-        audit: {
-            action: "update_external_workspace_admissions",
-            resource: () => "/control/mcp-gateway/external-workspaces",
-            changes: null,
-            failureReason: (status, errorCode) => {
-                if (errorCode === "autodev_control_api_forbidden") return "operator_required";
-                if (errorCode?.startsWith("autodev_external_workspace_")) {
-                    return errorCode.slice("autodev_external_workspace_".length);
-                }
-                return status === 400 ? "invalid_body" : "admission_apply_failed";
-            },
-            transportFailureReason: "admission_apply_failed"
-        },
-        httpErrorStatuses: EXTERNAL_WORKSPACE_ERROR_STATUSES
-    });
 }
 
 export interface ChatgptAndAdmissionOperationsContext {
@@ -467,68 +399,6 @@ export function registerChatgptAndAdmissionOperations(operations: Cli.Cli, conte
                         throw new Error("The AutoDev diagnostics API returned an invalid session report.");
                     }
                     return compareSessionInvestigations(beforeReport.data as SessionDiagnosticsReport, afterReport.data as SessionDiagnosticsReport);
-                })
-        })
-        .command("list-external-workspace-admissions", {
-            description: "Read the current external conversation workspace bindings and pending admission requests.",
-            options: z.object({}).strict(),
-            output: externalWorkspaceAdmissionsStatusSchema,
-            mcp: {
-                title: "List external workspace admissions",
-                annotations: READ_ONLY_MCP_ANNOTATIONS
-            },
-            run: ({ error }) => execute({ error }, () => externalWorkspaceAdmissionsView(environment))
-        })
-        .command("admit-external-workspace", {
-            description:
-                "Admit a verified external conversation digest to an authorized workspace. Requires an operator and the current admission revision.",
-            options: registerExternalWorkspacePolicy(externalWorkspaceAdmissionInputSchema),
-            output: externalWorkspaceAdmissionsStatusSchema,
-            mcp: operatorActor
-                ? {
-                      title: "Admit an external workspace",
-                      annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
-                  }
-                : false,
-            run: ({ options, error }) =>
-                execute({ error }, () => {
-                    const admittedBy = requireExternalWorkspaceOperator(operatorActor);
-                    const codexHome = resolveAutoDevelopmentCodexHome(environment);
-                    admitExternalWorkspace({
-                        codexHome,
-                        conversationKey: options.conversationKey,
-                        role: options.role,
-                        workspace: options.workspace,
-                        admittedBy,
-                        expectedRevision: options.expectedRevision,
-                        ...(options.rebind !== undefined && {
-                            rebind: options.rebind
-                        })
-                    });
-                    return externalWorkspaceAdmissionsView(environment);
-                })
-        })
-        .command("revoke-external-workspace", {
-            description: "Revoke an external conversation workspace binding. Requires an operator and the current admission revision.",
-            options: registerExternalWorkspacePolicy(externalWorkspaceRevocationInputSchema),
-            output: externalWorkspaceAdmissionsStatusSchema,
-            mcp: operatorActor
-                ? {
-                      title: "Revoke an external workspace",
-                      annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
-                  }
-                : false,
-            run: ({ options, error }) =>
-                execute({ error }, () => {
-                    requireExternalWorkspaceOperator(operatorActor);
-                    const codexHome = resolveAutoDevelopmentCodexHome(environment);
-                    revokeExternalWorkspace({
-                        codexHome,
-                        conversationKey: options.conversationKey,
-                        role: options.role,
-                        expectedRevision: options.expectedRevision
-                    });
-                    return externalWorkspaceAdmissionsView(environment);
                 })
         })
         .command(CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.status, {

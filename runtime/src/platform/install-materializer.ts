@@ -1,25 +1,11 @@
-import {
-    chmodSync,
-    existsSync,
-    lstatSync,
-    mkdirSync,
-    mkdtempSync,
-    readdirSync,
-    readFileSync,
-    readlinkSync,
-    rmSync,
-    statSync,
-    unlinkSync
-} from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
 import {
     ensureConsumerConfigFile,
     ensureWorkspaceCatalogFile,
-    loadEffectiveConsumerConfig,
     RuleSyncRepository,
-    updateConsumerConfig,
     writableWorkspaceCatalogFilePath
 } from "@simulatorlife/autodev-data";
 import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
@@ -1283,7 +1269,7 @@ export function materializeInstallation(options: MaterializeOptions): void {
 
 /**
 Initialize persistent consumer configuration files under `$AUTODEV_HOME/config/`
-if absent and migrate legacy discovery roots without overwriting existing settings.
+if absent, without overwriting existing settings.
 */
 export function reconcileConsumerConfigHome(options: {
     readonly home: string;
@@ -1299,24 +1285,6 @@ export function reconcileConsumerConfigHome(options: {
     };
     ensureConsumerConfigFile({ environment: consumerEnvironment, home: options.home });
     ensureWorkspaceCatalogFile(writableWorkspaceCatalogFilePath(consumerEnvironment, options.home));
-    const legacyRootsPath = path.join(options.codexHome, "mcp-gateway", "external-workspace-roots.json");
-    if (existsSync(legacyRootsPath)) {
-        try {
-            const parsedLegacy = JSON.parse(readFileSync(legacyRootsPath, "utf8")) as { roots?: unknown };
-            if (Array.isArray(parsedLegacy.roots)) {
-                const validRoots = parsedLegacy.roots.filter((value): value is string => typeof value === "string" && path.isAbsolute(value));
-                if (validRoots.length > 0) {
-                    const current = loadEffectiveConsumerConfig({ environment: consumerEnvironment, home: options.home });
-                    const merged = Array.from(new Set([...current.discovery.roots, ...validRoots]));
-                    if (merged.length > current.discovery.roots.length) {
-                        updateConsumerConfig({ discovery: { roots: merged } }, { environment: consumerEnvironment, home: options.home });
-                    }
-                }
-            }
-        } catch {
-            // Preserve invalid legacy roots files untouched; discovery reads valid config.
-        }
-    }
 }
 
 /**

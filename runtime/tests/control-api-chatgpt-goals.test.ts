@@ -22,7 +22,6 @@ import { applyGatewayOperatorGoalAction, listGatewayOperatorGoals } from "../src
 import { createGoalProbePermits, GOAL_UI_URI } from "../src/mcp/chatgpt-goal-ui.ts";
 import { chatgptGoalSetInputSchema, createChatgptGoalStore } from "../src/mcp/chatgpt-goals.ts";
 import { commandWorkspaceKey } from "../src/mcp/commands-execution.ts";
-import { admitExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
 import { ensureLocalAdmission, gatewayXacpxCoordinatorSession } from "../src/mcp/gateway-admission.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { autodevRunDirectory } from "../src/shared/autodev-home.ts";
@@ -30,6 +29,7 @@ import { mcpGatewayDirectory } from "../src/shared/local-admission.ts";
 import { openXacpxCoordinatorJournal, xacpxCoordinatorJournalDirectory } from "../src/xacpx/coordinator-journal.ts";
 import { createWorkspaceLeaseFixture } from "./support/command-workspace-lease.ts";
 import { installControlApiCredential } from "./support/control-api-harness.ts";
+import { selectFixtureWorkspace } from "./support/external-workspace-store.ts";
 
 const GOAL_TITLE_COLLATOR = new Intl.Collator();
 
@@ -677,10 +677,9 @@ test("goal delegation exposes exact-session task metadata from the Router journa
     mkdirSync(unrelated);
     ensureLocalAdmission(codexHome);
     const scope = { conversationKey: "0123456789abcdef01234567", role: "orchestrator", workspace };
-    const admission = { codexHome, admittedBy: LOCAL_CONTROL_API_ACTOR };
-    const { binding } = admitExternalWorkspace({ ...admission, ...scope });
-    const { binding: other } = admitExternalWorkspace({
-        ...admission,
+    const binding = selectFixtureWorkspace({ codexHome, ...scope });
+    const other = selectFixtureWorkspace({
+        codexHome,
         ...scope,
         conversationKey: "abcdef0123456789abcdef01"
     });
@@ -931,7 +930,7 @@ test("goal delegation exposes exact-session task metadata from the Router journa
             const resumed = await resume();
             assert.equal(resumed.status, 200);
             assert.partialDeepStrictEqual(await read(), { status: "open", revision: observed.revision + 1 });
-            admitExternalWorkspace({ ...admission, ...scope, workspace: otherWorkspace, rebind: true });
+            selectFixtureWorkspace({ codexHome, ...scope, workspace: otherWorkspace, change: true });
             assert.partialDeepStrictEqual(await read(), {
                 orphaned: true,
                 delegatedWork: null,
@@ -955,9 +954,8 @@ test("operator clear waits for pending nested Commands and archives invalidated 
     const nested = path.join(workspace, "command-workspace");
     mkdirSync(nested, { recursive: true });
     ensureLocalAdmission(codexHome);
-    const { binding } = admitExternalWorkspace({
+    const binding = selectFixtureWorkspace({
         codexHome,
-        admittedBy: LOCAL_CONTROL_API_ACTOR,
         conversationKey: "0123456789abcdef01234567",
         role: "orchestrator",
         workspace

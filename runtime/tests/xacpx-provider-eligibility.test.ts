@@ -14,7 +14,6 @@ import { delegatedRoleEligibilitySchema } from "@simulatorlife/autodev-core";
 
 import { chatgptSupergatewayEnvironment } from "../src/config/render-chatgpt-supergateway.ts";
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
-import { admitExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
 import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { resolveMcpCommand } from "../src/mcp/launcher.ts";
 import { roleContract } from "../src/shared/execution-contract.ts";
@@ -23,6 +22,7 @@ import { isReadOnlyXacpxRpc, orchestrationCoordinatorSession } from "../src/shar
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { withXacpxLaunchEnvironment } from "../src/xacpx/mcp-launch-environment.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
+import { selectFixtureWorkspace } from "./support/external-workspace-store.ts";
 import { createScriptedAcpManager, createSeededRoutingPolicy, rpcOk, sendIpc } from "./support/xacpx-ipc.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -175,9 +175,9 @@ test(
 test("hosted XACPX observations preserve typed failure and recover the same task without replay", { timeout: 90_000 }, async (t) => {
     const root = realpathSync(createShortTemporaryDirectory("ader-", DAEMON_SOCKET_RESERVED_BYTES));
     const home = path.join(root, "home");
-    const workspace = path.join(root, "project");
+    const workspace = path.join(home, "project");
     const codexHome = path.join(home, ".codex");
-    mkdirSync(workspace);
+    mkdirSync(path.join(workspace, ".git"), { recursive: true });
     mkdirSync(codexHome, { recursive: true });
     const ownerSocket = path.join(root, "owner.sock");
     const frontendSocket = path.join(root, "frontend.sock");
@@ -256,13 +256,11 @@ test("hosted XACPX observations preserve typed failure and recover the same task
     const client = new Client({ name: "eligibility-hosted-test", version: "1" });
     try {
         ensureLocalAdmission(codexHome);
-        admitExternalWorkspace({
+        selectFixtureWorkspace({
             codexHome,
-            env: { HOME: home, CODEX_HOME: codexHome },
             conversationKey: createHash("sha256").update(conversation).digest("hex").slice(0, 24),
             role: "orchestrator",
-            workspace,
-            admittedBy: "integration-test"
+            workspace
         });
         const runtimeSource = path.join(REPO_ROOT, "runtime", "src");
         const admission = createGatewayAdmission({

@@ -15,7 +15,6 @@ import { connectCommandsServiceBackend, type ConnectPooledTransportHost, type Po
 import { hostedNativeRequestId } from "../src/mcp/command-task-store.ts";
 import { resolveCommandsScope } from "../src/mcp/commands-main.ts";
 import { issueCommandsServiceGrantToken, startRuntimeCommandsService } from "../src/mcp/commands-service.ts";
-import { admitExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
 import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { type DurableHostedCommandEntry, HostedCommandIndex } from "../src/mcp/hosted-command-index.ts";
 import { CHATGPT_CONVERSATION_META_KEY, issueSessionGrant, newGrantSession, SESSION_GRANT_META_KEY } from "../src/mcp/session-grant.ts";
@@ -30,6 +29,7 @@ import {
     fixtureOriginAuthority,
     fixtureOriginContext
 } from "./support/commands-service-process-fixture.ts";
+import { selectFixtureWorkspace } from "./support/external-workspace-store.ts";
 
 interface JsonRecord {
     readonly [key: string]: unknown;
@@ -536,13 +536,11 @@ async function createWarmScriptHarness(t: TestContext, prefix: string, options: 
     const meta = { [CHATGPT_CONVERSATION_META_KEY]: sessionToken };
     const conversationKey = createHash("sha256").update(sessionToken).digest("hex").slice(0, 24);
     for (const role of ["orchestrator", "worker"]) {
-        admitExternalWorkspace({
+        selectFixtureWorkspace({
             codexHome,
-            env: environment,
             conversationKey,
             role,
-            workspace,
-            admittedBy: "operator"
+            workspace
         });
     }
 

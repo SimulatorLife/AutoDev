@@ -10,9 +10,9 @@ import { fileURLToPath } from "node:url";
 import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js";
 
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
-import { admitExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
 import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { resolveMcpCommand } from "../src/mcp/launcher.ts";
+import { selectFixtureWorkspace } from "./support/external-workspace-store.ts";
 import { readJsonRpcReply } from "./support/json-rpc-reply.ts";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -74,7 +74,7 @@ for (const mode of ["drop", "late"] as const)
         const home = realpathSync(root.path);
         const workspace = path.join(home, "workspace");
         const codexHome = path.join(home, ".codex");
-        mkdirSync(workspace);
+        mkdirSync(path.join(workspace, ".git"), { recursive: true });
         mkdirSync(codexHome);
         const target = path.join(workspace, "test.txt");
         const marker = path.join(home, "native-receipts");
@@ -85,13 +85,11 @@ for (const mode of ["drop", "late"] as const)
 
         const conversation = "filesystem-mutation-reply-fixture";
         ensureLocalAdmission(codexHome);
-        admitExternalWorkspace({
+        selectFixtureWorkspace({
             codexHome,
-            env: { HOME: home, CODEX_HOME: codexHome },
             conversationKey: createHash("sha256").update(conversation).digest("hex").slice(0, 24),
             role: "orchestrator",
-            workspace,
-            admittedBy: "integration-test"
+            workspace
         });
         const native = resolveMcpCommand("filesystem");
         const admission = createGatewayAdmission({

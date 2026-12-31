@@ -112,14 +112,14 @@ test("large goal collections render one bounded page and retain access to every 
     const secondPageHtml = renderToStaticMarkup(
         React.createElement(ChatgptGoalsPanel, {
             goals: { ...STATUS, goals },
-            pageOffsets: { goalOffset: 10, bindingOffset: 20, pendingOffset: 10 }
+            pageOffset: 10
         })
     );
     const secondGoalKey = goals[10]!.recordKey;
     const firstGoalKey = goals[0]!.recordKey;
     assert.match(secondPageHtml, new RegExp(`data-chatgpt-goal="${secondGoalKey}"`, "u"));
     assert.doesNotMatch(secondPageHtml, new RegExp(`data-chatgpt-goal="${firstGoalKey}"`, "u"));
-    assert.ok(secondPageHtml.includes(`href="/mcps?goalOffset=20&amp;bindingOffset=20&amp;pendingOffset=10"`));
+    assert.ok(secondPageHtml.includes('href="/mcps?goalOffset=20"'));
 });
 
 test("ChatgptGoalsPanel exposes the observed provider wait and retry deadline", () => {

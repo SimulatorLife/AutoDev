@@ -12,7 +12,6 @@ import { identifyProject } from "@simulatorlife/autodev-data/workspaces";
 
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { probeSupergateway } from "../src/mcp/chatgpt-supergateway-probe.ts";
-import { admitExternalWorkspace, revokeExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
 import { createGatewayAdmission, ensureLocalAdmission, gatewayXacpxCoordinatorSession, localSurfaceUrl } from "../src/mcp/gateway-admission.ts";
 import { withGrant } from "../src/mcp/gateway-client.ts";
 import {
@@ -34,9 +33,19 @@ import { localAdmissionPaths, mcpGatewayLogsDirectory, readLocalAdmission } from
 import { chatgptConversationDigest } from "../src/shared/native-session-observation.ts";
 import { readScopedTaskEvidence, SCOPED_TASK_EVIDENCE_ENV } from "../src/shared/scoped-task-evidence.ts";
 import { openXacpxCoordinatorJournal, xacpxCoordinatorJournalDirectory } from "../src/xacpx/coordinator-journal.ts";
+import { selectFixtureWorkspace } from "./support/external-workspace-store.ts";
 import { assertJsonRpcError, readJsonRpcReply } from "./support/json-rpc-reply.ts";
 
 const SECRET = "test-admission-secret";
+
+/**
+A second eligible project in one fixture home.
+*/
+function otherProject(home: string): string {
+    const project = path.join(home, "other-project");
+    mkdirSync(path.join(project, ".git"), { recursive: true });
+    return project;
+}
 
 test.before(async () => {
     await shutdownTelemetryForTest();
@@ -161,13 +170,11 @@ test("Gateway provisions scoped task evidence only for the exact authenticated e
     });
     const role = "orchestrator";
     const conversationKey = "a".repeat(24);
-    const { binding } = admitExternalWorkspace({
+    const binding = selectFixtureWorkspace({
         codexHome,
-        env: { HOME: home, CODEX_HOME: codexHome },
         conversationKey,
         role,
-        workspace: repository,
-        admittedBy: "operator"
+        workspace: repository
     });
     const read = (session: string | undefined, surface: "local" | "external") =>
         readScopedTaskEvidence(admission.provision("autodev", role, repository, session, surface).env ?? {});
@@ -185,7 +192,7 @@ test("Gateway provisions scoped task evidence only for the exact authenticated e
     assert.equal(readScopedTaskEvidence({ ...environment, AUTODEV_MCP_WORKSPACE: home }), null);
     assert.equal(readScopedTaskEvidence({ ...environment, AUTODEV_XACPX_COORDINATOR_SESSION: "foreign" }), null);
     assert.equal(readScopedTaskEvidence({ ...environment, [SCOPED_TASK_EVIDENCE_ENV]: "{malformed" }), null);
-    revokeExternalWorkspace({ codexHome, conversationKey, role });
+    selectFixtureWorkspace({ codexHome, conversationKey, role, workspace: otherProject(home), change: true });
     assert.equal(read(binding.session, "external"), null);
 });
 
@@ -196,7 +203,7 @@ test("every generated session can be observed and attributed", () => {
     }
 });
 
-test("Gateway routes a real MCP task lookup to its own binding and refuses revoked scope", async () => {
+test("Gateway routes a real MCP task lookup to its own binding and refuses a scope it left", async () => {
     using temporary = mkdtempDisposableSync(path.join(tmpdir(), "autodev-task-evidence-gateway-"));
     const home = realpathSync(temporary.path);
     const repository = path.join(home, "AutoDev");
@@ -218,13 +225,11 @@ test("Gateway routes a real MCP task lookup to its own binding and refuses revok
     const taskIds = ["task-fc1d24ba-803", "task-fc1d24ba-804"];
     for (const [index, identity] of identities.entries()) {
         const conversationKey = chatgptConversationDigest(identity);
-        const { binding } = admitExternalWorkspace({
+        const binding = selectFixtureWorkspace({
             codexHome,
-            env: { HOME: home, CODEX_HOME: codexHome },
             conversationKey,
             role,
-            workspace: repository,
-            admittedBy: "operator"
+            workspace: repository
         });
         const session = gatewayXacpxCoordinatorSession("external", role, repository, binding.session);
         const journal = openXacpxCoordinatorJournal(xacpxCoordinatorJournalDirectory(codexHome), session, repository);
@@ -316,9 +321,15 @@ test("Gateway routes a real MCP task lookup to its own binding and refuses revok
         assert.doesNotMatch(JSON.stringify(foreign), /shared-worker/u);
         const second = await lookup(identities[1]!, taskIds[1]!);
         assert.partialDeepStrictEqual(parseLookup(second), { status: "resolved", task: { taskId: taskIds[1] } });
-        revokeExternalWorkspace({ codexHome, conversationKey: chatgptConversationDigest(identities[0]!), role });
-        const revoked = await lookup(identities[0]!, taskIds[0]!);
-        assertJsonRpcError(revoked, /not authorized/u);
+        selectFixtureWorkspace({
+            codexHome,
+            conversationKey: chatgptConversationDigest(identities[0]!),
+            role,
+            workspace: otherProject(home),
+            change: true
+        });
+        const left = await lookup(identities[0]!, taskIds[0]!);
+        assertJsonRpcError(left, /restricted to the AutoDev repository workspace/u);
     } finally {
         await pool.close();
     }

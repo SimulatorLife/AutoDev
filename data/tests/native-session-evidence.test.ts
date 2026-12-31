@@ -169,8 +169,7 @@ test("ChatGPT native session joins verified external workspace bindings and dele
                     workspaceLabel: "AutoDev",
                     session: bindingSession,
                     admittedAt: "2026-12-07T15:36:14.048Z",
-                    expiresAt: "2026-12-08T03:36:14.048Z",
-                    admittedBy: "gateway:self-service"
+                    expiresAt: "2026-12-08T03:36:14.048Z"
                 }
             ],
             pending: [],
@@ -355,8 +354,7 @@ test("ChatGPT diagnostics retain sessions beyond 1 MiB logs, preserve workspace 
                     session: sessionB,
                     grant: "opaque-grant",
                     admittedAt: "2026-12-07T15:10:00.000Z",
-                    expiresAt: "2026-12-08T15:10:00.000Z",
-                    admittedBy: "gateway:self-service"
+                    expiresAt: "2026-12-08T15:10:00.000Z"
                 }
             ],
             history: [
@@ -368,8 +366,7 @@ test("ChatGPT diagnostics retain sessions beyond 1 MiB logs, preserve workspace 
                     workspaceLabel: "ProjectA",
                     session: sessionA,
                     admittedAt: "2026-12-07T15:00:00.000Z",
-                    endedAt: "2026-12-07T15:10:00.000Z",
-                    endReason: "rebound"
+                    endedAt: "2026-12-07T15:10:00.000Z"
                 }
             ],
             pending: [],

@@ -42,7 +42,6 @@ export const EXECUTION_PARITY_FIXTURE_GROUPS: Readonly<Record<string, readonly s
         CONTROL_API_WORKSPACE_CATALOG_REMOVE_OPERATION_NAME,
         "update-workspace-catalog-entry"
     ],
-    "external workspace admission": ["list-external-workspace-admissions", "admit-external-workspace", "revoke-external-workspace"],
     "conversation aliases": ["list-chatgpt-conversation-aliases", "begin-chatgpt-conversation-verification", "get-chatgpt-conversation-lookup"],
     "global goals": [
         "get-chatgpt-goal-status",

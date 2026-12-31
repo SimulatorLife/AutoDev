@@ -475,7 +475,7 @@ export function renderChatgptBackendPoolConfig(
         for (const entry of resolved) {
             (shared.servers[entry.name] ??= {})[role] = chatgptPoolServerKey(role, entry.name);
             // Every workspace-dependent external backend is provisioned dynamically
-            // from an operator-authorized conversation grant, never from the static
+            // from the conversation's own workspace grant, never from the static
             // install-time workspace. Remote servers have no workspace and stay shared.
             servers[chatgptPoolServerKey(role, entry.name)] =
                 entry.poolSpec.kind === "stdio"

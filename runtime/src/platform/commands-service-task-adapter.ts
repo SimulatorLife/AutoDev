@@ -315,7 +315,7 @@ function verifyTransportOrigin(options: {
             now: currentTime
         });
         if (!resolved) {
-            throw new Error("External conversation workspace binding is unavailable, expired, or revoked.");
+            throw new Error("External conversation workspace binding is unavailable or expired.");
         }
         if (resolved.claims.role !== binding.role || resolved.claims.workspace !== canonicalWorkspace) {
             throw new Error("External conversation workspace binding does not match the trusted caller binding.");

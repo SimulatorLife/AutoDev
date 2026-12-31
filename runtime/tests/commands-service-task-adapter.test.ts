@@ -23,7 +23,6 @@ import {
     OPERATOR_ORIGIN_MAX_LIFETIME_MS
 } from "../src/mcp/commands-service-origin.ts";
 import { CommandsServiceClientTransport } from "../src/mcp/commands-service-transport.ts";
-import { admitExternalWorkspaceLocked, revokeExternalWorkspaceLocked } from "../src/mcp/external-workspace-state.ts";
 import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { issueSessionGrant, SESSION_GRANT_META_KEY } from "../src/mcp/session-grant.ts";
 import { COMMANDS_SERVICE_HOST_LABEL, type CommandsServiceHostState } from "../src/platform/commands-service-host.ts";
@@ -36,6 +35,7 @@ import {
 import { readLocalAdmission } from "../src/shared/local-admission.ts";
 import { chatgptConversationDigest } from "../src/shared/native-session-observation.ts";
 import { createShortTemporaryDirectory } from "../src/shared/short-temporary-directory.ts";
+import { selectFixtureWorkspace } from "./support/external-workspace-store.ts";
 
 const SERVICE_SECRET = "a".repeat(64);
 const CATALOGUE_DIGEST = "sha256:" + "b".repeat(64);
@@ -58,9 +58,9 @@ function createFixtureEnvironment(): FixtureEnvironment {
     const home = path.join(root, "home");
     const codexHome = path.join(root, "codex");
     const repositoryRoot = path.join(root, "repo");
-    const workspace = path.join(root, "workspace");
-    const secondWorkspace = path.join(root, "workspace-two");
-    for (const directory of [home, codexHome, repositoryRoot, workspace, secondWorkspace]) {
+    const workspace = path.join(home, "workspace");
+    const secondWorkspace = path.join(home, "workspace-two");
+    for (const directory of [codexHome, repositoryRoot, path.join(workspace, ".git"), path.join(secondWorkspace, ".git")]) {
         mkdirSync(directory, { recursive: true, mode: 0o700 });
     }
     ensureLocalAdmission(codexHome);
@@ -1042,17 +1042,15 @@ test("forTransportContext fails closed on forged, expired, foreign, or conflicti
                 metadata: { "openai/session": "unadmitted-conversation" }
             })
             .list(),
-        /unavailable, expired, or revoked/u
+        /unavailable or expired/u
     );
 
     // Admitted external binding for a different workspace fails closed.
-    admitExternalWorkspaceLocked({
+    selectFixtureWorkspace({
         codexHome: fixture.codexHome,
-        env: { HOME: fixture.home, CODEX_HOME: fixture.codexHome },
         conversationKey: chatgptConversationDigest("conv-other-workspace"),
         role: "worker",
-        workspace: fixture.secondWorkspace,
-        admittedBy: "fixture-operator"
+        workspace: fixture.secondWorkspace
     });
     await assert.rejects(
         adapter
@@ -1247,26 +1245,22 @@ test(
         assert.deepEqual((await operatorLifecycle.list()).tasks, []);
         await assert.rejects(operatorLifecycle.get(localQuick.task.taskId), /not found/u);
 
-        // 2. Live external ChatGPT owner creates a task; forTransportContext rejoins via "openai/session" and fails closed on revocation.
+        // 2. Live external ChatGPT owner creates a task; forTransportContext rejoins via "openai/session" and fails closed once the owner changes workspace.
         const conversationOne = "chatgpt-conv-1";
         const conversationTwo = "chatgpt-conv-2";
         const conversationOneKey = chatgptConversationDigest(conversationOne);
         const conversationTwoKey = chatgptConversationDigest(conversationTwo);
-        const bindingOne = admitExternalWorkspaceLocked({
+        const bindingOne = selectFixtureWorkspace({
             codexHome: fixture.codexHome,
-            env: { HOME: fixture.home, CODEX_HOME: fixture.codexHome },
             conversationKey: conversationOneKey,
             role: "worker",
-            workspace: fixture.workspace,
-            admittedBy: "fixture-operator"
-        }).binding;
-        admitExternalWorkspaceLocked({
+            workspace: fixture.workspace
+        });
+        selectFixtureWorkspace({
             codexHome: fixture.codexHome,
-            env: { HOME: fixture.home, CODEX_HOME: fixture.codexHome },
             conversationKey: conversationTwoKey,
             role: "worker",
-            workspace: fixture.workspace,
-            admittedBy: "fixture-operator"
+            workspace: fixture.workspace
         });
 
         const externalToken = issueCommandsServiceGrantToken(
@@ -1320,11 +1314,14 @@ test(
         assert.deepEqual((await foreignExternalLifecycle.list()).tasks, []);
         await assert.rejects(foreignExternalLifecycle.get(externalQuick.task.taskId), /not found/u);
 
-        // Revoking the external binding fails closed on the next call (never falls back to operator).
-        assert.equal(
-            revokeExternalWorkspaceLocked({ codexHome: fixture.codexHome, conversationKey: conversationOneKey, role: "worker" }).revoked,
-            true
-        );
-        await assert.rejects(externalLifecycle.list(), /unavailable, expired, or revoked/u);
+        // Leaving the workspace fails closed on the next call (never falls back to operator).
+        selectFixtureWorkspace({
+            codexHome: fixture.codexHome,
+            conversationKey: conversationOneKey,
+            role: "worker",
+            workspace: fixture.secondWorkspace,
+            change: true
+        });
+        await assert.rejects(externalLifecycle.list(), /does not match the trusted caller binding/u);
     }
 );

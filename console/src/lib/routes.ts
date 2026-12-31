@@ -83,26 +83,10 @@ export function mcpToolPath(server: string, tool: string): string {
 }
 
 /**
-Canonical MCP resource route and independent list pagination state.
+Canonical MCP resource route and its goal list's pagination state.
 */
 const MCPS_PATH = "/mcps";
 export const MCPS_LIST_PAGE_SIZE = 10;
-
-export interface McpsListOffsets {
-    readonly goalOffset: number;
-    readonly bindingOffset: number;
-    readonly pendingOffset: number;
-}
-
-export type McpsListOffsetKey = keyof McpsListOffsets;
-
-export const DEFAULT_MCPS_LIST_OFFSETS: McpsListOffsets = {
-    goalOffset: 0,
-    bindingOffset: 0,
-    pendingOffset: 0
-};
-
-const MCPS_LIST_OFFSET_KEYS: readonly McpsListOffsetKey[] = ["goalOffset", "bindingOffset", "pendingOffset"];
 
 /**
 Resolve a page offset from URL state, snapping it to an available page.
@@ -116,18 +100,11 @@ export function resolveMcpsListOffset(value: string | string[] | undefined, tota
 }
 
 /**
-Build an MCP list URL while retaining the other collection positions.
+Build the MCPs URL that opens the goal list at a page offset.
 */
-export function mcpsListHref(offsets: McpsListOffsets, key: McpsListOffsetKey, offset: number): string {
-    const parameters = new URLSearchParams();
-    for (const offsetKey of MCPS_LIST_OFFSET_KEYS) {
-        const requested = offsetKey === key ? offset : offsets[offsetKey];
-        if (requested > 0) {
-            parameters.set(offsetKey, String(Math.floor(requested / MCPS_LIST_PAGE_SIZE) * MCPS_LIST_PAGE_SIZE));
-        }
-    }
-    const query = parameters.toString();
-    return query.length === 0 ? MCPS_PATH : `${MCPS_PATH}?${query}`;
+export function mcpsGoalsHref(offset: number): string {
+    const page = Math.floor(offset / MCPS_LIST_PAGE_SIZE) * MCPS_LIST_PAGE_SIZE;
+    return page > 0 ? `${MCPS_PATH}?goalOffset=${String(page)}` : MCPS_PATH;
 }
 
 /**

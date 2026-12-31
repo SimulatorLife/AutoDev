@@ -18,7 +18,7 @@ import {
     verifyChatgptConversation
 } from "../src/mcp/chatgpt-conversation-aliases.ts";
 import { createChatgptGoalStore } from "../src/mcp/chatgpt-goals.ts";
-import { admitExternalWorkspaceLocked, readExternalWorkspaceState, revokeExternalWorkspaceLocked } from "../src/mcp/external-workspace-state.ts";
+import { readExternalWorkspaceState } from "../src/mcp/external-workspace-state.ts";
 import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import type { WorkspaceControl } from "../src/mcp/workspace-control.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
@@ -26,6 +26,7 @@ import type { WorkspaceGoalOperationsContext } from "../src/operations/workspace
 import { mcpGatewayDirectory } from "../src/shared/local-admission.ts";
 import { chatgptConversationDigest } from "../src/shared/native-session-observation.ts";
 import { installControlApiCredential, makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { selectFixtureWorkspace } from "./support/external-workspace-store.ts";
 import { callIncurMcpTool } from "./support/incur-mcp-client.ts";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -328,7 +329,7 @@ test("alias resolver detects conflicting identities (same UUID to two digests, o
     }
 });
 
-test("workspace switch and revocation archive prior bindings in external-workspaces.json history without retaining grants", () => {
+test("a workspace switch keeps the binding it ended, without its grant", () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-external-ws-history-"));
     const codexHome = path.join(root.path, ".codex");
     const wsA = path.join(root.path, "ProjectA");
@@ -339,49 +340,31 @@ test("workspace switch and revocation archive prior bindings in external-workspa
     ensureLocalAdmission(codexHome);
 
     const key = chatgptConversationDigest("switch-workspaces-conv");
-    const environment = { HOME: root.path, CODEX_HOME: codexHome };
-    const first = admitExternalWorkspaceLocked({
+    const first = selectFixtureWorkspace({
         codexHome,
-        env: environment,
         conversationKey: key,
         role: "orchestrator",
         workspace: wsA,
-        admittedBy: "operator",
         now: Date.parse("2026-12-07T10:00:00.000Z")
     });
-    const second = admitExternalWorkspaceLocked({
+    const second = selectFixtureWorkspace({
         codexHome,
-        env: environment,
         conversationKey: key,
         role: "orchestrator",
         workspace: wsB,
-        admittedBy: "operator",
-        rebind: true,
+        change: true,
         now: Date.parse("2026-12-07T10:05:00.000Z")
     });
-    assert.equal(second.rebound, true);
-    assert.notEqual(first.binding.session, second.binding.session);
+    assert.notEqual(first.session, second.session);
 
-    const afterSwitch = readExternalWorkspaceState(codexHome, Date.parse("2026-12-07T10:06:00.000Z"));
+    const afterSwitch = readExternalWorkspaceState(codexHome);
     assert.equal(afterSwitch.bindings.length, 1);
     assert.equal(afterSwitch.bindings[0]?.workspaceLabel, "ProjectB");
     assert.equal(afterSwitch.history.length, 1);
     assert.equal(afterSwitch.history[0]?.workspaceLabel, "ProjectA");
-    assert.equal(afterSwitch.history[0]?.session, first.binding.session);
-    assert.equal(afterSwitch.history[0]?.endReason, "rebound");
+    assert.equal(afterSwitch.history[0]?.session, first.session);
+    assert.equal(afterSwitch.history[0]?.endedAt, "2026-12-07T10:05:00.000Z");
     assert.equal("grant" in (afterSwitch.history[0] as Record<string, unknown>), false);
-
-    revokeExternalWorkspaceLocked({
-        codexHome,
-        conversationKey: key,
-        role: "orchestrator",
-        now: Date.parse("2026-12-07T10:10:00.000Z")
-    });
-    const afterRevoke = readExternalWorkspaceState(codexHome, Date.parse("2026-12-07T10:11:00.000Z"));
-    assert.equal(afterRevoke.bindings.length, 0);
-    assert.equal(afterRevoke.history.length, 2);
-    assert.equal(afterRevoke.history[1]?.workspaceLabel, "ProjectB");
-    assert.equal(afterRevoke.history[1]?.endReason, "revoked");
 });
 
 test("conversation verification returns one canonical result through CLI, MCP, and authenticated HTTP", async () => {

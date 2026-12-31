@@ -202,12 +202,6 @@ export {
     controlApiMcpServerRowSchema,
     type ControlApiMcpsResponse,
     controlApiMcpsResponseSchema,
-    EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH,
-    EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID,
-    externalWorkspaceAdmissionInputSchema,
-    externalWorkspaceAdmissionsStatusSchema,
-    externalWorkspaceBindingViewSchema,
-    externalWorkspaceRevocationInputSchema,
     MAX_MCP_IN_FLIGHT_SCOPES,
     MAX_NATIVE_TASK_SCOPES,
     type McpInFlight,
@@ -223,8 +217,7 @@ export {
     nativeTaskScopeSchema,
     nativeTaskScopesSchema,
     type NativeTaskStatus,
-    nativeTaskStatusSchema,
-    pendingExternalWorkspaceRequestSchema
+    nativeTaskStatusSchema
 } from "./mcps.ts";
 export {
     CONTROL_API_MODEL_ENABLEMENT_MODEL_ID_PATTERN,

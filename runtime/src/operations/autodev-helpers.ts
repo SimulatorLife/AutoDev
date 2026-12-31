@@ -7,7 +7,6 @@ import { realpathSync } from "node:fs";
 
 import { asRecord } from "@simulatorlife/autodev-core";
 
-import { ExternalWorkspaceAdmissionError } from "../mcp/external-workspace-state.ts";
 import { errorMessage } from "../shared/error-message.ts";
 import { ProviderRoutingMutationError } from "../shared/provider-routing-contract.ts";
 import { AutoDevelopmentDiagnosticsError } from "./autodev-diagnostics.ts";
@@ -105,9 +104,7 @@ export async function execute<T>(context: OperationErrorContext, operation: () =
             code:
                 error instanceof ProviderRoutingMutationError || error instanceof AutoDevelopmentDiagnosticsError
                     ? error.code
-                    : error instanceof ExternalWorkspaceAdmissionError
-                      ? `autodev_external_workspace_${error.code}`
-                      : "autodev_operation_failed",
+                    : "autodev_operation_failed",
             message: errorMessage(error)
         });
     }

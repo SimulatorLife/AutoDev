@@ -175,10 +175,6 @@ import {
     controlApiWorkspacesResponseSchema,
     type DelegatedTaskLookup,
     delegatedTaskLookupSchema,
-    EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID,
-    type ExternalWorkspaceAdmissionMutation,
-    type ExternalWorkspaceAdmissionsStatus,
-    externalWorkspaceAdmissionsStatusSchema,
     isChatgptConversationLookup,
     isSessionChangeAttributionReport,
     isSessionDiagnosticsReport,
@@ -2540,60 +2536,6 @@ export async function updateChatgptTunnel(
     const parsed = chatgptTunnelStatusSchema.safeParse(result.data);
     if (!parsed.success) return invalidResponse("ChatgptTunnel", CHATGPT_TUNNEL_SCHEMA_ID);
     return { kind: "ok", data: parsed.data };
-}
-
-function parseExternalWorkspaceAdmissionsResponse(result: ControlApiResult<unknown>): ControlApiResult<ExternalWorkspaceAdmissionsStatus> {
-    if (result.kind !== "ok") return result;
-    const parsed = externalWorkspaceAdmissionsStatusSchema.safeParse(result.data);
-    if (!parsed.success) {
-        return invalidResponse("ExternalWorkspaceAdmissions", EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID);
-    }
-    return { kind: "ok", data: parsed.data };
-}
-
-export async function fetchExternalWorkspaceAdmissions(
-    config: ControlApiConfig,
-    options?: FetchControlApiOptions
-): Promise<ControlApiResult<ExternalWorkspaceAdmissionsStatus>> {
-    return parseExternalWorkspaceAdmissionsResponse(
-        await fetchIncurOperation((client, signal) => client.GET("/list-external-workspace-admissions", { signal }), config, options ?? {})
-    );
-}
-
-/**
-Send an operator mutation through the canonical Incur operation.
-*/
-export async function changeExternalWorkspaceAdmission(
-    mutation: ExternalWorkspaceAdmissionMutation,
-    config: ControlApiConfig,
-    options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ExternalWorkspaceAdmissionsStatus>> {
-    return parseExternalWorkspaceAdmissionsResponse(
-        await fetchIncurOperation(
-            (client, signal) =>
-                mutation.action === "admit"
-                    ? client.POST("/admit-external-workspace", {
-                          body: {
-                              expectedRevision: mutation.expectedRevision,
-                              conversationKey: mutation.conversationKey,
-                              role: mutation.role,
-                              workspace: mutation.workspace,
-                              ...(mutation.rebind !== undefined && { rebind: mutation.rebind })
-                          },
-                          signal
-                      })
-                    : client.POST("/revoke-external-workspace", {
-                          body: {
-                              expectedRevision: mutation.expectedRevision,
-                              conversationKey: mutation.conversationKey,
-                              role: mutation.role
-                          },
-                          signal
-                      }),
-            config,
-            { ...options, maxRetries: 0 }
-        )
-    );
 }
 
 /**

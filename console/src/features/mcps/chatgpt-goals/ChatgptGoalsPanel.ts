@@ -27,12 +27,12 @@ import {
 } from "../../../components/status/StatusBadge.ts";
 import { InstantDisplay } from "../../../components/ui/InstantDisplay.ts";
 import { ACTION_LINK_CLASS, MONO_META_CLASS, MUTED_BODY_CLASS } from "../../../components/ui/text-classes.ts";
-import { agentDetailHref, DEFAULT_MCPS_LIST_OFFSETS, MCPS_LIST_PAGE_SIZE, mcpsListHref, type McpsListOffsets } from "../../../lib/routes.ts";
+import { agentDetailHref, MCPS_LIST_PAGE_SIZE, mcpsGoalsHref } from "../../../lib/routes.ts";
 import { ChatgptGoalHistory } from "./ChatgptGoalHistory.ts";
 
 export interface ChatgptGoalsPanelProperties {
     readonly goals: ChatgptGoalsStatus | null;
-    readonly pageOffsets?: McpsListOffsets;
+    readonly pageOffset?: number;
 }
 
 const ACTION = "/api/mcp-gateway/goals";
@@ -628,7 +628,7 @@ function diagnosticReceipts(probes: ChatgptGoalsStatus["diagnosticProbes"]): Rea
     );
 }
 
-function goalsBody(goals: ChatgptGoalsStatus, pageOffsets: McpsListOffsets): React.ReactElement {
+function goalsBody(goals: ChatgptGoalsStatus, pageOffset: number): React.ReactElement {
     const widgetStatus = goals.userConfirmedContinuationTransport;
     const widgetText =
         widgetStatus === "configured"
@@ -643,7 +643,7 @@ function goalsBody(goals: ChatgptGoalsStatus, pageOffsets: McpsListOffsets): Rea
         React.createElement(DetailValue, { label: "User-confirmed continuation transport" }, widgetText)
     );
     const page = {
-        offset: pageOffsets.goalOffset,
+        offset: pageOffset,
         limit: MCPS_LIST_PAGE_SIZE,
         total: goals.goals.length
     };
@@ -662,7 +662,7 @@ function goalsBody(goals: ChatgptGoalsStatus, pageOffsets: McpsListOffsets): Rea
         React.createElement(Pagination, {
             label: "ChatGPT goals",
             ...page,
-            hrefForOffset: (offset: number) => mcpsListHref(pageOffsets, "goalOffset", offset)
+            hrefForOffset: mcpsGoalsHref
         })
     );
 }
@@ -671,7 +671,7 @@ export function ChatgptGoalDetail({ goal }: { readonly goal: ChatgptGoalOperator
     return goalCard(goal, true);
 }
 
-export function ChatgptGoalsPanel({ goals, pageOffsets = DEFAULT_MCPS_LIST_OFFSETS }: ChatgptGoalsPanelProperties): React.JSX.Element {
+export function ChatgptGoalsPanel({ goals, pageOffset = 0 }: ChatgptGoalsPanelProperties): React.JSX.Element {
     const verdict = panelStatus(goals);
     const header = React.createElement(
         "div",
@@ -694,7 +694,7 @@ export function ChatgptGoalsPanel({ goals, pageOffsets = DEFAULT_MCPS_LIST_OFFSE
     const body =
         goals === null
             ? React.createElement("p", { className: MUTED_BODY_CLASS }, "ChatGPT goal state is unavailable.")
-            : goalsBody(goals, pageOffsets);
+            : goalsBody(goals, pageOffset);
 
     return React.createElement(
         "section",

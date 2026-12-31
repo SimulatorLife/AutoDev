@@ -1,15 +1,7 @@
 import type { z } from "zod";
 
 import type { AgentRole } from "../agents/types.ts";
-import type {
-    externalWorkspaceAdmissionInputSchema,
-    externalWorkspaceAdmissionsStatusSchema,
-    externalWorkspaceBindingViewSchema,
-    externalWorkspaceRevocationInputSchema,
-    mcpServerTransportSchema,
-    mcpTargetOverrideSchema,
-    pendingExternalWorkspaceRequestSchema
-} from "../control-api/mcps.ts";
+import type { mcpServerTransportSchema, mcpTargetOverrideSchema } from "../control-api/mcps.ts";
 import type { RuleSyncValidationIssue } from "../validation/types.ts";
 
 export interface McpServerConfig {
@@ -133,14 +125,3 @@ export interface RuleSyncMcpState {
 Tool grants by MCP server, as the shared gateway publishes them.
 */
 export type McpGatewayGrants = Record<string, string[]>;
-
-/**
-Operator-controlled external conversation workspace admissions for the shared
-MCP gateway. Never carries signed session grants or raw platform session IDs.
-*/
-export type ExternalWorkspaceBindingView = z.infer<typeof externalWorkspaceBindingViewSchema>;
-export type PendingExternalWorkspaceRequest = z.infer<typeof pendingExternalWorkspaceRequestSchema>;
-export type ExternalWorkspaceAdmissionsStatus = z.infer<typeof externalWorkspaceAdmissionsStatusSchema>;
-export type ExternalWorkspaceAdmissionMutation =
-    | ({ readonly action: "admit" } & z.infer<typeof externalWorkspaceAdmissionInputSchema>)
-    | ({ readonly action: "revoke" } & z.infer<typeof externalWorkspaceRevocationInputSchema>);

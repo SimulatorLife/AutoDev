@@ -40,7 +40,6 @@ import { createCommandsServiceOriginAuthority } from "./commands-service-origin.
 import { createExternalProjectPolicy } from "./external-project-policy.ts";
 import {
     readExternalWorkspaceState,
-    recordPendingExternalAdmission,
     resolveCurrentExternalWorkspace,
     resolveSelectedExternalWorkspace,
     selectExternalWorkspace
@@ -267,7 +266,6 @@ export function createGatewayAdmission(context: GatewayAdmissionContext): Gatewa
     const runtimeSource = realpathSync(context.runtimeSource);
     const selection = {
         codexHome: context.codexHome,
-        home: context.home,
         policy: createExternalProjectPolicy(context)
     };
     const resolveExternal = (conversationKey: string, role: string) =>
@@ -402,12 +400,6 @@ export function createGatewayAdmission(context: GatewayAdmissionContext): Gatewa
                 nomination: workspace
             });
             return resolveExternal(conversationKey, role);
-        },
-        recordPendingExternal(conversationKey, role) {
-            recordPendingExternalAdmission(context.codexHome, {
-                conversationKey,
-                role
-            });
         },
         refuseBackendScope(server, role, workspace) {
             return backendScopeRefusal(server, role, workspace, context.repositoryRoot);

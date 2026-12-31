@@ -51,9 +51,8 @@ export function readChatgptWorkspaceBindings(codexHome: string): readonly Chatgp
         const parsed = readPrivateDiagnosticJson(externalWorkspacesFile(codexHome));
         if (!isRecord(parsed)) return [];
         const entries: ChatgptWorkspaceBindingEvidence[] = [];
-        // Read active bindings and archived historical bindings (workspace switches,
-        // revocations, expirations) so historical coordinator handles stay joinable.
-        for (const list of [parsed.bindings, parsed.history, parsed.revoked]) {
+        // Ended bindings are read too, so historical coordinator handles stay joinable.
+        for (const list of [parsed.bindings, parsed.history]) {
             if (!Array.isArray(list)) continue;
             for (const candidate of list) {
                 const entry = parseBindingEntry(candidate);

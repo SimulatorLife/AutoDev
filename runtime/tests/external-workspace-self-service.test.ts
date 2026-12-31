@@ -47,7 +47,6 @@ import { issueCommandsServiceGrantToken, type RuntimeCommandsService, startRunti
 import { createCommandsServiceOriginAuthority } from "../src/mcp/commands-service-origin.ts";
 import { CommandsServiceClientTransport } from "../src/mcp/commands-service-transport.ts";
 import { createExternalProjectPolicy } from "../src/mcp/external-project-policy.ts";
-import { admitExternalWorkspace, revokeExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
 import { readExternalWorkspaceState, resolveSelectedExternalWorkspace, selectExternalWorkspace } from "../src/mcp/external-workspace-state.ts";
 import { createGatewayAdmission, ensureLocalAdmission, gatewayXacpxCoordinatorSession, issueLaunchGrant } from "../src/mcp/gateway-admission.ts";
 import { SESSION_GRANT_META_KEY, SESSION_GRANT_TTL_MS } from "../src/mcp/session-grant.ts";
@@ -64,6 +63,7 @@ import { WORKSPACE_GOAL_TOOL_NAMES } from "../src/shared/tool-names.ts";
 import { openXacpxCoordinatorJournal, xacpxCoordinatorJournalDirectory } from "../src/xacpx/coordinator-journal.ts";
 import { createWorkspaceLeaseFixture } from "./support/command-workspace-lease.ts";
 import { createProcessFixtureScope, sendHostedFixtureTask } from "./support/commands-service-process-fixture.ts";
+import { selectFixtureWorkspace } from "./support/external-workspace-store.ts";
 import { localIpcEndpoint } from "./support/ipc-endpoint.ts";
 
 const A = "1234567890abcdef12345678";
@@ -158,7 +158,7 @@ test("only known workspace-bearing schemas can nominate a first assignment", () 
     );
 });
 
-test("self-service assignments are idempotent, renewal preserves scope, switching requires explicit settlement and revocation persists", () => {
+test("self-service assignments are idempotent, renewal preserves scope, and switching requires explicit settlement", () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-self-service-"));
     const f = fixture(root.path);
     const keys = readLocalAdmission(f.codexHome);
@@ -224,47 +224,6 @@ test("self-service assignments are idempotent, renewal preserves scope, switchin
     });
     assert.notEqual(changed.session, first.session);
     assert.notEqual(changed.session, second.session);
-    revokeExternalWorkspace({
-        codexHome: f.codexHome,
-        conversationKey: A,
-        role: ROLE,
-        now: now + SESSION_GRANT_TTL_MS + 3
-    });
-    assert.equal(
-        resolveSelectedExternalWorkspace(f, keys.secret, {
-            conversationKey: A,
-            role: ROLE,
-            now: now + SESSION_GRANT_TTL_MS + 4
-        }),
-        null
-    );
-    assert.throws(
-        () =>
-            selectExternalWorkspace(f, {
-                conversationKey: A,
-                role: ROLE,
-                nomination: f.projectA,
-                now: now + SESSION_GRANT_TTL_MS + 5
-            }),
-        /revoked/u
-    );
-    const override = admitExternalWorkspace({
-        codexHome: f.codexHome,
-        env: { HOME: f.home, CODEX_HOME: f.codexHome },
-        conversationKey: A,
-        role: ROLE,
-        workspace: f.projectA,
-        admittedBy: "operator",
-        now: now + SESSION_GRANT_TTL_MS + 6
-    });
-    assert.equal(
-        resolveSelectedExternalWorkspace(f, keys.secret, {
-            conversationKey: A,
-            role: ROLE,
-            now: now + SESSION_GRANT_TTL_MS + 7
-        })?.session,
-        override.binding.session
-    );
 });
 
 test("a restarted gateway retains probe receipts and recovers continuation settlement", async () => {
@@ -1723,14 +1682,12 @@ async function exerciseHostedCommandsRecovery(shouldExecute: boolean, t: TestCon
     const environment = { HOME: f.home, CODEX_HOME: f.codexHome };
     const meta = { "openai/session": "hosted-result-recovery" };
     const conversationKey = createHash("sha256").update(meta["openai/session"]).digest("hex").slice(0, 24);
-    const binding = admitExternalWorkspace({
+    const binding = selectFixtureWorkspace({
         codexHome: f.codexHome,
-        env: environment,
         conversationKey,
         role: ROLE,
-        workspace: f.projectA,
-        admittedBy: "operator"
-    }).binding;
+        workspace: f.projectA
+    });
     const admission = createGatewayAdmission({
         repositoryRoot: f.projectA,
         home: f.home,
@@ -2132,14 +2089,12 @@ test("a restarted gateway verifies a budget-paused goal after unfinished Command
     };
     const meta = { "openai/session": "command-restart-scope" };
     const conversationKey = createHash("sha256").update(meta["openai/session"]).digest("hex").slice(0, 24);
-    const binding = admitExternalWorkspace({
+    const binding = selectFixtureWorkspace({
         codexHome: f.codexHome,
-        env: environment,
         conversationKey,
         role: ROLE,
-        workspace: f.projectA,
-        admittedBy: "operator"
-    }).binding;
+        workspace: f.projectA
+    });
     const oldGateway = createGatewayAdmission(admissionOptions);
     const goals = oldGateway.workspaceControl!.goals;
     goals.set(
@@ -2288,14 +2243,12 @@ test("[host] a gateway goal needs a fresh workspace revision after a direct edit
     const environment = { HOME: f.home, CODEX_HOME: f.codexHome };
     const meta = { "openai/session": "verify-editor-change" };
     const conversationKey = createHash("sha256").update(meta["openai/session"]).digest("hex").slice(0, 24);
-    const binding = admitExternalWorkspace({
+    const binding = selectFixtureWorkspace({
         codexHome: f.codexHome,
-        env: environment,
         conversationKey,
         role: ROLE,
-        workspace: f.projectA,
-        admittedBy: "operator"
-    }).binding;
+        workspace: f.projectA
+    });
     const admission = createGatewayAdmission({
         repositoryRoot: f.projectA,
         home: f.home,
@@ -3404,24 +3357,20 @@ test("[host] only a signed ACP worker running for the goal can contribute scoped
     const f = fixture(root.path);
     const environment = { HOME: f.home, CODEX_HOME: f.codexHome };
     const bind = (conversationKey: string) =>
-        admitExternalWorkspace({
+        selectFixtureWorkspace({
             codexHome: f.codexHome,
-            env: environment,
             conversationKey,
             role: ROLE,
-            workspace: f.projectA,
-            admittedBy: "operator"
-        }).binding;
+            workspace: f.projectA
+        });
     const parent = bind(A);
     const unrelated = bind(B);
-    const independent = admitExternalWorkspace({
+    const independent = selectFixtureWorkspace({
         codexHome: f.codexHome,
-        env: environment,
         conversationKey: "1234567890abcd567890abcd",
         role: ROLE,
-        workspace: f.projectB,
-        admittedBy: "operator"
-    }).binding;
+        workspace: f.projectB
+    });
     const coordinatorFor = (binding: typeof parent) => gatewayXacpxCoordinatorSession("external", binding.role, binding.workspace, binding.session);
     const coordinator = coordinatorFor(parent);
     const nested = path.join(f.projectA, "subproject");
@@ -4279,12 +4228,12 @@ test("real SDK clients use unbound workspace tools and two isolated lazily provi
         });
         assert.match(content(readMarkerTool), /beta/u);
 
-        const privateObjective = "Preserve the revoked conversation's private goal";
+        const privateObjective = "Preserve the private goal of the workspace this conversation left";
         const pending = await callWorkspace(
             "set_goal",
             {
                 expectedRevision: 0,
-                idempotencyKey: "revoked-binding-private-goal",
+                idempotencyKey: "left-workspace-private-goal",
                 title: privateObjective,
                 allowUserConfirmedFallback: true,
                 rawCommand: "/goal " + privateObjective
@@ -4293,9 +4242,10 @@ test("real SDK clients use unbound workspace tools and two isolated lazily provi
         );
         assert.notEqual(pending.isError, true);
         const conversationKey = createHash("sha256").update(rawB).digest("hex").slice(0, 24);
-        const revoked = revokeExternalWorkspace({ codexHome: f.codexHome, conversationKey, role: ROLE });
-        assert.equal(revoked.revoked, true);
-        assert.deepEqual(goalPayload(await callWorkspace("get_goal", {}, rawB)), unboundStatus);
+        selectFixtureWorkspace({ codexHome: f.codexHome, conversationKey, role: ROLE, workspace: f.projectA, change: true });
+        const fromElsewhere = JSON.stringify(await callWorkspace("get_goal", {}, rawB));
+        assert.match(fromElsewhere, /belongs to a different role, workspace, or session binding/u);
+        assert.doesNotMatch(fromElsewhere, /private goal/u);
         const records = createChatgptGoalStore(path.join(mcpGatewayDirectory(f.codexHome), "goals")).listOperatorGoals(
             readExternalWorkspaceState(f.codexHome).bindings
         );

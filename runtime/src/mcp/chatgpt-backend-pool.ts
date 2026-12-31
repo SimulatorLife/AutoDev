@@ -648,16 +648,11 @@ export interface GatewayAdmission {
   */
     workspaceKey(workspace: string): string | null;
     /**
-  Resolve and cryptographically verify an operator-authorized workspace grant
-  for an external conversation digest and role. Returns null when unbound,
-  revoked, expired, or forged.
+  Resolve and cryptographically verify the workspace grant an external
+  conversation holds for a role. Returns null when it selected no workspace, or
+  its grant is forged or its workspace is no longer eligible.
   */
     resolveExternal?(conversationKey: string, role: string): SessionGrantClaims | null;
-    /**
-  Record an unbound external conversation's pending admission request so an
-  operator can authorize a workspace. Never grants execution authority.
-  */
-    recordPendingExternal?(conversationKey: string, role: string): void;
     resolveDelegatedGoal?(claims: SessionGrantClaims): {
         readonly scope: ChatgptGoalScope;
         readonly goalId: string;
@@ -4746,7 +4741,7 @@ function conversationScoped(
 
 // One backend per admitted workspace and, for delegation, per binding session.
 // Local grants travel in request metadata; external grants are resolved from
-// the operator-authorized conversation binding. Both use the same provisioning,
+// the workspace the conversation selected. Both use the same provisioning,
 // ownership, and correlation path after verification.
 interface AdmittedRequest {
     readonly message: JsonRecord;
@@ -4783,9 +4778,6 @@ function resolveExternalClaims(
         if (selected) claims = selected;
     }
     if (!claims) {
-        // Retain pending observation for exceptional operator intervention,
-        // not as a prerequisite to ordinary in-policy assignment.
-        if (message.method === TOOL_CALL_METHOD) admission.recordPendingExternal?.(conversationKey, spec.role);
         return `External conversation ${conversationKey} (role ${spec.role}) is not authorized for a workspace. Call workspace__list_workspaces or workspace__set_workspace with an eligible project; do not retry against a default directory.`;
     }
     return { claims, conversationKey };

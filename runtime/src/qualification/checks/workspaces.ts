@@ -16,7 +16,7 @@ import { tryAcquireDirectoryLease } from "@simulatorlife/autodev-data/files";
 
 import { readExternalWorkspaceState } from "../../mcp/external-workspace-state.ts";
 import { errorMessage } from "../../shared/error-message.ts";
-import { blocked, failed, passed, type QualificationCheck, unsupported, untested } from "../types.ts";
+import { failed, passed, type QualificationCheck, unsupported, untested } from "../types.ts";
 
 export const workspaceChecks: readonly QualificationCheck[] = [
     {
@@ -55,21 +55,14 @@ export const workspaceChecks: readonly QualificationCheck[] = [
         }
     },
     {
-        id: "workspaces.admissions",
+        id: "workspaces.conversations",
         area: "workspaces",
-        title: "The admitted external workspaces are settled",
+        title: "The workspaces external conversations selected are readable",
         run: (context) => {
-            const state = readExternalWorkspaceState(context.codexHome);
-            if (state.pending.length > 0) {
-                return blocked(
-                    `${String(state.pending.length)} external workspace admission(s) are waiting for the operator.`,
-                    "Admit or reject the pending admissions with `pnpm autodev -- gateway external`."
-                );
-            }
-            if (state.bindings.length === 0) {
-                return untested("No external workspace is admitted on this host.");
-            }
-            return passed(`${String(state.bindings.length)} external workspace(s) are admitted.`);
+            const { bindings } = readExternalWorkspaceState(context.codexHome);
+            return bindings.length === 0
+                ? untested("No external conversation has selected a workspace on this host.")
+                : passed(`${String(bindings.length)} external conversation(s) hold a selected workspace.`);
         }
     }
 ];

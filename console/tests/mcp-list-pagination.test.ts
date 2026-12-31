@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { pageRows } from "../src/components/navigation/Pagination.ts";
-import { mcpsListHref, resolveMcpsListOffset } from "../src/lib/routes.ts";
+import { mcpsGoalsHref, resolveMcpsListOffset } from "../src/lib/routes.ts";
 
 test("pageRows returns only the requested range without changing the collection", () => {
     const rows = Array.from({ length: 25 }, (_unused, index) => index);
@@ -18,8 +18,7 @@ test("MCP list offsets snap to page boundaries and clamp to the current collecti
     assert.equal(resolveMcpsListOffset(["10", "20"], 33), 0);
 });
 
-test("MCP pagination links preserve the other collection positions", () => {
-    const offsets = { goalOffset: 0, bindingOffset: 20, pendingOffset: 10 } as const;
-    assert.equal(mcpsListHref(offsets, "goalOffset", 10), "/mcps?goalOffset=10&bindingOffset=20&pendingOffset=10");
-    assert.equal(mcpsListHref(offsets, "bindingOffset", 0), "/mcps?pendingOffset=10");
+test("goal page links open at a page boundary and the first page needs no query", () => {
+    assert.equal(mcpsGoalsHref(17), "/mcps?goalOffset=10");
+    assert.equal(mcpsGoalsHref(0), "/mcps");
 });

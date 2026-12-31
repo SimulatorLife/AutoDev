@@ -24,7 +24,6 @@ import {
 import { describeMcpBackendStartupFailure, MCP_STARTUP_STDERR_LIMIT } from "../src/mcp/backend-startup-diagnostics.ts";
 import { CHATGPT_MCP_POOL_PORT_ENV, CHATGPT_MCP_POOL_TOKEN_ENV, startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { preflightFailureKind, probeSupergateway } from "../src/mcp/chatgpt-supergateway-probe.ts";
-import { admitExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
 import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { runtimeModules, runtimeSourceTree } from "../src/platform/install-materializer.ts";
 import { resolveSupergateway } from "../src/platform/mcp-gateway-service.ts";
@@ -33,6 +32,7 @@ import { runtimeTarget } from "../src/platform/runtime-files.ts";
 import { didStopChild } from "../src/shared/bounded-wait.ts";
 import { supergatewaySpawnCommand } from "../src/shared/executable-path.ts";
 import { MCP_SERVER_AUTODEV, MCP_SERVER_CONTEXT7 } from "../src/shared/tool-names.ts";
+import { selectFixtureWorkspace } from "./support/external-workspace-store.ts";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const RUNTIME_ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -362,13 +362,11 @@ test("the production AutoDev MCP inventory is served through pinned Supergateway
             return { command: node, args: [autodevEntrypoint] };
         }
     });
-    admitExternalWorkspace({
+    selectFixtureWorkspace({
         codexHome,
-        env: { HOME: home, CODEX_HOME: codexHome },
         conversationKey,
         role: "orchestrator",
-        workspace: REPOSITORY_ROOT,
-        admittedBy: "integration-test"
+        workspace: REPOSITORY_ROOT
     });
 
     const parsedConfig = supergatewayConfigSchema.parse(JSON.parse(readFileSync(configPath, "utf8")));

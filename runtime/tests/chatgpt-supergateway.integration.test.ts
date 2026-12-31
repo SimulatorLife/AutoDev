@@ -54,7 +54,6 @@ import { observeCommandWorkspaceRevision } from "../src/mcp/command-input-revisi
 import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
 import type { CommandInputCoverage } from "../src/mcp/commands-catalogue.ts";
 import { resolveCommandsScope } from "../src/mcp/commands-main.ts";
-import { admitExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
 import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { WORKSPACE_CONTROL_TOOLS } from "../src/mcp/workspace-control.ts";
 import {
@@ -103,6 +102,7 @@ import { startXacpxDiscoveryProbe } from "../src/xacpx/discovery-probe.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
 import { acpAdapterSessionConfig } from "./support/acp-session-config.ts";
+import { selectFixtureWorkspace } from "./support/external-workspace-store.ts";
 import { createSeededRoutingPolicy } from "./support/xacpx-ipc.ts";
 
 /**
@@ -214,14 +214,12 @@ function admitExternalConversation(options: {
     readonly conversationId: string;
 }) {
     ensureLocalAdmission(options.codexHome);
-    return admitExternalWorkspace({
+    return selectFixtureWorkspace({
         codexHome: options.codexHome,
-        env: { HOME: options.home, CODEX_HOME: options.codexHome },
         conversationKey: conversationDigest(options.conversationId),
         role: options.role,
-        workspace: options.workspace,
-        admittedBy: "integration-test"
-    }).binding;
+        workspace: options.workspace
+    });
 }
 
 function inConversation(client: Client, conversationId: string) {
@@ -1305,9 +1303,9 @@ test("private admitted secondary-role backend changes cannot invalidate the publ
     const root = createTemporaryRoot("external-mcp-private-notifications-");
     const home = path.join(root, "home");
     const codexHome = path.join(home, ".codex");
-    const workspaceA = path.join(root, "workspace-a");
-    const workspaceB = path.join(root, "workspace-b");
-    for (const directory of [codexHome, workspaceA, workspaceB]) mkdirSync(directory, { recursive: true });
+    const workspaceA = path.join(home, "workspace-a");
+    const workspaceB = path.join(home, "workspace-b");
+    for (const directory of [codexHome, path.join(workspaceA, ".git"), path.join(workspaceB, ".git")]) mkdirSync(directory, { recursive: true });
     const script = path.join(root, "fixture.mjs");
     writeFileSync(script, fixtureSource);
     const launch = (workspace: string) => ({ command: process.execPath, args: [script, "stable", path.join(workspace, "marker")] });

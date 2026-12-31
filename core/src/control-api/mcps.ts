@@ -16,8 +16,6 @@ export const CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME = "update-mcp-server" a
 export const CONTROL_API_CHATGPT_TUNNEL_STATUS_OPERATION_NAME = "get-chatgpt-tunnel-status" as const;
 export const CONTROL_API_CHATGPT_TUNNEL_UPDATE_OPERATION_NAME = "update-chatgpt-tunnel" as const;
 export const CHATGPT_TUNNEL_SCHEMA_ID = "autodev-chatgpt-tunnel-v2" as const;
-export const EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID = "autodev-external-workspace-admissions-v1" as const;
-export const EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH = "/control/mcp-gateway/external-workspaces";
 export const CHATGPT_GOALS_SCHEMA_ID = "autodev-chatgpt-goals-v1" as const;
 
 /**
@@ -495,58 +493,6 @@ export type ChatgptTunnelMutation = z.infer<typeof chatgptTunnelMutationSchema>;
 
 const externalConversationDigestSchema = z.string().regex(/^[0-9a-f]{24}$/u);
 const externalRoleSchema = z.string().regex(/^[a-z0-9-]+$/u);
-
-export const externalWorkspaceBindingViewSchema = z
-    .object({
-        bindingId: z.string().min(1),
-        conversationKey: externalConversationDigestSchema,
-        role: externalRoleSchema,
-        workspace: z.string().min(1),
-        workspaceLabel: z.string().min(1),
-        session: z.string().min(1),
-        admittedAt: z.string().min(1),
-        expiresAt: z.string().min(1),
-        admittedBy: z.string().min(1)
-    })
-    .readonly();
-
-export const pendingExternalWorkspaceRequestSchema = z
-    .object({
-        conversationKey: externalConversationDigestSchema,
-        role: externalRoleSchema,
-        firstSeenAt: z.string().min(1),
-        lastSeenAt: z.string().min(1),
-        expiresAt: z.string().min(1),
-        nominatedProject: z.string().min(1).exactOptional()
-    })
-    .readonly();
-
-export const externalWorkspaceAdmissionsStatusSchema = z
-    .object({
-        schema: z.literal(EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID),
-        revision: controlApiRevisionSchema,
-        bindings: z.array(externalWorkspaceBindingViewSchema).readonly(),
-        pending: z.array(pendingExternalWorkspaceRequestSchema).readonly()
-    })
-    .readonly();
-
-export const externalWorkspaceAdmissionInputSchema = z
-    .object({
-        expectedRevision: controlApiRevisionSchema,
-        conversationKey: externalConversationDigestSchema,
-        role: externalRoleSchema,
-        workspace: z.string().min(1).max(4096),
-        rebind: z.boolean().optional()
-    })
-    .strict();
-
-export const externalWorkspaceRevocationInputSchema = z
-    .object({
-        expectedRevision: controlApiRevisionSchema,
-        conversationKey: externalConversationDigestSchema,
-        role: externalRoleSchema
-    })
-    .strict();
 
 const chatgptGoalRecordKeySchema = z.string().regex(/^[0-9a-f]{64}$/u);
 const chatgptGoalStatusViewSchema = z.enum(["open", "paused", "blocked", "completed", "cancelled"]);

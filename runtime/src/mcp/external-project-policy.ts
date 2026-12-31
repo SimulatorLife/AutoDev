@@ -14,9 +14,7 @@ import {
     resolveObservationalPath,
     resolvePathWithExistingAncestor
 } from "@simulatorlife/autodev-data/files";
-import { z } from "zod";
 
-import { privateRead } from "../shared/private-service-files.ts";
 import { admitWorkspace, workspaceAdmissionBoundaries } from "./session-grant.ts";
 
 export interface ExternalProjectPolicyContext {
@@ -34,7 +32,6 @@ export interface EligibleExternalProject {
 const DEVELOPMENT_DIRECTORIES = ["Desktop", "Developer", "Documents", "Projects", "Code", "GitHub", "src"] as const;
 const MAX_SCAN_ENTRIES = 512;
 const MAX_PROJECTS = 128;
-const STANDING_ROOTS_FILE = "external-workspace-roots.json";
 /**
 The order project paths are reported in.
 */
@@ -43,13 +40,6 @@ const PATH_COLLATOR = new Intl.Collator();
 An owner/repository identifier, as opposed to a bare project name.
 */
 const OWNER_REPOSITORY_PATTERN = /^[^/\s\\]+\/[^/\s\\]+$/u;
-const rootsSchema = z
-    .object({
-        version: z.literal(1),
-        roots: z.array(z.string().refine(path.isAbsolute)).max(32)
-    })
-    .strict();
-
 function physicalDirectory(directory: string): string | null {
     try {
         return resolveExistingPhysicalDirectory(directory, { rejectLeafSymlink: true });
@@ -104,7 +94,6 @@ export function createExternalProjectPolicy(context: ExternalProjectPolicyContex
     const home = resolveExistingPhysicalDirectory(context.home);
     const protectedRoots = workspaceAdmissionBoundaries(home, context.codexHome, process.env);
     const trustedRepository = physicalDirectory(context.repositoryRoot);
-    const policyFile = path.join(context.codexHome, "mcp-gateway", STANDING_ROOTS_FILE);
 
     function admittedDirectory(directory: string): string | null {
         const physical = physicalDirectory(directory);
@@ -122,10 +111,8 @@ export function createExternalProjectPolicy(context: ExternalProjectPolicyContex
         const consumerRead = readConsumerConfig({ environment: consumerEnvironment, home });
         const includeDefaults = consumerRead.status === "valid" ? consumerRead.config.discovery.includeDefaultDirectories : true;
         const consumerRoots = consumerRead.status === "valid" ? consumerRead.config.discovery.roots : [];
-        const raw = privateRead(policyFile);
-        const legacyRoots = raw ? rootsSchema.parse(JSON.parse(raw)).roots : [];
         const defaults = includeDefaults ? DEVELOPMENT_DIRECTORIES.map((name) => path.join(home, name)) : [];
-        const candidates = Array.from(new Set([...defaults, ...consumerRoots, ...legacyRoots]));
+        const candidates = Array.from(new Set([...defaults, ...consumerRoots]));
         return candidates
             .map((configured) => {
                 const physical = admittedDirectory(configured);

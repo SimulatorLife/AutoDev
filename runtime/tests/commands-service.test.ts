@@ -25,7 +25,6 @@ import {
     COMMANDS_SERVICE_HANDSHAKE_TIMEOUT_MS,
     CommandsServiceClientTransport
 } from "../src/mcp/commands-service-transport.ts";
-import { admitExternalWorkspaceLocked, revokeExternalWorkspaceLocked } from "../src/mcp/external-workspace-state.ts";
 import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { createGatewayGoalStore } from "../src/mcp/gateway-goal-store.ts";
 import { issueSessionGrant } from "../src/mcp/session-grant.ts";
@@ -42,7 +41,7 @@ import {
     fixtureOriginContext,
     type FixtureProcessAssignment
 } from "./support/commands-service-process-fixture.ts";
-import { externalWorkspacesStorePath } from "./support/external-workspace-store.ts";
+import { externalWorkspacesStorePath, selectFixtureWorkspace } from "./support/external-workspace-store.ts";
 
 const secret = "a".repeat(64);
 const digest = "sha256:" + "b".repeat(64);
@@ -362,14 +361,12 @@ describe("[host] Commands service processes", { skip: process.platform !== "darw
         mkdirSync(nested);
         mkdirSync(disjoint);
         const binding = (workspace: string, conversationKey: string) =>
-            admitExternalWorkspaceLocked({
+            selectFixtureWorkspace({
                 codexHome,
-                env: { HOME: root, CODEX_HOME: codexHome },
                 role: "orchestrator",
                 workspace,
-                conversationKey,
-                admittedBy: "fixture-operator"
-            }).binding;
+                conversationKey
+            });
         const ownGoal = binding(scope.workspace, "a".repeat(24));
         const nestedGoal = binding(nested, "b".repeat(24));
         const disjointGoal = binding(disjoint, "c".repeat(24));
@@ -616,16 +613,9 @@ test("Commands service binds verified origins, refuses stale scope and restricts
     await assert.rejects(connect(localToken + "x"));
 
     const conversationKey = "a".repeat(24);
-    const bind = (shouldRebind = false) =>
-        admitExternalWorkspaceLocked({
-            codexHome,
-            env: { HOME: root, CODEX_HOME: codexHome },
-            conversationKey,
-            role: scope.role,
-            workspace: scope.workspace,
-            admittedBy: "fixture-operator",
-            rebind: shouldRebind
-        }).binding;
+    const otherWorkspace = path.join(root, "other-workspace");
+    for (const workspace of [scope.workspace, otherWorkspace]) mkdirSync(path.join(workspace, ".git"), { recursive: true });
+    const bind = (workspace = scope.workspace) => selectFixtureWorkspace({ codexHome, conversationKey, role: scope.role, workspace, change: true });
     const first = bind();
     const external = (session: string) => ({ ...local, origin: { kind: "external" as const, conversationKey, session } });
     const externalToken = issue(external(first.session));
@@ -651,7 +641,8 @@ test("Commands service binds verified origins, refuses stale scope and restricts
     externalPeer.client.onclose = detached.resolve;
     const preparedId = randomUUID();
     await externalPeer.transport.requestHostedRecovery({ operation: "prepare", submissionId: preparedId, commandId: "test" });
-    const rebound = bind(true);
+    bind(otherWorkspace);
+    const rebound = bind();
     assert.notEqual(first.session, rebound.session);
     // Durable rebind is observed by the service's own lease monitor even
     // without subsequent frontend traffic.
@@ -661,9 +652,9 @@ test("Commands service binds verified origins, refuses stale scope and restricts
     await assert.rejects(connect(externalToken));
     const reboundToken = issue(external(rebound.session));
     const reboundPeer = await connect(reboundToken, "rebound external workspace grant");
-    const revoked = Promise.withResolvers<void>();
+    const left = Promise.withResolvers<void>();
     // eslint-disable-next-line unicorn/prefer-add-event-listener -- MCP SDK Client is not an EventTarget.
-    reboundPeer.client.onclose = revoked.resolve;
+    reboundPeer.client.onclose = left.resolve;
     assert.equal(
         (
             (await reboundPeer.transport.requestHostedRecovery({ operation: "recover", submissionId: preparedId, commandId: "test" })) as {
@@ -672,9 +663,9 @@ test("Commands service binds verified origins, refuses stale scope and restricts
         ).receipt,
         null
     );
-    assert.equal(revokeExternalWorkspaceLocked({ codexHome, conversationKey, role: scope.role }).revoked, true);
+    bind(otherWorkspace);
     await assert.rejects(connect(reboundToken));
-    assert.equal(await didSettleWithin(revoked.promise, 4000), true);
+    assert.equal(await didSettleWithin(left.promise, 4000), true);
     assert.equal(service.snapshot().activeConnections, 0);
     await assert.rejects(reboundPeer.client.listTools());
 

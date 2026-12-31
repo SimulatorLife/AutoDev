@@ -59,9 +59,7 @@ test("end-to-end clean install, multi-owner onboarding, multi-toolchain profile 
     const autodevHome = path.join(home, ".autodev");
     const codexHome = path.join(home, ".codex");
     const projectsRoot = path.join(home, "work-repos");
-    const legacyRootsDirectory = path.join(codexHome, "mcp-gateway");
     mkdirSync(home, { recursive: true });
-    mkdirSync(legacyRootsDirectory, { recursive: true });
     mkdirSync(projectsRoot, { recursive: true });
 
     const aliceApp = path.join(projectsRoot, "personal", "app");
@@ -72,9 +70,6 @@ test("end-to-end clean install, multi-owner onboarding, multi-toolchain profile 
     initGitProject(acmeApp, "git@github.com:acme-org/app.git");
     writeFileSync(path.join(acmeApp, "pyproject.toml"), '[project]\nname = "acme-app"\n', "utf8");
     initGitProject(localNotes);
-
-    // Pre-seed legacy discovery roots to verify automatic consolidation into consumer.json.
-    writeFileSync(path.join(legacyRootsDirectory, "external-workspace-roots.json"), JSON.stringify({ version: 1, roots: [projectsRoot] }), "utf8");
 
     const previousAutodevHome = process.env.AUTODEV_HOME;
     const previousDisableKeychain = process.env.AUTODEV_DISABLE_KEYCHAIN;
@@ -94,7 +89,7 @@ test("end-to-end clean install, multi-owner onboarding, multi-toolchain profile 
         assert.equal(initialConsumer.status, "valid");
         assert.equal(initialConsumer.config.github.automationRepository, null);
         assert.equal(initialConsumer.config.openlit.organisationName, "AutoDev");
-        assert.deepEqual(initialConsumer.config.discovery.roots, [projectsRoot]);
+        assert.deepEqual(initialConsumer.config.discovery.roots, []);
 
         const initialRepository = new ConfigRepository(repositoryRoot, { environment: { AUTODEV_HOME: autodevHome }, home });
         const initialCatalog = initialRepository.readWorkspaceCatalog();
