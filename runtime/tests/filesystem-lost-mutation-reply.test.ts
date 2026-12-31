@@ -19,7 +19,7 @@ const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
 const lostReplyRelay = String.raw`
 import { spawn } from "node:child_process";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const [marker, mode, binary, ...args] = process.argv.slice(2);
@@ -41,11 +41,16 @@ createInterface({ input: child.stdout }).on("line", line => {
         // The pinned server has actually committed the operation and replied;
         // only delivery to the gateway is lost.
         appendFileSync(marker, "committed\n");
-        if (mode === "late") setTimeout(() => {
-            process.stdout.write(line + "\n");
-            lateDelivered = true;
-            if (heldReadLine) process.stdout.write(heldReadLine + "\n");
-        }, 1900);
+        if (mode === "late") {
+            // The test says when, so a slow host cannot deliver it too early.
+            const release = setInterval(() => {
+                if (!existsSync(marker + ".release")) return;
+                clearInterval(release);
+                process.stdout.write(line + "\n");
+                lateDelivered = true;
+                if (heldReadLine) process.stdout.write(heldReadLine + "\n");
+            }, 20);
+        }
         return;
     }
     if (heldReads.delete(message.id) && !lateDelivered) { heldReadLine = line; return; }
@@ -119,7 +124,7 @@ for (const mode of ["drop", "late"] as const)
                 admission,
                 codexHome,
                 gatewayEnv: { HOME: home, CODEX_HOME: codexHome, PATH: process.env.PATH ?? "/usr/bin:/bin" },
-                toolCallTimeoutMs: 1500
+                toolCallTimeoutMs: mode === "late" ? 4000 : 1500
             }
         );
         try {
@@ -161,7 +166,8 @@ for (const mode of ["drop", "late"] as const)
             const mutation = call("append_file", { path: target, content: "one mutation\n" }, 3);
             let pendingRead: ReturnType<typeof call> | undefined;
             if (mode === "late") {
-                await delay(800);
+                // Its own deadline then falls well after the mutation's.
+                await delay(3000);
                 pendingRead = call("read_text_file", { path: target }, 4);
             }
             const outcome = await mutation;
@@ -183,6 +189,7 @@ for (const mode of ["drop", "late"] as const)
                 assert.equal(refused.result?.structuredContent?.status, "refused");
                 assert.equal(refused.result?.structuredContent?.retryable, false);
                 assert.equal(readFileSync(target, "utf8"), "seed\none mutation\n");
+                writeFileSync(`${marker}.release`, "", { mode: 0o600 });
                 const inspection = await pendingRead;
                 assert.equal(inspection.error, undefined);
                 assert.notEqual(inspection.result?.isError, true);

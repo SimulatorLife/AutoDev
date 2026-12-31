@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { parse } from "yaml";
 
@@ -1061,6 +1062,44 @@ test("a failed listing is retried soon rather than at the next refresh interval"
     assert.equal(attempts, 2);
     service.stop();
     didRestoreProviderModelDiscoveryPersistence(null);
+});
+
+test("stopping discovery cancels a provider check and waits for its probe to clean up", async () => {
+    const provider = "antigravity-gemini";
+    const previousPersistence = providerModelDiscoveryPersistenceSnapshot();
+    const started = Promise.withResolvers<void>();
+    let isCleanedUp = false;
+    const service = new ProviderModelDiscoveryService({
+        providerIds: () => [provider],
+        adapters: {
+            [provider]: {
+                source: "fixture provider list",
+                discover: async (signal) => {
+                    started.resolve();
+                    try {
+                        return await new Promise<never>((_resolve, reject) => {
+                            signal?.addEventListener("abort", () => reject(new Error("cancelled")), { once: true });
+                        });
+                    } finally {
+                        await delay(50);
+                        isCleanedUp = true;
+                    }
+                }
+            }
+        }
+    });
+    try {
+        const check = service.refreshProvider(provider);
+        await started.promise;
+        service.stop();
+        assert.equal(isCleanedUp, false);
+        await service.settled();
+        assert.equal(isCleanedUp, true);
+        await check;
+    } finally {
+        service.stop();
+        didRestoreProviderModelDiscoveryPersistence(previousPersistence);
+    }
 });
 
 test("a stopped discovery service refuses further provider refreshes", async () => {

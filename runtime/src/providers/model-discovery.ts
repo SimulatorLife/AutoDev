@@ -44,6 +44,7 @@ import { z } from "zod";
 import type { ProviderRoute } from "../router/routing.ts";
 import { ROUTES, ROUTING_POLICY } from "../router/routing-state.ts";
 import { readBoundedResponseText } from "../shared/bounded-response.ts";
+import { didSettleWithin } from "../shared/bounded-wait.ts";
 import { readClaudeOAuthToken } from "./claude-credential.ts";
 import { loadCodexAuth } from "./codex-auth.ts";
 import { resolveOpencliServiceEndpoint } from "./opencli-role.ts";
@@ -432,6 +433,8 @@ const MCODE_HOST_ENVIRONMENT_KEYS = ["HOME", "USER", "LOGNAME", "SHELL", "TMPDIR
 const MCODE_AUTH_ERROR_PATTERN = /\b(?:authentication required|sign[ -]?in required|login required)\b/iu;
 const MCODE_GRACEFUL_EXIT_MS = 250;
 const MCODE_SIGTERM_GRACE_MS = 500;
+// Longer than ending one MiniMax probe takes in the worst case.
+const DISCOVERY_SETTLE_MS = 2000;
 
 /**
 Extract native `provider === "minimax"` model IDs from the ACP `session/new`
@@ -1049,7 +1052,8 @@ export class ProviderModelDiscoveryService {
     private retryTimer: ReturnType<typeof setTimeout> | null = null;
     private retryBackoff: IBackoff<unknown> | null = null;
     private refreshInFlight: Promise<void> | null = null;
-    private abortController: AbortController | null = null;
+    private readonly cancellation = new AbortController();
+    private readonly probes = new Set<Promise<number>>();
 
     constructor(options: ProviderModelDiscoveryOptions = {}) {
         this.providerIds = options.providerIds ?? (() => ROUTING_POLICY.providerIds());
@@ -1155,7 +1159,17 @@ export class ProviderModelDiscoveryService {
     /**
   Refresh providers; resolves to how many did not confirm their models.
   */
-    private async refreshProviders(
+    private async refreshProviders(signal: AbortSignal, providers?: readonly string[], isOperatorRequested?: boolean): Promise<number> {
+        const probe = this.probeProviders(signal, providers, isOperatorRequested);
+        this.probes.add(probe);
+        try {
+            return await probe;
+        } finally {
+            this.probes.delete(probe);
+        }
+    }
+
+    private async probeProviders(
         signal: AbortSignal,
         providers: readonly string[] = this.providerIds(),
         isOperatorRequested = false
@@ -1291,24 +1305,29 @@ export class ProviderModelDiscoveryService {
         this.refreshLoop.stop();
         if (this.retryTimer !== null) clearTimeout(this.retryTimer);
         this.retryTimer = null;
-        this.abortController?.abort();
+        this.cancellation.abort();
         for (const provider of this.providerIds()) {
             ROUTING_POLICY.setDiscoveredProviderModels(provider, [], { status: "unavailable" });
         }
     }
 
+    /**
+    Wait for the probes a stopped service cancelled, so a provider CLI and its
+    working directory are gone before this process is.
+    */
+    async settled(): Promise<void> {
+        await didSettleWithin(Promise.allSettled(this.probes), DISCOVERY_SETTLE_MS);
+    }
+
     refresh(): Promise<void> {
         if (this.refreshLoop.isStopped) return Promise.resolve();
         if (this.refreshInFlight) return this.refreshInFlight;
-        const abortController = new AbortController();
-        this.abortController = abortController;
         this.refreshInFlight = (async () => {
             try {
-                const unconfirmed = await this.refreshProviders(abortController.signal);
+                const unconfirmed = await this.refreshProviders(this.cancellation.signal);
                 await this.scheduleRetry(unconfirmed);
             } finally {
                 this.refreshInFlight = null;
-                if (this.abortController === abortController) this.abortController = null;
             }
         })();
         return this.refreshInFlight;
@@ -1324,7 +1343,7 @@ export class ProviderModelDiscoveryService {
         const state = this.states.get(provider);
         if (state?.status === "declared") return state;
         if (!Object.hasOwn(this.adapters, provider)) return null;
-        await this.refreshProviders(AbortSignal.timeout(ANTIGRAVITY_CLI_TIMEOUT_MS), [provider], true);
+        await this.refreshProviders(AbortSignal.any([this.cancellation.signal, AbortSignal.timeout(ANTIGRAVITY_CLI_TIMEOUT_MS)]), [provider], true);
         return this.states.get(provider) ?? null;
     }
 }

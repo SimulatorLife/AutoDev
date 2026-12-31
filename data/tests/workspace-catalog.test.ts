@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -45,8 +45,11 @@ function runCli(arguments_: string[]): {
     };
 }
 
+const catalogDirectory = mkdtempSync(path.join(tmpdir(), "workspace-catalog-"));
+after(() => rmSync(catalogDirectory, { recursive: true, force: true }));
+
 function writeCatalog(name: string, body: unknown): string {
-    const directory = mkdtempSync(path.join(tmpdir(), "workspace-catalog-"));
+    const directory = mkdtempSync(path.join(catalogDirectory, "fixture-"));
     const file = path.join(directory, `${name}.json`);
     writeFileSync(file, JSON.stringify(body));
     return file;

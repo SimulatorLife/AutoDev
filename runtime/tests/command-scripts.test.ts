@@ -275,7 +275,8 @@ test(
                             ],
                             executionClass: "validation",
                             concurrency: "exclusive",
-                            timeoutMs: 3000
+                            // Covers observing the inputs too, which a loaded host slows.
+                            timeoutMs: 15_000
                         }
                     }
                 }

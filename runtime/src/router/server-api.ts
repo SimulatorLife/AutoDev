@@ -319,7 +319,7 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
             // its process is gone before this process exits. The provider CLI probes
             // were cancelled the same way, and a CLI that is still installing itself
             // must not outlive the Runtime that asked it for a version.
-            await Promise.all([settleQuotaRead(), cliVersions?.settled() ?? Promise.resolve()]);
+            await Promise.all([settleQuotaRead(), cliVersions?.settled(), modelDiscovery?.settled()]);
             // Direct HTTP ACP sessions may be part of the HTTP drain. Close them
             // only after that drain and coordinator-owned cleanup have settled.
             await Promise.all([closePlaytestingSafely(), closeXacpxSafely()]);
