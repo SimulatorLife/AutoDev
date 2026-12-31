@@ -842,6 +842,16 @@ const CONTROL_API_PLAYTESTING_ROW_CONTRACTS: {
     comparisons: { schema: playtestComparisonSchema, workspaceId: (row) => row.workspaceId }
 };
 
+/**
+Builds the schema for a paginated Playtesting response of the given resource.
+
+The returned schema validates a page response containing rows of the specified
+resource type (e.g., "batches", "episodes", "findings"). Each page includes the
+workspace ID, the resource name, and a page object with the rows, total count,
+and cursor for the next page. The schema enforces that every row in the page
+belongs to the workspace declared in the response, preventing cross-workspace
+data leakage.
+*/
 export function controlApiPlaytestingPageResponseSchema<R extends ControlApiPlaytestingResource>(resource: R) {
     const contract = CONTROL_API_PLAYTESTING_ROW_CONTRACTS[resource];
     const pageSchema = z
