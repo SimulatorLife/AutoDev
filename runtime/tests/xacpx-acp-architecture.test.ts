@@ -2783,7 +2783,8 @@ test("MiniMax Code token-plan exhaustion after prompt submission cools future al
                     })
                     .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
                         prompts.push(route);
-                        if (route === "minimax") throw new Error(tokenPlanError);
+                        // The installed adapter states the failure in the message, behind the SDK's own framing.
+                        if (route === "minimax") throw RequestError.internalError(undefined, tokenPlanError);
                         await client.notify("session/update", {
                             sessionId: params.sessionId,
                             update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "PONG" } }

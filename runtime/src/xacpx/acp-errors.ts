@@ -449,11 +449,16 @@ function isAcpAuthenticationFailure(text: string): boolean {
     return ACP_AUTHENTICATION_REQUIRED.test(text.trim());
 }
 
+const INTERNAL_ERROR = RequestError.internalError();
+const INTERNAL_ERROR_FRAMING = `${INTERNAL_ERROR.message}: `;
+
 /**
 Extract the most specific diagnostic message from an ACP error.
 `@agentclientprotocol/sdk` wraps uncaught handler errors as JSON-RPC
 `-32603 Internal error` with the underlying text in `data.details` (or
-parsed JSON error payload in `data`).
+parsed JSON error payload in `data`), or after the SDK's own framing in the
+message. Diagnostics are recognized by their exact text, so the framing is
+not part of the detail.
 */
 export function acpErrorDetail(error: unknown): string {
     if (error instanceof RequestError) {
@@ -463,6 +468,9 @@ export function acpErrorDetail(error: unknown): string {
             if (typeof error.data.message === "string" && error.data.message.trim()) return error.data.message;
         } else if (typeof error.data === "string" && error.data.trim()) {
             return error.data;
+        }
+        if (error.code === INTERNAL_ERROR.code && error.message.startsWith(INTERNAL_ERROR_FRAMING)) {
+            return error.message.slice(INTERNAL_ERROR_FRAMING.length);
         }
     }
     return errorMessage(error);
