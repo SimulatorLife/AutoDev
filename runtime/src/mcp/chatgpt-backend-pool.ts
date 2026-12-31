@@ -51,7 +51,7 @@ import {
     TaskSchema,
     TaskStatusNotificationSchema
 } from "@modelcontextprotocol/sdk/types.js";
-import { isRecord, type NativeTaskCounts, safeAutoDevelopmentSessionId } from "@simulatorlife/autodev-core";
+import { compareStrings, isRecord, type NativeTaskCounts, safeAutoDevelopmentSessionId } from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
 import { autodevRunDirectory } from "../shared/autodev-home.ts";
@@ -59,9 +59,9 @@ import { didSettleWithin } from "../shared/bounded-wait.ts";
 import { errorMessage } from "../shared/error-message.ts";
 import { chatgptConversationDigest, type ObservedWorkspaceBinding } from "../shared/native-session-observation.ts";
 import { codexTurnSessionId } from "../shared/resolve-workspace.ts";
+import { roleToolRefusal } from "../shared/role-access.ts";
 import { AUTODEV_DISABLE_KEYCHAIN_ENV, KEYCHAIN_SECRET_NAMES } from "../shared/runtime-secrets.ts";
 import { reportGatewaySkillReads } from "../shared/skill-read-observation.ts";
-import { compareStrings } from "../shared/sorting.ts";
 import {
     GOAL_CONTINUE_TOOL,
     MCP_SERVER_AUTODEV,
@@ -3245,7 +3245,11 @@ controller; never relay resource operations to arbitrary backends.
         const conversation = this.chatgptSessions ? chatgptConversationKey(parameters?._meta) : null;
         if (typeof toolName !== "string" || !this.allowed.has(toolName)) {
             await this.recordDeniedToolCall(correlation, conversation, toolName, parameters);
-            return errorResponse(id, "Tool is not enabled for this role");
+            const role = "role" in this.spec ? this.spec.role : correlation?.role;
+            return errorResponse(
+                id,
+                role && typeof toolName === "string" ? roleToolRefusal(role, this.spec.server, toolName) : "Tool is not enabled for this role"
+            );
         }
         if (owner === null && parameters?.task !== undefined) {
             return errorResponse(id, TASK_OWNER_REQUIRED);
@@ -5252,11 +5256,11 @@ class ConversationRoleRoute {
         const conversationKey = chatgptConversationKey(parameters._meta);
         const role = (conversationKey && this.roleOf(conversationKey)) || this.primaryRole;
         const target = this.routes.get(role);
+        if (tool !== null && isCall && !target?.tools.has(tool)) {
+            return id === null ? null : errorResponse(id, roleToolRefusal(role, this.server, tool), -32_000);
+        }
         if (!target) {
             return id === null ? null : errorResponse(id, `The ${role} role has no ${this.server} tools.`, -32_000);
-        }
-        if (tool !== null && isCall && !target.tools.has(tool)) {
-            return id === null ? null : errorResponse(id, `${this.server}__${tool} is not available to the ${role} role.`, -32_000);
         }
         return target.route.handleRequest(message, sessionId, signal);
     }

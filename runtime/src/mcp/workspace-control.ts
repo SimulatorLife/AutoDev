@@ -10,6 +10,7 @@ import { Cli, z } from "incur";
 
 import { type ChatgptConversationRoleStore, ROLE_BINDING_CHALLENGE_PATTERN } from "../shared/chatgpt-conversation-roles.ts";
 import { errorMessage } from "../shared/error-message.ts";
+import { describeRoleAccess } from "../shared/role-access.ts";
 import {
     CLEAR_GOAL_TOOL,
     GET_GOAL_TOOL,
@@ -214,9 +215,20 @@ const listWorkspacesOutputSchema = z.strictObject({
     workspaces: z.array(listWorkspaceEntrySchema)
 });
 
+const namesSchema = z.array(z.string());
+const grantedServerSchema = z.strictObject({ server: z.string(), tools: namesSchema.optional() });
+const otherServerSchema = z.strictObject({ server: z.string(), roles: namesSchema });
+const roleAccessSchema = z.strictObject({
+    role: z.string(),
+    servers: z.array(grantedServerSchema),
+    skills: namesSchema,
+    heldByOtherRoles: z.array(otherServerSchema)
+});
+
 const getWorkspaceOutputSchema = z.strictObject({
     status: z.enum(["assigned", "unbound"]),
-    workspace: z.string().optional()
+    workspace: z.string().optional(),
+    access: roleAccessSchema
 });
 
 const assignWorkspaceOutputSchema = z.strictObject({
@@ -434,7 +446,8 @@ export function createWorkspaceControlOperations(options: WorkspaceControlOperat
 
     if (allowed.has("get_workspace")) {
         cli = cli.command("get-workspace", {
-            description: "Return this conversation's assigned workspace or unbound status.",
+            description:
+                "Return this conversation's assigned workspace or unbound status, and what its role is granted: servers, tools and skills, and the roles that hold the servers it lacks. The app lists every role's tools, so check here before relying on one. A grant is not evidence that a backend is running.",
             options: z.strictObject({}),
             output: getWorkspaceOutputSchema,
             mcp: {
@@ -444,7 +457,8 @@ export function createWorkspaceControlOperations(options: WorkspaceControlOperat
             run: ({ error, mcp }) =>
                 execute(error, mcp, (key) => {
                     const binding = options.control.get(key, options.role);
-                    return binding ? { status: "assigned" as const, workspace: binding.workspace } : { status: "unbound" as const };
+                    const access = describeRoleAccess(options.role);
+                    return binding ? { status: "assigned" as const, workspace: binding.workspace, access } : { status: "unbound" as const, access };
                 })
         });
     }

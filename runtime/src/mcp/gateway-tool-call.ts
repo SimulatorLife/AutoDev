@@ -16,6 +16,7 @@ import { compareStrings } from "@simulatorlife/autodev-core";
 
 import { getDefaultExecutionContract } from "../shared/execution-contract.ts";
 import { readLocalAdmission } from "../shared/local-admission.ts";
+import { isGrantedByContract } from "../shared/role-access.ts";
 import { issueLaunchGrant, localSurfaceUrl } from "./gateway-admission.ts";
 import { SESSION_GRANT_META_KEY } from "./session-grant.ts";
 import { closeToolDiscoverySession } from "./tool-discovery.ts";
@@ -53,9 +54,8 @@ own role list narrows them; nothing here widens a grant.
 export function rolesGrantedTool(server: string, tool: string, workspaceRoles: readonly string[] | null) {
     return Object.entries(getDefaultExecutionContract().roles ?? {})
         .filter(([name, contract]) => {
-            if (name === "orchestrator" || !Array.isArray(contract.mcp) || !contract.mcp.includes(server)) return false;
-            const tools = contract.mcpTools?.[server];
-            return (tools === undefined || tools.includes(tool)) && (workspaceRoles === null || workspaceRoles.includes(name));
+            if (name === "orchestrator" || !isGrantedByContract(contract, server, tool)) return false;
+            return workspaceRoles === null || workspaceRoles.includes(name);
         })
         .map(([name, contract]) => ({ name, isReadOnly: contract.readOnly === true }))
         .sort((left, right) => Number(right.isReadOnly) - Number(left.isReadOnly) || compareStrings(left.name, right.name));

@@ -41,7 +41,7 @@ const MCP_APP_UNAVAILABLE =
     /does not offer the .*app|composer menu did not open|tools menu button was not found|app (?:was )?not (?:found|attached)|app did not switch|APP_NOT_FOUND/iu;
 const MODEL_UNAVAILABLE = /model selection|model selector|model picker/iu;
 const COMPOSER_UNAVAILABLE = /visible composer|composer is (?:not|un)available|composer unavailable|no composer/iu;
-const ROLE_CAPABILITY_UNAVAILABLE = /is not available to the [a-z0-9-]+ role|has no workspace-goals tools/iu;
+const ROLE_CAPABILITY_UNAVAILABLE = /is not available to the [a-z0-9-]+ role/iu;
 
 function readiness(dimension: OpencliReadinessDimension, code: OpencliReadinessCode, detail: string): OpencliReadiness {
     return { dimension, code, detail, remedy: REMEDIES[dimension] };

@@ -307,7 +307,10 @@ export function safeAutoDevelopmentAgentRole(value: unknown): string | null {
     return role;
 }
 
-function skillNames(value: unknown): string[] {
+/**
+The skill names a contract entry lists, without anything that is not a name.
+*/
+export function skillNames(value: unknown): string[] {
     return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0) : [];
 }
 

@@ -58,6 +58,7 @@ import { didWaitForProbe } from "../src/shared/bounded-wait.ts";
 import { createChatgptConversationRoleStore } from "../src/shared/chatgpt-conversation-roles.ts";
 import { mcpGatewayDirectory, readLocalAdmission } from "../src/shared/local-admission.ts";
 import { systemObservationHost } from "../src/shared/os-observation.ts";
+import { describeRoleAccess, type RoleAccess } from "../src/shared/role-access.ts";
 import { createShortTemporaryDirectory } from "../src/shared/short-temporary-directory.ts";
 import { WORKSPACE_GOAL_TOOL_NAMES } from "../src/shared/tool-names.ts";
 import { openXacpxCoordinatorJournal, xacpxCoordinatorJournalDirectory } from "../src/xacpx/coordinator-journal.ts";
@@ -4471,8 +4472,14 @@ test("the ChatGPT gateway exposes workspace and goal operations on their role-sc
                 expectedRevision: 0,
                 idempotencyKey: "explorer-goal-denied"
             }),
-            /The explorer role has no workspace-goals tools/u
+            /workspace-goals__set_goal is not available to the explorer role/u
         );
+
+        // Each conversation is told what its own role holds, not what the app lists.
+        const access = async (conversation: string) =>
+            (JSON.parse(text(await call(conversation, "get_workspace", {}))) as { readonly access: RoleAccess }).access;
+        assert.deepEqual(await access("role-turn-conversation"), describeRoleAccess("explorer"));
+        assert.deepEqual(await access("operator-conversation"), describeRoleAccess(ROLE));
 
         // A conversation with no binding is the operator's own: the primary role.
         const assigned = await call("operator-conversation", "set_workspace", { workspace: "AutoDev" });
