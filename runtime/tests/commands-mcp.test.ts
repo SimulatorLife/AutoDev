@@ -449,6 +449,7 @@ test("git_push is not advertised without its broker identity and runtime secret"
         tryAcquireWorkspace: () => null,
         gitHubPushAuthorization: {
             repository: { owner: "owner", repository: "repository" },
+            delivery: "local",
             readToken: () => {
                 secretReads += 1;
                 return "token";
@@ -463,7 +464,7 @@ test("git_push is not advertised without its broker identity and runtime secret"
         taskDirectory: secretTaskDirectory,
         isAuthorized: () => true,
         tryAcquireWorkspace: () => null,
-        gitHubPushAuthorization: { repository: { owner: "owner", repository: "repository" }, readToken: () => null }
+        gitHubPushAuthorization: { repository: { owner: "owner", repository: "repository" }, delivery: "local", readToken: () => null }
     });
     t.after(async () => {
         await missingIdentity.close();
@@ -476,6 +477,45 @@ test("git_push is not advertised without its broker identity and runtime secret"
     assert.deepEqual(missingSecret.commandIds, []);
     assert.equal(secretReads, 0);
 });
+
+test(
+    "[host] git_push refuses the base branch where work is delivered through pull requests",
+    { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec") },
+    async (t) => {
+        const root = mkdtempSync(path.join(tmpdir(), "push-delivery-"));
+        const taskDirectory = taskDirectoryFixture(t);
+        const installed = parseCommandCatalogueText(readFileSync(path.join(import.meta.dirname, "../../config/commands.json"), "utf8"));
+        const base = scopeFixture(root);
+        const created = createCommandsMcpServer({
+            role: "orchestrator",
+            workspaceId: "owner/repository",
+            catalogue: parseCommandCatalogue({ version: 1, commands: { git_push: installed.commands.git_push! } }),
+            scope: { ...base, executables: { ...base.executables, git: "/usr/bin/git" } },
+            taskDirectory,
+            isAuthorized: () => true,
+            tryAcquireWorkspace: () => inertLease(),
+            gitHubPushAuthorization: {
+                repository: { owner: "owner", repository: "repository" },
+                delivery: "github-pr",
+                readToken: () => "fixture-token"
+            }
+        });
+        const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+        const client = new Client({ name: "push-delivery-test", version: "1" });
+        t.after(async () => {
+            await created.close();
+            await client.close();
+            rmSync(root, { recursive: true, force: true });
+            rmSync(taskDirectory, { recursive: true, force: true });
+        });
+        await created.server.connect(serverTransport);
+        await client.connect(clientTransport);
+        const push = async (branch: string) => JSON.stringify(await client.callTool({ name: "git_push", arguments: { branch } }));
+        assert.match(await push("main"), /only an autodev\/<name> branch can be pushed/u);
+        // The fixture workspace has no GitHub origin, which is the next check.
+        assert.match(await push("autodev/fix-login"), /canonical authorized repository/u);
+    }
+);
 
 test(
     "a supported role cannot advertise or create a command task without qualified confinement",
@@ -3495,6 +3535,7 @@ test(
                 workspace: scope.workspace,
                 workspaceId: null,
                 isGithubWorkspace: false,
+                delivery: "local",
                 observedProjectId: null,
                 commandProfile: null,
                 scope,

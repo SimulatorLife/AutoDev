@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempDisposableSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -481,4 +482,48 @@ test("call_mcp_tool provider aliases unwrap valid identities and deny invalid wr
 
     // Unmanaged native chats are left alone.
     assert.equal(evaluateRoleSandboxHook(invalidWrapper, {}).denied, false);
+});
+
+test("a pull-request workspace refuses a shell push or merge for every role, linked worktrees included", () => {
+    using temporary = mkdtempDisposableSync(path.join(tmpdir(), "autodev-publication-"));
+    const root = realpathSync(temporary.path);
+    const checkout = path.join(root, "checkout");
+    const linked = path.join(root, "linked");
+    const other = path.join(root, "other");
+    const git = (directory: string, ...arguments_: string[]) => execFileSync("git", ["-C", directory, ...arguments_], { stdio: "ignore" });
+    for (const directory of [checkout, other]) {
+        mkdirSync(directory);
+        git(directory, "init", "--quiet", "--initial-branch=main");
+        git(directory, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-m", "fixture");
+    }
+    git(checkout, "worktree", "add", "--detach", linked);
+    const catalogPath = path.join(root, "workspaces.json");
+    const entry = { baseBranch: "main", enabled: true, agentRoles: null };
+    const workspaces = [
+        { ...entry, id: "fixture/project", localPath: checkout, delivery: "github-pr" },
+        { ...entry, id: "fixture/other", localPath: other }
+    ];
+    writeFileSync(catalogPath, JSON.stringify({ schema: "autodev-workspaces-v1", workspaces }));
+    const environment = { AUTODEV_WORKSPACES_FILE: catalogPath, HOME: root };
+    const run = (cwd: string, command: string, agentType?: string) => {
+        const body = { ...(JSON.parse(payload({ toolName: "exec_command", toolInput: { cmd: command } })) as object), cwd };
+        return evaluateInCodex(JSON.stringify(agentType === undefined ? body : { ...body, agent_type: agentType }), environment);
+    };
+
+    for (const cwd of [checkout, linked]) {
+        for (const role of [undefined, "worker", "validator"]) {
+            const push = run(cwd, "git commit -m x && bash -c 'git -C . push origin HEAD:main'", role);
+            assert.equal(push.denied, true, `${role} in ${cwd}`);
+            assert.match(push.reason ?? "", /git_push/u);
+        }
+    }
+    assert.match(run(checkout, "gh pr merge 7 --squash").reason ?? "", /merge gate/u);
+    for (const allowed of ["git status", "git commit -m 'push later'", "gh pr view 7", "echo git push"]) {
+        assert.equal(run(checkout, allowed).denied, false, allowed);
+    }
+    assert.equal(run(other, "git push origin main").denied, false, "a workspace that commits to its base branch is left alone");
+
+    writeFileSync(catalogPath, "{");
+    assert.match(run(checkout, "git push").reason ?? "", /catalogue is invalid/u);
+    assert.equal(run(checkout, "git status").denied, false, "only a publishing command needs the setting");
 });

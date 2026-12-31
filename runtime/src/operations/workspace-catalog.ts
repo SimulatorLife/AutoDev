@@ -85,6 +85,13 @@ function workspaceCatalogReconciliation(arguments_: {
     });
 }
 
+const WORKSPACE_FIELD_LABELS: Readonly<Record<WorkspaceCatalogField, string>> = {
+    enabled: "enablement",
+    baseBranch: "base branch",
+    agentRoles: "role scope",
+    delivery: "delivery"
+};
+
 function workspaceConfigDiff(arguments_: {
     readonly changedFields: readonly WorkspaceCatalogField[];
     readonly revision: string;
@@ -94,9 +101,7 @@ function workspaceConfigDiff(arguments_: {
             summary: "Canonical workspace configuration unchanged; the catalog already held these values."
         });
     }
-    const labels = arguments_.changedFields.map((field) =>
-        field === "enabled" ? "enablement" : field === "baseBranch" ? "base branch" : "role scope"
-    );
+    const labels = arguments_.changedFields.map((field) => WORKSPACE_FIELD_LABELS[field]);
     return reconcileDiffWithIdentifier({
         summary: `Canonical workspace configuration changed: ${labels.join(", ")}.`,
         identifier: arguments_.revision
@@ -247,7 +252,8 @@ export function resolveWorkspaceCatalogEntryDefaults(repositoryRoot: string, inp
         ...(validated.localPath !== undefined && { localPath: validated.localPath }),
         ...(validated.commandProfile !== undefined && { commandProfile: validated.commandProfile }),
         ...(validated.validationProfile !== undefined && { validationProfile: validated.validationProfile }),
-        ...(validated.visibility !== undefined && { visibility: validated.visibility })
+        ...(validated.visibility !== undefined && { visibility: validated.visibility }),
+        ...(validated.delivery !== undefined && { delivery: validated.delivery })
     };
 }
 

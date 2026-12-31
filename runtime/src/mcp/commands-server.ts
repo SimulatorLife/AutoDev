@@ -22,7 +22,7 @@ import { createHash } from "node:crypto";
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
-import { hasControlCharacters, isRecord, MAX_WORKSPACE_SCRIPT_TIMEOUT_MS } from "@simulatorlife/autodev-core";
+import { hasControlCharacters, isRecord, MAX_WORKSPACE_SCRIPT_TIMEOUT_MS, type WorkspaceDelivery } from "@simulatorlife/autodev-core";
 import { Cli } from "incur";
 
 import { roleContract } from "../shared/execution-contract.ts";
@@ -51,7 +51,12 @@ import {
     resolveProfileCommands
 } from "./commands-catalogue.ts";
 import { type CommandExecutionScope, createGitHubPushGitInvocation, prepareCommand, runConfinedCommand } from "./commands-execution.ts";
-import { type GitHubRepositoryIdentity, hasCanonicalGitHubOrigin, parseGitHubRepositoryIdentity } from "./commands-github-push-policy.ts";
+import {
+    type GitHubRepositoryIdentity,
+    hasCanonicalGitHubOrigin,
+    isPublishableBranch,
+    parseGitHubRepositoryIdentity
+} from "./commands-github-push-policy.ts";
 import { startGitHubPushProxy } from "./commands-github-push-proxy.ts";
 import {
     recordCommandCleanupOutcome,
@@ -108,6 +113,10 @@ interface ActiveCommand {
 interface GitHubPushAuthorization {
     readonly repository: GitHubRepositoryIdentity;
     /**
+    How the workspace publishes, which decides the branches a push may name.
+    */
+    readonly delivery: WorkspaceDelivery;
+    /**
     Resolve the operator-configured runtime secret inside the trusted broker.
     */
     readonly readToken: () => string | null;
@@ -163,6 +172,9 @@ async function runAuthorizedGitHubPush(
         );
     } catch {
         return failure("GitHub push branch or transport is invalid.");
+    }
+    if (!isPublishableBranch(branch, authorization.delivery)) {
+        return failure("This workspace delivers through pull requests: only an autodev/<name> branch can be pushed, never the base branch.");
     }
     if (!hasCanonicalGitHubOrigin(scope.workspace, identity)) {
         return failure("GitHub push requires a checkout configured for its canonical authorized repository.");

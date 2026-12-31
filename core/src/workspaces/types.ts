@@ -4,6 +4,17 @@ import type { AgentRole } from "../agents/types.ts";
 import type { workspaceCatalogStatusSchema, workspaceConfigHealthSchema, workspaceRuntimeAvailabilitySchema } from "../control-api/workspaces.ts";
 
 export type WorkspaceKind = "github" | "local";
+/**
+How finished work leaves a workspace: committed to the local base branch, or
+through a reviewed GitHub pull request from an `autodev/` branch.
+*/
+export const WORKSPACE_DELIVERIES = ["local", "github-pr"] as const;
+export type WorkspaceDelivery = (typeof WORKSPACE_DELIVERIES)[number];
+
+export function isWorkspaceDelivery(value: unknown): value is WorkspaceDelivery {
+    return (WORKSPACE_DELIVERIES as readonly unknown[]).includes(value);
+}
+
 export type WorkspaceVisibility = "public" | "private" | "local";
 
 /**
@@ -25,10 +36,18 @@ export interface WorkspaceEntry {
     readonly commandProfile?: string;
     readonly validationProfile?: string;
     readonly visibility?: WorkspaceVisibility;
+    /**
+  Absent means `local`; read it through `workspaceDelivery`.
+  */
+    readonly delivery?: WorkspaceDelivery;
 }
 
 export function workspaceKind(workspace: Pick<WorkspaceEntry, "kind">): WorkspaceKind {
     return workspace.kind ?? "github";
+}
+
+export function workspaceDelivery(workspace: Pick<WorkspaceEntry, "delivery">): WorkspaceDelivery {
+    return workspace.delivery ?? "local";
 }
 
 export function isGithubWorkspace(workspace: Pick<WorkspaceEntry, "kind">): boolean {

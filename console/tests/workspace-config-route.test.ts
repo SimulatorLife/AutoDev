@@ -242,3 +242,15 @@ test("a scope that names no role is written as an empty scope, not as an open on
     const body = JSON.parse(sent[0]?.body ?? "{}") as Record<string, unknown>;
     assert.deepEqual(body.agentRoles, []);
 });
+
+test("a delivery is written when the form carries it, and an unknown one is refused before the Runtime is asked", async () => {
+    const written = await withMockedFetch(okResponse, () => route.POST(request({ ...FIELDS, delivery: "github-pr" }), parameters()));
+    assert.equal((JSON.parse(written.sent[0]?.body ?? "{}") as Record<string, unknown>).delivery, "github-pr");
+
+    const absent = await withMockedFetch(okResponse, () => route.POST(request(FIELDS), parameters()));
+    assert.equal(Object.hasOwn(JSON.parse(absent.sent[0]?.body ?? "{}") as object, "delivery"), false);
+
+    const refused = await withMockedFetch(okResponse, () => route.POST(request({ ...FIELDS, delivery: "email" }), parameters()));
+    assert.equal(refused.sent.length, 0);
+    assert.match(refused.result.headers.get("location") ?? "", /save=validation/u);
+});

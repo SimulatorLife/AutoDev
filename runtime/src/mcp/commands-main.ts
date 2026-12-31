@@ -33,7 +33,13 @@ import path from "node:path";
 
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import { type CommandLeaseProcessEvidence, hasModeBits } from "@simulatorlife/autodev-core";
+import {
+    type CommandLeaseProcessEvidence,
+    hasModeBits,
+    isGithubWorkspace,
+    type WorkspaceDelivery,
+    workspaceDelivery
+} from "@simulatorlife/autodev-core";
 import { ConfigRepository, loadEffectiveConsumerConfig, readWorkspaceCatalogFile } from "@simulatorlife/autodev-data";
 import { arePathsOverlapping, isPathWithin, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
 import { autodevRunDirectory } from "@simulatorlife/autodev-runtime/shared/autodev-home";
@@ -1385,7 +1391,7 @@ function resolveCommandEntitlement(
     environment: NodeJS.ProcessEnv,
     home: string,
     moduleDirectory: string
-): { workspaceId: string | null; configuredProfile: string | null; isGithubWorkspace: boolean } {
+): { workspaceId: string | null; configuredProfile: string | null; isGithubWorkspace: boolean; delivery: WorkspaceDelivery } {
     const configRepository = new ConfigRepository(resolveRuntimeSourceRoot(moduleDirectory), { environment, home });
     const catalogPath = resolveHostConfigPath(configRepository.workspaceCatalogPath(), workspace);
     const catalog = catalogPath ? readWorkspaceCatalogFile(catalogPath) : null;
@@ -1407,7 +1413,8 @@ function resolveCommandEntitlement(
     return {
         workspaceId: match?.id ?? null,
         configuredProfile: match?.commandProfile ?? consumer?.commandProfile ?? null,
-        isGithubWorkspace: !!match && (match.kind ?? "github") === "github"
+        isGithubWorkspace: !!match && isGithubWorkspace(match),
+        delivery: workspaceDelivery(match ?? {})
     };
 }
 
@@ -1419,6 +1426,7 @@ export interface ResolvedCommandsScope {
     */
     readonly workspaceId: string | null;
     readonly isGithubWorkspace: boolean;
+    readonly delivery: WorkspaceDelivery;
     readonly observedProjectId: string | null;
     readonly commandProfile: string | null;
     readonly scope: CommandExecutionScope;
@@ -1463,6 +1471,7 @@ function resolveCommandRecoveryScope(
     ResolvedCommandsScope,
     | "workspaceId"
     | "isGithubWorkspace"
+    | "delivery"
     | "observedProjectId"
     | "commandProfile"
     | "scope"
@@ -1523,7 +1532,7 @@ export function resolveCommandsScope(options: CommandsServerOptions): ResolvedCo
     const recovery = resolveCommandRecoveryScope(options);
     const { role, workspace, workspaceKey, runDirectory, catalogue } = recovery;
     const resolveEntitlement = () => resolveCommandEntitlement(workspace, environment, home, options.moduleDirectory);
-    const { workspaceId, configuredProfile, isGithubWorkspace } = resolveEntitlement();
+    const { workspaceId, configuredProfile, delivery, ...entitlement } = resolveEntitlement();
     const commandProfile = configuredProfile ?? detectWorkspaceCommandProfile(workspace, catalogue);
     // Launch options are assertions, not a source of authority. Validate both
     // independently so argv cannot override a contradictory environment.
@@ -1575,7 +1584,8 @@ export function resolveCommandsScope(options: CommandsServerOptions): ResolvedCo
             return (
                 current.workspaceId === workspaceId &&
                 current.configuredProfile === configuredProfile &&
-                current.isGithubWorkspace === isGithubWorkspace
+                current.isGithubWorkspace === entitlement.isGithubWorkspace &&
+                current.delivery === delivery
             );
         } catch {
             return false;
@@ -1587,7 +1597,8 @@ export function resolveCommandsScope(options: CommandsServerOptions): ResolvedCo
     return {
         ...recovery,
         workspaceId,
-        isGithubWorkspace,
+        isGithubWorkspace: entitlement.isGithubWorkspace,
+        delivery,
         observedProjectId: resolveObservedProjectId(workspace),
         commandProfile,
         scope,
@@ -1704,6 +1715,7 @@ export async function startCommandsServer(
     const gitHubPushAuthorization = pushIdentity
         ? {
               repository: pushIdentity,
+              delivery: resolved.delivery,
               readToken: () => readRuntimeSecret(GITHUB_MCP_TOKEN_SECRET, environment)
           }
         : undefined;

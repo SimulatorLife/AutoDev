@@ -55,6 +55,7 @@ import {
     hookGenerationHashInput,
     isExactExecutionReference,
     isRecord,
+    isWorkspaceDelivery,
     PENDING_NOT_APPLIED_EXPLANATION,
     PLAYTEST_PAGE_SIGNALS_SCHEMA,
     PLAYTEST_REPRODUCTION_SCHEMA,
@@ -81,6 +82,7 @@ import {
     searchWords,
     usageExecutionPath,
     WORKSPACE_PLAYTESTING_LIMITS,
+    type WorkspaceDelivery,
     type WorkspacePlaytestingGrant,
     workspacePlaytestingGrantApproveInputSchema,
     workspacePlaytestingGrantRevokeInputSchema
@@ -143,6 +145,7 @@ const workspaceConfig = {
     baseBranch: "main",
     enabled: true,
     agentRoles: null as string[] | null,
+    delivery: "local" as WorkspaceDelivery,
     revision: "e".repeat(64)
 };
 const INITIAL_WORKSPACE_REVISION = workspaceConfig.revision;
@@ -2491,6 +2494,7 @@ function workspaceConfigRecord(): {
     baseBranch: string;
     enabled: boolean;
     agentRoles: string[] | null;
+    delivery: WorkspaceDelivery;
     configuration: { status: "configured" };
     runtime: { status: "not-observed" };
 } {
@@ -2500,6 +2504,7 @@ function workspaceConfigRecord(): {
         baseBranch: workspaceConfig.baseBranch,
         enabled: workspaceConfig.enabled,
         agentRoles: workspaceConfig.agentRoles,
+        delivery: workspaceConfig.delivery,
         configuration: { status: "configured" },
         runtime: { status: "not-observed" }
     };
@@ -2892,7 +2897,8 @@ async function didHandleWorkspaceConfigWrite(request: IncomingMessage, response:
     const before = JSON.stringify({
         baseBranch: workspaceConfig.baseBranch,
         enabled: workspaceConfig.enabled,
-        agentRoles: workspaceConfig.agentRoles
+        agentRoles: workspaceConfig.agentRoles,
+        delivery: workspaceConfig.delivery
     });
     if ("enabled" in body) {
         if (typeof body.enabled !== "boolean") {
@@ -2933,10 +2939,12 @@ async function didHandleWorkspaceConfigWrite(request: IncomingMessage, response:
         }
         workspaceConfig.agentRoles = body.agentRoles as string[] | null;
     }
+    if (isWorkspaceDelivery(body.delivery)) workspaceConfig.delivery = body.delivery;
     const after = JSON.stringify({
         baseBranch: workspaceConfig.baseBranch,
         enabled: workspaceConfig.enabled,
-        agentRoles: workspaceConfig.agentRoles
+        agentRoles: workspaceConfig.agentRoles,
+        delivery: workspaceConfig.delivery
     });
     const isChanged = before !== after;
     if (isChanged) {
@@ -3040,6 +3048,7 @@ function didConfigureWorkspaceFixture(request: IncomingMessage, response: Server
         workspaceConfig.enabled = state === FIXTURE_STATE_ENABLED;
         workspaceConfig.baseBranch = "main";
         workspaceConfig.agentRoles = null;
+        workspaceConfig.delivery = "local";
         workspaceConfig.revision = INITIAL_WORKSPACE_REVISION;
     } else if (state === FIXTURE_STATE_REVISION_MOVED) {
         workspaceConfig.revision = nextWorkspaceRevision(workspaceConfig.revision);

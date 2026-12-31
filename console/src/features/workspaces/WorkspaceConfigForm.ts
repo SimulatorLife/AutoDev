@@ -1,6 +1,6 @@
 "use client";
 
-import type { ControlApiWorkspaceRecord } from "@simulatorlife/autodev-core";
+import { type ControlApiWorkspaceRecord, isGithubWorkspace, WORKSPACE_DELIVERIES, workspaceDelivery } from "@simulatorlife/autodev-core";
 import React, { useRef } from "react";
 
 import { AutoSubmitSelectField } from "../../components/forms/AutoSubmitSelectField.ts";
@@ -8,11 +8,11 @@ import { TextField } from "../../components/forms/TextField.ts";
 import { StatusBadge } from "../../components/status/StatusBadge.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import { workspaceConfigPath } from "../../lib/routes.ts";
-import { workspaceConfigDisabledReason, workspaceRoleScopeFields } from "./config.ts";
+import { FINISHED_WORK_LABEL, WORKSPACE_DELIVERY_LABELS, workspaceConfigDisabledReason, workspaceRoleScopeFields } from "./config.ts";
 import { workspaceConfigBadgeLabel, workspaceConfigBadgeVariant } from "./workspace-health.ts";
 
 /**
-The form that edits one workspace's base branch and role scope.
+The form that edits one workspace's base branch, role scope and delivery.
 
 It is one control in two places, the workspace's row on the list and the
 workspace's own page, with the same fields, route, revision check and disabled
@@ -54,6 +54,7 @@ The names the route reads the form's fields by.
 */
 const BASE_BRANCH_FIELD = "baseBranch";
 const ROLES_FIELD = "agentRoles";
+const DELIVERY_FIELD = "delivery";
 
 export function WorkspaceConfigForm({ workspace, revision, catalogStatus, returnTo }: WorkspaceConfigFormProperties): React.JSX.Element {
     const roleScope = workspaceRoleScopeFields(workspace.agentRoles);
@@ -190,6 +191,19 @@ export function WorkspaceConfigForm({ workspace, revision, catalogStatus, return
             disabled: isDisabled,
             dataAttributes: { "data-workspace-configuration-roles": workspace.id }
         }),
+        // Only a GitHub repository has pull requests to deliver through.
+        isGithubWorkspace(workspace)
+            ? React.createElement(AutoSubmitSelectField, {
+                  name: DELIVERY_FIELD,
+                  id: `${fieldPrefix}-delivery`,
+                  label: FINISHED_WORK_LABEL,
+                  options: WORKSPACE_DELIVERIES.map((value) => ({ value, label: WORKSPACE_DELIVERY_LABELS[value] })),
+                  defaultValue: workspaceDelivery(workspace),
+                  disabled: isDisabled,
+                  ...(disabledReason !== null && { disabledReason }),
+                  dataAttributes: { "data-workspace-configuration-delivery": workspace.id }
+              })
+            : null,
         disabledReason === null
             ? null
             : React.createElement(

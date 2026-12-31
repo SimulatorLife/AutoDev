@@ -110,7 +110,8 @@ export class ConfigRepository {
                 ...(workspace.localPath !== undefined && { localPath: workspace.localPath }),
                 ...(workspace.commandProfile !== undefined && { commandProfile: workspace.commandProfile }),
                 ...(workspace.validationProfile !== undefined && { validationProfile: workspace.validationProfile }),
-                ...(workspace.visibility !== undefined && { visibility: workspace.visibility })
+                ...(workspace.visibility !== undefined && { visibility: workspace.visibility }),
+                ...(workspace.delivery !== undefined && { delivery: workspace.delivery })
             })),
             revision: read.revision
         };

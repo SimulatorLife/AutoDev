@@ -1,4 +1,4 @@
-import { isGithubWorkspace } from "@simulatorlife/autodev-core";
+import { isGithubWorkspace, type WorkspaceDelivery, workspaceDelivery } from "@simulatorlife/autodev-core";
 
 import { ConfigRepository, type WorkspaceCatalogRead } from "../config/config-repository.ts";
 import { isPathWithin, resolveExistingPhysicalDirectory, resolveObservationalPath } from "../files/path-containment.ts";
@@ -82,6 +82,21 @@ export function resolveWorkspaceIdentity(workspacePath: string, options: Workspa
     if (remoteWorkspaceId) return { workspaceId: remoteWorkspaceId, repositoryRoot };
 
     return { workspaceId: null, repositoryRoot };
+}
+
+/**
+How finished work leaves this checkout. A linked worktree answers for the
+workspace it belongs to. A checkout no catalogue entry covers declares nothing
+and delivers locally; a catalogue that is there but cannot be used is an error,
+because it may hold a setting nobody can read.
+*/
+export function readWorkspaceDelivery(workspacePath: string, environment: NodeJS.ProcessEnv): WorkspaceDelivery {
+    const workspaceCatalog = new ConfigRepository(undefined, { environment }).readWorkspaceCatalog();
+    if (workspaceCatalog.status === "invalid") {
+        throw new Error("The workspace catalogue is invalid, so how this workspace delivers its work is unknown.");
+    }
+    const { workspaceId } = resolveWorkspaceIdentity(workspacePath, { environment, workspaceCatalog });
+    return workspaceDelivery(workspaceCatalog.workspaces.find((entry) => entry.id === workspaceId) ?? {});
 }
 
 /**

@@ -1223,6 +1223,8 @@ AutoDev runs Codex without OS-level `sandbox_mode` (`default_permissions = ":dan
 
 The root orchestrator is subject to the same role-aware policy regardless of host. Existing `runtime/src/agents/orchestrator-policy.ts` restricts Git history access; scoped regression investigations belong to an authorized child. The hook applies that restriction, in an AutoDev session, to an explicitly reported or Runtime-assigned `orchestrator` role or the exact `autodev/orchestrator` alias on an otherwise role-less native turn; a concrete model name or missing role does not imply orchestrator status. This is a restrictive policy signal, never a role grant. Native provider shell and file gates are defense in depth. ACP permission handling and the gateway/backend must enforce effective role and workspace bounds independently; provider hooks alone are not an OS security boundary.
 
+A workspace whose catalogue entry says `"delivery": "github-pr"` also refuses `git push` and `gh pr merge` from a shell, for every role: the root pushes `autodev/<name>` branches with the `git_push` command tool. Set it with the Console's **Finished work** field on Workspaces. Without the field, a workspace commits to its base branch and nothing here applies.
+
 A role-scoped run receives only the authorized sandbox and tool grants. The provider's actual enforceable restrictions must be verified; unsupported restrictions fail closed. Network access follows the effective policy, not a client-controlled header.
 
 The Console's role capability matrix publishes both answers: the sandbox a

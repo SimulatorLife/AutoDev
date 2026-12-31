@@ -1,4 +1,4 @@
-import type { ControlApiWorkspaceRecord, ReconciliationView } from "@simulatorlife/autodev-core";
+import { type ControlApiWorkspaceRecord, type ReconciliationView, workspaceDelivery } from "@simulatorlife/autodev-core";
 import { type ColumnDef } from "@tanstack/react-table";
 import React from "react";
 
@@ -22,7 +22,7 @@ import {
     type WorkspaceApprovalStatus,
     workspaceApprovalStatus
 } from "./approval-status.ts";
-import { workspaceConfigSaveNotice, type WorkspaceConfigSaveOutcome } from "./config.ts";
+import { FINISHED_WORK_LABEL, WORKSPACE_DELIVERY_LABELS, workspaceConfigSaveNotice, type WorkspaceConfigSaveOutcome } from "./config.ts";
 import { LiveWorkspaceAvailabilityBadge } from "./LiveWorkspaceAvailabilityBadge.ts";
 import { type ObservedProjectCatalog, ObservedProjectsSection } from "./ObservedProjectsSection.ts";
 import { workspaceConfigBadgeLabel, workspaceConfigBadgeVariant } from "./workspace-health.ts";
@@ -173,6 +173,7 @@ function WorkspaceConfigCell({
     const write = { workspace, revision, catalogStatus, returnTo: WORKSPACES_PATH };
     const editForm = React.createElement(WorkspaceConfigForm, write);
     const roles = workspace.agentRoles === null ? "Any role" : workspace.agentRoles.length === 0 ? "No roles" : workspace.agentRoles.join(", ");
+    const finishedWork = WORKSPACE_DELIVERY_LABELS[workspaceDelivery(workspace)];
     return React.createElement(
         "div",
         { className: "flex min-w-0 flex-col items-start gap-2" },
@@ -183,7 +184,9 @@ function WorkspaceConfigCell({
             React.createElement("dt", { className: MUTED_META_CLASS }, "Base branch"),
             React.createElement("dd", { className: `${MONO_VALUE_CLASS} break-words` }, workspace.baseBranch),
             React.createElement("dt", { className: MUTED_META_CLASS }, "Roles"),
-            React.createElement("dd", { className: "break-words" }, roles)
+            React.createElement("dd", { className: "break-words" }, roles),
+            React.createElement("dt", { className: MUTED_META_CLASS }, FINISHED_WORK_LABEL),
+            React.createElement("dd", { className: "break-words" }, finishedWork)
         ),
         workspace.configuration.status === "configured"
             ? null

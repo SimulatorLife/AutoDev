@@ -6,6 +6,7 @@ import {
     workspacePlaytestingGrantTermsSchema,
     workspacePlaytestingLimitsSchema
 } from "../workspaces/playtesting-grant.ts";
+import { WORKSPACE_DELIVERIES } from "../workspaces/types.ts";
 import { jsonDocumentInput, jsonNullInput } from "./json-input.ts";
 import { controlApiRevisionSchema, reconciliationDiffSchema, reconciliationViewSchema } from "./shared.ts";
 import {
@@ -50,6 +51,8 @@ export const workspaceRuntimeAvailabilitySchema = z.discriminatedUnion("status",
         .readonly()
 ]);
 
+const workspaceDeliverySchema = z.enum(WORKSPACE_DELIVERIES).describe("How finished work leaves the workspace.");
+
 export const controlApiWorkspaceRecordSchema = z
     .object({
         id: z.string(),
@@ -61,6 +64,7 @@ export const controlApiWorkspaceRecordSchema = z
         commandProfile: z.string().exactOptional(),
         validationProfile: z.string().exactOptional(),
         visibility: z.enum(["public", "private", "local"]).exactOptional(),
+        delivery: workspaceDeliverySchema.exactOptional(),
         configuration: workspaceConfigHealthSchema,
         runtime: workspaceRuntimeAvailabilitySchema
     })
@@ -124,11 +128,12 @@ export const workspaceCatalogUpdateInputSchema = z
         expectedRevision: controlApiRevisionSchema,
         enabled: z.boolean().optional(),
         baseBranch: z.string().optional(),
-        agentRoles: z.array(z.string()).readonly().nullable().optional()
+        agentRoles: z.array(z.string()).readonly().nullable().optional(),
+        delivery: workspaceDeliverySchema.optional()
     })
     .strict()
-    .refine((input) => input.enabled !== undefined || input.baseBranch !== undefined || input.agentRoles !== undefined, {
-        message: "A workspace update requires a revision and at least one of enablement, base branch or role scope."
+    .refine(({ enabled, baseBranch, agentRoles, delivery }) => [enabled, baseBranch, agentRoles, delivery].some((field) => field !== undefined), {
+        message: "A workspace update requires a revision and at least one of enablement, base branch, role scope or delivery."
     });
 
 const workspaceProfileSchema = z
@@ -156,7 +161,8 @@ const workspaceCatalogEntryShape = {
     localPath: z.string().trim().min(1).optional(),
     commandProfile: workspaceProfileSchema.optional(),
     validationProfile: workspaceProfileSchema.optional(),
-    visibility: z.enum(["public", "private", "local"]).optional()
+    visibility: z.enum(["public", "private", "local"]).optional(),
+    delivery: workspaceDeliverySchema.optional()
 } as const;
 
 /**
@@ -175,7 +181,8 @@ export const workspaceCatalogEntrySchema = z
         localPath: z.string().trim().min(1).optional(),
         commandProfile: workspaceProfileSchema.optional(),
         validationProfile: workspaceProfileSchema.optional(),
-        visibility: z.enum(["public", "private", "local"]).optional()
+        visibility: z.enum(["public", "private", "local"]).optional(),
+        delivery: workspaceDeliverySchema.optional()
     })
     .strict()
     .readonly();

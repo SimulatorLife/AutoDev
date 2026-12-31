@@ -532,3 +532,27 @@ test("an oversized existing catalog is refused before a writer allocates or repl
     assert.throws(() => updateWorkspaceCatalogEntry(catalog, "SimulatorLife/AutoDev", "a".repeat(64), { enabled: false }), /16 MiB write capacity/u);
     assert.equal(statSync(catalog).size, size);
 });
+
+test("a delivery is written once, read back, and refused where there is no GitHub repository", () => {
+    const catalogPath = fixture();
+    const id = "SimulatorLife/AutoDev";
+    const unchanged = updateWorkspaceCatalogEntry(catalogPath, id, revisionOf(catalogPath), { delivery: "local" });
+    assert.deepEqual(unchanged.changedFields, [], "an entry that says nothing already delivers locally");
+    assert.equal(readFileSync(catalogPath, "utf8"), CATALOG);
+
+    const written = updateWorkspaceCatalogEntry(catalogPath, id, revisionOf(catalogPath), { delivery: "github-pr" });
+    assert.deepEqual(written.changedFields, ["delivery"]);
+    assert.equal(loadWorkspaceCatalog(catalogPath).workspaces.get(id)?.delivery, "github-pr");
+
+    const local = { id: "local/notes", baseBranch: "main", enabled: true, agentRoles: null, kind: "local" as const };
+    const revision = upsertWorkspaceCatalogEntry(catalogPath, local, revisionOf(catalogPath)).revision;
+    assert.throws(() => updateWorkspaceCatalogEntry(catalogPath, local.id, revision, { delivery: "github-pr" }), WorkspaceCatalogValidationError);
+    assert.equal(revisionOf(catalogPath), revision);
+});
+
+test("a catalog that declares an unusable delivery is refused", () => {
+    const entry = { id: "SimulatorLife/AutoDev", baseBranch: "main", enabled: true, agentRoles: null };
+    const catalog = (fields: Record<string, unknown>) => JSON.stringify({ schema: "autodev-workspaces-v1", workspaces: [{ ...entry, ...fields }] });
+    assert.throws(() => loadWorkspaceCatalog("unused", catalog({ delivery: "email" })), /invalid delivery/u);
+    assert.throws(() => loadWorkspaceCatalog("unused", catalog({ delivery: "github-pr", kind: "local" })), /not a GitHub repository/u);
+});

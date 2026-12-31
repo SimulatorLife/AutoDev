@@ -43,27 +43,16 @@ Constraint: the CI agent workflows (`agent-invoke.yml` `@agent` comments, `targe
 - Commit the tool, method and event enums as `tests/fixtures/github-mcp-server/v2.2.0-tools.json`.
 - The README lists consolidated tools: `pull_request_read`, `pull_request_review_write` (create/submit_pending/delete_pending/resolve_thread), `add_comment_to_pending_review`, `add_reply_to_pull_request_comment`, `create_pull_request`, `update_pull_request`, `merge_pull_request` (`expectedHeadSha`). The exact method strings still need to be confirmed against `tools/list`.
 
-### 1. Delivery field in the workspace catalog
+### 1. Delivery field in the workspace catalog (done)
 
-- `core/src/workspaces/types.ts`: add `WORKSPACE_DELIVERY_MODES` and `WorkspaceDelivery`, and add `delivery` to `WorkspaceEntry`.
-- `data/src/config/workspace-catalog.ts` is the canonical owner. Workflows install its workspace dependency closure before importing it:
-    - make the field required in `readWorkspaceEntry`;
-    - accept it in the update path (`WorkspaceCatalogUpdate`, `WorkspaceCatalogField`, `changedFields`);
-    - update the header doc.
-- Keep schema `autodev-workspaces-v1`. Migrate all entries in the same commit, with no optional or legacy path.
-- `config/workspaces.json`: add `"delivery": "local"` to all 5 entries. `data/src/config/config-repository.ts`: project the field.
-- Update every catalog fixture (`git grep -l agentRoles` across runtime, console, data, core and the root tests). Add a test that the data and core constants match.
+- `delivery` is `local` or `github-pr` on a workspace catalogue entry. An entry without it delivers locally, like `kind`, so installed catalogues need no change. Only a GitHub workspace may use `github-pr`.
+- `core/src/workspaces/types.ts` owns the values; `data/src/config/workspace-catalog.ts` validates and writes them.
+- `readWorkspaceDelivery(directory, environment)` in `data/src/workspaces/workspace-identity.ts` answers for a checkout, and a linked worktree answers for its workspace. An invalid catalogue is an error, not `local`.
 
-### 2. Control API and Console selector
+### 2. Control API and Console selector (done)
 
-- `core/src/control-api/types.ts`: add the field to the update body.
-- `runtime/src/control-api/request-handler.ts` (~L2315): accept and validate `delivery`.
-- Console:
-    - `WorkspaceConfigurationForm.ts`: a select;
-    - `console/app/api/workspaces/[owner]/[repository]/route.ts`: parse the field;
-    - `console/src/lib/server/control-api.ts`: add it to the response guard;
-    - `WorkspacesView.ts`: display the mode.
-- Tests: control-api workspace mutation, the console route and control tests, and the workspaces e2e. Update `docs/autodev-console-target-state.md`.
+- `update-workspace-catalog-entry` and `upsert-workspace-catalog-entry` accept `delivery`.
+- Each GitHub workspace's configuration form in the Console has a **Finished work** field: "Commit to the base branch" or "Open a pull request".
 
 ### 3. Pure policy in core (done): `core/src/github/pull-request-delivery.ts`
 
@@ -107,12 +96,8 @@ Constraint: the CI agent workflows (`agent-invoke.yml` `@agent` comments, `targe
     - each role's `enabled_tools` ⊆ the step 0 fixture;
     - the bridge catalogue and bridge-role tests.
 
-### 5. Runtime delivery resolver and PR state reader
+### 5. PR state reader (done)
 
-- New `runtime/src/shared/repository-identity.ts`: move `repositoryIdentity` there from `runtime/src/router/http.ts`, and have the router import it.
-- New `runtime/src/delivery/workspace-delivery.ts`:
-    - `workspaceIdForDirectory(cwd)` reads the git origin and returns `owner/repo`;
-    - `resolveWorkspaceDelivery()` returns one of `local`, `github-pr {available | unavailable + reason}` or `unknown`. Availability means the token secret is present and the binary resolves.
 - **State reader and wait (done):** `runtime/src/delivery/pull-request-state.ts` makes one bounded, read-only GraphQL call. `runtime/src/delivery/pull-request-gate.ts` turns it into the merge decision, and can wait for the checks of the current head with internal backoff (15 s, doubling to 60 s).
 - **Operation (done):** `get-pull-request-gate` with `workspaceId`, `number` and `waitSeconds` (up to 1,800), over the CLI, MCP and HTTP. It reads only enabled GitHub workspaces from the catalogue, with the configured GitHub token. The orchestrator waits in this one call instead of polling across turns:
 
@@ -121,16 +106,12 @@ Constraint: the CI agent workflows (`agent-invoke.yml` `@agent` comments, `targe
     ```
 
 - `runtime/src/platform/install-materializer.ts`: add every new `runtime/src` file to `RUNTIME_MODULES` **and `git add` it**. The installer refuses a manifest that misses an imported module, and it refuses before it provisions a secret or installs a dependency, so a missing entry costs a refusal rather than a half-changed machine.
-- Tests: `runtime/tests/workspace-delivery.test.ts` (temp repo and catalog) and `runtime/tests/pull-request-gate.test.ts` (stubbed fetch, done).
+- Tests: `runtime/tests/pull-request-gate.test.ts` (stubbed fetch).
 
 ### 6. Hook enforcement
 
-Codex `default.rules` prefix patterns cannot glob `autodev/*`, so the work is split in two: the rules only lift the sandbox, and the hook decides what is allowed.
-
-- **New `runtime/src/agents/git-publication-policy.ts`** (pure; reuses `tokenize`/`splitSegments` from `read-only-policy.ts`):
-    - **`git push`:** allowed only in github-pr mode with GitHub available, and only as `git push [-u] origin HEAD:refs/heads/autodev/<slug>`. Denied for force, a `+` refspec, delete, `--all`/`--mirror`/`--tags`, a bare push, the base branch as target, and validator or explorer callers.
-    - **`git commit`:** in github-pr mode, denied while on the base branch.
-    - **`git pull`:** only `--ff-only`, only by the root, only on the base branch.
+- **Push (done).** The `git_push` command tool is the one way to push, so its broker holds the rule: in a `github-pr` workspace it accepts only an `autodev/<name>` branch. Changing the workspace's delivery ends grants made under the earlier setting.
+- **Shell (done).** `runtime/src/agents/git-publication-policy.ts` refuses `git push` and `gh pr merge` from any role's shell in a `github-pr` workspace, chained and nested commands included, through `runtime/src/hooks/role-sandbox.ts`. A publishing command whose workspace setting cannot be read is refused. Local commits on the base branch are not refused, because they cannot be published.
 - **New `runtime/src/agents/github-mcp-policy.ts`:**
     - **validator:** review_write only with the create, submit_pending and delete_pending methods, `event=COMMENT`, and a body starting with a valid verdict marker;
     - **root:** review_write only for `resolve_thread` / `unresolve_thread`;
@@ -139,7 +120,7 @@ Codex `default.rules` prefix patterns cannot glob `autodev/*`, so the work is sp
     - **`add_reply_to_pull_request_comment`:** must carry the addressed marker;
     - **`merge_pull_request`:** root only. The hook fetches the gate state and calls `evaluateMergeGate`, and `expectedHeadSha` must match.
 - **`runtime/src/hooks/role-sandbox.ts`:** run both policies for every role and the root, but only on in-scope commands and tools. An internal error on an in-scope call **denies** it; the hook's existing top-level catch fails open. Add `git-publication` and `github-pr` to `HookDenialPolicy`.
-- **`agents/rules/default.rules`:** add allow rules for `git push origin`, `git push -u|--set-upstream origin`, `git fetch origin`, `git pull --ff-only`, and `git worktree remove`. Keep force-push forbidden.
+- **`agents/rules/default.rules`:** add allow rules for `git fetch origin` and `git pull --ff-only`. Pushing has no shell rule, because the command tool does it.
 - **`config/config.autodev.toml`:** add `~/.autodev/worktrees` to `writable_roots`.
 - Tests:
     - `tests/config/command-rules.test.ts`;

@@ -75,11 +75,12 @@ test("the list row and the workspace's own page carry the same control", () => {
     assert.equal(detail.action, CONFIGURATION_ACTION);
     assert.deepEqual([...list.fields].sort(compareStrings), [...detail.fields].sort(compareStrings));
     // The control writes a workspace's whole configuration: enablement, base
-    // branch and role scope, and the revision the write is compared against.
+    // branch, role scope and delivery, and the revision the write is compared against.
     assert.deepEqual([...new Set(list.fields)].sort(compareStrings), [
         "agentRoles",
         "agentRolesMode",
         "baseBranch",
+        "delivery",
         "enabled",
         "expectedRevision",
         "returnTo"
@@ -115,12 +116,20 @@ test("the control writes the configuration it was filled from", () => {
     assert.match(markup, /Any role may work here/u);
 });
 
+test("the control offers how finished work leaves the workspace, on the current setting", () => {
+    assert.match(listMarkup(), /<option value="local" selected="">Commit to the base branch<\/option>/u);
+    assert.match(listMarkup(), /<option value="github-pr">Open a pull request<\/option>/u);
+});
+
 test("the row states its settings before the form that edits them", () => {
     const markup = listMarkup();
     const summary = markup.indexOf("data-workspace-configuration-summary");
     const edit = markup.indexOf("Edit configuration for");
     assert.ok(summary !== -1 && summary < edit);
-    assert.match(markup, /<dt[^>]*>Base branch<\/dt><dd[^>]*>main<\/dd><dt[^>]*>Roles<\/dt><dd[^>]*>Any role<\/dd>/u);
+    assert.match(
+        markup,
+        /<dt[^>]*>Base branch<\/dt><dd[^>]*>main<\/dd><dt[^>]*>Roles<\/dt><dd[^>]*>Any role<\/dd><dt[^>]*>Finished work<\/dt><dd[^>]*>Commit to the base branch<\/dd>/u
+    );
     assert.match(markup, /<label[^>]*>Base branch/u, "an opened form names its fields");
     assert.doesNotMatch(markup, /placeholder=/u);
 });

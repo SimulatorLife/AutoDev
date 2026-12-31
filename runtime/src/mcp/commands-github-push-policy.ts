@@ -1,6 +1,8 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 
+import { isDeliveryBranch, type WorkspaceDelivery } from "@simulatorlife/autodev-core";
+
 export interface GitHubRepositoryIdentity {
     readonly owner: string;
     readonly repository: string;
@@ -82,6 +84,15 @@ export function isSafeGitBranchName(value: string): boolean {
         }
     }
     return value.split("/").every((part) => part.length > 0 && !part.startsWith(".") && !part.endsWith(".") && !part.endsWith(".lock"));
+}
+
+/**
+Whether a workspace's delivery lets this branch be pushed. Pull-request
+delivery publishes only its own `autodev/` branches, so its base branch moves
+through a reviewed merge and nothing else.
+*/
+export function isPublishableBranch(branch: string, delivery: WorkspaceDelivery): boolean {
+    return delivery === "local" || isDeliveryBranch(branch);
 }
 
 function hasSameFileIdentity(before: ReturnType<typeof fstatSync>, after: ReturnType<typeof fstatSync>): boolean {

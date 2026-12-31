@@ -39,6 +39,7 @@ async function openWorkspaceLease(
         workspace,
         workspaceId: null,
         isGithubWorkspace: false,
+        delivery: "local",
         observedProjectId: null,
         commandProfile: null,
         scope: {

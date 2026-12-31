@@ -1,3 +1,4 @@
+import type { WorkspaceDelivery } from "@simulatorlife/autodev-core";
 import React from "react";
 
 import { CALLOUT_ERROR_CLASS, CALLOUT_WARNING_CLASS } from "../../components/layout/Callout.ts";
@@ -98,3 +99,12 @@ export function workspaceConfigDisabledReason(revision: string | null, catalogSt
     }
     return null;
 }
+
+/**
+How finished work leaves a workspace, in the operator's words.
+*/
+export const FINISHED_WORK_LABEL = "Finished work";
+export const WORKSPACE_DELIVERY_LABELS: Readonly<Record<WorkspaceDelivery, string>> = {
+    local: "Commit to the base branch",
+    "github-pr": "Open a pull request"
+};

@@ -12,6 +12,7 @@ import { commandSandboxProfile, createGitHubPushGitInvocation, prepareCommand, r
 import {
     type GitHubRepositoryIdentity,
     hasCanonicalGitHubOrigin,
+    isPublishableBranch,
     isSafeGitBranchName,
     parseGitHubRepositoryIdentity
 } from "../src/mcp/commands-github-push-policy.ts";
@@ -581,6 +582,14 @@ test("GitHub push policy rejects unsupported remotes and malformed catalogue bra
     runGitSync(fixture.workspace, ["remote", "set-url", "origin", CANONICAL_ORIGIN], fixture.environment);
     runGitSync(fixture.workspace, ["remote", "set-url", "--push", "origin", "https://github.com/other/repository.git"], fixture.environment);
     assert.equal(hasCanonicalGitHubOrigin(fixture.workspace, REPOSITORY_IDENTITY), false);
+});
+
+test("pull-request delivery publishes only AutoDev's own branches", () => {
+    for (const branch of ["main", "feature/x", "autodev", "autodev/a/b", "autodev/"]) {
+        assert.equal(isPublishableBranch(branch, "github-pr"), false, branch);
+    }
+    assert.equal(isPublishableBranch("autodev/fix-login", "github-pr"), true);
+    assert.equal(isPublishableBranch("main", "local"), true);
 });
 
 test("cancelling a scoped GitHub proxy aborts its upstream request", async (context: TestContext) => {

@@ -46,6 +46,7 @@ async function readWorkspaceConfig(request: APIRequestContext): Promise<{
     enabled: boolean;
     baseBranch: string;
     agentRoles: string[] | null;
+    delivery: string | undefined;
     revision: string;
 }> {
     const response = await request.get(`${FIXTURE_BASE_URL}/control/operations/list-workspace-catalog`);
@@ -58,6 +59,7 @@ async function readWorkspaceConfig(request: APIRequestContext): Promise<{
                 baseBranch: string;
                 enabled: boolean;
                 agentRoles: string[] | null;
+                delivery?: string;
             }[];
         };
     };
@@ -67,6 +69,7 @@ async function readWorkspaceConfig(request: APIRequestContext): Promise<{
         enabled: workspace?.enabled ?? false,
         baseBranch: workspace?.baseBranch ?? "",
         agentRoles: workspace?.agentRoles ?? null,
+        delivery: workspace?.delivery,
         revision: body.data.revision
     };
 }
@@ -112,6 +115,19 @@ test("an edit from the row writes the new base branch and keeps the enablement",
     await expect.poll(async () => (await readWorkspaceConfig(request)).baseBranch).toBe("develop");
     expect((await readWorkspaceConfig(request)).enabled).toBe(true);
     await expect(page.locator(`[data-workspace-configuration-summary="${WORKSPACE_ID}"]`)).toContainText("develop");
+});
+
+test("choosing pull requests from the row is written and shown", async ({ page, request }) => {
+    await resetWorkspaceConfig(request);
+    await page.goto(WORKSPACES_URL);
+    await waitForPageContent(page);
+    const summary = page.locator(`[data-workspace-configuration-summary="${WORKSPACE_ID}"]`);
+    await expect(summary).toContainText("Commit to the base branch");
+    await page.getByLabel(`Edit configuration for ${WORKSPACE_ID}`).click();
+    await configControl(page).getByLabel("Finished work").selectOption("github-pr");
+
+    await expect.poll(async () => (await readWorkspaceConfig(request)).delivery).toBe("github-pr");
+    await expect(summary).toContainText("Open a pull request");
 });
 
 test("the workspace row writes its configuration against the revision it loaded", async ({ page, request }) => {

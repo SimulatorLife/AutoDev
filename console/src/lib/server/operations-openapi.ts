@@ -12803,6 +12803,11 @@ export interface operations {
                                 @enum {string}
                                 */
                                 visibility?: "public" | "private" | "local";
+                                /**
+                                @description How finished work leaves the workspace.
+                                @enum {string}
+                                */
+                                delivery?: "local" | "github-pr";
                                 configuration:
                                     | {
                                           /**
@@ -12988,6 +12993,11 @@ export interface operations {
                         @enum {string}
                         */
                         visibility?: "public" | "private" | "local";
+                        /**
+                        @description How finished work leaves the workspace.
+                        @enum {string}
+                        */
+                        delivery?: "local" | "github-pr";
                     };
                 };
             };
@@ -13029,6 +13039,11 @@ export interface operations {
                                 @enum {string}
                                 */
                                 visibility?: "public" | "private" | "local";
+                                /**
+                                @description How finished work leaves the workspace.
+                                @enum {string}
+                                */
+                                delivery?: "local" | "github-pr";
                             };
                         };
                         meta: {
@@ -13205,6 +13220,11 @@ export interface operations {
                     enabled?: boolean;
                     baseBranch?: string;
                     agentRoles?: string[] | null;
+                    /**
+                    @description How finished work leaves the workspace.
+                    @enum {string}
+                    */
+                    delivery?: "local" | "github-pr";
                 };
             };
         };
@@ -13246,6 +13266,11 @@ export interface operations {
                                 @enum {string}
                                 */
                                 visibility?: "public" | "private" | "local";
+                                /**
+                                @description How finished work leaves the workspace.
+                                @enum {string}
+                                */
+                                delivery?: "local" | "github-pr";
                                 configuration:
                                     | {
                                           /**
@@ -28115,6 +28140,11 @@ export interface operations {
                                 @enum {string}
                                 */
                                 visibility?: "public" | "private" | "local";
+                                /**
+                                @description How finished work leaves the workspace.
+                                @enum {string}
+                                */
+                                delivery?: "local" | "github-pr";
                             }[];
                         };
                         meta: {
@@ -28778,6 +28808,11 @@ export interface operations {
                                 @enum {string}
                                 */
                                 visibility?: "public" | "private" | "local";
+                                /**
+                                @description How finished work leaves the workspace.
+                                @enum {string}
+                                */
+                                delivery?: "local" | "github-pr";
                             }[];
                         };
                         meta: {

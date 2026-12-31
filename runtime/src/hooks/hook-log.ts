@@ -9,7 +9,7 @@ import type { HookSessionOrigin } from "./hook-payload.ts";
 export const MAX_HOOK_REASON_LENGTH = 200;
 export const MAX_COMMAND_HEAD_LENGTH = 120;
 
-export type HookDenialPolicy = "read-only" | "orchestrator-git-history" | "block-ccc-cli" | "file-surface";
+export type HookDenialPolicy = "read-only" | "orchestrator-git-history" | "git-publication" | "block-ccc-cli" | "file-surface";
 
 export interface PreToolUseDenialLogEntry {
     readonly hook: "role-sandbox" | "block-ccc-cli" | "file-surface";

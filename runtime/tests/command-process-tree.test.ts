@@ -456,6 +456,7 @@ async function openWorkspaceLease(
         workspace: scope.workspace,
         workspaceId: null,
         isGithubWorkspace: false,
+        delivery: "local",
         observedProjectId: null,
         commandProfile: null,
         scope,

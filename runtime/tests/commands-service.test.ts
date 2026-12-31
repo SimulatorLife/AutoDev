@@ -72,6 +72,7 @@ function scopeFixture(root: string): ResolvedCommandsScope {
         workspace,
         workspaceId: null,
         isGithubWorkspace: false,
+        delivery: "local",
         observedProjectId: null,
         commandProfile: null,
         scope: {

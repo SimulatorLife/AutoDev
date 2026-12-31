@@ -20,9 +20,9 @@ opencli roots, whose tools Codex executes) and the Copilot bridge's
 `--deny-tool` arguments (Copilot runs its own shell tool).
 */
 
-import { tokenize, wrappedCommandIndex } from "../shared/shell-tokenize.ts";
 import { normalizeToolName } from "../shared/tool-names.ts";
-import { gitSubcommand, isShellToolName, shellCommandFromToolInput, shellInterpreterScript, splitSegments } from "./read-only-policy.ts";
+import { gitSubcommand, isShellToolName, shellCommandFromToolInput } from "./read-only-policy.ts";
+import { findShellInvocation } from "./shell-invocations.ts";
 
 /**
 What the policy decided about one root tool call.
@@ -59,28 +59,12 @@ export const GIT_HISTORY_SUBCOMMANDS: readonly string[] = [
 const GIT_HISTORY: ReadonlySet<string> = new Set(GIT_HISTORY_SUBCOMMANDS);
 
 /**
-The history subcommand a shell segment runs, or null when it runs none.
+The history subcommand a program runs, or null when it runs none.
 */
-function historySubcommandOf(segment: string, depth: number): string | null {
-    const tokens = tokenize(segment);
-    const index = wrappedCommandIndex(tokens);
-    const command = tokens[index];
-    if (command === undefined) return null;
-    const name = command.slice(command.lastIndexOf("/") + 1);
-    const arguments_ = tokens.slice(index + 1);
-    const script = shellInterpreterScript(name, arguments_);
-    if (script !== null) return depth >= 2 ? null : historySubcommandIn(script, depth + 1);
-    if (name !== "git") return null;
+function historySubcommandOf(program: string, arguments_: readonly string[]): string | null {
+    if (program !== "git") return null;
     const subcommand = gitSubcommand(arguments_);
     return subcommand !== undefined && GIT_HISTORY.has(subcommand) ? subcommand : null;
-}
-
-function historySubcommandIn(command: string, depth: number): string | null {
-    for (const segment of splitSegments(command)) {
-        const found = historySubcommandOf(segment, depth);
-        if (found !== null) return found;
-    }
-    return null;
 }
 
 /**
@@ -93,7 +77,7 @@ export function evaluateOrchestratorToolCall(input: { readonly toolName: string;
     if (!isShellToolName(normalizeToolName(input.toolName))) return ALLOWED;
     const command = shellCommandFromToolInput(input.toolInput);
     if (command === null) return ALLOWED;
-    const subcommand = historySubcommandIn(command, 0);
+    const subcommand = findShellInvocation(command, historySubcommandOf);
     if (subcommand === null) return ALLOWED;
     return {
         allowed: false,

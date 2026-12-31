@@ -22,6 +22,9 @@ model router. The same projected hooks also run in unrelated native chats
 (a Claude Code or Copilot chat in this repository), whose agent types are
 the host's own subagent names, not AutoDev roles; those are never governed.
 
+A workspace that delivers through pull requests also has its shell pushes and
+merges refused, for every role that has a shell (see `git-publication-policy`).
+
 An explicitly assigned orchestrator role (or the explicit AutoDev root
 alias on a native Codex turn without a role) uses the orchestrator policy.
 A concrete model or missing role does not identify an AutoDev orchestrator.
@@ -38,6 +41,8 @@ that drift.
 
 import { readFileSync } from "node:fs";
 
+import { readWorkspaceDelivery } from "@simulatorlife/autodev-data/workspaces";
+import { refusedPublication } from "@simulatorlife/autodev-runtime/agents/git-publication-policy";
 import { evaluateOrchestratorToolCall } from "@simulatorlife/autodev-runtime/agents/orchestrator-policy";
 import { evaluateReadOnlyToolCall } from "@simulatorlife/autodev-runtime/agents/read-only-policy";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
@@ -77,6 +82,23 @@ function emptyEvaluation(): RoleSandboxEvaluation {
     };
 }
 
+/**
+Why a push or a merge from a shell may not run here. When the workspace's
+delivery cannot be read, the call is refused: letting it through could move a
+base branch that only a reviewed pull request may move.
+*/
+function publicationRefusal(
+    call: { readonly toolName: string; readonly toolInput: unknown },
+    cwd: string | null,
+    environment: NodeJS.ProcessEnv
+): string | null {
+    try {
+        return refusedPublication(call, () => readWorkspaceDelivery(cwd ?? process.cwd(), environment));
+    } catch (error) {
+        return `This command was not run: ${errorMessage(error)}`;
+    }
+}
+
 function evaluateRoleSandboxDetailed(rawInput: string, environment: NodeJS.ProcessEnv, arguments_: readonly string[]): RoleSandboxEvaluation {
     const payload = parseHookPayload(rawInput);
     if (!payload) return emptyEvaluation();
@@ -105,10 +127,16 @@ function evaluateRoleSandboxDetailed(rawInput: string, environment: NodeJS.Proce
         };
     }
     const call = { toolName, toolInput };
+    const evaluatePublication = (): RoleSandboxEvaluation => {
+        const reason = publicationRefusal(call, context.cwd, environment);
+        if (reason === null) return emptyEvaluation();
+        const reportedRole = role === "orchestrator" ? "root" : (role ?? context.runtimeRole);
+        return { denied: true, reason, policy: "git-publication", origin: context.origin, role: reportedRole, model, session, turn, tool, toolInput };
+    };
     if (role === "orchestrator") {
         const decision = evaluateOrchestratorToolCall(call);
         return decision.allowed
-            ? emptyEvaluation()
+            ? evaluatePublication()
             : {
                   denied: true,
                   reason: decision.reason ?? null,
@@ -129,7 +157,7 @@ function evaluateRoleSandboxDetailed(rawInput: string, environment: NodeJS.Proce
             : context.runtimeRole !== null && isReadOnlyRole(context.runtimeRole)
               ? context.runtimeRole
               : null;
-    if (readOnlyRole === null) return emptyEvaluation();
+    if (readOnlyRole === null) return evaluatePublication();
 
     const decision = evaluateReadOnlyToolCall(call);
     if (decision.allowed) return emptyEvaluation();

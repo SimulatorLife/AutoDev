@@ -69,6 +69,12 @@ test("physical project attribution keeps genuine linked worktrees together witho
     assert.equal(registered.commandProfile, "autodev");
     assert.equal(registered.isGithubWorkspace, true);
     assert.equal(registered.isAuthorized(), true);
+    assert.equal(registered.delivery, "local", "a workspace that says nothing commits to its base branch");
+    const pullRequests = { ...declaration, workspaces: [{ ...declaration.workspaces[0], delivery: "github-pr" }] };
+    writeFileSync(catalogPath, JSON.stringify(pullRequests));
+    assert.equal(registered.isAuthorized(), false, "a grant made under the earlier delivery ends");
+    assert.equal(scope(approved).delivery, "github-pr");
+    writeFileSync(catalogPath, JSON.stringify(declaration));
     assert.equal(effectiveCommands(registered).get("git_push")?.requiresGitHubPushTransport, true);
     for (const workspace of [linked, spoof]) {
         const ordinary = scope(workspace);

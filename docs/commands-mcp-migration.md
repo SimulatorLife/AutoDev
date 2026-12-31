@@ -296,7 +296,8 @@ error` rather than implicitly installing dependencies. The broker marks an
   config override without changing repository settings. The expanded catalogue
   is a proposal until its exact revision is explicitly approved and installed.
   `git_push` is granted only to the orchestrator. The broker accepts one
-  explicit branch and forwards Git's receive-pack exchange through a per-run
+  explicit branch (in a workspace whose catalogue entry says
+  `"delivery": "github-pr"`, only an `autodev/<name>` one) and forwards Git's receive-pack exchange through a per-run
   loopback proxy pinned to the canonical `owner/repository` identity; workspace
   Git configuration is checked only as a refusal condition. The GitHub token
   remains in the trusted broker. The capability still requires the exact

@@ -15,7 +15,7 @@ import {
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { hasControlCharacters, isRecord } from "@simulatorlife/autodev-core";
+import { hasControlCharacters, isRecord, isWorkspaceDelivery, type WorkspaceDelivery } from "@simulatorlife/autodev-core";
 
 import { atomicCreateSync, atomicWriteSync } from "../files/atomic-write.ts";
 import { tryAcquireDirectoryLease } from "../files/directory-lease.ts";
@@ -45,6 +45,8 @@ The rules are:
   - `baseBranch` is a non-empty branch name;
   - `agentRoles` is either `null` (the workspace declares no role scope)
     or a list of distinct role names;
+  - `delivery`, when present, is `local` or `github-pr`, and only a GitHub
+    workspace can deliver through pull requests;
   - the ids are unique.
 
 Every string is normalised by trimming it, so two readers cannot disagree
@@ -86,6 +88,7 @@ Null means the workspace declares no role scope.
     readonly commandProfile?: string;
     readonly validationProfile?: string;
     readonly visibility?: WorkspaceCatalogVisibility;
+    readonly delivery?: WorkspaceDelivery;
 }
 
 export function isGithubCatalogEntry(workspace: Pick<WorkspaceCatalogEntry, "kind">): boolean {
@@ -168,6 +171,15 @@ function readLocalPath(raw: unknown, id: string): string {
     return path.resolve(trimmed);
 }
 
+function readDelivery(raw: unknown, id: string, kind: WorkspaceCatalogKind | undefined): Pick<WorkspaceCatalogEntry, "delivery"> {
+    if (raw === undefined) return {};
+    if (!isWorkspaceDelivery(raw)) throw new WorkspaceCatalogError(`Workspace ${id} has invalid delivery.`);
+    if (kind === "local" && raw === "github-pr") {
+        throw new WorkspaceCatalogError(`Workspace ${id} is not a GitHub repository, so it cannot deliver through pull requests.`);
+    }
+    return { delivery: raw };
+}
+
 function readWorkspaceEntry(value: unknown): WorkspaceCatalogEntry {
     if (!isRecord(value)) {
         throw new WorkspaceCatalogError("Workspace catalog contains an entry that is not a workspace.");
@@ -207,7 +219,8 @@ function readWorkspaceEntry(value: unknown): WorkspaceCatalogEntry {
         ...(localPath !== undefined && { localPath }),
         ...(commandProfile !== undefined && { commandProfile }),
         ...(validationProfile !== undefined && { validationProfile }),
-        ...(visibility !== undefined && { visibility })
+        ...(visibility !== undefined && { visibility }),
+        ...readDelivery(value.delivery, id, kind)
     };
 }
 
@@ -399,6 +412,7 @@ export interface WorkspaceCatalogUpdate {
     readonly enabled?: boolean | undefined;
     readonly baseBranch?: string | undefined;
     readonly agentRoles?: readonly string[] | null | undefined;
+    readonly delivery?: WorkspaceDelivery | undefined;
 }
 
 /**
@@ -408,7 +422,7 @@ The names are the catalog's own, so the write reports what it changed in the
 vocabulary the file uses rather than in a second vocabulary the caller has to
 translate.
 */
-export type WorkspaceCatalogField = "enabled" | "baseBranch" | "agentRoles";
+export type WorkspaceCatalogField = "enabled" | "baseBranch" | "agentRoles" | "delivery";
 
 /**
 What a write to the catalog did.
@@ -483,6 +497,7 @@ interface WorkspaceCatalogChange {
     readonly enabled?: boolean | undefined;
     readonly baseBranch?: string | undefined;
     readonly agentRoles?: readonly string[] | null | undefined;
+    readonly delivery?: WorkspaceDelivery | undefined;
 }
 
 /**
@@ -552,6 +567,7 @@ function readCatalogUpdate(update: WorkspaceCatalogUpdate): WorkspaceCatalogChan
         enabled?: boolean | undefined;
         baseBranch?: string | undefined;
         agentRoles?: readonly string[] | null | undefined;
+        delivery?: WorkspaceDelivery | undefined;
     } = {};
     if (update.enabled !== undefined) {
         change.enabled = isEnabledFlag(update.enabled);
@@ -562,8 +578,14 @@ function readCatalogUpdate(update: WorkspaceCatalogUpdate): WorkspaceCatalogChan
     if (update.agentRoles !== undefined) {
         change.agentRoles = readRoleScope(update.agentRoles);
     }
-    if (change.enabled === undefined && change.baseBranch === undefined && change.agentRoles === undefined) {
-        throw new WorkspaceCatalogValidationError("A workspace update must change at least one of enablement, base branch or role scope.");
+    if (update.delivery !== undefined) {
+        if (!isWorkspaceDelivery(update.delivery)) {
+            throw new WorkspaceCatalogValidationError("A workspace delivery must be local or github-pr.");
+        }
+        change.delivery = update.delivery;
+    }
+    if (Object.keys(change).length === 0) {
+        throw new WorkspaceCatalogValidationError("A workspace update must change at least one of enablement, base branch, role scope or delivery.");
     }
     return change;
 }
@@ -842,6 +864,16 @@ export function updateWorkspaceCatalogEntry(
                 changedFields.push("agentRoles");
             }
             entry.agentRoles = next;
+        }
+        if (change.delivery !== undefined) {
+            if (change.delivery === "github-pr" && entry.kind === "local") {
+                throw new WorkspaceCatalogValidationError("Only a GitHub workspace can deliver through pull requests.");
+            }
+            // An entry that says nothing already delivers locally.
+            if ((entry.delivery ?? "local") !== change.delivery) {
+                changedFields.push("delivery");
+                entry.delivery = change.delivery;
+            }
         }
         const workspace = readWorkspaceEntry(entry);
         const written = transaction.replace(document);

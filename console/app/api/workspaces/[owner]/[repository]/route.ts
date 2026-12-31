@@ -20,7 +20,7 @@ a conflict, a refused update or an unconfirmed result are different facts,
 and the operator is told which one happened.
 */
 
-import { CONTROL_API_REVISION_PATTERN } from "@simulatorlife/autodev-core";
+import { CONTROL_API_REVISION_PATTERN, isWorkspaceDelivery } from "@simulatorlife/autodev-core";
 import type { NextRequest, NextResponse } from "next/server.js";
 
 import { type WorkspaceConfigSaveOutcome } from "../../../../../src/features/workspaces/config.ts";
@@ -141,6 +141,12 @@ export async function POST(request: NextRequest, context: { params: Promise<{ ow
         return redirectToWorkspaces(returnTo, workspaceId, "validation");
     }
 
+    // The enablement switch does not carry the delivery, and an absent field is not written.
+    const delivery = form.get("delivery");
+    if (delivery !== null && !isWorkspaceDelivery(delivery)) {
+        return redirectToWorkspaces(returnTo, workspaceId, "validation");
+    }
+
     const config = readControlApiConfig();
     if (!config) {
         return redirectToWorkspaces(returnTo, workspaceId, "failed");
@@ -152,7 +158,8 @@ export async function POST(request: NextRequest, context: { params: Promise<{ ow
             expectedRevision,
             enabled: enabled === "true",
             baseBranch,
-            agentRoles: scope.agentRoles
+            agentRoles: scope.agentRoles,
+            ...(delivery !== null && { delivery })
         },
         config
     );
