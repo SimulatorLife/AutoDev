@@ -309,6 +309,7 @@ test("session activity links attributed MCP and skill names to their detail page
             unknownOutcomes: 3,
             unmatchedCalls: 1
         },
+        toolElapsedMs: 5900,
         skillReads: {
             status: "observed",
             partial: false,
@@ -409,6 +410,7 @@ test("a session no Codex rollout measured reads its tokens from the router's spa
         spans: [span] as unknown as UsageSessionEvidence["spans"],
         toolCalls: { status: "unavailable" },
         providerToolActivity: { status: "not-reported" },
+        toolElapsedMs: 5900,
         skillReads: { status: "unavailable" }
     });
     const whole = render("overview", undefined, workerReport, undefined, evidence(1));

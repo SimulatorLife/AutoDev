@@ -216,6 +216,7 @@ function usageSessionEvidenceForView(page: UsageSessionSpanPage): UsageSessionEv
             ...(goalId !== undefined && { goalId })
         })),
         toolCalls: page.toolCalls,
+        toolElapsedMs: page.toolElapsedMs,
         skillReads: page.skillReads,
         providerToolActivity: page.providerToolActivity
     };

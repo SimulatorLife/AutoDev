@@ -95,6 +95,7 @@ function evidence(spans: readonly UsageSessionSpanSummary[], total: number | nul
             ]
         },
         providerToolActivity: { status: "not-reported" },
+        toolElapsedMs: 5900,
         skillReads: { status: "observed", partial: false, rows: [{ skill: "bug-fix", reads: 2, errors: 0 }] }
     };
 }
@@ -381,4 +382,38 @@ test("the task page says how long the worker took to run its first test, and lea
     assert.equal(shown("2026-12-02T00:00:00.000Z"), "–Unknown", "an earlier task's test hides this one's");
     assert.equal(shown("2027-01-01T00:00:00.000Z"), "None recorded", "a later task ran it");
     assert.equal(shown(null), "–Unknown");
+});
+
+test("the task page says how much of the task the gateway's tools were running, only when the time is this task's", () => {
+    const base = sessionDiagnosticsReport();
+    assert.ok(isSessionDiagnosticsReport(base));
+    const shown = (
+        toolElapsedMs: number | null,
+        task: { durationMs?: number | null; sharedWorker?: boolean } = {},
+        since = "2026-12-01T00:00:00.000Z"
+    ) => {
+        const markup = renderToStaticMarkup(
+            SessionDiagnosticsView({
+                state: TASK_STATE,
+                report: base,
+                observedProjectCatalog: { readOnly: true, status: "available", projects: [] },
+                diagnosticsFailure: null,
+                spans: { ...evidence([]), toolElapsedMs },
+                spansFailure: null,
+                childUsage: null,
+                task: { ...TASK, durationMs: 60_000, sharedWorker: false, ...task },
+                spansSince: since,
+                spanHrefFor: () => "/usage"
+            })
+        );
+        const [, value = ""] = /Time in MCP tools<\/dt><dd[^>]*>(.*?)<\/dd>/u.exec(markup) ?? [];
+        return value.replaceAll(/<[^>]*>/gu, "");
+    };
+    assert.equal(shown(15_000), "15 s (25%)");
+    assert.equal(shown(15_000, { durationMs: null }), "15 s", "a running task has no whole to compare with");
+    assert.equal(shown(15_000, { sharedWorker: true }), "–Unknown");
+    assert.equal(shown(null), "–Unknown");
+    const late = "2026-12-20T00:00:00.000Z";
+    assert.equal(shown(15_000, {}, late), "At least 15 s");
+    assert.equal(shown(0, {}, late), "–Unknown");
 });

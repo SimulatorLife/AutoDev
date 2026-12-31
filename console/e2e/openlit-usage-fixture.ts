@@ -544,6 +544,7 @@ function respondSessionUsage(body: string, response: ServerResponse): void {
             schema: "autodev-openlit-session-usage-v8",
             toolCalls: { status: "observed", partial: false, rows: [] },
             providerToolActivity: { status: "not-reported" },
+            toolElapsedMs: 5900,
             skillReads: { status: "observed", partial: false, rows: [] },
             status: "observed",
             partial: false,

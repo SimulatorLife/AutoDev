@@ -19849,6 +19849,7 @@ export interface operations {
                                                               firstCalledAt: string | null;
                                                           }[];
                                                       };
+                                                toolElapsedMs: number | null;
                                                 skillReads:
                                                     | {
                                                           /**

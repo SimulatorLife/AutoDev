@@ -1,17 +1,23 @@
 diff --git a/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts b/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts
-index d6716dc..b17af46 100644
+index d6716dc..fde53eb 100644
 --- a/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts
 +++ b/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts
-@@ -130,7 +130,7 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+@@ -130,7 +130,8 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
  
  		expect(response.status).toBe(200);
  		expect(body).toEqual({
 -			schema: "autodev-openlit-session-usage-v7",
 +			schema: "autodev-openlit-session-usage-v8",
++			toolElapsedMs: null,
  			status: "observed",
  			partial: false,
  			total: 1,
-@@ -255,9 +255,9 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+@@ -251,13 +252,13 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+ 	});
+ 
+ 	it("reports the session's gateway tool calls by server and tool, and its skill reads, whatever service the page reads", async () => {
+-		mockAggregateSpans.mockImplementation(async (query: { groupBy?: string[] }) => {
++		mockAggregateSpans.mockImplementation(async (query: { groupBy?: string[]; aggregations?: { fn: string }[] }) => {
  			if (query.groupBy?.[0] === "span:autodev.mcp.server") {
  				return {
  					rows: [
@@ -24,7 +30,18 @@ index d6716dc..b17af46 100644
  						{ g0: "commands", g1: "private tool name with spaces", g2: "STATUS_CODE_OK", calls: "1" },
  					],
  					meta: { truncated: false },
-@@ -282,8 +282,8 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+@@ -273,17 +274,19 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+ 					meta: { truncated: false },
+ 				};
+ 			}
++			if (query.aggregations?.[0]?.fn === "elapsed") return { rows: [{ elapsed_ms: "5900.4" }] };
+ 			return { rows: [{ total: "1", cost: "0" }], meta: { truncated: false } };
+ 		});
+ 		const response = await POST(request({ sessionId: SESSION_ID, range: "24H" }));
+ 		const body = await response.json();
+ 		expect(response.status).toBe(200);
++		expect(body.toolElapsedMs).toBe(5900);
+ 		expect(body.toolCalls).toEqual({
  			status: "observed",
  			partial: true,
  			rows: [
@@ -35,26 +52,49 @@ index d6716dc..b17af46 100644
  			],
  		});
  		expect(body.skillReads).toEqual({
-@@ -424,7 +424,7 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+@@ -300,6 +303,8 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+ 			expect.objectContaining({ key: "autodev.session.id", value: SESSION_ID }),
+ 			expect.objectContaining({ key: "gen_ai.operation.name", value: "execute_tool" }),
+ 		]);
++		const elapsedQuery = mockAggregateSpans.mock.calls.find(([query]) => query.aggregations?.[0]?.fn === "elapsed")?.[0];
++		expect(elapsedQuery.filters).toEqual(toolQuery.filters);
+ 		const skillQuery = mockAggregateSpans.mock.calls.find(([query]) => query.groupBy?.[0] === "span:autodev.skill.name")?.[0];
+ 		expect(skillQuery.filters).toEqual([
+ 			expect.objectContaining({ key: "service.name", value: "autodev-router" }),
+@@ -424,7 +429,8 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
  		const empty = await POST(request({ sessionId: SESSION_ID, range: "24H" }));
  		expect(empty.status).toBe(200);
  		expect(await empty.json()).toEqual({
 -			schema: "autodev-openlit-session-usage-v7",
 +			schema: "autodev-openlit-session-usage-v8",
++			toolElapsedMs: null,
  			status: "observed",
  			partial: false,
  			total: 0,
-@@ -443,7 +443,7 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+@@ -443,7 +449,8 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
  		const failedBody = await failed.json();
  		expect(failed.status).toBe(503);
  		expect(failedBody).toEqual({
 -			schema: "autodev-openlit-session-usage-v7",
 +			schema: "autodev-openlit-session-usage-v8",
++			toolElapsedMs: null,
  			status: "unavailable",
  			partial: false,
  			total: null,
+diff --git a/src/client/src/__tests__/lib/platform/datasource/clickhouse-adapter.test.ts b/src/client/src/__tests__/lib/platform/datasource/clickhouse-adapter.test.ts
+index 781331d..0aef159 100644
+--- a/src/client/src/__tests__/lib/platform/datasource/clickhouse-adapter.test.ts
++++ b/src/client/src/__tests__/lib/platform/datasource/clickhouse-adapter.test.ts
+@@ -442,6 +442,7 @@ describe("ClickHouseAdapter", () => {
+ 		["p95", "quantile(0.95)(toFloat64OrZero("],
+ 		["p99", "quantile(0.99)(toFloat64OrZero("],
+ 		["cardinality", "uniqExact("],
++		["elapsed", "intervalLengthSum(toUnixTimestamp64Nano(Timestamp), toUnixTimestamp64Nano(Timestamp) + toInt64(Duration)) / 1000000 AS x"],
+ 	])("aggregateSpans maps the %s aggregation function", async (fn, expected) => {
+ 		mockDataCollector.mockResolvedValue({ data: [] });
+ 		await adapter.aggregateSpans({
 diff --git a/src/client/src/app/api/autodev/usage/session/route.ts b/src/client/src/app/api/autodev/usage/session/route.ts
-index a4cf338..6d16a35 100644
+index a4cf338..d36fc79 100644
 --- a/src/client/src/app/api/autodev/usage/session/route.ts
 +++ b/src/client/src/app/api/autodev/usage/session/route.ts
 @@ -15,7 +15,7 @@ import { runUsageQuery } from "@/lib/autodev/usage-query-scheduler";
@@ -78,7 +118,24 @@ index a4cf338..6d16a35 100644
  }
  
  /** One skill's observed reads in the session: delivered, and failed. */
-@@ -241,6 +246,24 @@ function aggregateCount(value: unknown): number | null {
+@@ -122,6 +127,8 @@ interface SessionUsageResponse {
+ 	 * gateway spans, not Router spans.
+ 	 */
+ 	readonly toolCalls: SessionBreakdown<SessionToolCallRow>;
++	/** How long at least one of those calls was running, or null when not observed. */
++	readonly toolElapsedMs: number | null;
+ 	/** Every skill read the Runtime recorded for the session. */
+ 	readonly skillReads: SessionBreakdown<SessionSkillReadRow>;
+ 	readonly providerToolActivity: SessionProviderToolActivity;
+@@ -156,6 +163,7 @@ function unavailable(limit: number, offset: number): Response {
+ 		estimatedCostUsd: null,
+ 		spans: [],
+ 		toolCalls: UNAVAILABLE_BREAKDOWN,
++		toolElapsedMs: null,
+ 		skillReads: UNAVAILABLE_BREAKDOWN,
+ 		providerToolActivity: UNAVAILABLE_BREAKDOWN,
+ 	});
+@@ -241,6 +249,24 @@ function aggregateCount(value: unknown): number | null {
  		: null;
  }
  
@@ -103,9 +160,55 @@ index a4cf338..6d16a35 100644
  /**
   * The tool's own name. The gateway records a call as
   * `<scope>.<server>__<tool>`, so the server is its own attribute and the tool
-@@ -277,14 +300,20 @@ async function sessionToolCalls(
- 					{ target: "attribute", scope: "span", key: "gen_ai.operation.name", op: "eq", value: "execute_tool" },
- 				],
+@@ -257,6 +283,38 @@ function isErrorStatus(value: unknown): boolean {
+ 
+ type TelemetryAdapter = Awaited<ReturnType<typeof getTelemetryAdapter>>;
+ 
++function gatewayToolCallFilters(sessionId: string): NormalizedFilter[] {
++	return [
++		{ target: "attribute", scope: "resource", key: "service.name", op: "eq", value: MCP_GATEWAY_SERVICE },
++		{ target: "attribute", scope: "span", key: "autodev.session.id", op: "eq", value: sessionId },
++		{ target: "attribute", scope: "span", key: "gen_ai.operation.name", op: "eq", value: "execute_tool" },
++	];
++}
++
++/** Calls that ran together count once here, so this compares with a task's own elapsed time. */
++async function sessionToolElapsedMs(
++	adapter: TelemetryAdapter,
++	timeRange: ReturnType<typeof usageTimeRange>,
++	sessionId: string,
++): Promise<number | null> {
++	try {
++		const frame = await runUsageQuery(() =>
++			adapter.aggregateSpans({
++				signal: "traces",
++				timeRange,
++				filters: gatewayToolCallFilters(sessionId),
++				aggregations: [{ fn: "elapsed", as: "elapsed_ms" }],
++				aiSelector: false,
++			}),
++		);
++		const row = Array.isArray(frame.rows) ? frame.rows[0] : undefined;
++		const elapsed = isRecord(row) ? aggregateNumber(row.elapsed_ms) : null;
++		return elapsed !== null && elapsed >= 0 ? Math.round(elapsed) : null;
++	} catch {
++		return null;
++	}
++}
++
+ /**
+  * The session's MCP tool calls, grouped by the server that served them, the
+  * tool, and the outcome, then folded into one row per server and tool.
+@@ -271,20 +329,22 @@ async function sessionToolCalls(
+ 			adapter.aggregateSpans({
+ 				signal: "traces",
+ 				timeRange,
+-				filters: [
+-					{ target: "attribute", scope: "resource", key: "service.name", op: "eq", value: MCP_GATEWAY_SERVICE },
+-					{ target: "attribute", scope: "span", key: "autodev.session.id", op: "eq", value: sessionId },
+-					{ target: "attribute", scope: "span", key: "gen_ai.operation.name", op: "eq", value: "execute_tool" },
+-				],
++				filters: gatewayToolCallFilters(sessionId),
  				groupBy: ["span:autodev.mcp.server", "span:gen_ai.tool.name", "StatusCode"],
 -				aggregations: [{ fn: "count", as: "calls" }],
 +				// A sum, a maximum and a minimum still hold once the outcomes are folded together; a percentile would not.
@@ -126,7 +229,7 @@ index a4cf338..6d16a35 100644
  		for (const row of frame.rows.slice(0, MAX_BREAKDOWN_ROWS)) {
  			const recorded = isRecord(row) ? row.g1 : undefined;
  			const calls = isRecord(row) ? aggregateCount(row.calls) : null;
-@@ -295,10 +324,21 @@ async function sessionToolCalls(
+@@ -295,10 +355,21 @@ async function sessionToolCalls(
  			const server = safeLabel(row.g0);
  			const tool = bareToolName(recorded);
  			const key = JSON.stringify([server, tool]);
@@ -152,3 +255,68 @@ index a4cf338..6d16a35 100644
  		}
  		return {
  			status: "observed",
+@@ -585,6 +656,7 @@ export async function POST(request: Request): Promise<Response> {
+ 		// No breakdown rejects: a source failure is unavailable.
+ 		const breakdowns = Promise.all([
+ 			sessionToolCalls(adapter, timeRange, sessionId),
++			sessionToolElapsedMs(adapter, timeRange, sessionId),
+ 			sessionSkillReads(adapter, timeRange, sessionId),
+ 			sessionProviderToolActivity(adapter, timeRange, sessionId),
+ 		]);
+@@ -616,7 +688,7 @@ export async function POST(request: Request): Promise<Response> {
+ 				aiSelector: false,
+ 			}),
+ 		);
+-		const [toolCalls, skillReads, providerToolActivity] = await breakdowns;
++		const [toolCalls, toolElapsedMs, skillReads, providerToolActivity] = await breakdowns;
+ 		if (!Array.isArray(frame.rows)) return unavailable(limit, offset);
+ 		const rawRows = frame.rows;
+ 		const pageRows = rawRows.slice(0, limit);
+@@ -654,6 +726,7 @@ export async function POST(request: Request): Promise<Response> {
+ 			estimatedCostUsd,
+ 			spans,
+ 			toolCalls,
++			toolElapsedMs,
+ 			skillReads,
+ 			providerToolActivity,
+ 		});
+diff --git a/src/client/src/lib/platform/connectors/datasource/clickhouse/adapter.ts b/src/client/src/lib/platform/connectors/datasource/clickhouse/adapter.ts
+index 2b98d47..2853572 100644
+--- a/src/client/src/lib/platform/connectors/datasource/clickhouse/adapter.ts
++++ b/src/client/src/lib/platform/connectors/datasource/clickhouse/adapter.ts
+@@ -115,6 +115,7 @@ const AGG_FN_MAP: Record<string, (field: string) => string> = {
+ 	p95: (f) => `quantile(0.95)(${coerceNumericExpr(f)})`,
+ 	p99: (f) => `quantile(0.99)(${coerceNumericExpr(f)})`,
+ 	cardinality: (f) => `uniqExact(${f})`,
++	elapsed: () => "intervalLengthSum(toUnixTimestamp64Nano(Timestamp), toUnixTimestamp64Nano(Timestamp) + toInt64(Duration)) / 1000000",
+ };
+ 
+ 
+diff --git a/src/client/src/lib/platform/connectors/datasource/graph/sample-aggregate.ts b/src/client/src/lib/platform/connectors/datasource/graph/sample-aggregate.ts
+index b172d26..dc31ac3 100644
+--- a/src/client/src/lib/platform/connectors/datasource/graph/sample-aggregate.ts
++++ b/src/client/src/lib/platform/connectors/datasource/graph/sample-aggregate.ts
+@@ -209,6 +209,8 @@ function applyAggregation(
+ ): number {
+ 	const fn: AggregationFn = agg.fn;
+ 	if (fn === "count") return spans.length;
++	// A bounded sample misses spans, so its running time is not the whole scope's.
++	if (fn === "elapsed") return Number.NaN;
+ 
+ 	if (fn === "cardinality") {
+ 		const seen = new Set<string>();
+diff --git a/src/client/src/lib/platform/connectors/datasource/types.ts b/src/client/src/lib/platform/connectors/datasource/types.ts
+index c974760..d735816 100644
+--- a/src/client/src/lib/platform/connectors/datasource/types.ts
++++ b/src/client/src/lib/platform/connectors/datasource/types.ts
+@@ -127,7 +127,9 @@ export type AggregationFn =
+ 	| "p90"
+ 	| "p95"
+ 	| "p99"
+-	| "cardinality";
++	| "cardinality"
++	/** Milliseconds during which at least one matching span was running; takes no field. */
++	| "elapsed";
+ 
+ export interface Aggregation {
+ 	fn: AggregationFn;

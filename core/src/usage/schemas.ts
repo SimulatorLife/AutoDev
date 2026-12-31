@@ -466,6 +466,7 @@ const usageOperationSessionPageSchema = z
         estimatedCostUsd: z.number().nonnegative().nullable(),
         spans: z.array(usageSessionSpanSchema).max(200).readonly(),
         toolCalls: usageSessionToolCallBreakdownSchema,
+        toolElapsedMs: z.number().int().nonnegative().nullable(),
         skillReads: usageSessionSkillReadBreakdownSchema,
         providerToolActivity: usageProviderToolActivitySchema
     })

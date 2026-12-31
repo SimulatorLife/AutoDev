@@ -747,7 +747,8 @@ function parseOpenLITSessionUsage(value: unknown, requestedPage: ReturnType<type
     const validEstimatedCostUsd = estimatedCostUsd as number | null;
     const toolCalls = parseSessionBreakdown(value.toolCalls, parseSessionToolCallRow);
     const skillReads = parseSessionBreakdown(value.skillReads, parseSessionSkillReadRow);
-    if (toolCalls === null || skillReads === null) return null;
+    const toolElapsedMs = sessionNumber(value.toolElapsedMs, true);
+    if (toolCalls === null || skillReads === null || toolElapsedMs === undefined) return null;
 
     const spans: UsageSessionSpanSummary[] = [];
     const spanIds = new Set<string>();
@@ -773,6 +774,7 @@ function parseOpenLITSessionUsage(value: unknown, requestedPage: ReturnType<type
             estimatedCostUsd: sanitizedCost,
             spans,
             toolCalls,
+            toolElapsedMs,
             skillReads,
             providerToolActivity: providerToolActivity.data
         }

@@ -680,6 +680,11 @@ export interface UsageSessionEvidence {
     */
     readonly toolCalls: UsageSessionBreakdown<UsageSessionToolCallRow>;
     /**
+    How long at least one of those calls was running. Calls that ran together
+    count once, unlike the rows' added-up durations. Null when not observed.
+    */
+    readonly toolElapsedMs: number | null;
+    /**
     Every skill read the Runtime recorded for the session.
     */
     readonly skillReads: UsageSessionBreakdown<UsageSessionSkillReadRow>;

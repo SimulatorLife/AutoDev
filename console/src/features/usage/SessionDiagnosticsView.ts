@@ -727,9 +727,24 @@ function firstFileChangeValue(task: DelegatedTaskEvidence, changes: SessionDiagn
     return firstOccurrenceValue(task, changes.direct.firstMutationAt, changes.coverage.retainedSince);
 }
 
+/**
+How much of the task's own time the gateway was running at least one tool
+call. The rest is the model, the provider's own tools and waiting. The time
+is kept per worker session, so a shared worker's cannot be split by task.
+*/
+function toolTimeValue(task: DelegatedTaskEvidence, spans: UsageSessionEvidence | null, since: string | undefined): string {
+    const elapsedMs = spans?.toolElapsedMs ?? null;
+    if (elapsedMs === null || task.sharedWorker) return NOT_OBSERVED_LABEL;
+    const isStartCovered = since !== undefined && Date.parse(since) <= Date.parse(task.createdAt);
+    if (!isStartCovered) return elapsedMs === 0 ? NOT_OBSERVED_LABEL : `At least ${formatDurationMs(elapsedMs)}`;
+    if (task.durationMs === null || task.durationMs === 0) return formatDurationMs(elapsedMs);
+    const share = Math.min(100, Math.round((elapsedMs / task.durationMs) * 100));
+    return `${formatDurationMs(elapsedMs)} (${share}%)`;
+}
+
 function renderTaskScopePanel(
     task: DelegatedTaskEvidence,
-    firsts: { readonly fileChange: string; readonly testRun: string },
+    timing: { readonly firstFileChange: string; readonly firstTestRun: string; readonly tools: string },
     state: SessionDiagnosticsViewState,
     workspaces: ObservedProjectCatalog
 ): React.JSX.Element {
@@ -798,8 +813,9 @@ function renderTaskScopePanel(
             React.createElement(DetailValue, { label: "Started" }, startedValue),
             React.createElement(DetailValue, { label: "Ended" }, endedValue),
             React.createElement(DetailValue, { label: "Duration" }, durationValue),
-            React.createElement(DetailValue, { label: "First file change" }, firsts.fileChange),
-            React.createElement(DetailValue, { label: "First test run" }, firsts.testRun),
+            React.createElement(DetailValue, { label: "First file change" }, timing.firstFileChange),
+            React.createElement(DetailValue, { label: "First test run" }, timing.firstTestRun),
+            React.createElement(DetailValue, { label: "Time in MCP tools" }, timing.tools),
             React.createElement(DetailValue, { label: "Lifecycle events" }, eventsValue)
         ),
         sharedNotice
@@ -3715,8 +3731,9 @@ export function SessionDiagnosticsView({
             : renderTaskScopePanel(
                   task,
                   {
-                      fileChange: firstFileChangeValue(task, report?.changeAttribution),
-                      testRun: firstTestRunValue(task, spans, spansSince)
+                      firstFileChange: firstFileChangeValue(task, report?.changeAttribution),
+                      firstTestRun: firstTestRunValue(task, spans, spansSince),
+                      tools: toolTimeValue(task, spans, spansSince)
                   },
                   state,
                   observedProjectCatalog

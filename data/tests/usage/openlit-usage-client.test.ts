@@ -1345,6 +1345,7 @@ test("OpenLITUsageClient reads a bounded exact-session span view without metric 
                 schema: "autodev-openlit-session-usage-v8",
                 toolCalls: { status: "observed", partial: false, rows: [] },
                 providerToolActivity: { status: "not-reported" },
+                toolElapsedMs: 5900,
                 skillReads: { status: "observed", partial: false, rows: [] },
                 status: "observed",
                 partial: false,
@@ -1423,6 +1424,7 @@ test("OpenLIT session evidence keeps unknown conversation identity distinct", as
                 schema: "autodev-openlit-session-usage-v8",
                 toolCalls: { status: "observed", partial: false, rows: [] },
                 providerToolActivity: { status: "not-reported" },
+                toolElapsedMs: 5900,
                 skillReads: { status: "observed", partial: false, rows: [] },
                 status: "observed",
                 partial: false,
@@ -1458,6 +1460,7 @@ test("OpenLITUsageClient asks for the requested page of a session's spans", asyn
                 schema: "autodev-openlit-session-usage-v8",
                 toolCalls: { status: "observed", partial: false, rows: [] },
                 providerToolActivity: { status: "not-reported" },
+                toolElapsedMs: 5900,
                 skillReads: { status: "observed", partial: false, rows: [] },
                 status: "observed",
                 partial: false,
@@ -1498,6 +1501,7 @@ test("OpenLITUsageClient rejects malformed or contradictory v7 session pages", a
         schema: "autodev-openlit-session-usage-v8",
         toolCalls: { status: "observed", partial: false, rows: [] },
         providerToolActivity: { status: "not-reported" },
+        toolElapsedMs: 5900,
         skillReads: { status: "observed", partial: false, rows: [] },
         status: "observed",
         partial: false,
@@ -1615,6 +1619,8 @@ test("OpenLITUsageClient rejects malformed or contradictory v7 session pages", a
             toolCalls: { status: "observed", partial: false, rows: [{ server: null, tool: "echo", calls: 2, errors: 0, ...durations }] }
         })),
         { ...valid, toolCalls: { status: "unavailable", rows: [] } },
+        { ...valid, toolElapsedMs: -1 },
+        { ...valid, toolElapsedMs: undefined },
         { ...valid, skillReads: { status: "observed", partial: false, rows: [{ skill: "../private/SKILL.md", reads: 1, errors: 0 }] } },
         { ...valid, skillReads: { status: "observed", rows: [] } },
         { ...valid, skillReads: { status: "observed", partial: false, rows: [{ skill: "bug-fix", reads: 1 }] } },
@@ -1668,6 +1674,7 @@ test("OpenLITUsageClient reads the separate session-wide MCP, skill, and provide
             unknownOutcomes: 3,
             unmatchedCalls: 1
         },
+        toolElapsedMs: 5900,
         skillReads: { status: "observed", partial: false, rows: [{ skill: "bug-fix", reads: 2, errors: 1 }] }
     };
     const client = new OpenLITUsageClient({
@@ -1734,6 +1741,7 @@ test("OpenLITUsageClient distinguishes an observed empty session from an unavail
                 schema: "autodev-openlit-session-usage-v8",
                 toolCalls: { status: "observed", partial: false, rows: [] },
                 providerToolActivity: { status: "not-reported" },
+                toolElapsedMs: 5900,
                 skillReads: { status: "observed", partial: false, rows: [] },
                 status: "observed",
                 partial: false,
@@ -1762,6 +1770,7 @@ test("OpenLITUsageClient distinguishes an observed empty session from an unavail
                     schema: "autodev-openlit-session-usage-v8",
                     toolCalls: { status: "observed", partial: false, rows: [] },
                     providerToolActivity: { status: "unavailable" },
+                    toolElapsedMs: 5900,
                     skillReads: { status: "observed", partial: false, rows: [] },
                     status: "unavailable",
                     partial: false,

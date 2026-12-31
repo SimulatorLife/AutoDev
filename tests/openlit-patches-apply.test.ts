@@ -269,6 +269,7 @@ function assertRemovedOpenlitAdminSurfaces(directory: string) {
     const usageSessionRoute = readFileSync(join(directory, "src/client/src/app/api/autodev/usage/session/route.ts"), "utf8");
     assert.match(usageSessionRoute, /SESSION_USAGE_SCHEMA = "autodev-openlit-session-usage-v8"/u);
     assert.match(usageSessionRoute, /fn: "min", field: "Timestamp", as: "first_called_at"/u);
+    assert.match(usageSessionRoute, /fn: "elapsed", as: "elapsed_ms"/u);
     // Patch 88: a session's gateway tool calls and recorded skill reads are
     // session-wide breakdowns, independent of the producer the page reads.
     assert.match(usageSessionRoute, /groupBy: \["span:autodev\.mcp\.server", "span:gen_ai\.tool\.name", "StatusCode"\]/u);
@@ -276,7 +277,7 @@ function assertRemovedOpenlitAdminSurfaces(directory: string) {
     assert.match(usageSessionRoute, /fn: "sum", field: "duration", as: "total_seconds"/u);
     assert.match(usageSessionRoute, /fn: "max", field: "duration", as: "slowest_seconds"/u);
     assert.match(usageSessionRoute, /groupBy: \["span:autodev\.skill\.name", "span:autodev\.skill\.event"\]/u);
-    assert.match(usageSessionRoute, /toolCalls,\s*skillReads,/u);
+    assert.match(usageSessionRoute, /toolCalls,\s*toolElapsedMs,\s*skillReads,/u);
     assert.match(usageSessionRoute, /runUsageQuery\(\(\) =>\s*adapter\.listSpans/u);
     assert.match(usageSessionRoute, /runUsageQuery\(\(\) =>\s*adapter\.aggregateSpans/u);
     assert.match(

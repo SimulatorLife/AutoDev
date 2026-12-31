@@ -198,6 +198,7 @@ test("get-usage reads v7 session, goal, and trace detail through the Runtime-own
                     estimatedCostUsd: 0.001,
                     toolCalls: { status: "observed", partial: false, rows: [] },
                     providerToolActivity: { status: "not-reported" },
+                    toolElapsedMs: 5900,
                     skillReads: { status: "observed", partial: false, rows: [] },
                     spans: [
                         {
