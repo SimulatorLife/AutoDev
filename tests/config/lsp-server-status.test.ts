@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,6 +8,8 @@ import { createInterface } from "node:readline";
 import test from "node:test";
 
 import { LSP_MCP_CONFIG_DIRECTORY, resolveMcpCommand } from "@simulatorlife/autodev-runtime/mcp";
+
+import { findExecutable } from "../../runtime/src/shared/executable-path.ts";
 
 interface LspServerEntry {
     readonly id: string;
@@ -461,7 +463,7 @@ process.stdin.on("data", chunk => {
 
 test(
     "C++ answers cross files, stop at the workspace and return after a restart",
-    { timeout: 60_000, skip: spawnSync("clangd", ["--version"]).status === 0 ? false : "clangd is not installed" },
+    { timeout: 60_000, skip: findExecutable("clangd") === null ? "clangd is not installed" : false },
     async () => {
         const temporary = mkdtempSync(join(tmpdir(), "autodev-lsp-cpp-"));
         const root = realpathSync(temporary);

@@ -80,7 +80,7 @@
             "project": [
                 "src/**/*.ts!",
                 // These scripts are development/release tools invoked by root package scripts.
-                "!src/benchmarks/github-metrics.ts!",
+                "!src/benchmarks/*.ts!",
                 "!src/cli/opencli-bridge-build.ts!",
                 "tests/**/*.{ts,mjs}"
             ],

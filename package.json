@@ -26,6 +26,7 @@
         "bench:github-metrics": "node runtime/src/benchmarks/github-metrics.ts",
         "bench:cli-startup": "node scripts/cli-startup-profile.ts",
         "bench:observation": "node scripts/observation-profile.ts",
+        "bench:managed-worker": "node runtime/src/benchmarks/managed-worker.ts",
         "validate:actionlint": "node scripts/validate-static.ts workflow",
         "validate:shell": "node scripts/validate-static.ts shell",
         "autodev": "node runtime/src/cli/autodev.ts",
