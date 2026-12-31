@@ -434,7 +434,7 @@ test("a partial worker fence stays temporarily unavailable until its matching re
             firstEntered.resolve();
             return firstProof.promise;
         });
-        const ownedRequest = () => fetch(base, { headers: { "session-id": "old-owned" } });
+        const ownedRequest = () => fetch(base + "/v1/acp/sessions/old-owned/prompt");
         assert.equal(await (await ownedRequest()).text(), "previous");
         const initialCoordinator = ingress.admitXacpxRequest("old-coordinator", false, { readOnly: true });
         assert.ok(initialCoordinator && typeof initialCoordinator !== "symbol");
@@ -938,7 +938,7 @@ test("ACP, provider, and MCP session affinity survives cutover and refuses lost 
         const base = "http://127.0.0.1:" + address.port;
         await activateTestGeneration(ingress, acpFirstServer.endpoint);
 
-        // 1. Establish both an ACP session and a pinned provider session on first generation.
+        // 1. Establish two ACP sessions on first generation. A request that only names its caller's session pins nothing.
         const created = await fetch(base + "/v1/acp/sessions", {
             method: "POST",
             headers: { "x-autodev-session-id": "sess-alpha" }
@@ -946,10 +946,12 @@ test("ACP, provider, and MCP session affinity survives cutover and refuses lost 
         assert.equal(created.status, 200);
         assert.equal(((await created.json()) as { worker: string }).worker, "first");
 
-        const pinnedFirst = await fetch(base + "/v1/responses", {
-            headers: { "x-codex-session-id": "provider-pinned-1" }
-        });
+        const pinnedFirst = await fetch(base + "/v1/acp/sessions/sess-open/prompt");
         assert.equal(pinnedFirst.headers.get("x-worker"), "first");
+        const callerSession = { headers: { "session-id": "codex-thread" } };
+        assert.equal((await fetch(base + "/status", callerSession)).headers.get("x-worker"), "first");
+        const owned = ingress.activeOwnership(() => null).unrestorableSessions;
+        assert.deepEqual(Object.fromEntries(owned), { acp: 2 }, "a caller's session header must not hold up a replacement");
         const mcp = await fetch(base + "/mcp", { method: "POST" });
         assert.equal(mcp.headers.get("mcp-session-id"), "mcp-on-first");
 
@@ -958,14 +960,13 @@ test("ACP, provider, and MCP session affinity survives cutover and refuses lost 
         assert.equal(
             ingress.getStatus().generations.find((entry) => entry.id === "first")?.state,
             "retiring",
-            "first generation stays retiring while ACP and provider sessions remain open"
+            "first generation stays retiring while its ACP sessions remain open"
         );
 
         const newTraffic = await fetch(base + "/");
         assert.equal(newTraffic.headers.get("x-worker"), "second");
-        const newSession = await fetch(base + "/v1/responses", {
-            headers: { "x-codex-session-id": "provider-pinned-2" }
-        });
+        assert.equal((await fetch(base + "/status", callerSession)).headers.get("x-worker"), "second");
+        const newSession = await fetch(base + "/v1/acp/sessions/sess-new/prompt");
         assert.equal(newSession.headers.get("x-worker"), "second");
 
         const cancelled = await fetch(base + "/v1/acp/sessions/sess-alpha/cancel", {
@@ -978,21 +979,19 @@ test("ACP, provider, and MCP session affinity survives cutover and refuses lost 
         });
         assert.equal(refusedClose.status, 403);
 
-        // 3. Existing ACP prompt and pinned provider session remain pinned to first.
+        // 3. Existing ACP sessions remain pinned to first.
         const acpPrompt = await fetch(base + "/v1/acp/sessions/sess-alpha/prompt", {
             method: "POST"
         });
         assert.equal(acpPrompt.headers.get("x-worker"), "first");
-        const pinnedContinuation = await fetch(base + "/v1/responses", {
-            headers: { "session-id": "provider-pinned-1" }
-        });
+        const pinnedContinuation = await fetch(base + "/v1/acp/sessions/sess-open/prompt");
         assert.equal(pinnedContinuation.headers.get("x-worker"), "first");
         const continueMcp = await fetch(base + "/mcp", {
             headers: { "mcp-session-id": "mcp-on-first" }
         });
         assert.equal(continueMcp.headers.get("x-worker"), "first");
 
-        // 4. Ending ACP session explicitly removes it; drain deadline cleans up the unclosed provider pin.
+        // 4. Ending ACP session explicitly removes it; drain deadline cleans up the unclosed one.
         const deleted = await fetch(base + "/v1/acp/sessions/sess-alpha", {
             method: "DELETE"
         });
@@ -1001,9 +1000,7 @@ test("ACP, provider, and MCP session affinity survives cutover and refuses lost 
         assert.equal(ingress.getStatus().generations.find((entry) => entry.id === "first")?.state, "retired");
 
         // Expiring a worker's drain does not authorize a new attempt on the successor.
-        const postRetire = await fetch(base + "/v1/responses", {
-            headers: { "x-codex-session-id": "provider-pinned-1" }
-        });
+        const postRetire = await fetch(base + "/v1/acp/sessions/sess-open/prompt");
         assert.equal(postRetire.status, 410);
         assert.deepEqual(await postRetire.json(), {
             error: { code: "router_session_generation_lost" }

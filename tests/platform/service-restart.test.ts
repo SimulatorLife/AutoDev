@@ -1531,6 +1531,11 @@ test("an existing managed Router is preserved when its admission and drain canno
         assert.deepEqual(fake.kills, []);
         assert.deepEqual(fake.runs, [], "an unverified live ingress must not fall back to direct ensure");
         assert.match(stderr, /preserving the running (?:service|Router ingress)/u);
+        assert.equal(
+            /needs a new Router ingress, so this installation is not in service yet/u.test(stderr),
+            activationOutcome === "restart-required"
+        );
+        assert.doesNotMatch(stderr, /launchctl|bootout/u, "a refusal never recommends stopping a Router that may own work");
     }
 });
 

@@ -1198,7 +1198,7 @@ async function prepareRouterReload(dependencies: ServiceRestartDependencies, opt
         const drain = await dependencies.drainRouterIngress(options);
         if (!(await didRetireDrainedJob(dependencies, LABEL_MODEL_ROUTER, drain))) {
             writeErrorLine(
-                `The installed release needs a new Router ingress, so every install stops here until the running one is replaced. Once its sessions are finished, stop it with "launchctl bootout gui/$(id -u)/${LABEL_MODEL_ROUTER}" and run the install again.`
+                "The published release needs a new Router ingress, so this installation is not in service yet. Resolve the reason above, then run the installation again; do not stop the Router while its work is unverified."
             );
             return ACTIVATION_FAILED;
         }

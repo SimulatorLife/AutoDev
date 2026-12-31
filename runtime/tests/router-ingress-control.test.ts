@@ -707,8 +707,8 @@ test("an unresponsive worker is replaced and drained, not killed with its delega
     assert.equal(activated.status, 200);
     const heldWorkerPort = Number(await (await fetch(base + "/hold")).text());
     // A coordinator's session stays pinned to the worker that runs its delegates.
-    const coordinator = { "session-id": "coordinator-watching-its-delegate" };
-    assert.equal(await (await fetch(base, { headers: coordinator })).text(), "generation-a");
+    const coordinator = base + "/v1/acp/sessions/coordinator-watching-its-delegate/prompt";
+    assert.equal(await (await fetch(coordinator)).text(), "generation-a");
 
     const stalled = fetch(base + "/stall");
     const replaced = await waitForStatus(socket, (status) => status.activeGenerationId === "generation-a.restart-1");
@@ -719,7 +719,7 @@ test("an unresponsive worker is replaced and drained, not killed with its delega
     assert.equal(replaced.rollbackGenerationId, null, "a same-release replacement is not a rollback target");
     assert.equal(await (await stalled).text(), "generation-a", "the request admitted before the stall completes on its worker");
     assert.equal(await (await fetch(base)).text(), "generation-a.restart-1");
-    assert.equal(await (await fetch(base, { headers: coordinator })).text(), "generation-a", "the pinned coordinator keeps its worker");
+    assert.equal(await (await fetch(coordinator)).text(), "generation-a", "the pinned coordinator keeps its worker");
     await assert.rejects(readFile(path.join(releases, "generation-a.sigterm"), "utf8"));
 
     const settled = await fetch(`http://127.0.0.1:${heldWorkerPort}/settle`);
@@ -1153,7 +1153,7 @@ test("ingress restart restores the committed release and its rollback", async (t
         });
         assert.equal(activation.status, 200, JSON.stringify(activation.body));
     }
-    const priorHeaders = { "session-id": "existing-session-before-ingress-loss" };
+    const priorHeaders = { "session-id": "codex-session-before-ingress-loss" };
     assert.equal(await (await fetch(first.base, { headers: priorHeaders })).text(), "selected");
 
     const acp = (base: string, id: string) =>
@@ -1179,16 +1179,13 @@ test("ingress restart restores the committed release and its rollback", async (t
     assert.equal(resumed?.activeReleaseName, path.basename(selectedDirectory));
     assert.match(resumed.activeGenerationId ?? "", /\.resume-[a-f0-9]+$/u);
     assert.equal(resumed.rollbackGenerationId, "prior");
-    const stale = await fetch(restarted.base, { headers: priorHeaders });
+    const continued = await fetch(restarted.base, { headers: priorHeaders });
+    assert.equal(await continued.text(), resumed.activeGenerationId, "a Codex session continues on the new ingress");
+    const stale = await acp(restarted.base, "open-acp");
     assert.equal(stale.status, 410);
     assert.deepEqual(await stale.json(), {
         error: { code: "router_session_generation_lost" }
     });
-    const fresh = await fetch(restarted.base, {
-        headers: { "session-id": "fresh-session-after-ingress-restart" }
-    });
-    assert.equal(await fresh.text(), resumed.activeGenerationId);
-    assert.equal((await acp(restarted.base, "open-acp")).status, 410);
     const reopened = await acp(restarted.base, "closed-acp");
     assert.equal(reopened.headers.get("x-autodev-session-id"), "closed-acp");
     assert.equal(await reopened.text(), resumed.activeGenerationId);
@@ -1233,25 +1230,25 @@ test("an unavailable session history prevents fresh admission until writes recov
         }
     });
 
-    const existing = { "session-id": "committed-owner" };
-    assert.equal(await (await fetch(ingress.base, { headers: existing })).text(), "serving");
+    const existing = ingress.base + "/v1/acp/sessions/committed-owner/prompt";
+    assert.equal(await (await fetch(existing)).text(), "serving");
     const historyFile = path.join(releases, "run", "router-session-affinity", "sessions.sqlite");
     assert.equal((await stat(historyFile)).mode & 0o777, 0o600);
 
     const history = new DatabaseSync(historyFile);
-    const fresh = { "session-id": "new-while-unavailable" };
+    const fresh = ingress.base + "/v1/acp/sessions/new-while-unavailable/prompt";
     try {
         history.exec("BEGIN EXCLUSIVE");
-        const blocked = await fetch(ingress.base, { headers: fresh });
+        const blocked = await fetch(fresh);
         assert.equal(blocked.status, 503);
         assert.deepEqual(await blocked.json(), {
             error: { code: "router_session_affinity_unavailable" }
         });
-        assert.equal(await (await fetch(ingress.base, { headers: existing })).text(), "serving");
+        assert.equal(await (await fetch(existing)).text(), "serving");
     } finally {
         history.close();
     }
-    assert.equal(await (await fetch(ingress.base, { headers: fresh })).text(), "serving");
+    assert.equal(await (await fetch(fresh)).text(), "serving");
 });
 
 test("a cutover with an unwritable selection record leaves the active worker serving", async (t) => {
@@ -1309,10 +1306,8 @@ test("an active worker crash flips readiness, restarts its release, and rollback
         await waitForWorkerRetirement(ingress.socket, "generation-a");
         assert.equal((await controlRequest(ingress.socket, "GET", "/v1/status", TOKEN)).body.rollbackGenerationId, "generation-a");
 
-        const sessionHeaders = {
-            "session-id": "session-owned-by-crashed-worker"
-        };
-        const pinned = await fetch(ingress.base, { headers: sessionHeaders });
+        const ownedSession = ingress.base + "/v1/acp/sessions/session-owned-by-crashed-worker/prompt";
+        const pinned = await fetch(ownedSession);
         assert.equal(await pinned.text(), "generation-b");
 
         try {
@@ -1322,7 +1317,7 @@ test("an active worker crash flips readiness, restarts its release, and rollback
         }
         const restarted = await waitForStatus(ingress.socket, (status) => status.activeGenerationId === "generation-b.restart-1");
         assert.equal(restarted.rollbackGenerationId, "generation-a");
-        const afterCrash = await fetch(ingress.base, { headers: sessionHeaders });
+        const afterCrash = await fetch(ownedSession);
         assert.equal(afterCrash.status, 410);
         assert.deepEqual(await afterCrash.json(), {
             error: { code: "router_session_generation_lost" }
@@ -1342,9 +1337,7 @@ test("an active worker crash flips readiness, restarts its release, and rollback
             }
         });
         assert.equal(await (await fetch(ingress.base)).text(), "generation-a.rollback");
-        const afterRollback = await fetch(ingress.base, {
-            headers: sessionHeaders
-        });
+        const afterRollback = await fetch(ownedSession);
         assert.equal(afterRollback.status, 410);
         await waitForWorkerRetirement(ingress.socket, "generation-b.restart-1");
         assert.equal((await controlRequest(ingress.socket, "GET", "/v1/status", TOKEN)).body.rollbackGenerationId, "generation-b.restart-1");

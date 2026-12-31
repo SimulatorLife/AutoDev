@@ -378,9 +378,9 @@ test("the client refuses unsettling work without closing admission, and releases
     };
     const missing = await run({ query: async () => null });
     assert.ok("refusal" in missing.outcome);
-    const pinned = await run({ query: async () => status("open", [{ kind: "session_affinity", count: 2, detail: "codex", isSettling: false }]) });
+    const pinned = await run({ query: async () => status("open", [{ kind: "session_affinity", count: 2, detail: "acp", isSettling: false }]) });
     assert.ok("refusal" in pinned.outcome);
-    assert.match(pinned.outcome.refusal, /2 session_affinity \(codex\)/u);
+    assert.match(pinned.outcome.refusal, /2 session_affinity \(acp\)/u);
     assert.deepEqual([...missing.actions, ...pinned.actions], [], "admission was never touched");
 
     const committed = await run({});

@@ -153,13 +153,6 @@ function xacpxAffinityKey(coordinatorSession: string): string {
 }
 
 const ACP_SESSION_PATH_PATTERN = /^\/v1\/acp\/sessions\/([^/]+)(?:\/(?:prompt|cancel))?$/u;
-const SESSION_AFFINITY_HEADERS: ReadonlyArray<readonly [header: string, prefix: string]> = [
-    ["x-autodev-session-id", "autodev"],
-    ["session-id", "codex"],
-    ["x-codex-session-id", "codex"],
-    ["x-session-id", "codex"],
-    ["x-conversation-id", "codex"]
-];
 
 interface SessionAffinity {
     key: string;
@@ -204,6 +197,11 @@ function requestPathname(rawUrl: string | undefined): string {
     }
 }
 
+/**
+The session a worker holds state for, or null when any worker can answer.
+Only ACP and MCP sessions live inside a worker process; a header that merely
+names the caller's own session pins nothing.
+*/
 function extractSessionAffinity(request: IncomingMessage, headers: IncomingHttpHeaders): SessionAffinity | null {
     const pathname = requestPathname(request.url);
     if (pathname === "/v1/acp/sessions" && request.method === "POST") {
@@ -234,14 +232,6 @@ function extractSessionAffinity(request: IncomingMessage, headers: IncomingHttpH
             key: MCP_SESSION_KEY_PREFIX + mcpId,
             endsSession: request.method === "DELETE",
             isMcp: true
-        };
-    }
-    for (const [header, prefix] of SESSION_AFFINITY_HEADERS) {
-        const value = headerValue(headers, header);
-        if (!value) continue;
-        return {
-            key: `${prefix}:${value}`,
-            endsSession: false
         };
     }
     return null;
@@ -578,11 +568,7 @@ export class RouterIngress {
     ): SessionAffinityFailure | null {
         const responseKeys: string[] = [];
         const autodevId = headerValue(upstreamHeaders, "x-autodev-session-id");
-        if (autodevId) {
-            responseKeys.push(pathname.startsWith("/v1/acp/sessions") ? `acp:${autodevId}` : `autodev:${autodevId}`);
-        }
-        const codexId = headerValue(upstreamHeaders, "x-codex-session-id");
-        if (codexId) responseKeys.push(`codex:${codexId}`);
+        if (autodevId && pathname.startsWith("/v1/acp/sessions")) responseKeys.push(`acp:${autodevId}`);
         const mcpId = headerValue(upstreamHeaders, "mcp-session-id");
         if (mcpId) responseKeys.push(MCP_SESSION_KEY_PREFIX + mcpId);
 
