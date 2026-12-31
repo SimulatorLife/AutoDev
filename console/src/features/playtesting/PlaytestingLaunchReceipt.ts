@@ -188,7 +188,8 @@ function snapshotText(receipt: PlaytestLaunchReceipt): string {
 
 function listenConstraintText(receipt: PlaytestLaunchReceipt): string {
     const constraint = receipt.listenConstraint;
-    return `Node preload (SHA-256 ${constraint.preloadSha256.slice(0, 12)}) rewrites listens on ${constraint.rewrittenHosts.join(", ")} to ${constraint.ipv4Loopback} or ${constraint.ipv6Loopback}; any other listener beyond loopback ends the attempt (${constraint.backstop}).`;
+    const { node, python } = constraint.preloads;
+    return `Preloads for Node (SHA-256 ${node.slice(0, 12)}) and Python (SHA-256 ${python.slice(0, 12)}) rewrite listens on ${constraint.rewrittenHosts.join(", ")} to ${constraint.ipv4Loopback} or ${constraint.ipv6Loopback}; any other listener beyond loopback ends the attempt (${constraint.backstop}).`;
 }
 
 function section(label: string, content: React.ReactNode): React.JSX.Element {

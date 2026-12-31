@@ -269,7 +269,7 @@ async function firstPlay(t: TestContext, files: Readonly<Record<string, string>>
     };
 }
 
-function assertFirstPlay(run: Awaited<ReturnType<typeof firstPlay>>, script: string): void {
+function assertFirstPlay(run: Awaited<ReturnType<typeof firstPlay>>, script: string, hostname = "127.0.0.1"): void {
     const { episode } = run;
     assert.deepEqual(run.player.failures, []);
     assert.equal(episode.status, "completed", JSON.stringify(episode.missingReasons));
@@ -286,7 +286,7 @@ function assertFirstPlay(run: Awaited<ReturnType<typeof firstPlay>>, script: str
     assert.ok(receipt.attempts[0]?.considered.candidate.kind === "script" && receipt.attempts[0].considered.candidate.script === script);
     const ready = receipt.attempts[0]?.result;
     assert.ok(ready?.status === "ready");
-    assert.equal(new URL(ready.origin).hostname, "127.0.0.1", "a server that never named loopback was constrained to it");
+    assert.equal(new URL(ready.origin).hostname, hostname, "a server that never named loopback was constrained to it");
     assert.ok(episode.launchLogs.length > 0, "the launch step's output is an episode artifact");
     for (const log of episode.launchLogs) assert.ok(run.artifacts.referenceForId(log.artifact.artifactId));
     const watched = run.episodes.find((revision) => revision.status === "started" && revision.launchReceipt?.result === "ready");
@@ -310,6 +310,14 @@ test("[host] a first-time player starts and plays a DOM game that has no AutoDev
     assert.ok(run.played.controlsBefore.includes("Begin the night"));
     assert.ok(run.played.controlsAfter.includes("North lantern"), "the click reached the game and the game answered it");
     assert.ok(!run.played.controlsAfter.includes("Begin the night"));
+});
+
+test("[host] a first-time player starts and plays a game that Python's own server serves", host, async (t) => {
+    const manifest = { name: "lantern-keeper", private: true, scripts: { start: "python3 -m http.server $PORT --directory public" } };
+    const run = await firstPlay(t, { ...LANTERN_KEEPER, "package.json": JSON.stringify(manifest) });
+    // Python asks for "::" by default, whose loopback is the IPv6 one.
+    assertFirstPlay(run, "start", "[::1]");
+    assert.ok(run.played.controlsAfter.includes("North lantern"), "the click reached the game and the game answered it");
 });
 
 test("[host] a first-time player starts and plays a canvas game that has no AutoDev files", host, async (t) => {

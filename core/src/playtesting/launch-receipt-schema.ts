@@ -131,8 +131,8 @@ const attemptSchema = z.strictObject({
 });
 
 const listenConstraintSchema = z.strictObject({
-    mechanism: z.literal("node-preload"),
-    preloadSha256: sha256Schema,
+    mechanism: z.literal("runtime-preload"),
+    preloads: z.strictObject({ node: sha256Schema, python: sha256Schema }),
     rewrittenHosts: z.tuple([z.literal("unspecified"), z.literal("0.0.0.0"), z.literal("::"), z.literal("::0")]).readonly(),
     ipv4Loopback: z.literal("127.0.0.1"),
     ipv6Loopback: z.literal("::1"),

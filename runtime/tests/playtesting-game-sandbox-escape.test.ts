@@ -72,7 +72,7 @@ test("[host] a game inherits no environment and no credential", host, async (t) 
     });
     const names = await report<string[]>(t, `console.log("REPORT " + JSON.stringify(Object.keys(process.env)));`);
     const allowed =
-        /^(?:PATH|HOME|TMPDIR|XDG_\w+|LANG|CI|NO_COLOR|GIT_\w+|HOST|PORT|BROWSER|CHOKIDAR_USEPOLLING|WATCHPACK_POLLING|YARN_\w+|AUTODEV_GAME_SESSION|(?:npm|pnpm)_\w+|PNPM_\w+|NODE|NODE_PATH|NODE_OPTIONS|INIT_CWD|PWD|OLDPWD|SHLVL|_|__CF_USER_TEXT_ENCODING)$/u;
+        /^(?:PATH|HOME|TMPDIR|XDG_\w+|LANG|CI|NO_COLOR|GIT_\w+|HOST|PORT|BROWSER|CHOKIDAR_USEPOLLING|WATCHPACK_POLLING|YARN_\w+|AUTODEV_GAME_SESSION|(?:npm|pnpm)_\w+|PNPM_\w+|NODE|NODE_PATH|NODE_OPTIONS|PYTHONPATH|INIT_CWD|PWD|OLDPWD|SHLVL|_|__CF_USER_TEXT_ENCODING)$/u;
     assert.deepEqual(
         names.filter((name) => !allowed.test(name)),
         []
@@ -224,6 +224,41 @@ for (const [name, server] of Object.entries(STOCK_SERVERS)) {
         assert.deepEqual(receipt?.listenConstraint, GAME_LISTEN_CONSTRAINT);
     });
 }
+
+const PYTHON_SERVERS = {
+    "http.server": "python3 -m http.server $PORT",
+    "http.server on every IPv4 interface": "python3 -m http.server $PORT --bind 0.0.0.0"
+} as const;
+
+for (const [name, command] of Object.entries(PYTHON_SERVERS)) {
+    test(`[host] a game served by Python's ${name} is played on loopback and reachable from nowhere else`, host, async (t) => {
+        const workspace = gameRepository(t, {
+            "package.json": packageManifest({ start: command }),
+            "pnpm-lock.yaml": PNPM_LOCKFILE,
+            "index.html": "<!doctype html><title>game</title>"
+        });
+        const { session } = await openGame(t, workspace, { bounds: { readinessMs: 30_000 } });
+        const result = await session.launch(scriptCandidate("start"));
+        assert.ok(result.status === "ready", `${JSON.stringify(result)} ${session.readLog("attempt-1-serve") ?? ""}`);
+        assert.match(await (await fetch(result.origin + "/")).text(), /<title>game<\/title>/u);
+        const { port } = new URL(result.origin);
+        for (const address of nonLoopbackAddresses()) {
+            assert.equal(await isReachable(address, Number(port)), false, `the game is reachable on ${address}`);
+        }
+    });
+}
+
+test("[host] a Python server that drops the constraint is ended", host, async (t) => {
+    const workspace = gameRepository(t, {
+        "package.json": packageManifest({ start: "PYTHONPATH= python3 -m http.server $PORT" }),
+        "pnpm-lock.yaml": PNPM_LOCKFILE,
+        "index.html": "<!doctype html><title>game</title>"
+    });
+    const { session } = await openGame(t, workspace);
+    const result = await session.launch(scriptCandidate("start"));
+    assert.ok(result.status === "launch-failed");
+    assert.equal(result.reason, "listens-beyond-loopback");
+});
 
 const DETACHING_GAME = pageServer({
     before: `

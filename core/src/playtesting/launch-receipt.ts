@@ -4,7 +4,7 @@ import { isPlaytestLaunchOrigin } from "./launch-request.ts";
 Versioned record of how Runtime tried to start a game from a snapshot. A URL
 launch has none: Runtime starts nothing for it.
 */
-export const PLAYTEST_LAUNCH_RECEIPT_SCHEMA = "autodev-playtest-launch-receipt-v2" as const;
+export const PLAYTEST_LAUNCH_RECEIPT_SCHEMA = "autodev-playtest-launch-receipt-v3" as const;
 
 /**
 The media type of a stored launch-step log: redacted, bounded, untrusted text.
@@ -174,7 +174,7 @@ export interface PlaytestLaunchConclusion {
 }
 
 /**
-How Runtime kept the game's servers on loopback. A Node process listens on
+How Runtime kept the game's servers on loopback. A Node or Python process listens on
 loopback when it asks for every interface or for none: Runtime loads its
 listen preload into each one before the game's code, and leaves an explicit
 host, a path, a file descriptor and a handle as the game wrote them. Any
@@ -183,13 +183,13 @@ native binary, a server of another runtime -- ends the attempt as
 `listens-beyond-loopback`.
 */
 export interface PlaytestLaunchListenConstraint {
-    readonly mechanism: "node-preload";
+    readonly mechanism: "runtime-preload";
     /**
-  SHA-256 of the preload Runtime loaded, so a reader can tell which rules ran.
+  SHA-256 of each preload Runtime loaded, so a reader can tell which rules ran.
   */
-    readonly preloadSha256: string;
+    readonly preloads: { readonly node: string; readonly python: string };
     /**
-  The requested hosts that are rewritten, as the preload names them.
+  The requested hosts that are rewritten, as the preloads name them.
   */
     readonly rewrittenHosts: readonly ["unspecified", "0.0.0.0", "::", "::0"];
     readonly ipv4Loopback: "127.0.0.1";

@@ -1,17 +1,18 @@
 /**
-The listen constraint Runtime loads into every Node process of a game.
+The listen constraint Runtime loads into every Node and Python process of a game.
 
 A stock `listen(port)`, an Express app or a dev server that binds `::` asks
 for every interface. Runtime does not change the game to fix that: it loads
-this preload through NODE_OPTIONS into each Node process the session starts,
-children included, before the game's own code, and the preload places an
-unspecified or all-interface address on loopback. An explicit host, a path, a
+a preload into each process the session starts, children included, before the
+game's own code, and the preload places an unspecified or all-interface
+address on loopback. Node loads its preload through NODE_OPTIONS, and Python
+loads its own as the `sitecustomize` module on PYTHONPATH. An explicit host, a path, a
 file descriptor and a handle are left as the game wrote them.
 
-The preload is written for each session into the session's own directory,
-outside the snapshot and the directories the game may write, and is
-read-only. It is the first line only: a process that clears NODE_OPTIONS, a
-native binary or a server of another runtime is not reached by it, and the
+The preloads are written for each session into the session's own directory,
+outside the snapshot and the directories the game may write, and are
+read-only. They are the first line only: a process that clears those
+variables, a native binary or a server of another runtime is not reached, and the
 session's `listens-beyond-loopback` check still ends any listener it sees
 beyond loopback.
 */
@@ -93,34 +94,88 @@ dgram.Socket.prototype.bind = function bind(...args) {
 };
 `;
 
-const LISTEN_LOOPBACK_PRELOAD_SHA256 = createHash("sha256").update(LISTEN_LOOPBACK_PRELOAD).digest("hex");
+/**
+The preload's source for Python, which imports `sitecustomize` at start-up.
+It keeps to syntax that the Python 3.9 of Apple's developer tools accepts.
+*/
+const PYTHON_LISTEN_LOOPBACK_PRELOAD = `"""Runtime's listen constraint for a game's Python processes.
+
+A socket bound to every interface is bound to loopback instead, so a stock
+"python3 -m http.server" stays reachable from the player's browser on this
+machine and from nowhere else. An explicit host and a Unix socket path are
+left as the game wrote them.
+"""
+import mimetypes
+import os
+import socket
+import sys
+
+_UNSPECIFIED_HOSTS = {"", "0.0.0.0", "::", "::0"}
+_LOOPBACK = {socket.AF_INET: "127.0.0.1", socket.AF_INET6: "::1"}
+_original_bind = socket.socket.bind
+
+
+def _bind(self, address):
+    loopback = _LOOPBACK.get(self.family)
+    if loopback is not None and isinstance(address, tuple) and address and address[0] in _UNSPECIFIED_HOSTS:
+        address = (loopback,) + address[1:]
+    return _original_bind(self, address)
+
+
+socket.socket.bind = _bind
+
+# The host's own media type files are outside the sandbox, and reading one
+# would end every request. Python's built-in table answers instead.
+mimetypes.knownfiles = []
+
+# A sitecustomize of the interpreter's or the game's own still runs.
+_directory = os.path.dirname(os.path.abspath(__file__))
+sys.path[:] = [entry for entry in sys.path if os.path.abspath(entry) != _directory]
+_this = sys.modules.pop("sitecustomize", None)
+try:
+    import sitecustomize
+except ModuleNotFoundError as error:
+    if error.name != "sitecustomize":
+        raise
+    if _this is not None:
+        sys.modules["sitecustomize"] = _this
+`;
+
+function digestOf(source: string): string {
+    return createHash("sha256").update(source).digest("hex");
+}
 
 export const GAME_LISTEN_CONSTRAINT: PlaytestLaunchListenConstraint = {
-    mechanism: "node-preload",
-    preloadSha256: LISTEN_LOOPBACK_PRELOAD_SHA256,
+    mechanism: "runtime-preload",
+    preloads: { node: digestOf(LISTEN_LOOPBACK_PRELOAD), python: digestOf(PYTHON_LISTEN_LOOPBACK_PRELOAD) },
     rewrittenHosts: ["unspecified", "0.0.0.0", "::", "::0"],
     ipv4Loopback: "127.0.0.1",
     ipv6Loopback: "::1",
     backstop: "listens-beyond-loopback"
 };
 
+const NODE_PRELOAD_FILE = "listen-loopback.cjs";
+
 /**
-Write the preload, read-only, into a directory of its own below `directory`,
-and return its path.
+Write the preloads, read-only, into a directory of their own below
+`directory`, and return that directory.
 */
-export function writeListenLoopbackPreload(directory: string): string {
+export function writeListenLoopbackPreloads(directory: string): string {
     const preloadDirectory = path.join(directory, "p");
     mkdirSync(preloadDirectory, { mode: 0o700 });
-    const file = path.join(preloadDirectory, "listen-loopback.cjs");
-    writeFileSync(file, LISTEN_LOOPBACK_PRELOAD, { mode: 0o400, flag: "wx" });
+    writeFileSync(path.join(preloadDirectory, NODE_PRELOAD_FILE), LISTEN_LOOPBACK_PRELOAD, { mode: 0o400, flag: "wx" });
+    writeFileSync(path.join(preloadDirectory, "sitecustomize.py"), PYTHON_LISTEN_LOOPBACK_PRELOAD, { mode: 0o400, flag: "wx" });
     chmodSync(preloadDirectory, 0o500);
-    return file;
+    return preloadDirectory;
 }
 
 /**
-The NODE_OPTIONS that load the preload. The path is quoted, as NODE_OPTIONS
+The variables that load the preloads. The Node path is quoted, as NODE_OPTIONS
 reads it, so a home directory with a space in it still loads.
 */
-export function listenLoopbackNodeOptions(preloadPath: string): string {
-    return "--require " + JSON.stringify(preloadPath);
+export function listenLoopbackEnvironment(preloadDirectory: string): { readonly NODE_OPTIONS: string; readonly PYTHONPATH: string } {
+    return {
+        NODE_OPTIONS: "--require " + JSON.stringify(path.join(preloadDirectory, NODE_PRELOAD_FILE)),
+        PYTHONPATH: preloadDirectory
+    };
 }

@@ -21782,7 +21782,7 @@ export interface operations {
                                         /**
                                         @constant
                                         */
-                                        schema: "autodev-playtest-launch-receipt-v2";
+                                        schema: "autodev-playtest-launch-receipt-v3";
                                         snapshot: {
                                             /**
                                             @enum {string}
@@ -21828,8 +21828,11 @@ export interface operations {
                                             /**
                                             @constant
                                             */
-                                            mechanism: "node-preload";
-                                            preloadSha256: string;
+                                            mechanism: "runtime-preload";
+                                            preloads: {
+                                                node: string;
+                                                python: string;
+                                            };
                                             readonly rewrittenHosts: ["unspecified", "0.0.0.0", "::", "::0"];
                                             /**
                                             @constant
@@ -22547,7 +22550,7 @@ export interface operations {
                                     /**
                                     @constant
                                     */
-                                    schema: "autodev-playtest-launch-receipt-v2";
+                                    schema: "autodev-playtest-launch-receipt-v3";
                                     snapshot: {
                                         /**
                                         @enum {string}
@@ -22593,8 +22596,11 @@ export interface operations {
                                         /**
                                         @constant
                                         */
-                                        mechanism: "node-preload";
-                                        preloadSha256: string;
+                                        mechanism: "runtime-preload";
+                                        preloads: {
+                                            node: string;
+                                            python: string;
+                                        };
                                         readonly rewrittenHosts: ["unspecified", "0.0.0.0", "::", "::0"];
                                         /**
                                         @constant

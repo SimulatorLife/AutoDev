@@ -1,7 +1,7 @@
 /**
-Runtime's listen constraint, run as a game's Node process runs it: loaded
-through NODE_OPTIONS before the script, with the script choosing how it
-listens.
+Runtime's listen constraint, run as a game's Node and Python processes run it:
+loaded through the environment before the script, with the script choosing how
+it listens.
 */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -11,36 +11,37 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 
-import { GAME_LISTEN_CONSTRAINT, listenLoopbackNodeOptions, writeListenLoopbackPreload } from "../src/playtesting/game-session/listen-preload.ts";
+import { GAME_LISTEN_CONSTRAINT, listenLoopbackEnvironment, writeListenLoopbackPreloads } from "../src/playtesting/game-session/listen-preload.ts";
+import { findExecutable } from "../src/shared/executable-path.ts";
 
-function preload(t: TestContext): string {
+function preloads(t: TestContext): string {
     const directory = mkdtempSync(path.join(tmpdir(), "listen-preload-"));
-    const file = writeListenLoopbackPreload(directory);
+    const written = writeListenLoopbackPreloads(directory);
     t.after(() => {
-        // The preload's directory is read-only, as the game sees it.
-        chmodSync(path.dirname(file), 0o700);
+        // The preloads' directory is read-only, as the game sees it.
+        chmodSync(written, 0o700);
         rmSync(directory, { recursive: true, force: true });
     });
-    return file;
+    return written;
 }
 
 /**
-Run `script` under the preload and return what it printed as JSON.
+Run `script` under the preloads and return what it printed as JSON.
 */
-function run(t: TestContext, script: string): unknown {
-    const file = preload(t);
+function run(t: TestContext, script: string, interpreter = process.execPath): unknown {
+    const constraint = listenLoopbackEnvironment(preloads(t));
     const directory = mkdtempSync(path.join(tmpdir(), "listen-preload-script-"));
     t.after(() => rmSync(directory, { recursive: true, force: true }));
     const scriptPath = path.join(directory, "probe.cjs");
     writeFileSync(scriptPath, script);
     const temporaryDirectory = tmpdir();
-    const output = execFileSync(process.execPath, [scriptPath], {
+    const output = execFileSync(interpreter, [scriptPath], {
         env: {
             PATH: process.env.PATH,
             TMPDIR: temporaryDirectory,
             TMP: temporaryDirectory,
             TEMP: temporaryDirectory,
-            NODE_OPTIONS: listenLoopbackNodeOptions(file)
+            ...constraint
         },
         encoding: "utf8",
         timeout: 20_000
@@ -117,21 +118,90 @@ console.log(JSON.stringify({ child: child.trim() }));
     assert.deepEqual(report, { child: "127.0.0.1" });
 });
 
-test("the preload Runtime writes is read-only, and the receipt names its digest", (t) => {
-    const file = preload(t);
-    const written = readFileSync(file);
-    assert.match(written.toString("utf8"), /net\.Server\.prototype\.listen/u, "the file Runtime wrote is the preload");
-    assert.equal(statSync(file).mode & 0o777, 0o400);
-    assert.equal(statSync(path.dirname(file)).mode & 0o777, 0o500);
-    const digest = createHash("sha256").update(written).digest("hex");
-    assert.equal(digest, GAME_LISTEN_CONSTRAINT.preloadSha256, "the receipt names the digest of the preload Runtime wrote");
+const PYTHON = findExecutable("python3");
+
+const PYTHON_BIND_AND_REPORT = `
+import json, mimetypes, os, socket, sys, tempfile
+
+def name_of(address, family=socket.AF_INET, kind=socket.SOCK_STREAM):
+    with socket.socket(family, kind) as opened:
+        opened.bind(address)
+        return opened.getsockname()
+
+def bound(*arguments, **options):
+    return name_of(*arguments, **options)[0]
+
+report = {
+    "empty": bound(("", 0)),
+    "allIpv4": bound(("0.0.0.0", 0)),
+    "allIpv6": bound(("::", 0), socket.AF_INET6),
+    "udp4": bound(("", 0), kind=socket.SOCK_DGRAM),
+    "udp6": bound(("::", 0), socket.AF_INET6, socket.SOCK_DGRAM),
+    "explicit": bound(("127.0.0.1", 0)),
+    "hostTypeFiles": mimetypes.knownfiles,
+    "script": mimetypes.guess_type("game.js")[0],
+    "ownCustomization": getattr(sys, "game_customization", None),
+}
+with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+    name = os.path.join(directory, "game.sock")
+    report["path"] = name_of(name, socket.AF_UNIX) == name
+print(json.dumps(report))
+`;
+
+test("a Python socket bound to every interface lands on loopback", { skip: PYTHON === null || process.platform === "win32" }, (t) => {
+    const report = run(t, PYTHON_BIND_AND_REPORT, PYTHON!) as Record<string, string>;
+    assert.match(report.script!, /javascript$/u);
+    assert.deepEqual(report, {
+        empty: "127.0.0.1",
+        allIpv4: "127.0.0.1",
+        allIpv6: "::1",
+        udp4: "127.0.0.1",
+        udp6: "::1",
+        explicit: "127.0.0.1",
+        hostTypeFiles: [],
+        script: report.script,
+        ownCustomization: null,
+        path: true
+    });
+});
+
+test("a sitecustomize the game brings itself still runs", { skip: PYTHON === null || process.platform === "win32" }, (t) => {
+    const directory = mkdtempSync(path.join(tmpdir(), "listen-preload-own-"));
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    writeFileSync(path.join(directory, "sitecustomize.py"), "import sys\nsys.game_customization = True\n");
+    const { PYTHONPATH } = listenLoopbackEnvironment(preloads(t));
+    const program = "import socket, sys; s = socket.socket(); s.bind(('', 0)); print(sys.game_customization, s.getsockname()[0])";
+    const output = execFileSync(PYTHON!, ["-c", program], {
+        env: { PATH: process.env.PATH, PYTHONPATH: PYTHONPATH + path.delimiter + directory, PYTHONDONTWRITEBYTECODE: "1" },
+        encoding: "utf8",
+        timeout: 20_000
+    });
+    assert.equal(output.trim(), "True 127.0.0.1");
+});
+
+test("the preloads Runtime writes are read-only, and the receipt names their digests", (t) => {
+    const directory = preloads(t);
+    assert.equal(statSync(directory).mode & 0o777, 0o500);
+    const digest = (name: string, holds: RegExp): string => {
+        const file = path.join(directory, name);
+        assert.equal(statSync(file).mode & 0o777, 0o400);
+        const written = readFileSync(file, "utf8");
+        assert.match(written, holds, "the file Runtime wrote is the preload");
+        return createHash("sha256").update(written).digest("hex");
+    };
     assert.deepEqual(GAME_LISTEN_CONSTRAINT, {
-        mechanism: "node-preload",
-        preloadSha256: digest,
+        mechanism: "runtime-preload",
+        preloads: {
+            node: digest("listen-loopback.cjs", /net\.Server\.prototype\.listen/u),
+            python: digest("sitecustomize.py", /socket\.socket\.bind/u)
+        },
         rewrittenHosts: ["unspecified", "0.0.0.0", "::", "::0"],
         ipv4Loopback: "127.0.0.1",
         ipv6Loopback: "::1",
         backstop: "listens-beyond-loopback"
     });
-    assert.equal(listenLoopbackNodeOptions(file), "--require " + JSON.stringify(file));
+    assert.deepEqual(listenLoopbackEnvironment(directory), {
+        NODE_OPTIONS: "--require " + JSON.stringify(path.join(directory, "listen-loopback.cjs")),
+        PYTHONPATH: directory
+    });
 });

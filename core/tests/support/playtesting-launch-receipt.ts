@@ -6,7 +6,7 @@ import type { PlaytestLaunchReceipt } from "../../src/playtesting/index.ts";
 const DIGEST = "a".repeat(64);
 
 export const readyLaunchReceipt: PlaytestLaunchReceipt = {
-    schema: "autodev-playtest-launch-receipt-v2",
+    schema: "autodev-playtest-launch-receipt-v3",
     snapshot: { source: "commit", commit: "b".repeat(40), dirty: false, contentDigest: DIGEST, fileCount: 12, bytes: 4096, omittedCount: 1 },
     candidates: [
         {
@@ -17,8 +17,8 @@ export const readyLaunchReceipt: PlaytestLaunchReceipt = {
     ],
     attemptLimit: 3,
     listenConstraint: {
-        mechanism: "node-preload",
-        preloadSha256: DIGEST,
+        mechanism: "runtime-preload",
+        preloads: { node: DIGEST, python: DIGEST },
         rewrittenHosts: ["unspecified", "0.0.0.0", "::", "::0"],
         ipv4Loopback: "127.0.0.1",
         ipv6Loopback: "::1",

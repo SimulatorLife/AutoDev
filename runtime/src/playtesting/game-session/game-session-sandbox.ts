@@ -20,7 +20,7 @@ import type { GameSandboxAvailability } from "./availability.ts";
 import { createGameSessionDirectories, createGameToolResolver, gameSandboxAvailability, type ResolveGameTools } from "./game-sandbox.ts";
 import { GameSession, type GameSessionBounds } from "./game-session.ts";
 import { readGameLaunchDeclarations } from "./launch-declarations.ts";
-import { writeListenLoopbackPreload } from "./listen-preload.ts";
+import { writeListenLoopbackPreloads } from "./listen-preload.ts";
 import { removePrivateTree } from "./private-tree.ts";
 import { SessionProcesses, type SessionProcessIdentity } from "./session-processes.ts";
 import { type GameSnapshotRequest, materializeGameSnapshot, pruneGameSnapshots } from "./snapshot.ts";
@@ -198,7 +198,7 @@ export class GameSessionSandbox {
             const lease = tryAcquireDirectoryLease(directory, "exclusive");
             if (lease === null) throw new Error("The game session directory could not be claimed.");
             const directories = createGameSessionDirectories(path.join(directory, "box"));
-            const preload = writeListenLoopbackPreload(directory);
+            const preloads = writeListenLoopbackPreloads(directory);
             const marker = randomBytes(16).toString("hex");
             const startedAtMs = Date.now();
             const supervisors: SessionProcessIdentity[] = [];
@@ -224,7 +224,7 @@ export class GameSessionSandbox {
                 directories,
                 lease,
                 marker,
-                preload,
+                preloads,
                 processes,
                 onSupervisor(pid) {
                     const started = readProcessStartIdentitySync(pid);

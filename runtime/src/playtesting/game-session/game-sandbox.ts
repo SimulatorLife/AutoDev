@@ -3,7 +3,7 @@ The confinement one game process runs under: its writable directories, its
 environment and its Seatbelt profile.
 
 The profile is the one Commands MCP owns. A game may read the operating
-system, the toolchain, Runtime's listen preload and its own session
+system, the toolchain, Runtime's listen preloads and its own session
 directory, write only the latter, accept connections from this machine, and
 open none -- except, during an install the grant allows, to the
 package-registry proxy.
@@ -24,7 +24,7 @@ import {
 } from "../../mcp/commands-execution.ts";
 import { REGISTRY_IDENTITY_ORIGIN } from "../../mcp/commands-registry-proxy.ts";
 import type { GameSandboxAvailability } from "./availability.ts";
-import { listenLoopbackNodeOptions } from "./listen-preload.ts";
+import { listenLoopbackEnvironment } from "./listen-preload.ts";
 import { SESSION_MARKER_ENV } from "./session-processes.ts";
 
 /**
@@ -96,9 +96,9 @@ export interface GameCommandRequest {
   */
     readonly port: number;
     /**
-  The Runtime-owned listen preload every Node process of the game loads.
+  The Runtime-owned directory of the listen preloads the game's processes load.
   */
-    readonly preload: string;
+    readonly preloads: string;
     /**
   The registry proxy, for an install the grant allows.
   */
@@ -110,7 +110,9 @@ The whole environment of a game process. Nothing is inherited.
 */
 function gameEnvironment(request: GameCommandRequest): Record<string, string> {
     const { directories, packageManager, tools, registryEndpoint } = request;
-    const binaries = [tools.executables.node!, tools.executables[packageManager]!].map((executable) => path.dirname(executable));
+    const { node, python3 } = tools.executables;
+    const executables = [node!, tools.executables[packageManager]!, ...(python3 === undefined ? [] : [python3])];
+    const binaries = executables.map((executable) => path.dirname(executable));
     return {
         PATH: [...new Set([...binaries, "/usr/bin", "/bin"])].join(path.delimiter),
         HOME: directories.home,
@@ -126,11 +128,11 @@ function gameEnvironment(request: GameCommandRequest): Record<string, string> {
         GIT_CONFIG_NOSYSTEM: "1",
         GIT_CONFIG_GLOBAL: "/dev/null",
         GIT_TERMINAL_PROMPT: "0",
-        // Ask for a loopback bind on a free port. The preload places a Node
-        // server that asks for every interface on loopback; any other listener
-        // seen beyond loopback is refused.
+        // Ask for a loopback bind on a free port. The preloads place a
+        // Node or Python server that asks for every interface on loopback; any
+        // other listener seen beyond loopback is refused.
         HOST: "127.0.0.1",
-        NODE_OPTIONS: listenLoopbackNodeOptions(request.preload),
+        ...listenLoopbackEnvironment(request.preloads),
         PORT: String(request.port),
         BROWSER: "none",
         // File-change events come from a system service the sandbox denies, and
@@ -169,7 +171,7 @@ export function prepareGameCommand(request: GameCommandRequest): PreparedCommand
             "-p",
             commandSandboxProfile(directories.work, directories.box, directories.cache, tools.toolchainRoots, {
                 acceptsLoopbackConnections: true,
-                readOnlyRoots: [path.dirname(request.preload)],
+                readOnlyRoots: [request.preloads],
                 ...(registryEndpoint !== undefined && { registryPort: Number(new URL(registryEndpoint).port) })
             }),
             executable,

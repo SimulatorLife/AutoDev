@@ -85,9 +85,9 @@ export interface GameSessionParts {
     readonly lease: number;
     readonly marker: string;
     /**
-  The read-only listen preload, outside the box.
+  The read-only directory of the listen preloads, outside the box.
   */
-    readonly preload: string;
+    readonly preloads: string;
     readonly processes: SessionProcesses;
     readonly onSupervisor: (pid: number) => void;
     readonly resolveTools: ResolveGameTools;
@@ -343,7 +343,8 @@ export class GameSession {
         }
         const { name, root, lockfile } = packageManager;
         attempt.packageManager = { name, root, lockfile };
-        const tools = this.parts.resolveTools(["node", name]);
+        // Python is optional: many games are plain files that a script serves with it.
+        const tools = this.parts.resolveTools(["node", name, "python3"]);
         if (tools.executables[name] === undefined || tools.executables.node === undefined) {
             throw failed("package-manager-missing", `${name} is not installed where Runtime looks for trusted tools.`);
         }
@@ -369,7 +370,7 @@ export class GameSession {
                 tools: target.tools,
                 arguments: run.arguments,
                 marker,
-                preload: this.parts.preload,
+                preloads: this.parts.preloads,
                 port: await freePort(),
                 ...(run.registryEndpoint !== undefined && { registryEndpoint: run.registryEndpoint })
             }),
