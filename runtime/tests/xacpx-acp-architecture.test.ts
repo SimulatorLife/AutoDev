@@ -35,7 +35,7 @@ import { ACP_PROVIDER_IDS } from "../src/shared/acp-executors.ts";
 import { autodevHome, autodevStateHome } from "../src/shared/autodev-home.ts";
 import { createChatgptConversationRoleStore } from "../src/shared/chatgpt-conversation-roles.ts";
 import { findMcodeBinary } from "../src/shared/executables.ts";
-import { configuredRoleExposure, declaredDelegatedRoleNames, roleContract } from "../src/shared/execution-contract.ts";
+import { configuredRoleExposure, declaredDelegatedRoleNames, declaredRoleNames, roleContract } from "../src/shared/execution-contract.ts";
 import { readLocalAdmission } from "../src/shared/local-admission.ts";
 import { findPnpmGlobalBinary } from "../src/shared/managed-toolchain.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
@@ -453,6 +453,26 @@ test("ACP correlates sparse MCP approvals without sharing tool identity across s
         assert.equal(response.stopReason, "end_turn");
     } finally {
         client.close();
+    }
+});
+
+test("every ACP provider gives every declared role exactly its granted MCP servers, and only the orchestrator delegates", () => {
+    const roles = declaredRoleNames();
+    assert.ok(roles.includes("orchestrator") && roles.includes("worker"));
+    for (const provider of ACP_PROVIDER_IDS) {
+        for (const role of roles) {
+            const { acpMcpServers } = buildAcpProviderLaunchSpec({
+                provider,
+                role,
+                model: provider === "copilot" ? "copilot" : `${provider}-model`,
+                cwd: REPO_ROOT,
+                systemPrompt: "Static role prompt",
+                sessionId: `grants-${provider}-${role}`
+            });
+            const names = acpMcpServers.map((server) => server.name);
+            assert.deepEqual(names, roleContract(role).mcp, `${provider}/${role}`);
+            assert.equal(names.includes("xacpx"), role === "orchestrator", `${provider}/${role} delegation`);
+        }
     }
 });
 
