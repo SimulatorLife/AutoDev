@@ -116,6 +116,31 @@ test("the graph follows created, renamed, edited and deleted files", async (t) =
     assert.deepEqual(await settledCallers(service, root, symbol), ["start"]);
 });
 
+test("one service keeps two workspaces' graphs apart", async (t) => {
+    const first = fixtureWorkspace(t);
+    const second = fixtureWorkspace(t);
+    const service = new CodeGraphService({ environment: first.environment, callDeadlineMs: 60_000 });
+    t.after(() => service.close());
+    const symbol = "src/util.ts::normalize";
+    const probe = path.join(second.root, "src", "probe.ts");
+    writeFileSync(probe, 'import { normalize } from "./util.ts";\n\nexport function onlySecond(): string {\n    return normalize("x");\n}\n');
+
+    // The same paths and names exist in both, so only the workspace tells them apart.
+    const [firstCallers, secondCallers] = await Promise.all([
+        settledCallers(service, first.root, symbol),
+        settledCallers(service, second.root, symbol)
+    ]);
+    assert.deepEqual(firstCallers, ["start"]);
+    assert.deepEqual(secondCallers, ["onlySecond", "start"]);
+
+    // An edit in one refreshes that one only.
+    rmSync(probe);
+    assert.deepEqual(await settledCallers(service, second.root, symbol), ["start"]);
+    const answer = JSON.stringify(await service.call(first.root, "find_symbols", { query: "onlySecond" }));
+    assert.doesNotMatch(answer, /probe\.ts/u);
+    assert.equal(answer.includes(second.root), false);
+});
+
 test("arguments that leave the workspace or break the contract are refused as invalid", async (t) => {
     const { root, environment } = fixtureWorkspace(t);
     const service = new CodeGraphService({ environment, callDeadlineMs: 60_000 });
