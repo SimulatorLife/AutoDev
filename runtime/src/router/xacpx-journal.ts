@@ -9,8 +9,8 @@ coordinator checkpoint, and reading retained task evidence -- while the XACPX
 layer keeps owning the journal itself. The journal handle, its lease and its
 checkpoint format stay behind this surface.
 */
-import type { DelegatedTaskEvidence, DelegatedTaskLookup } from "@simulatorlife/autodev-core";
-import { readScopedCodexTurnDiagnostics } from "@simulatorlife/autodev-data/diagnostics";
+import type { DelegatedTaskEvidence, DelegatedTaskList, DelegatedTaskLookup } from "@simulatorlife/autodev-core";
+import { countSessionHookDenials, readScopedCodexTurnDiagnostics } from "@simulatorlife/autodev-data/diagnostics";
 
 import type { ScopedCoordinatorTaskLookup } from "../shared/scoped-task-evidence.ts";
 import {
@@ -18,6 +18,7 @@ import {
     hasXacpxCoordinatorJournal,
     inspectCoordinatorCheckpoint,
     listCoordinatorJournals,
+    listCoordinatorTasks,
     lookupCoordinatorTask,
     lookupScopedCoordinatorTaskEvidence,
     openXacpxCoordinatorJournal,
@@ -143,20 +144,31 @@ export function lookupRetainedTaskEvidence(root: string, taskId: string): Delega
 }
 
 /**
+No qualified native evidence for a task: unknown, never zero.
+*/
+export const UNAVAILABLE_TASK_DIAGNOSTICS = {
+    diagnostics: { coverage: "unavailable", metrics: null },
+    hookDenials: { coverage: "unavailable", byPolicy: null }
+} as const;
+
+/**
 Read one task's retained lifecycle metadata under the current trusted
 coordinator/binding scope. Never fall back to the operator's global lookup.
+Diagnostics are numeric evidence from the task's own native session and from
+the hook log under `diagnosticsHome`; null leaves them out.
 */
 export function lookupRetainedScopedTaskEvidence(
     root: string,
     scope: ScopedCoordinatorTaskLookup,
     taskId: string,
-    shouldIncludeDiagnostics = false
+    diagnosticsHome: string | null = null
 ): DelegatedTaskLookup {
-    const { lifecycle, diagnostic, nativeOrigin } = lookupScopedCoordinatorTaskEvidence(root, scope, taskId, shouldIncludeDiagnostics);
-    if (!shouldIncludeDiagnostics || lifecycle.status !== "resolved") return lifecycle;
+    const { lifecycle, diagnostic, nativeOrigin } = lookupScopedCoordinatorTaskEvidence(root, scope, taskId, diagnosticsHome !== null);
+    if (diagnosticsHome === null || lifecycle.status !== "resolved") return lifecycle;
     if (!diagnostic || !nativeOrigin || diagnostic.interval.status !== "candidate") {
-        return { ...lifecycle, diagnostics: { coverage: "unavailable", metrics: null } };
+        return { ...lifecycle, ...UNAVAILABLE_TASK_DIAGNOSTICS };
     }
+    const { startExclusive, endExclusive } = diagnostic.interval;
     return {
         ...lifecycle,
         diagnostics: readScopedCodexTurnDiagnostics({
@@ -164,10 +176,19 @@ export function lookupRetainedScopedTaskEvidence(
             nativeThreadId: nativeOrigin.nativeThreadId,
             cwd: nativeOrigin.cwd,
             rolloutPath: nativeOrigin.rolloutPath,
-            startExclusive: diagnostic.interval.startExclusive,
-            endExclusive: diagnostic.interval.endExclusive
-        })
+            startExclusive,
+            endExclusive
+        }),
+        hookDenials: countSessionHookDenials(diagnosticsHome, { session: nativeOrigin.nativeThreadId, startExclusive, endExclusive })
     };
+}
+
+/**
+List the newest retained tasks with totals: one authenticated scope's own, or
+every coordinator's for the operator when `scope` is null.
+*/
+export function listRetainedTaskEvidence(root: string, scope: ScopedCoordinatorTaskLookup | null, limit: number): DelegatedTaskList {
+    return listCoordinatorTasks(root, scope, limit);
 }
 
 /**

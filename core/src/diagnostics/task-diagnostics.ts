@@ -112,10 +112,40 @@ export interface DelegatedTaskEvidence {
 }
 
 /**
+The policies a `PreToolUse` hook can refuse a tool call under.
+*/
+export const HOOK_DENIAL_POLICIES = ["read-only", "orchestrator-git-history", "git-publication", "block-ccc-cli", "file-surface"] as const;
+
+export type HookDenialPolicy = (typeof HOOK_DENIAL_POLICIES)[number];
+
+const taskCountSchema = z.number().int().positive();
+const policyCountsSchema = z.partialRecord(z.enum(HOOK_DENIAL_POLICIES), taskCountSchema);
+
+/**
+How often each policy refused a tool call during one task: counts only, never
+the command, the reason or the tool's input. `partial` counts are a lower
+bound, and unavailable never means that nothing was refused.
+*/
+export const taskHookDenialsSchema = z.discriminatedUnion("coverage", [
+    z.strictObject({ coverage: z.literal("unavailable"), byPolicy: z.null() }),
+    z.strictObject({
+        coverage: z.enum(["observed", "partial"]),
+        byPolicy: policyCountsSchema
+    })
+]);
+
+export type TaskHookDenials = z.infer<typeof taskHookDenialsSchema>;
+
+/**
 The outcome of a delegated-task lookup.
 */
 export type DelegatedTaskLookup =
-    | { readonly status: "resolved"; readonly task: DelegatedTaskEvidence; readonly diagnostics?: ScopedCodexTurnDiagnostics | undefined }
+    | {
+          readonly status: "resolved";
+          readonly task: DelegatedTaskEvidence;
+          readonly diagnostics?: ScopedCodexTurnDiagnostics | undefined;
+          readonly hookDenials?: TaskHookDenials | undefined;
+      }
     | { readonly status: "unresolved" }
     | { readonly status: "conflict" };
 
@@ -158,7 +188,8 @@ const resolvedTaskLookupSchema = z
     .object({
         status: z.literal("resolved"),
         task: delegatedTaskSchema,
-        diagnostics: scopedCodexTurnDiagnosticsSchema.optional()
+        diagnostics: scopedCodexTurnDiagnosticsSchema.optional(),
+        hookDenials: taskHookDenialsSchema.optional()
     })
     .strict();
 
@@ -170,6 +201,20 @@ export const delegatedTaskLookupSchema = z.discriminatedUnion("status", [
     unresolvedTaskLookupSchema,
     conflictTaskLookupSchema
 ]);
+
+export const DELEGATED_TASK_LIST_LIMIT = 100;
+
+/**
+The newest retained tasks a caller may see. The totals count every one of
+them, so a cut list never reads as the whole.
+*/
+export const delegatedTaskListSchema = z.strictObject({
+    total: z.number().int().nonnegative(),
+    byStatus: z.partialRecord(taskStatusSchema, taskCountSchema),
+    tasks: z.array(delegatedTaskSchema.omit({ events: true })).max(DELEGATED_TASK_LIST_LIMIT)
+});
+
+export type DelegatedTaskList = z.infer<typeof delegatedTaskListSchema>;
 
 /**
 Whether a task has finished, so that its end time is a fact rather than an

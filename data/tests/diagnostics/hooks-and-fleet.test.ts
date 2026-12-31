@@ -6,7 +6,7 @@ import test from "node:test";
 import { isSessionFleetScanResponse } from "@simulatorlife/autodev-core";
 
 import { scanRecentSessions } from "../../src/diagnostics/fleet-scan.ts";
-import { hookDenialsResponse, summarizeHookDenials } from "../../src/diagnostics/hook-denials.ts";
+import { countSessionHookDenials, hookDenialsResponse, summarizeHookDenials } from "../../src/diagnostics/hook-denials.ts";
 import { listRecentSessionsResponse, rolloutFiles, rolloutRoots } from "../../src/diagnostics/rollout-discovery.ts";
 import type { BoundedLogFilesystem } from "../../src/files/bounded-log.ts";
 import { fixture, hookLine, OTHER } from "./fixture.ts";
@@ -503,3 +503,39 @@ test(
         }
     }
 );
+
+test("one session's hook denials are counted by policy, and only a log that reaches back far enough is observed", () => {
+    const { home, cleanup } = fixture();
+    try {
+        const window = { session: "mine", startExclusive: "2026-09-18T10:00:00.000Z", endExclusive: "2026-09-18T11:00:00.000Z" };
+        assert.deepEqual(countSessionHookDenials(home, window), { coverage: "unavailable", byPolicy: null }, "no log is not zero denials");
+
+        const denial = (time: string, policy = "read-only", session = "mine") =>
+            hookLine({ time, event: "PreToolUse", decision: "deny", policy, session, reason: "private", commandHead: "private" });
+        const write = (...lines: readonly string[]) => {
+            mkdirSync(path.join(home, "hooks"), { recursive: true });
+            writeFileSync(path.join(home, "hooks", "hooks.log"), lines.join("\n") + "\n");
+        };
+        const inside = [
+            denial("2026-09-18T10:30:00.000Z"),
+            denial("2026-09-18T10:31:00.000Z", "read-only", "theirs"),
+            denial("2026-09-18T11:00:00.000Z")
+        ];
+        const earlier = denial("2026-09-18T09:00:00.000Z");
+
+        write(...inside);
+        assert.deepEqual(countSessionHookDenials(home, window), { coverage: "partial", byPolicy: { "read-only": 1 } }, "earlier rows may be gone");
+        write(earlier, ...inside);
+        assert.deepEqual(countSessionHookDenials(home, window), { coverage: "observed", byPolicy: { "read-only": 1 } });
+        write(earlier);
+        assert.deepEqual(countSessionHookDenials(home, window), { coverage: "observed", byPolicy: {} });
+        write(earlier, ...inside, denial("2026-09-18T10:32:00.000Z", "unlisted-policy"));
+        assert.deepEqual(countSessionHookDenials(home, window), { coverage: "partial", byPolicy: { "read-only": 1 } });
+        write(earlier, ...inside, "{cut");
+        assert.equal(countSessionHookDenials(home, window).coverage, "partial");
+        write(earlier, ...inside);
+        assert.equal(countSessionHookDenials(home, window, { maxLines: 2 }).coverage, "partial");
+    } finally {
+        cleanup();
+    }
+});

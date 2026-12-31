@@ -4,6 +4,7 @@ import path from "node:path";
 
 import {
     type DelegatedTaskEvidence,
+    type DelegatedTaskList,
     type DelegatedTaskLookup,
     type ExecutorObservationGap,
     safeAutoDevelopmentSessionId,
@@ -1115,10 +1116,10 @@ function hasMatchingNativeTaskOrigin(recorded: XacpxTaskRecord, task: XacpxTaskR
 }
 
 /**
-Resolve the exact owner once for both the public lifecycle projection and
-internal scoped diagnostic candidates. Never enumerate other journals.
+The scope's own checkpoint, and when its current binding admitted a task (null
+for any other task). Null when this coordinator has not delegated anything.
 */
-function resolveScopedCoordinatorTask(root: string, scope: ScopedCoordinatorTaskLookup, taskId: string) {
+function readScopedCoordinatorTasks(root: string, scope: ScopedCoordinatorTaskLookup) {
     const admittedAt = Date.parse(scope.admittedAt);
     if (!scopedTaskEvidenceSchema.safeParse(scope).success || !Number.isFinite(admittedAt)) {
         throw new Error("Scoped task lookup has an invalid binding.");
@@ -1126,21 +1127,27 @@ function resolveScopedCoordinatorTask(root: string, scope: ScopedCoordinatorTask
     const checkpoint = readXacpxCoordinatorCheckpoint(root, scope.coordinatorSession, scope.workspace);
     if (checkpoint === "unavailable") throw new Error("Scoped task evidence is unavailable.");
     if (!checkpoint) return null;
-    const task = checkpoint.tasks.find((candidate) => candidate.taskId === taskId);
-    const taskAdmittedAt = Date.parse(task?.provenance?.admittedAt ?? "");
-    if (
-        !task?.provenance ||
-        task.provenance.conversation !== scope.conversationDigest ||
-        !Number.isFinite(taskAdmittedAt) ||
-        taskAdmittedAt < admittedAt
-    ) {
-        return null;
-    }
+    const ownAdmission = ({ provenance }: XacpxTaskRecord): string | null =>
+        provenance?.conversation === scope.conversationDigest && Date.parse(provenance.admittedAt) >= admittedAt ? provenance.admittedAt : null;
+    return { checkpoint, ownAdmission };
+}
+
+/**
+Resolve the exact owner once for both the public lifecycle projection and
+internal scoped diagnostic candidates. Never enumerate other journals.
+*/
+function resolveScopedCoordinatorTask(root: string, scope: ScopedCoordinatorTaskLookup, taskId: string) {
+    const scoped = readScopedCoordinatorTasks(root, scope);
+    const task = scoped?.checkpoint.tasks.find((candidate) => candidate.taskId === taskId);
+    if (!scoped || !task) return null;
+    const { checkpoint } = scoped;
+    const admittedAt = scoped.ownAdmission(task);
+    if (admittedAt === null) return null;
     // Include earlier retained work when detecting worker reuse within this
     // coordinator. This fact is not proof of exclusive transcript ownership:
     // other checkpoints, evicted work and peer turns are outside this lookup.
     const isSharedWorker = checkpoint.tasks.some((candidate) => candidate.taskId !== taskId && candidate.workerSession === task.workerSession);
-    return { checkpoint, task, admittedAt: task.provenance.admittedAt, isSharedWorker };
+    return { checkpoint, task, admittedAt, isSharedWorker };
 }
 
 type ScopedTaskIntervalUnavailableReason =
@@ -1399,6 +1406,34 @@ export function searchCoordinatorTasks(root: string, query: string, limit: numbe
         if (!evidence) throw new Error("Coordinator task evidence has invalid timestamps.");
         return evidence;
     });
+}
+
+function countBy<K extends string>(keys: Iterable<K>): Map<K, number> {
+    const counts = new Map<K, number>();
+    for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1);
+    return counts;
+}
+
+/**
+List the newest retained tasks with totals over all of them: the scope's own,
+or every coordinator's for the operator when `scope` is null.
+*/
+export function listCoordinatorTasks(root: string, scope: ScopedCoordinatorTaskLookup | null, limit: number): DelegatedTaskList {
+    const scoped = scope && readScopedCoordinatorTasks(root, scope);
+    const retained = scope ? (scoped?.checkpoint.tasks ?? []) : scanCoordinatorTaskRecords(root).tasks;
+    const tasks = scoped ? retained.filter((task) => scoped.ownAdmission(task) !== null) : retained;
+    const workerTaskCounts = countBy(retained.map((task) => task.workerSession));
+    const evidence = tasks.map((task) => {
+        const projected = toDelegatedTaskEvidence(task, (workerTaskCounts.get(task.workerSession) ?? 0) > 1);
+        if (!projected) throw new Error("Coordinator task evidence has invalid timestamps.");
+        const { events: _events, ...metadata } = projected;
+        return metadata;
+    });
+    return {
+        total: evidence.length,
+        byStatus: Object.fromEntries(countBy(evidence.map((task) => task.status))),
+        tasks: evidence.toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)).slice(0, limit)
+    };
 }
 
 export interface CoordinatorJournalSummary {

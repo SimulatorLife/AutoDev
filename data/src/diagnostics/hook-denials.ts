@@ -11,15 +11,24 @@ reports explicit partial coverage whenever a budget prevents full evidence.
 import path from "node:path";
 
 import {
+    HOOK_DENIAL_POLICIES,
     type HookDenialCoverage,
     type HookDenialPartialReason,
+    type HookDenialPolicy,
     type HookDenialSummary,
     isRecord,
     SESSION_HOOK_DENIALS_SCHEMA,
-    type SessionHookDenialsResponse
+    type SessionHookDenialsResponse,
+    type TaskHookDenials
 } from "@simulatorlife/autodev-core";
 
-import { type BoundedLogFilesystem, DEFAULT_LOG_SCAN_MAX_BYTES, DEFAULT_LOG_SCAN_MAX_LINE_BYTES, scanBoundedLogLines } from "../files/bounded-log.ts";
+import {
+    type BoundedLogFilesystem,
+    type BoundedLogScanOptions,
+    DEFAULT_LOG_SCAN_MAX_BYTES,
+    DEFAULT_LOG_SCAN_MAX_LINE_BYTES,
+    scanBoundedLogLines
+} from "../files/bounded-log.ts";
 
 const MS_PER_DAY = 86_400_000;
 const UNKNOWN_LABEL = "unknown";
@@ -98,12 +107,57 @@ function recordHookLogLine(line: string, cutoff: string, maxAggregateEntries: nu
     }
 }
 
+function hookLogFile(codexHome: string): string {
+    return path.join(codexHome, "hooks", "hooks.log");
+}
+
+/**
+Count one session's refused tool calls inside exclusive bounds, by policy
+alone. The caller supplies an independently verified session and interval.
+The log can have been cut or replaced since, so only a row older than the
+interval proves that the interval's own rows would still be here.
+*/
+export function countSessionHookDenials(
+    codexHome: string,
+    { session, startExclusive, endExclusive }: { readonly session: string; readonly startExclusive: string; readonly endExclusive: string },
+    options: BoundedLogScanOptions = {}
+): TaskHookDenials {
+    const byPolicy: Partial<Record<HookDenialPolicy, number>> = {};
+    let hasEarlierRow = false;
+    let hasUnreadRow = false;
+    const scan = scanBoundedLogLines(
+        hookLogFile(codexHome),
+        (line) => {
+            if (!line) return;
+            let row: unknown;
+            try {
+                row = JSON.parse(line);
+            } catch {
+                hasUnreadRow = true;
+                return;
+            }
+            if (!isRecord(row) || typeof row.time !== "string") return;
+            if (row.time <= startExclusive) hasEarlierRow = true;
+            else if (row.time < endExclusive && row.session === session && row.event === "PreToolUse" && row.decision === "deny") {
+                const policy = HOOK_DENIAL_POLICIES.find((known) => known === row.policy);
+                if (policy) byPolicy[policy] = (byPolicy[policy] ?? 0) + 1;
+                else hasUnreadRow = true;
+            }
+        },
+        options
+    );
+    if (scan.status !== "ok") return { coverage: "unavailable", byPolicy: null };
+    // Rows appended during the read belong to later work, so growth is harmless.
+    const isWhole = hasEarlierRow && !hasUnreadRow && !scan.truncatedByLines && scan.oversizedLines === 0 && scan.endOffset === scan.fileBytes;
+    return { coverage: isWhole ? "observed" : "partial", byPolicy };
+}
+
 /**
 Aggregate the structured `PreToolUse` denial entries in the hook log with
 explicit scan and cardinality budgets.
 */
 export function summarizeHookDenials(codexHome: string, options: SummarizeHookDenialsOptions = {}): HookDenialSummary {
-    const logFile = path.join(codexHome, "hooks", "hooks.log");
+    const logFile = hookLogFile(codexHome);
     const sinceDays = options.sinceDays ?? 7;
     const nowMs = options.nowMs ?? Date.now();
     const cutoff = new Date(nowMs - sinceDays * MS_PER_DAY).toISOString();

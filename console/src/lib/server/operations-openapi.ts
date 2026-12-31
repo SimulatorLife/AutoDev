@@ -555,6 +555,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/list-delegated-tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        List the newest retained delegated tasks with totals by status. Metadata only: no prompts, outputs or commands.
+        */
+        get: operations["getListDelegatedTasks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/get-change-attribution": {
         parameters: {
             query?: never;
@@ -7652,7 +7671,7 @@ export interface operations {
                             /**
                             @constant
                             */
-                            version: 70;
+                            version: 71;
                         };
                         meta: {
                             command: string;
@@ -9851,6 +9870,23 @@ export interface operations {
                                                 };
                                             };
                                         };
+                                  hookDenials?:
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            coverage: "unavailable";
+                                            byPolicy: null;
+                                        }
+                                      | {
+                                            /**
+                                @enum {string}
+                                */
+                                            coverage: "observed" | "partial";
+                                            byPolicy: {
+                                                [key: string]: number;
+                                            };
+                                        };
                               }
                             | {
                                   /**
@@ -9864,6 +9900,132 @@ export interface operations {
                             */
                                   status: "conflict";
                               };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getListDelegatedTasks: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            total: number;
+                            byStatus: {
+                                [key: string]: number;
+                            };
+                            tasks: {
+                                taskId: string;
+                                agent: string;
+                                role: string;
+                                /**
+                                @enum {string}
+                                */
+                                status:
+                                    | "needs_confirmation"
+                                    | "queued"
+                                    | "running"
+                                    | "blocked"
+                                    | "waiting_for_human"
+                                    | "completed"
+                                    | "failed"
+                                    | "cancelled";
+                                coordinatorSession: string;
+                                workerSession: string;
+                                workspace: string | null;
+                                groupId: string | null;
+                                goalId: string | null;
+                                admittedAt: string | null;
+                                /**
+                                Format: date-time
+                                */
+                                createdAt: string;
+                                /**
+                                Format: date-time
+                                */
+                                updatedAt: string;
+                                endedAt: string | null;
+                                durationMs: number | null;
+                                sharedWorker: boolean;
+                                failureKind: ("startup" | "cleanup" | "turn" | "cancelled" | "generation_lost") | null;
+                            }[];
+                        };
                         meta: {
                             command: string;
                             duration: string;

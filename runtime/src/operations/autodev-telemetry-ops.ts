@@ -14,6 +14,8 @@ import {
     controlApiRuntimeResponseSchema,
     controlApiSearchQuerySchema,
     controlApiSearchResponseSchema,
+    DELEGATED_TASK_LIST_LIMIT,
+    delegatedTaskListSchema,
     delegatedTaskLookupSchema,
     exactGoalId,
     exactTaskId,
@@ -40,7 +42,12 @@ import { readControlApiRuntimeStatus, readHostPressure } from "../control-api/ru
 import { collectRecoveryDiagnostics } from "../router/recovery-diagnostics.ts";
 import { routerRuntimeStatusSchema } from "../router/status.ts";
 import { fetchRouterStatus } from "../router/status-client.ts";
-import { coordinatorJournalDirectory, lookupRetainedScopedTaskEvidence } from "../router/xacpx-journal.ts";
+import {
+    coordinatorJournalDirectory,
+    listRetainedTaskEvidence,
+    lookupRetainedScopedTaskEvidence,
+    UNAVAILABLE_TASK_DIAGNOSTICS
+} from "../router/xacpx-journal.ts";
 import type { ScopedCoordinatorTaskLookup } from "../shared/scoped-task-evidence.ts";
 import {
     AutoDevelopmentDiagnosticsError,
@@ -119,6 +126,12 @@ const delegatedTaskLookupOptionsSchema = z
         includeDiagnostics: operationBooleanOptionSchema
             .optional()
             .describe("Request bounded numeric native evidence only for a trusted scoped MCP task, when available.")
+    })
+    .strict();
+
+const delegatedTaskListOptionsSchema = z
+    .object({
+        limit: z.coerce.number().int().min(1).max(DELEGATED_TASK_LIST_LIMIT).default(20)
     })
     .strict();
 
@@ -222,6 +235,26 @@ export function createSessionDiagnosticsReader({ environment, diagnostics, fullD
         }
         return outputSchema.parse(await diagnostics(query, { environment, includeNativeTranscript }));
     };
+}
+
+/**
+Whose retained tasks this call may read: the authenticated gateway binding's
+own, or null for the operator, who may read all of them.
+*/
+function resolveTaskReadScope(context: TelemetryOperationsContext, isMcp: boolean): ScopedCoordinatorTaskLookup | null {
+    const { workspace, coordinatorSession } = resolveAutoDevelopmentMcpScope(context.environment);
+    if (context.fullDiagnosticsAccess) return null;
+    const scope = context.scopedTaskEvidence;
+    if (isMcp && scope?.workspace === workspace && scope.coordinatorSession === coordinatorSession) return scope;
+    throw new AutoDevelopmentDiagnosticsError("autodev_control_api_forbidden", "Delegated task evidence requires an authorized diagnostic scope.");
+}
+
+function readTaskEvidence<T>(read: () => T): T {
+    try {
+        return read();
+    } catch {
+        throw new AutoDevelopmentDiagnosticsError("autodev_task_lookup_unavailable", "Retained coordinator task evidence could not be fully read.");
+    }
 }
 
 export function registerTelemetryAndStatusOperations(operations: Cli.Cli, context: TelemetryOperationsContext): void {
@@ -381,45 +414,44 @@ export function registerTelemetryAndStatusOperations(operations: Cli.Cli, contex
             },
             run: ({ options, error, mcp }) =>
                 execute({ error }, () => {
-                    const scope = resolveAutoDevelopmentMcpScope(environment);
-                    const scopedTaskEvidence = context.scopedTaskEvidence;
+                    const scope = resolveTaskReadScope(context, mcp !== undefined);
                     const root = resolveAutoDevelopmentCodexHome(environment);
-                    try {
-                        if (context.fullDiagnosticsAccess) {
-                            const lifecycle = lookupAutoDevelopmentTaskEvidence(options.taskId, root);
-                            // The operator's global lookup does not carry an
-                            // authenticated scoped admission for a native read.
-                            return delegatedTaskLookupSchema.parse(
-                                lifecycle.status === "resolved" && options.includeDiagnostics === true
-                                    ? { ...lifecycle, diagnostics: { coverage: "unavailable", metrics: null } }
-                                    : lifecycle
-                            );
-                        }
-                        if (
-                            mcp &&
-                            scopedTaskEvidence &&
-                            scopedTaskEvidence.workspace === scope.workspace &&
-                            scopedTaskEvidence.coordinatorSession === scope.coordinatorSession
-                        ) {
+                    const shouldIncludeDiagnostics = options.includeDiagnostics === true;
+                    return readTaskEvidence(() => {
+                        if (scope) {
                             return delegatedTaskLookupSchema.parse(
                                 lookupRetainedScopedTaskEvidence(
                                     coordinatorJournalDirectory(root),
-                                    scopedTaskEvidence,
+                                    scope,
                                     options.taskId,
-                                    options.includeDiagnostics === true
+                                    shouldIncludeDiagnostics ? root : null
                                 )
                             );
                         }
-                    } catch {
-                        throw new AutoDevelopmentDiagnosticsError(
-                            "autodev_task_lookup_unavailable",
-                            "Retained coordinator task evidence could not be fully read."
+                        const lifecycle = lookupAutoDevelopmentTaskEvidence(options.taskId, root);
+                        // The operator's global lookup does not carry an
+                        // authenticated scoped admission for a native read.
+                        return delegatedTaskLookupSchema.parse(
+                            shouldIncludeDiagnostics && lifecycle.status === "resolved"
+                                ? { ...lifecycle, ...UNAVAILABLE_TASK_DIAGNOSTICS }
+                                : lifecycle
                         );
-                    }
-                    throw new AutoDevelopmentDiagnosticsError(
-                        "autodev_control_api_forbidden",
-                        "Delegated task evidence requires an authorized diagnostic scope."
-                    );
+                    });
+                })
+        })
+        .command("list-delegated-tasks", {
+            description: "List the newest retained delegated tasks with totals by status. Metadata only: no prompts, outputs or commands.",
+            options: delegatedTaskListOptionsSchema,
+            output: delegatedTaskListSchema,
+            mcp: {
+                title: "List delegated tasks",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
+            run: ({ options, error, mcp }) =>
+                execute({ error }, () => {
+                    const scope = resolveTaskReadScope(context, mcp !== undefined);
+                    const root = coordinatorJournalDirectory(resolveAutoDevelopmentCodexHome(environment));
+                    return readTaskEvidence(() => delegatedTaskListSchema.parse(listRetainedTaskEvidence(root, scope, options.limit)));
                 })
         })
         .command("get-change-attribution", {

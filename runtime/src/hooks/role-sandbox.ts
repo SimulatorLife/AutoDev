@@ -41,6 +41,7 @@ that drift.
 
 import { readFileSync } from "node:fs";
 
+import type { HookDenialPolicy } from "@simulatorlife/autodev-core";
 import { readWorkspaceDelivery } from "@simulatorlife/autodev-data/workspaces";
 import { refusedPublication } from "@simulatorlife/autodev-runtime/agents/git-publication-policy";
 import { evaluateOrchestratorToolCall } from "@simulatorlife/autodev-runtime/agents/orchestrator-policy";
@@ -51,7 +52,7 @@ import { isReadOnlyRole } from "@simulatorlife/autodev-runtime/shared/execution-
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { isMalformedMcpToolName } from "@simulatorlife/autodev-runtime/shared/tool-names";
 
-import { type HookDenialPolicy, logPreToolUseDenial } from "./hook-log.ts";
+import { logPreToolUseDenial } from "./hook-log.ts";
 import { extractHookContext, extractHookToolCall, formatPreToolUseDenyResponse, type HookSessionOrigin, parseHookPayload } from "./hook-payload.ts";
 
 interface RoleSandboxEvaluation {

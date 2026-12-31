@@ -11,11 +11,12 @@ Use `autodev-request-capture` for offline wire-request reproduction. For current
 
 ## 1. Obtain authoritative evidence
 
-Use the internal `autodev` MCP for admitted operations. Detailed session diagnostics require the trusted local CLI or authenticated Control API read authority; repository and orchestrator role alone do not authorize access to private session records. Scoped gateway diagnostics remain unavailable until their exact session/task and content-free coverage are qualified. The following canonical diagnostic operations share the Runtime engine; they do not maintain a second report parser or store.
+Use the internal `autodev` MCP for admitted operations. Detailed session diagnostics require the trusted local CLI or authenticated Control API read authority; repository and orchestrator role alone do not authorize access to private session records. Where a gateway session is granted them, `list-delegated-tasks` and `get-delegated-task-lookup` read only the tasks its own binding admitted, as metadata and counts; the detailed reports below stay refused there. The following canonical diagnostic operations share the Runtime engine; they do not maintain a second report parser or store.
 
 - Call `list-recent-sessions` when the relevant session ID is unknown.
 - Call `get-session-diagnostics` for one session or thread. Start with default summary fields; request `includeFailures`, `includeEfficiency`, `includeItems`, or `includeEvents` only when they answer a specific question.
 - Call `get-recent-session-scan` to compare bounded fleet-level outcomes or find related failures.
+- Call `list-delegated-tasks` for the newest delegated tasks with totals by status, then `get-delegated-task-lookup` for one of them. With `includeDiagnostics` a gateway session also gets token and operation counts and the hook denials by policy for a completed fresh Codex task. `partial` counts are a lower bound; `unavailable` is unknown, not zero.
 - Call `list-hook-denials` for permission and PreToolUse denial patterns.
 - Call `get-session-investigation-comparison` with before/after session IDs to compare observed investigation metrics. It fetches both reports itself; do not save JSON files and run a local comparison script.
 
@@ -29,6 +30,7 @@ pnpm autodev -- operations get-recent-session-scan --limit 10
 pnpm autodev -- operations get-session-diagnostics --session-id <id> --include-efficiency true --include-failures true
 pnpm autodev -- operations list-hook-denials --since-days 7
 pnpm autodev -- operations get-session-investigation-comparison --before-session-id <before-id> --after-session-id <after-id>
+pnpm autodev -- operations list-delegated-tasks --limit 20
 pnpm autodev -- operations get-router-status
 ```
 
@@ -46,16 +48,16 @@ If the available engine does not cover the active execution path, name the gap a
 
 ## 2. Evidence map
 
-| Question | Authoritative evidence to seek |
-| --- | --- |
-| What happened, and when? | Session and turn lifecycle records; stable session/task identity |
-| Which provider/model served the work? | Pinned session allocation and recorded provider attribution |
-| Was delegation admitted and completed? | Coordinator-owned xacpx task lifecycle, admission, progress, and terminal result |
+| Question                                                       | Authoritative evidence to seek                                                             |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| What happened, and when?                                       | Session and turn lifecycle records; stable session/task identity                           |
+| Which provider/model served the work?                          | Pinned session allocation and recorded provider attribution                                |
+| Was delegation admitted and completed?                         | Coordinator-owned xacpx task lifecycle, admission, progress, and terminal result           |
 | Were expected tools, skills, prompts, and permissions exposed? | Actual role-scoped inventory, execution contract, permission decisions, and observed calls |
-| Why did a tool or action fail? | Owning tool/server error, policy decision, and transport diagnostics |
-| Was telemetry emitted, captured, and attributed? | Producer events, traces, logs, metrics, and documented correlation |
-| Is the running system healthy and current? | Runtime health, service/process identity, deployed version, and drift |
-| Is the issue isolated or systemic? | Comparable session/fleet evidence with coverage and missingness |
+| Why did a tool or action fail?                                 | Owning tool/server error, policy decision, and transport diagnostics                       |
+| Was telemetry emitted, captured, and attributed?               | Producer events, traces, logs, metrics, and documented correlation                         |
+| Is the running system healthy and current?                     | Runtime health, service/process identity, deployed version, and drift                      |
+| Is the issue isolated or systemic?                             | Comparable session/fleet evidence with coverage and missingness                            |
 
 Discover available evidence through the active authorized interface. A root tool inventory does not prove a child's exposure; an installed MCP binary does not prove authorization or successful invocation through the actual role and gateway. Never use global inventory as child-ownership proof.
 

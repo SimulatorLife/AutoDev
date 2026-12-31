@@ -31,6 +31,7 @@ export const EXECUTION_PARITY_FIXTURE_GROUPS: Readonly<Record<string, readonly s
         "list-workspace-catalog",
         "get-recovery-diagnostics",
         "get-delegated-task-lookup",
+        "list-delegated-tasks",
         "get-chatgpt-conversation-lookup",
         "get-change-attribution",
         "search"

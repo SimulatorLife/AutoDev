@@ -149,7 +149,11 @@ test("task lookup resolves a unique retained task, exposing its lineage and life
         assert.match(response.body, /coord-a/u);
         const optIn = await route(f.codexHome, `taskId=${TASK}&includeDiagnostics=true`);
         assert.equal(optIn.statusCode, 200);
-        assert.deepEqual(responseBody(optIn)?.data, { ...result, diagnostics: { coverage: "unavailable", metrics: null } });
+        assert.deepEqual(responseBody(optIn)?.data, {
+            ...result,
+            diagnostics: { coverage: "unavailable", metrics: null },
+            hookDenials: { coverage: "unavailable", byPolicy: null }
+        });
         assert.deepEqual(responseBody(await route(f.codexHome, "taskId=task-missing&includeDiagnostics=true"))?.data, { status: "unresolved" });
         assert.deepEqual(lookupCoordinatorTask(f.root, "task-missing"), { status: "unresolved" });
     } finally {

@@ -843,7 +843,7 @@ test("[host] actual signed Codex manager records only fresh closed ephemeral nat
         assert.equal(receipt.cwd, workspace);
         const raw = await rpcOk(socketPath, "task.get", { coordinatorSession: fresh.coordinatorSession, taskId: first.taskId });
         assert.doesNotMatch(JSON.stringify(raw), /nativeRoot|nativeThreadId|rolloutPath|autodev\/native-codex-origin/u);
-        const publicResult = lookupRetainedScopedTaskEvidence(journalRoot, fresh, first.taskId, true);
+        const publicResult = lookupRetainedScopedTaskEvidence(journalRoot, fresh, first.taskId, codexHome);
         assert.equal(publicResult.status, "resolved");
         if (publicResult.status === "resolved") {
             assert.equal(publicResult.diagnostics?.coverage, "observed", "actual native transcript must qualify without synthesized rows");
