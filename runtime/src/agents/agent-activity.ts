@@ -186,6 +186,26 @@ const nativeCodexActivitySchema = z.strictObject({
     updatedAt: z.number().nonnegative(),
     ttlMs: z.number().int().positive()
 });
+const nativeTurnReceiptSchema = z.strictObject({
+    turnId: z.string().min(1).max(512),
+    event: z.enum(["prompt", "stop"]),
+    retainUntil: z.number().nonnegative()
+});
+
+/**
+What only the ingress keeps about a native Codex session: the projection plus
+the exact receipts that order its next event. It outlives one ingress in the
+Router's private state file and never reaches a worker.
+*/
+const nativeCodexEvidenceSchema = nativeCodexActivitySchema.omit({ ttlMs: true }).extend({
+    state: z.enum(["active", "user_wait", "finished", "stale"]),
+    observedAt: z.number().nonnegative(),
+    turnId: z.string().min(1).max(512).nullable(),
+    receipts: z.array(nativeTurnReceiptSchema).max(MAX_NATIVE_TURN_RECEIPTS)
+});
+export const nativeCodexEvidenceListSchema = z.array(nativeCodexEvidenceSchema).max(MAX_NATIVE_SESSION_RECORDS);
+export type NativeCodexEvidence = z.infer<typeof nativeCodexEvidenceSchema>;
+
 export const nativeCodexActivityProjectionSchema = z.array(nativeCodexActivitySchema).max(MAX_NATIVE_SESSION_RECORDS);
 export type NativeCodexActivityProjection = z.infer<typeof nativeCodexActivitySchema>;
 
@@ -947,6 +967,43 @@ export function createAgentActivityTracker({
             .toArray();
     }
 
+    function nativeCodexEvidence(at = now()): NativeCodexEvidence[] {
+        const records = subjects.values().filter((rec) => rec.origin === "native_session" && isCodexNativeSessionClient(rec.clientSurface));
+        return records.toArray().flatMap((rec) => {
+            const evidence = nativeCodexEvidenceSchema.safeParse({
+                subject: rec.subject,
+                clientSurface: rec.clientSurface,
+                provider: rec.provider,
+                workspace: rec.workspace,
+                state: rec.state,
+                startedAt: rec.startedAt,
+                updatedAt: rec.updatedAt,
+                observedAt: rec.nativeObservedAt,
+                turnId: rec.nativeTurnId ?? null,
+                receipts: Array.from(rec.nativeTurnReceipts ?? [], ([turnId, receipt]) => ({ turnId, ...receipt }))
+            });
+            return evidence.success && !isReclaimableNativeRecord(rec, at) ? [evidence.data] : [];
+        });
+    }
+
+    /**
+    Take over a predecessor's evidence before any receipt of our own. Each
+    record keeps its original times, so it expires exactly when it would have.
+    */
+    function restoreNativeCodexEvidence(evidence: readonly NativeCodexEvidence[], at = now()): void {
+        for (const { subject, turnId, observedAt, receipts, ...activity } of evidence) {
+            if (activity.updatedAt > at || observedAt > at) continue;
+            const rec = Object.assign(ensure(subject, { sessionId: subject }), activity, {
+                origin: "native_session",
+                role: "orchestrator",
+                nativeObservedAt: observedAt,
+                nativeTurnReceipts: new Map(receipts.map(({ turnId: id, ...receipt }) => [id, receipt]))
+            });
+            if (turnId !== null) rec.nativeTurnId = turnId;
+            if (isReclaimableNativeRecord(rec, at)) subjects.delete(subject);
+        }
+    }
+
     /**
     A managed worker's native Codex records are a projection, not an event or
     ownership source. Replace them atomically, leaving managed and other host
@@ -1271,6 +1328,8 @@ export function createAgentActivityTracker({
         listObservedTurns,
         nativeCodexActivityProjection,
         replaceNativeCodexActivity,
+        nativeCodexEvidence,
+        restoreNativeCodexEvidence,
         setObservedTurnsListener,
         getState,
         getRecord,

@@ -37,11 +37,13 @@ export type RunningAgent = z.infer<typeof runningAgentSchema>;
 Everything that holds provider capacity, as the authority that admits new
 managed turns counts it. `running` is the live agents. `unsettled` counts, per
 provider, the turns that are no longer known to run and whose cleanup is not
-proven: they hold capacity, but they are not agents.
+proven: they hold capacity, but they are not agents. `isComplete` is false while
+a session that started before this authority may still run unseen.
 */
 export const agentOccupancySchema = z.strictObject({
     running: z.array(runningAgentSchema).readonly(),
-    unsettled: z.record(z.string(), z.number().int().positive()).readonly()
+    unsettled: z.record(z.string(), z.number().int().positive()).readonly(),
+    isComplete: z.boolean()
 });
 export type AgentOccupancy = z.infer<typeof agentOccupancySchema>;
 
@@ -96,12 +98,12 @@ export type ObservedTurn = z.infer<typeof observedTurnSchema>;
 
 export const observedTurnsSchema = z.array(observedTurnSchema).max(MAX_OBSERVED_TURNS);
 
-interface RetainedObservedTurn {
-    readonly turn: ObservedTurn;
-    // Retain ordering evidence as long as any report it supersedes is live,
-    // without extending the winning observation's own liveness.
-    readonly retainUntil: number;
-}
+/**
+The newest report of a turn. It is kept as ordering evidence for as long as any
+report it supersedes is live, without extending its own liveness.
+*/
+export const retainedObservedTurnsSchema = z.array(z.strictObject({ turn: observedTurnSchema, retainUntil: z.number().nonnegative() }));
+type RetainedObservedTurn = z.infer<typeof retainedObservedTurnsSchema>[number];
 
 function mergeObservedTurn(known: ObservedTurn, incoming: ObservedTurn): ObservedTurn {
     if (incoming.observedAt !== known.observedAt) return incoming.observedAt > known.observedAt ? incoming : known;
@@ -137,6 +139,22 @@ export class ObservedTurns {
         }
         // Merge a complete snapshot before discarding any expired entries:
         // an expired observation can still supersede a live report in it.
+        this.prune(at);
+    }
+
+    /**
+    Everything a successor needs to keep ordering later reports as this owner would.
+    */
+    retained(at: number): readonly RetainedObservedTurn[] {
+        this.prune(at);
+        return this.turns.values().toArray();
+    }
+
+    /**
+    Take over a predecessor's evidence before any report of our own.
+    */
+    restore(entries: readonly RetainedObservedTurn[], at: number): void {
+        for (const entry of entries) this.turns.set(entry.turn.subject, entry);
         this.prune(at);
     }
 
@@ -231,7 +249,7 @@ export class ManagedTurnReservations {
             else running.push({ subject, provider, model, role: role ?? null });
         }
         for (const { subject, provider } of this.uncoveredTurns(managed)) running.push({ subject, provider, model: null, role: null });
-        return { running, unsettled: Object.fromEntries(unsettled) };
+        return { running, unsettled: Object.fromEntries(unsettled), isComplete: true };
     }
 
     get size(): number {

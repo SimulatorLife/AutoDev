@@ -555,11 +555,11 @@ export function agentsStatus(at = Date.now()): Record<string, unknown> {
 }
 
 /**
-Null while the admission authority cannot be read: this worker's own sessions
-alone would be a count that looks complete and is not.
+Null while the admission authority cannot be read or may have missed running
+sessions: a partial count would look complete and is not.
 */
 export function controlApiLiveAgentCounts(now: number): ControlApiLiveAgentCounts | null {
-    if (ROUTING_POLICY.agentOccupancy() === null) return null;
+    if (!ROUTING_POLICY.agentOccupancy()?.isComplete) return null;
     const projection = getDefaultUsageTracker().projectLiveAgents(now);
     return {
         count: projection.canonicalTotal,

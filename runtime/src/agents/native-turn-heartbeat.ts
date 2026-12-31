@@ -10,6 +10,8 @@ read, never its contents.
 */
 import { type BigIntStats, lstatSync } from "node:fs";
 
+import { z } from "zod";
+
 import { AGENT_ACTIVITY_TTL_MS, agentActivity, type AgentActivityTracker } from "./agent-activity.ts";
 
 interface FollowedTurn {
@@ -19,12 +21,36 @@ interface FollowedTurn {
     modifiedAtNs: bigint;
 }
 
+/**
+A followed turn as a successor owner takes it over. The path stays with the
+owner: it is never part of a worker's projection.
+*/
+export const followedNativeTurnsSchema = z.array(
+    z.strictObject({
+        subject: z.string().min(1).max(512),
+        file: z.string().min(1).max(4096),
+        dev: z.string().max(64),
+        ino: z.string().max(64),
+        modifiedAtNs: z.string().regex(/^\d{1,24}$/u)
+    })
+);
+export type FollowedNativeTurn = z.infer<typeof followedNativeTurnsSchema>[number];
+
 export interface NativeTurnHeartbeat {
     /**
     Follow the file of a turn that just started, replacing the session's previous turn.
     */
     follow(subject: string, file: string, identity: { readonly dev: string; readonly ino: string }): void;
     release(subject: string): void;
+    /**
+    The turns followed now, for a successor to resume.
+    */
+    followed(): FollowedNativeTurn[];
+    /**
+    Continue a predecessor's turns. Only growth since its last beat renews one,
+    and only the same file can show it.
+    */
+    resume(turns: readonly FollowedNativeTurn[]): void;
     close(): void;
     /**
     Renew every followed turn whose file grew since the last beat.
@@ -79,13 +105,23 @@ export function createNativeTurnHeartbeat(
         timer ??= setInterval(beat, intervalMs).unref();
     }
 
+    function followed(): FollowedNativeTurn[] {
+        return Array.from(turns, ([subject, { modifiedAtNs, ...turn }]) => ({ subject, ...turn, modifiedAtNs: String(modifiedAtNs) }));
+    }
+
+    function resume(resumed: readonly FollowedNativeTurn[]): void {
+        for (const { subject, file, dev, ino, modifiedAtNs } of resumed) turns.set(subject, { file, dev, ino, modifiedAtNs: BigInt(modifiedAtNs) });
+        beat();
+        if (turns.size > 0) timer ??= setInterval(beat, intervalMs).unref();
+    }
+
     function close(): void {
         turns.clear();
         if (timer !== null) clearInterval(timer);
         timer = null;
     }
 
-    return { follow, release, beat, close };
+    return { follow, release, followed, resume, beat, close };
 }
 
 /**

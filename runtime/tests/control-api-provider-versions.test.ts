@@ -69,7 +69,7 @@ test("the providers read names the capacity unproven cleanup holds, and never gu
     const readHeld = () =>
         new Map(readControlApiProviderCatalogSnapshot().providers.providers.map(({ id, unsettledAgentTurns }) => [id, unsettledAgentTurns]));
     const running = [{ subject: "live", provider: "codex", model: "gpt-6-luna", role: "worker" }];
-    setControlApiAgentOccupancySource(() => ({ running, unsettled: { claude: 1 } }));
+    setControlApiAgentOccupancySource(() => ({ running, unsettled: { claude: 1 }, isComplete: true }));
     const observed = readHeld();
     assert.equal(observed.get("claude"), 1);
     assert.equal(observed.get("codex"), 0, "a running agent is not a hold");

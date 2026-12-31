@@ -10,14 +10,17 @@ import {
     type ManagedTurnReservation,
     ManagedTurnReservations,
     ObservedTurns,
-    observedTurnsSchema
+    observedTurnsSchema,
+    retainedObservedTurnsSchema
 } from "@simulatorlife/autodev-core";
 import {
     AGENT_ACTIVITY_TTL_MS,
     createAgentActivityTracker,
     createNativeTurnHeartbeat,
+    followedNativeTurnsSchema,
     type NativeCodexActivityProjection,
-    nativeCodexActivityProjectionSchema
+    nativeCodexActivityProjectionSchema,
+    nativeCodexEvidenceListSchema
 } from "@simulatorlife/autodev-runtime/agents";
 import { isOpencliProvider, queryOpencliRoleTurn } from "@simulatorlife/autodev-runtime/providers/opencli-role";
 import { type ConcurrencyDenialRecord, SUBAGENT_SLOT_KIND } from "@simulatorlife/autodev-runtime/router/concurrency";
@@ -29,6 +32,7 @@ import {
 } from "@simulatorlife/autodev-runtime/router/cooldown";
 import { effectiveStateFile, RouterPersistence } from "@simulatorlife/autodev-runtime/router/persistence";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
+import { z } from "zod";
 
 import { operatorCodexHome } from "../shared/codex-login.ts";
 import { nativeCodexHookObservationSchema } from "../shared/native-session-observation.ts";
@@ -61,7 +65,7 @@ const GENERATION_ADMISSION_ACTIONS: ReadonlySet<string> = new Set([
     "bind_managed_executor",
     "register_managed_executor"
 ]);
-const NO_AGENT_OCCUPANCY: AgentOccupancy = { running: [], unsettled: {} };
+const NO_AGENT_OCCUPANCY: AgentOccupancy = { running: [], unsettled: {}, isComplete: false };
 // A standalone launcher only reserves capacity: it is not shown whose agents hold it.
 const STANDALONE_SNAPSHOT_REDACTIONS = { nativeCodexActivity: [], agentOccupancy: NO_AGENT_OCCUPANCY };
 type ManagedTurnTransport = "acp" | "opencli";
@@ -219,6 +223,19 @@ const PASS_THROUGH_PERSISTED_KEYS = [
     "recentEvents"
 ] as const;
 
+/**
+The evidence of the sessions users started themselves, which a successor
+ingress takes over. It holds rollout paths, so it stays in the private state
+file and is never part of a worker's snapshot.
+*/
+const NATIVE_EVIDENCE_SECTION = "nativeEvidence";
+const nativeEvidenceSchema = z.strictObject({
+    savedAt: z.number().nonnegative(),
+    observedTurns: retainedObservedTurnsSchema,
+    codexSessions: nativeCodexEvidenceListSchema,
+    followedTurns: followedNativeTurnsSchema
+});
+
 function cloneRecord<T>(value: T): T {
     return value === undefined ? value : (structuredClone(value) as T);
 }
@@ -311,6 +328,9 @@ export class SharedRouterStateServer {
     private readonly managedTurns = new ManagedTurnReservations(() => this.activeObservedTurns());
     // Observing each owner process is too slow for every host event, so the
     // verdict is refreshed with the periodic reconciliation.
+    // Without a predecessor's fresh evidence, a session that was already running
+    // is unseen until its host reports again or its report would have expired.
+    private unseenSessionsUntil = Infinity;
     private unsettledTurnIds: ReadonlySet<string> = new Set();
     private agentOccupancy: AgentOccupancy = NO_AGENT_OCCUPANCY;
     private readonly closedGenerationAdmissions = new Set<string>();
@@ -348,6 +368,7 @@ export class SharedRouterStateServer {
             restoreSection: (section, value) => this.restoreDiskSection(section, value)
         });
         this.nativeCodexActivity.setObservedTurnsListener(() => {
+            this.persistence.schedulePersist();
             this.agentOccupancy = this.observeAgentOccupancy();
             this.version += 1;
             this.broadcast();
@@ -446,7 +467,34 @@ export class SharedRouterStateServer {
             revision: this.concurrency.revision
         };
         out.providerCooldowns = this.cooldowns.persistedEntries();
+        out[NATIVE_EVIDENCE_SECTION] = this.nativeEvidence();
         return out;
+    }
+
+    private nativeEvidence(): z.infer<typeof nativeEvidenceSchema> {
+        const savedAt = Date.now();
+        return {
+            savedAt,
+            observedTurns: [...this.observedTurns.retained(savedAt)],
+            codexSessions: this.nativeCodexActivity.nativeCodexEvidence(savedAt),
+            followedTurns: this.nativeCodexHeartbeat.followed()
+        };
+    }
+
+    /**
+    Take over the predecessor's evidence. Unreadable evidence is not a claim
+    that nothing runs: the counts stay unavailable until any session it could
+    have named would have reported again or expired.
+    */
+    private restoreNativeEvidence(value: unknown): void {
+        const evidence = nativeEvidenceSchema.safeParse(value);
+        const at = Date.now();
+        if (!evidence.success || evidence.data.savedAt > at) return;
+        const { savedAt, observedTurns, codexSessions, followedTurns } = evidence.data;
+        this.observedTurns.restore(observedTurns, at);
+        this.nativeCodexActivity.restoreNativeCodexEvidence(codexSessions, at);
+        this.nativeCodexHeartbeat.resume(followedTurns);
+        if (at - savedAt < AGENT_ACTIVITY_TTL_MS) this.unseenSessionsUntil = at;
     }
 
     private restoreDiskSection(section: string, value: unknown): void {
@@ -457,6 +505,11 @@ export class SharedRouterStateServer {
 
         if (section === "providerCooldowns" && Array.isArray(value)) {
             this.restoreProviderCooldownsSection(value);
+            return;
+        }
+
+        if (section === NATIVE_EVIDENCE_SECTION) {
+            this.restoreNativeEvidence(value);
             return;
         }
 
@@ -538,7 +591,8 @@ export class SharedRouterStateServer {
     }
 
     private observeAgentOccupancy(): AgentOccupancy {
-        return this.managedTurns.occupancy((id) => this.unsettledTurnIds.has(id));
+        const occupancy = this.managedTurns.occupancy((id) => this.unsettledTurnIds.has(id));
+        return { ...occupancy, isComplete: Date.now() >= this.unseenSessionsUntil };
     }
 
     /**
@@ -948,6 +1002,7 @@ export class SharedRouterStateServer {
             throw new Error("Exact native Codex observations require a lifecycle receipt.");
         }
         this.observedTurns.report(turns);
+        this.persistence.schedulePersist();
         this.publishAgentOccupancy();
         return { ok: true };
     }
@@ -1184,8 +1239,9 @@ export class SharedRouterStateServer {
         try {
             this.specializedRecovery ??= new SpecializedTurnRecovery(this.recoveryDirectory, this.managedTurns, undefined, this.reconciledAt);
             this.reconcileSpecializedReservations();
-            this.refreshUnsettledTurns();
+            this.unseenSessionsUntil = Date.now() + AGENT_ACTIVITY_TTL_MS;
             this.persistence.load();
+            this.refreshUnsettledTurns();
             this.recoveryTimer = setInterval(() => {
                 // Reclaim settled orphan turns even when no new allocation arrives.
                 try {

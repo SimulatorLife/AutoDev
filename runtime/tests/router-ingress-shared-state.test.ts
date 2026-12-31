@@ -1707,15 +1707,19 @@ test("a turn whose cleanup is unproven holds capacity as a named hold, not as an
         await a.call("patch_routing_policy", { routingPolicy: { providerLimits: { claude: { perSession: null, acrossSessions: 2 } } } });
         assert.deepEqual(await reserve(a, "ended"), { reason: null });
         assert.deepEqual(await reserve(b, "live"), { reason: null });
-        assert.deepEqual(await occupancy(), { running: [agent("ended"), agent("live")], unsettled: {} }, "every generation sees every agent");
+        assert.deepEqual(
+            await occupancy(),
+            { running: [agent("ended"), agent("live")], unsettled: {}, isComplete: false },
+            "every generation sees every agent"
+        );
 
         turns.leaveUncertain("ended");
         Reflect.apply(Reflect.get(server, "refreshUnsettledTurns") as () => void, server, []);
-        assert.deepEqual(await occupancy(), { running: [agent("live")], unsettled: { claude: 1 } });
+        assert.deepEqual(await occupancy(), { running: [agent("live")], unsettled: { claude: 1 }, isComplete: false });
         assert.deepEqual(await reserve(b, "third"), { reason: "agent_limit_across_sessions" }, "the hold still protects capacity");
 
         assert.deepEqual(await turns.release(b, "live"), { ok: true });
-        assert.deepEqual(await occupancy(), { running: [], unsettled: { claude: 1 } });
+        assert.deepEqual(await occupancy(), { running: [], unsettled: { claude: 1 }, isComplete: false });
     } finally {
         turns.close();
         a.close();
@@ -1838,6 +1842,135 @@ test("native Codex lifecycle and occupancy survive worker replacement without ol
         if (previousAuth === undefined) delete process.env.CODEX_ROUTER_AUTH_FILE;
         else process.env.CODEX_ROUTER_AUTH_FILE = previousAuth;
         await rm(directory, { recursive: true, force: true });
+    }
+});
+
+test("a full ingress replacement keeps counting the sessions users started, and says when it cannot", async (t) => {
+    const directory = await mkdtemp(path.join(tmpdir(), "ad-ingress-successor-"));
+    const root = await realpath(directory);
+    const turns = managedTurnFixture();
+    const previousHome = process.env.CODEX_HOME;
+    const previousAuth = process.env.CODEX_ROUTER_AUTH_FILE;
+    const authFile = path.join(root, "auth.json");
+    process.env.CODEX_HOME = root;
+    process.env.CODEX_ROUTER_AUTH_FILE = authFile;
+    const codexSession = "01924ba1-0123-7000-8000-000000000001";
+    const [claudeRunning, claudeStopped] = ["01924ba1-0123-7000-8000-000000000002", "01924ba1-0123-7000-8000-000000000003"] as const;
+    const rolloutPath = path.join(root, "sessions", `rollout-fixture-${codexSession}.jsonl`);
+    const stateFile = path.join(root, "state.json");
+    await mkdir(path.dirname(rolloutPath), { mode: 0o700 });
+    await writeFile(authFile, JSON.stringify({ tokens: { access_token: "fixture-only", account_id: "fixture-account" } }), { mode: 0o600 });
+    const meta = {
+        id: codexSession,
+        originator: "Codex Desktop",
+        model_provider: "openai",
+        account_scoped: true,
+        creator_account_id: "fixture-account"
+    };
+    await writeFile(rolloutPath, JSON.stringify({ type: "session_meta", timestamp: new Date().toISOString(), payload: meta }) + "\n", {
+        mode: 0o600
+    });
+    const start = Date.now();
+    t.mock.timers.enable({ apis: ["Date"], now: start });
+
+    let incarnation = 0;
+    const open: Array<() => Promise<void>> = [];
+    const ingress = async () => {
+        incarnation += 1;
+        const socketPath = path.join(root, `state-${String(incarnation)}.sock`);
+        const server = new SharedRouterStateServer({ socketPath, stateFile: () => stateFile });
+        await server.listen();
+        const client = new SharedRouterStateClient({ socketPath, generationId: `worker-${String(incarnation)}`, onSync: () => {} });
+        await client.connectAndSync();
+        const close = async () => {
+            client.close();
+            await server.close();
+        };
+        open.push(close);
+        return {
+            server,
+            client,
+            close,
+            occupancy: () => client.currentSnapshot!.agentOccupancy,
+            codex: async (event: "prompt" | "stop", turnId: string, observedAt = Date.now()) => {
+                const receipt = {
+                    kind: "codex_root_hook",
+                    sessionId: codexSession,
+                    event,
+                    turnId,
+                    transcriptPath: rolloutPath,
+                    observedAt,
+                    workspace: null
+                };
+                return ((await client.call("report_native_codex_event", { receipt })) as { outcome: string }).outcome;
+            },
+            claude: (subject: string, isActive: boolean, observedAt: number) =>
+                client.call("report_observed_turns", {
+                    turns: [{ subject, provider: "claude", isActive, observedAt, expiresAt: start + AGENT_ACTIVITY_TTL_MS }]
+                }),
+            reserve: (id: string, provider = "codex", model = "gpt-6-luna") => turns.reserve(client, id, id, "independent-parent", provider, model)
+        };
+    };
+    const full = { reason: "agent_limit_across_sessions" };
+    const agent = (subject: string, provider: string) => ({ subject, provider, model: null, role: null });
+    try {
+        const first = await ingress();
+        assert.equal(first.occupancy().isComplete, false, "nothing says what ran before the first ingress");
+        const one = { perSession: null, acrossSessions: 1 };
+        await first.client.call("patch_routing_policy", { routingPolicy: { providerLimits: { codex: one, claude: one } } });
+        await first.client.call("report_persisted_sections", {
+            sections: { providerModelDiscovery: { providers: [{ provider: "codex", models: [{ id: "gpt-6-luna" }] }] } }
+        });
+        assert.equal(await first.codex("prompt", "one"), "accepted");
+        await first.claude(claudeRunning, true, 10);
+        await first.claude(claudeStopped, false, 20);
+        assert.equal(JSON.stringify(first.client.currentSnapshot).includes(rolloutPath), false, "a worker never sees the rollout path");
+        await first.close();
+
+        // The rollout grows while no ingress runs: the turn is still working.
+        t.mock.timers.tick(Math.floor(AGENT_ACTIVITY_TTL_MS / 2));
+        await utimes(rolloutPath, Date.now() / 1000, Date.now() / 1000);
+        const second = await ingress();
+        assert.deepEqual(second.occupancy(), {
+            running: [agent(codexSession, "codex"), agent(claudeRunning, "claude")],
+            unsettled: {},
+            isComplete: true
+        });
+        assert.deepEqual(await second.reserve("blocked"), full);
+        assert.deepEqual(await second.reserve("blocked-claude", "claude", "sonnet"), full);
+        await second.claude(claudeStopped, true, 15);
+        assert.equal(second.occupancy().running.length, 2, "a start older than the predecessor's stop stays stopped");
+        assert.equal(await second.codex("prompt", "one", start), "rejected", "a replayed receipt is still a replay");
+
+        // Growth renewed only the Codex turn; the silent Claude one expires when it would have.
+        t.mock.timers.tick(Math.floor(AGENT_ACTIVITY_TTL_MS / 2) + 1);
+        assert.deepEqual(await second.reserve("claude-expired", "claude", "sonnet"), { reason: null });
+        assert.deepEqual(await turns.release(second.client, "claude-expired"), { ok: true });
+        assert.deepEqual(await second.reserve("still-blocked"), full);
+        assert.equal(await second.codex("stop", "one"), "accepted");
+        assert.deepEqual(await second.reserve("after-stop"), { reason: null });
+        assert.deepEqual(await turns.release(second.client, "after-stop"), { ok: true });
+        assert.equal(await second.codex("prompt", "two"), "accepted");
+        await second.close();
+
+        // Unreadable evidence is unknown, not zero, and costs no other state.
+        const saved = JSON.parse(await readFile(stateFile, "utf8")) as Record<string, unknown>;
+        await writeFile(stateFile, JSON.stringify({ ...saved, nativeEvidence: { savedAt: Date.now(), observedTurns: "damaged" } }), { mode: 0o600 });
+        const third = await ingress();
+        assert.deepEqual(third.occupancy(), { running: [], unsettled: {}, isComplete: false });
+        assert.equal(await third.codex("prompt", "three"), "accepted", "the next host event re-establishes the session");
+        assert.deepEqual(await third.reserve("limit-kept"), full);
+        t.mock.timers.tick(AGENT_ACTIVITY_TTL_MS);
+        await third.claude(claudeStopped, false, 30);
+        assert.equal(third.occupancy().isComplete, true, "anything unseen would have reported or expired by now");
+    } finally {
+        turns.close();
+        for (const close of open) await close();
+        if (previousHome === undefined) delete process.env.CODEX_HOME;
+        else process.env.CODEX_HOME = previousHome;
+        if (previousAuth === undefined) delete process.env.CODEX_ROUTER_AUTH_FILE;
+        else process.env.CODEX_ROUTER_AUTH_FILE = previousAuth;
+        await rm(root, { recursive: true, force: true });
     }
 });
 
