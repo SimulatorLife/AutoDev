@@ -117,12 +117,6 @@ export interface ExecutionContract {
 }
 
 /**
-The workspace id grammar the contract and the workspace catalogue share: a
-canonical `owner/repository` key.
-*/
-const WORKSPACE_ID_PATTERN = /^[^/\s]+\/[^/\s]+$/u;
-
-/**
 The Runtime's single read of the canonical execution contract.
 
 The contract is configuration, not code: a process that imports this module
@@ -308,68 +302,29 @@ export function safeAutoDevelopmentAgentRole(value: unknown): string | null {
 }
 
 /**
-The skill names a contract entry lists, without anything that is not a name.
-*/
-export function skillNames(value: unknown): string[] {
-    return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0) : [];
-}
-
-/**
-The skills one role gains in one workspace of a contract.
-
-A workspace that declares nothing for the role grants it nothing, and the
-global list stands unchanged.
-*/
-export function contractRoleSkills(contract: ExecutionContract, role: string, workspace: string | null | undefined): string[] {
-    if (!workspace) return [];
-    return skillNames(contract.workspaces?.[workspace]?.roles?.[role]?.skills);
-}
-
-/**
 Look up a declared role contract, or return `null` when `role` is missing or
 undeclared. Never falls back to a writable default role.
 */
-export function findRoleContract(role: unknown, workspace?: string | null): RoleContract | null {
+export function findRoleContract(role: unknown): RoleContract | null {
     const key = normalizedRoleKey(role);
     if (!key) return null;
     const contract = getDefaultExecutionContract();
-    if (!Object.hasOwn(contract.roles, key)) return null;
-    const global = contract.roles[key]!;
-    if (workspace === undefined || workspace === null) return global;
-    const workspaceSkills = contractRoleSkills(contract, key, workspace);
-    if (workspaceSkills.length === 0) return global;
-    const skills = [...new Set([...skillNames(global.skills), ...workspaceSkills])].sort(compareStrings);
-    return { ...global, skills };
+    return Object.hasOwn(contract.roles, key) ? contract.roles[key]! : null;
 }
 
 /**
-The canonical role contract, projected for one workspace.
+The canonical role contract, the same in every workspace. The skills a
+workspace adds are resolved by Data's `resolveRoleSkills`.
 
 Fails closed when `role` is empty or undeclared rather than falling back to
-the writable `default` role. A workspace adds skills to a role and never
-widens MCP, shell, or write authority.
+the writable `default` role.
 */
-export function roleContract(role: unknown, workspace?: string | null): RoleContract {
-    const contract = findRoleContract(role, workspace);
+export function roleContract(role: unknown): RoleContract {
+    const contract = findRoleContract(role);
     if (!contract) {
         throw new Error(`Unknown AutoDev agent role: ${String(role ?? "")}`);
     }
     return contract;
-}
-
-/**
-The workspace id a workspace key names, or null when it names none.
-
-A workspace key is the router's identity for a turn's workspace. It is an
-`owner/repository` id when the client named the repository and a path label
-otherwise, so only the first kind can select a workspace in the contract: a
-label is not a workspace id, and treating one as an id would attach a turn
-to a workspace nobody configured.
-*/
-export function workspaceIdFromKey(value: unknown): string | null {
-    if (typeof value !== "string") return null;
-    const key = value.trim();
-    return WORKSPACE_ID_PATTERN.test(key) ? key : null;
 }
 
 export function providerContract(provider: string): ProviderContract {

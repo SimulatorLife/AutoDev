@@ -396,7 +396,7 @@ test("a role's grant decides the effective command set, and a read-only role get
     assert.deepEqual(worker.keys().toArray(), ["typecheck"]);
     const installedCatalogue = parseCommandCatalogueText(readFileSync(path.join(import.meta.dirname, "..", "..", "config", "commands.json"), "utf8"));
     for (const role of ["orchestrator", "worker", "validator", "explorer"] as const) {
-        const commands = roleContract(role, null).mcpTools?.commands ?? [];
+        const commands = roleContract(role).mcpTools?.commands ?? [];
         // Only the root publishes, and only it moves the checkout every agent shares.
         for (const command of ["git_push", "git_fetch", "git_start_branch", "git_switch", "git_fast_forward"]) {
             assert.equal(commands.includes(command), role === "orchestrator", `${role} ${command}`);

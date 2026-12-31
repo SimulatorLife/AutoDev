@@ -136,7 +136,8 @@ export function AgentDetailView({
 
     const assignedSkills = React.createElement(NameList, {
         heading: "Assigned skills",
-        names: agent.tools.filter((tool) => tool.type === "skill").map((tool) => ({ name: tool.name, href: skillDetailHref(tool.name) }))
+        names: agent.tools.filter((tool) => tool.type === "skill").map((tool) => ({ name: tool.name, href: skillDetailHref(tool.name) })),
+        note: "In each workspace, this role can also use the skills that repository keeps for itself."
     });
 
     const assignedMcpServers = React.createElement(NameList, {
@@ -308,9 +309,11 @@ export function AgentDetailView({
 
 function NameList({
     heading,
-    names
+    names,
+    note
 }: {
     readonly heading: string;
+    readonly note?: string;
     readonly names: readonly { readonly name: string; readonly href?: string | undefined }[];
 }): React.JSX.Element {
     return React.createElement(
@@ -333,7 +336,8 @@ function NameList({
             emptyLabel: "None configured",
             testId: "agent-names",
             renderItem: ({ name, href }) => React.createElement(Chip, { href, className: "font-mono" }, name)
-        })
+        }),
+        note ? React.createElement("p", { className: MUTED_META_CLASS }, note) : null
     );
 }
 

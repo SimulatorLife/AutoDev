@@ -330,7 +330,7 @@ function isCommandEligibleInWorkspace(definition: CommandDefinition, workspaceId
 function grantedProfileCommands(
     grant: Pick<CommandsServerGrant, "role" | "workspaceId" | "commandProfile" | "catalogue">
 ): Map<string, CommandDefinition> {
-    const contract = roleContract(grant.role, grant.workspaceId);
+    const contract = roleContract(grant.role);
     if (contract.readOnly === true || !contract.mcp.includes("commands")) {
         throw new Error("Role is not authorized for command execution.");
     }

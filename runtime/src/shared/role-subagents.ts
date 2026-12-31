@@ -1,7 +1,7 @@
 /**
 Single Runtime reader of AutoDev's role declarations: the RuleSync subagent
-files under `.rulesync/subagents/`. Each file's body is the role's complete,
-static system prompt; its `autodev` section is the capability declaration the
+files under `.rulesync/subagents/`. Each file's body is the role's
+instructions, which `role-skills.ts` completes for one workspace; its `autodev` section is the capability declaration the
 execution contract is rendered from.
 
 A checkout reads them from the repository root. The installed Runtime carries
@@ -33,11 +33,4 @@ export function roleSubagent(role: string, repositoryRoot: string = defaultRoot(
 
 export function roleSubagents(repositoryRoot: string = defaultRoot()): RuleSyncSubagent[] {
     return readRuleSyncSubagents(roleSubagentsDirectory(repositoryRoot));
-}
-
-/**
-The canonical system prompt every provider receives for a declared role.
-*/
-export function roleSystemPrompt(role: string, repositoryRoot: string = defaultRoot()): string {
-    return roleSubagent(role, repositoryRoot).prompt;
 }

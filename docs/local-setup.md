@@ -697,7 +697,11 @@ design, revision, and validation of new `SKILL.md` content.
 Each role subagent in `.rulesync/subagents/` lists the skills it is granted in
 `autodev.skills`. The execution contract
 (`config/execution-contract.json`) projects that mapping for runtime
-consumers. Per-role enablement is intentionally narrow so a role does not
+consumers. A skill that a repository keeps in its own `.agents/skills` needs no
+listing: every role working in that repository may use it, unless a role list
+names it. Managed agents launch without their client's own skills, so the role
+prompt lists the skills the role holds in that workspace and the file to read
+for each. Per-role enablement is intentionally narrow so a role does not
 inherit capabilities it does not need:
 
 - `default` (general-purpose developer) enables `code-simplification`,

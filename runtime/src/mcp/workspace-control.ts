@@ -223,6 +223,7 @@ const roleAccessSchema = z.strictObject({
     role: z.string(),
     servers: z.array(grantedServerSchema),
     skills: z.array(grantedSkillSchema),
+    repositorySkills: z.strictObject({ directory: z.string(), names: namesSchema }).optional(),
     heldByOtherRoles: z.array(otherServerSchema)
 });
 
@@ -448,7 +449,7 @@ export function createWorkspaceControlOperations(options: WorkspaceControlOperat
     if (allowed.has("get_workspace")) {
         cli = cli.command("get-workspace", {
             description:
-                "Return this conversation's assigned workspace or unbound status, and what its role is granted: servers, tools and skills, and the roles that hold the servers it lacks. The app lists every role's tools, so check here before relying on one. A grant is not evidence that a backend is running. To use a listed skill, read its `instructions` file with the filesystem server; a skill without one is granted but not installed.",
+                "Return this conversation's assigned workspace or unbound status, and what its role is granted: servers, tools and skills, and the roles that hold the servers it lacks. The app lists every role's tools, so check here before relying on one. A grant is not evidence that a backend is running. To use a listed skill, read its `instructions` file with the filesystem server; a skill without one cannot be read here. `repositorySkills` are the project's own, each at `<directory>/<name>/SKILL.md`.",
             options: z.strictObject({}),
             output: getWorkspaceOutputSchema,
             mcp: {

@@ -10,7 +10,7 @@ import { executionContractRevision } from "@simulatorlife/autodev-data";
 
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { getDefaultUsageTracker } from "../src/router/usage.ts";
-import { contractRoleSkills, type ExecutionContract, reloadExecutionContract, workspaceIdFromKey } from "../src/shared/execution-contract.ts";
+import { reloadExecutionContract } from "../src/shared/execution-contract.ts";
 import { installControlApiCredential, responseRecorder } from "./support/control-api-harness.ts";
 import { temporaryDirectory } from "./support/temporary-directory.ts";
 
@@ -268,32 +268,4 @@ test("no skill telemetry at all is reported as not observed", async (t) => {
     } finally {
         h.restore();
     }
-});
-
-test("a workspace adds skills to a role and changes nothing else", () => {
-    const contract = {
-        roles: {
-            worker: { mcp: ["one"], skills: ["global-skill"], readOnly: false }
-        },
-        workspaces: {
-            [WORKSPACE]: {
-                roles: { worker: { skills: ["repo-only"] } }
-            }
-        }
-    } as unknown as ExecutionContract;
-
-    assert.deepEqual(contractRoleSkills(contract, "worker", WORKSPACE), ["repo-only"]);
-    // A workspace that declares nothing for the role grants it nothing, and a
-    // workspace the contract does not know is not a workspace.
-    assert.deepEqual(contractRoleSkills(contract, "worker", null), []);
-    assert.deepEqual(contractRoleSkills(contract, "worker", "other/project"), []);
-    assert.deepEqual(contractRoleSkills(contract, "orchestrator", WORKSPACE), []);
-});
-
-test("only an owner/repository key names a workspace", () => {
-    assert.equal(workspaceIdFromKey("SimulatorLife/AutoDev"), WORKSPACE);
-    assert.equal(workspaceIdFromKey(" AutoDev "), null);
-    assert.equal(workspaceIdFromKey("ws_0123456789ab"), null);
-    assert.equal(workspaceIdFromKey(undefined), null);
-    assert.equal(workspaceIdFromKey(["SimulatorLife/AutoDev"]), null);
 });

@@ -1,11 +1,13 @@
-import { lstatSync, readFileSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
-import { compareStrings, isRecord, type SkillRoleAssignment, type SkillScopeFacts } from "@simulatorlife/autodev-core";
+import { compareStrings, isRecord, type SkillRoleAssignment, type SkillScopeFacts, type SkillScopeRoots } from "@simulatorlife/autodev-core";
 
 import { contractSkillRoles, isContractSkillPolicyValid } from "../execution-contract.ts";
 import { isPathWithin, resolveExistingPhysicalPath } from "../files/path-containment.ts";
 import { parseRuleSyncFrontmatter } from "../rulesync/frontmatter.ts";
+import { readRepositoryWorkspaceId } from "../workspaces/repository-identity.ts";
+import { resolveSkillScopes } from "./scope.ts";
 
 const MAX_SKILL_DOCUMENT_BYTES = 1024 * 1024;
 
@@ -46,7 +48,7 @@ export function resolveSkillRoleAssignment(options: {
     readonly contract: Record<string, unknown>;
     readonly skill: string;
     readonly scope: SkillScopeFacts | undefined;
-    readonly repositoryRoot: string;
+    readonly repositoryRoot: string | null;
 }): { readonly roles: readonly string[]; readonly roleAssignment: SkillRoleAssignment } {
     const { contract, skill, scope, repositoryRoot } = options;
     const workspace = scope?.scope === "repo" ? scope.workspace : null;
@@ -54,9 +56,65 @@ export function resolveSkillRoleAssignment(options: {
     if (explicit.length > 0) return { roles: explicit, roleAssignment: "explicit" };
     if (scope === undefined) return { roles: [], roleAssignment: "unavailable" };
     if (scope.scope !== "repo") return { roles: [], roleAssignment: "explicit" };
-    if (!isContractSkillPolicyValid(contract, workspace) || !isRepositorySkillVerified(skill, scope.location, repositoryRoot)) {
+    if (
+        repositoryRoot === null ||
+        !isContractSkillPolicyValid(contract, workspace) ||
+        !isRepositorySkillVerified(skill, scope.location, repositoryRoot)
+    ) {
         return { roles: [], roleAssignment: "unavailable" };
     }
     const declared = isRecord(contract.roles) ? Object.keys(contract.roles) : [];
     return { roles: declared.sort(compareStrings), roleAssignment: "default" };
+}
+
+/**
+The skills a repository keeps for itself, by directory name.
+*/
+function repositorySkillNames(repositoryRoot: string | null): string[] {
+    if (repositoryRoot === null) return [];
+    try {
+        return readdirSync(path.join(repositoryRoot, ".agents", "skills")).filter((name) => !name.startsWith("."));
+    } catch {
+        return [];
+    }
+}
+
+export interface RoleSkill {
+    readonly name: string;
+    /**
+    Whether a role list grants it, or its repository offers it to every role.
+    */
+    readonly assignment: Exclude<SkillRoleAssignment, "unavailable">;
+    /**
+    Where it is installed, or `null` when it is granted but not installed.
+    */
+    readonly installed: SkillScopeFacts | null;
+}
+
+/**
+Every skill one role may use in one repository: the ones its lists name, and
+the ones the repository keeps for itself without restricting them.
+*/
+export function resolveRoleSkills(options: {
+    readonly contract: Record<string, unknown>;
+    readonly role: string;
+    readonly roots: SkillScopeRoots;
+}): readonly RoleSkill[] {
+    const { contract, role, roots } = options;
+    const workspace = roots.repositoryRoot === null ? null : readRepositoryWorkspaceId(roots.repositoryRoot);
+    const listed = [contractSkillRoles(contract), ...(workspace === null ? [] : [contractSkillRoles(contract, workspace)])];
+    const granted = new Set(listed.flatMap((roles) => (Object.hasOwn(roles, role) ? (roles[role] ?? []) : [])));
+    const names = [...new Set([...granted, ...repositorySkillNames(roots.repositoryRoot)])].sort(compareStrings);
+    const scopes = resolveSkillScopes(names, { roots });
+    return names.flatMap((name): RoleSkill[] => {
+        const installed = scopes.get(name) ?? null;
+        if (granted.has(name)) return [{ name, assignment: "explicit", installed }];
+        const { roles, roleAssignment } = resolveSkillRoleAssignment({
+            contract,
+            skill: name,
+            scope: installed ?? undefined,
+            repositoryRoot: roots.repositoryRoot
+        });
+        return roleAssignment === "default" && roles.includes(role) ? [{ name, assignment: "default", installed }] : [];
+    });
 }

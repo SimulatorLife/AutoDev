@@ -43,7 +43,7 @@ import type { AcpProviderId } from "@simulatorlife/autodev-runtime/shared/acp-ex
 import { hasRoleContract } from "@simulatorlife/autodev-runtime/shared/execution-contract";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { classifyCliLimit, LIMIT_SOURCE_REPORTED } from "@simulatorlife/autodev-runtime/shared/provider-limits";
-import { roleSystemPrompt } from "@simulatorlife/autodev-runtime/shared/role-subagents";
+import { roleSystemPrompt } from "@simulatorlife/autodev-runtime/shared/role-skills";
 
 import {
     cancelOpencliRoleTurn,
@@ -1134,7 +1134,7 @@ export class XacpxSessionManager {
         }
         const cwd = request.authorizedWorkspaceRoot ? validateDelegatedWorkspace(request.cwd, request.authorizedWorkspaceRoot) : request.cwd;
         const authorizedWorkspace = delegatedWorkspaceRoot(request, cwd);
-        const systemPrompt = request.systemPrompt.trim() || roleSystemPrompt(role);
+        const systemPrompt = request.systemPrompt.trim() || roleSystemPrompt(role, authorizedWorkspace);
         const existing = this.pins.get(request.sessionId);
         if (existing && (existing.cwd !== cwd || existing.parentSessionId !== (request.parentSessionId ?? null))) {
             throw new Error("Pinned session workspace or parent identity cannot change.");

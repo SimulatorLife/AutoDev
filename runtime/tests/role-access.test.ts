@@ -8,6 +8,8 @@ import { compareStrings } from "@simulatorlife/autodev-core";
 
 import { getDefaultExecutionContract } from "../src/shared/execution-contract.ts";
 import { describeRoleAccess, roleToolRefusal } from "../src/shared/role-access.ts";
+import { roleSystemPrompt } from "../src/shared/role-skills.ts";
+import { roleSubagent } from "../src/shared/role-subagents.ts";
 
 test("a refused tool names the roles that hold it and the handoff the refused role can make", () => {
     assert.equal(
@@ -48,7 +50,7 @@ test("a role's access is exactly its contract, and every server it lacks names i
     assert.deepEqual(describeRoleAccess("no-such-role", null).servers, []);
 });
 
-test("a granted skill names the instructions an agent in that workspace can read, or that it is not installed", (t) => {
+test("an agent is told which skills its role holds where it works, and where to read them", (t) => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-role-skills-"));
     const previous = { HOME: process.env.HOME, CODEX_HOME: process.env.CODEX_HOME };
     t.after(() => {
@@ -60,21 +62,32 @@ test("a granted skill names the instructions an agent in that workspace can read
     process.env.HOME = root.path;
     process.env.CODEX_HOME = path.join(root.path, ".codex");
     const workspace = path.join(root.path, "project");
-    const install = (directory: string, name: string): string => {
-        const instructions = path.join(directory, name, "SKILL.md");
+    const directory = path.join(workspace, ".agents", "skills");
+    const install = (parent: string, name: string): string => {
+        const instructions = path.join(parent, name, "SKILL.md");
         mkdirSync(path.dirname(instructions), { recursive: true });
-        writeFileSync(instructions, "# Skill\n");
+        writeFileSync(instructions, `---\nname: ${name}\n---\n`);
         return instructions;
     };
     const user = install(path.join(root.path, ".agents", "skills"), "ccc");
-    const local = install(path.join(workspace, ".agents", "skills"), "ccc");
-    // A directory without instructions is not an installed skill, and one the role lacks is not reported.
-    mkdirSync(path.join(workspace, ".agents", "skills", "lsp-mcp-server"));
-    install(path.join(workspace, ".agents", "skills"), "orchestration");
+    const local = install(directory, "ccc");
+    install(directory, "house-style");
+    // Another role's list names this one, so it is not open to every role.
+    install(directory, "orchestration");
 
-    assert.deepEqual(describeRoleAccess("explorer", null).skills, [{ name: "ccc", scope: "user", instructions: user }, { name: "lsp-mcp-server" }]);
-    assert.deepEqual(describeRoleAccess("explorer", workspace).skills, [
-        { name: "ccc", scope: "repo", instructions: local },
-        { name: "lsp-mcp-server" }
-    ]);
+    const elsewhere = describeRoleAccess("explorer", null);
+    assert.deepEqual(elsewhere.skills, [{ name: "ccc", scope: "user", instructions: user }, { name: "lsp-mcp-server" }]);
+    assert.equal(elsewhere.repositorySkills, undefined);
+    const access = describeRoleAccess("explorer", workspace);
+    assert.deepEqual(access.skills, [{ name: "ccc", scope: "repo", instructions: local }, { name: "lsp-mcp-server" }]);
+    assert.deepEqual(access.repositorySkills, { directory, names: ["house-style"] });
+
+    // A managed agent reads the same facts in its prompt; a skill it cannot read is not named.
+    const prompt = roleSystemPrompt("explorer", workspace);
+    assert.ok(prompt.startsWith(roleSubagent("explorer").prompt.trimEnd()));
+    assert.ok(prompt.includes(`- ccc: ${local}`));
+    assert.ok(prompt.includes(`each at ${directory}/<name>/SKILL.md: house-style.`));
+    assert.doesNotMatch(prompt.slice(prompt.indexOf("## Skills")), /lsp-mcp-server|orchestration/u);
+    // A role that cannot read files, or is declared to go without, is told nothing.
+    for (const role of ["github-worker", "browser-tester"]) assert.equal(roleSystemPrompt(role, workspace), roleSubagent(role).prompt);
 });

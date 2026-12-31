@@ -11,8 +11,7 @@ contract assigns it to.
 
 The hierarchy, in the order Codex prefers them:
 
-  repo    <repository>/.agents/skills/<name>  the project this runtime is
-                                               installed in
+  repo    <repository>/.agents/skills/<name>  the project the agent works in
   user    $HOME/.agents/skills/<name>         the operator's own skills
   user    $CODEX_HOME/skills/<name>           the operator's Codex home
   admin   /etc/codex/skills/<name>            the machine's shared skills
@@ -72,9 +71,9 @@ export interface SkillScopeRoots {
   */
     readonly codexHome: string;
     /**
-  The repository this runtime is installed in.
+  The repository the agent works in, or `null` when it works in none.
   */
-    readonly repositoryRoot: string;
+    readonly repositoryRoot: string | null;
 }
 
 /**
@@ -107,7 +106,7 @@ one scope, and the Console reports the one that wins.
 */
 export function skillScopeCandidates(name: string, roots: SkillScopeRoots, join: SkillScopePathJoin): readonly SkillScopeCandidate[] {
     return [
-        { scope: "repo", directory: join(roots.repositoryRoot, ".agents", "skills", name) },
+        ...(roots.repositoryRoot === null ? [] : [{ scope: "repo" as const, directory: join(roots.repositoryRoot, ".agents", "skills", name) }]),
         { scope: "user", directory: join(roots.home, ".agents", "skills", name) },
         { scope: "user", directory: join(roots.codexHome, "skills", name) },
         { scope: "admin", directory: join(ADMIN_SKILLS_DIRECTORY, name) },

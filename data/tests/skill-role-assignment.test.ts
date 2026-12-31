@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import type { SkillScopeFacts } from "@simulatorlife/autodev-core";
 
-import { resolveSkillRoleAssignment } from "../src/skills/role-assignment.ts";
+import { resolveRoleSkills, resolveSkillRoleAssignment } from "../src/skills/role-assignment.ts";
 
 const WORKSPACE = "owner/repo";
 const SKILL = "local-skill";
@@ -79,4 +79,54 @@ test("a malformed skill list grants nothing by default", () => {
     for (const malformed of [contract({ workspace: "all" }), contract({ global: [1] }), { ...contract(), workspaces: [] }, {}]) {
         assert.deepEqual(resolveSkillRoleAssignment({ ...base, contract: malformed }), UNAVAILABLE);
     }
+});
+
+test("a role's skills are the ones its lists name and the ones its repository leaves open", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-role-skills-"));
+    const home = path.join(root.path, "home");
+    const repositoryRoot = path.join(root.path, "repo");
+    const install = (base: string, name: string): string => {
+        const directory = path.join(base, ".agents", "skills", name);
+        mkdirSync(directory, { recursive: true });
+        writeFileSync(path.join(directory, "SKILL.md"), `---\nname: ${name}\n---\n`);
+        return directory;
+    };
+    mkdirSync(path.join(repositoryRoot, ".git"), { recursive: true });
+    writeFileSync(path.join(repositoryRoot, ".git", "config"), `[remote "origin"]\n\turl = https://github.com/${WORKSPACE}.git\n`);
+    writeFileSync(path.join(repositoryRoot, ".git", "HEAD"), "ref: refs/heads/main\n");
+    const shared = install(home, "shared");
+    install(home, "not-granted");
+    const own = install(repositoryRoot, "shared");
+    install(repositoryRoot, "open");
+    install(repositoryRoot, "for-explorer");
+    // A directory without a skill in it offers none.
+    mkdirSync(path.join(repositoryRoot, ".agents", "skills", "empty"));
+    const policy = {
+        roles: { worker: { skills: ["shared", "missing"] }, explorer: {} },
+        workspaces: { [WORKSPACE]: { roles: { explorer: { skills: ["for-explorer"] } } } }
+    };
+    const skills = (role: string, repository: string | null) =>
+        resolveRoleSkills({ contract: policy, role, roots: { home, codexHome: path.join(home, ".codex"), repositoryRoot: repository } }).map(
+            ({ name, assignment, installed }) => [name, assignment, installed?.location ?? null]
+        );
+
+    assert.deepEqual(skills("worker", repositoryRoot), [
+        ["missing", "explicit", null],
+        ["open", "default", path.join(repositoryRoot, ".agents", "skills", "open")],
+        ["shared", "explicit", own]
+    ]);
+    // The repository's own list for the role is followed, and another role's list keeps this one out.
+    assert.deepEqual(
+        skills("explorer", repositoryRoot).map(([name, assignment]) => [name, assignment]),
+        [
+            ["for-explorer", "explicit"],
+            ["open", "default"]
+        ]
+    );
+    assert.deepEqual(skills("worker", null), [
+        ["missing", "explicit", null],
+        ["shared", "explicit", shared]
+    ]);
+    // An undeclared role is offered nothing.
+    assert.deepEqual(skills("constructor", repositoryRoot), []);
 });

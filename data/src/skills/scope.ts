@@ -32,15 +32,19 @@ export interface SkillScopeReadOptions {
 /**
 The scope of every named skill that is installed somewhere.
 
+A directory without a `SKILL.md` holds no skill, so the next place is looked at.
 A skill that is not installed is absent from the map rather than present
 with a null scope: "not installed" is not a scope, and a caller that has to
 tell them apart should not have to read a null to do it.
 */
 export function resolveSkillScopes(names: readonly string[], options: SkillScopeReadOptions): ReadonlyMap<string, SkillScopeFacts> {
     const scopes = new Map<string, SkillScopeFacts>();
-    const workspace = readRepositoryWorkspaceId(options.roots.repositoryRoot, options.workspaces);
+    const { repositoryRoot } = options.roots;
+    const workspace = repositoryRoot === null ? null : readRepositoryWorkspaceId(repositoryRoot, options.workspaces);
     for (const name of names) {
-        const candidate = skillScopeCandidates(name, options.roots, path.join).find((scopeCandidate) => existsSync(scopeCandidate.directory));
+        const candidate = skillScopeCandidates(name, options.roots, path.join).find((scopeCandidate) =>
+            existsSync(path.join(scopeCandidate.directory, "SKILL.md"))
+        );
         if (!candidate) continue;
         scopes.set(name, {
             scope: candidate.scope,

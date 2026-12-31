@@ -2179,7 +2179,7 @@ test("XACPX role permissions, anti-escalation, workspace confinement, and orches
     ]) {
         assert.ok(catalogue[requiredServer], `canonical MCP catalogue must include ${requiredServer}`);
     }
-    assert.equal(roleContract("orchestrator", REPO_ROOT).mcp.includes("codex_app"), false);
+    assert.equal(roleContract("orchestrator").mcp.includes("codex_app"), false);
     assert.deepEqual(catalogue.googleDeveloperKnowledge?.http_headers, {
         "X-Goog-Api-Key": "${GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY}"
     });

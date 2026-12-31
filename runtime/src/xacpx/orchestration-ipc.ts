@@ -33,7 +33,7 @@ import { verifiedOpencliSettlement } from "@simulatorlife/autodev-runtime/provid
 import { AllocationUnavailableError } from "@simulatorlife/autodev-runtime/router/routing";
 import { type AgentLaunchRejection, recordAgentLaunchStage, recordXacpxRecoveryEvent } from "@simulatorlife/autodev-runtime/router/telemetry";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
-import { roleSystemPrompt } from "@simulatorlife/autodev-runtime/shared/role-subagents";
+import { roleSystemPrompt } from "@simulatorlife/autodev-runtime/shared/role-skills";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
 import { operatorCodexHome } from "../shared/codex-login.ts";
@@ -2057,7 +2057,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
             ]
         };
 
-        const systemPrompt = roleSystemPrompt(validatedRole, repositoryRoot);
+        const systemPrompt = roleSystemPrompt(validatedRole, boundWorkspaceRoot ?? validatedCwd, repositoryRoot);
         const controller = new AbortController();
         const finishOperation = beginWorkerOperation(workerSession, coordinatorSession, delegateScope);
         const completion = Promise.withResolvers<void>();
