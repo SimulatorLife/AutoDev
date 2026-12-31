@@ -74,7 +74,7 @@ const attemptResultSchema = z.discriminatedUnion("status", [
     z.strictObject({
         status: z.literal("ready"),
         origin: z.string(),
-        entryPath: z.string().startsWith("/").max(2048),
+        entryPath: z.string().regex(/^\//u).max(2048),
         addressSource: z.enum(["announced", "listening-socket", "runtime-file-server"]),
         httpStatus: z.number().int().min(200).max(299)
     }),

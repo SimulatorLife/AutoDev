@@ -21889,9 +21889,6 @@ export interface operations {
                                                 */
                                                       status: "ready";
                                                       origin: string;
-                                                      /**
-                                                Format: starts_with
-                                                */
                                                       entryPath: string;
                                                       /**
                                                 @enum {string}
@@ -22657,9 +22654,6 @@ export interface operations {
                                             */
                                                   status: "ready";
                                                   origin: string;
-                                                  /**
-                                            Format: starts_with
-                                            */
                                                   entryPath: string;
                                                   /**
                                             @enum {string}

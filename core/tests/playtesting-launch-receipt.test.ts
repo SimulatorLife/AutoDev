@@ -4,6 +4,8 @@ The launch receipt contract: what a record of starting a game may state.
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { z } from "zod";
+
 import {
     isPlaytestSnapshotPath,
     playtestConsideredLaunchCandidateSchema,
@@ -27,6 +29,35 @@ function receipt(overrides: Partial<PlaytestLaunchReceipt>): unknown {
 
 test("a receipt of a started game parses", () => {
     assert.deepEqual(playtestLaunchReceiptSchema.parse(readyLaunchReceipt), readyLaunchReceipt);
+});
+
+test("a ready launch entry path starts with a slash and is at most 2048 characters", () => {
+    assert.ok(attempt.result.status === "ready");
+    for (const [entryPath, valid] of [
+        ["/", true],
+        ["/game/index.html", true],
+        ["/" + "a".repeat(2047), true],
+        ["game/index.html", false],
+        ["/" + "a".repeat(2048), false]
+    ] as const) {
+        const readyAttempt: PlaytestLaunchReceipt["attempts"][number] = { ...attempt, result: { ...attempt.result, entryPath } };
+        assert.equal(playtestLaunchReceiptSchema.safeParse(receipt({ attempts: [readyAttempt] })).success, valid);
+    }
+});
+
+test("a ready launch entry path exports a standard JSON Schema pattern", () => {
+    const attempts = z.toJSONSchema(playtestLaunchReceiptSchema).properties?.attempts;
+    assert.ok(attempts && typeof attempts === "object");
+    const item = attempts.items;
+    assert.ok(item && typeof item === "object" && !Array.isArray(item));
+    const result = item.properties?.result;
+    assert.ok(result && typeof result === "object");
+
+    assert.deepEqual(result.oneOf?.[0]?.properties?.entryPath, {
+        type: "string",
+        maxLength: 2048,
+        pattern: String.raw`^\/`
+    });
 });
 
 test("a receipt states the result its last attempt or its conclusion supports", () => {
