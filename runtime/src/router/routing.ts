@@ -43,7 +43,7 @@ import {
     parseModelApiSpec,
     resolveModelApiHost
 } from "@simulatorlife/autodev-runtime/shared/model-api-providers";
-import { canProviderRouteModel, providerModelRouteability } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
+import { canProviderRouteModel, providerModelRouteability } from "@simulatorlife/autodev-runtime/shared/provider-model-routeability";
 import { isKeychainSecretName, resolveManagedSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 

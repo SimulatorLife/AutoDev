@@ -510,6 +510,8 @@ test("the model-API profile hosts every model-API provider with its served budge
         assert.deepEqual(config.agents.default.tools, ["read", "write", "edit", "bash", "task_stop"]);
         assert.equal(config.agents.default.features.delegation, false);
         assert.equal(config.askUser.enabled, false);
+        // The role prompt names the skills the role holds.
+        assert.equal(config.skills.external.enabled, false);
         for (const file of ["AGENTS.md", "hooks.json", "permission.json"]) {
             assert.equal(
                 readFileSync(path.join(profile, file), "utf8"),

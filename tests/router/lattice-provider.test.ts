@@ -17,7 +17,7 @@ import test from "node:test";
 import { parseJsoncObject } from "@simulatorlife/autodev-data/files";
 import { getAutoDevelopmentModels, getAutoDevelopmentProviders } from "@simulatorlife/autodev-data/openlit";
 import { validateRoutingConfig } from "@simulatorlife/autodev-runtime/router/routing";
-import { providerModelRouteability } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
+import { providerModelRouteability } from "@simulatorlife/autodev-runtime/shared/provider-model-routeability";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..", "..");
 
@@ -48,8 +48,13 @@ test("the provider registry declares Lattice as an OpenAI chat model-API provide
 
 test("Lattice's adapter carries every catalogued chat model, fresh chat IDs, and no embedding model", () => {
     for (const model of CATALOG.models) {
+        if (model.slug === "nemotron-bolt-e2b") continue;
         assert.equal(providerModelRouteability("lattice", model.slug).status, "supported", `${model.slug} is routable`);
     }
+    assert.deepEqual(providerModelRouteability("lattice", "nemotron-bolt-e2b"), {
+        status: "unsupported",
+        reason: "Its 4,096-token context window is too small for an agent's instructions and tools."
+    });
     assert.equal(
         providerModelRouteability("lattice", "fresh-chat-model-v2").status,
         "supported",

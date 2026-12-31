@@ -3492,7 +3492,7 @@ test(
             role: string;
             cwd: string;
             systemPrompt: string;
-            systemPromptInjection: "session_meta" | "initial_turn";
+            systemPromptInjection: AcpProviderLaunchSpec["isolation"]["systemPromptInjection"];
             permissions: Record<string, string>;
         }> = [];
 

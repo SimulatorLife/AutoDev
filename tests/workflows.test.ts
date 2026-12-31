@@ -603,7 +603,7 @@ test("ACP provider profiles declare truthful isolation surfaces so RuleSync and 
     const profiles = await readFile(path.join(root, "runtime", "src", "acp", "provider-profiles.ts"), "utf8");
     assert.match(profiles, /isolation:\s*\{/);
     assert.match(profiles, /nativeTools:\s*"(?:enforced|runtime_permission_guard)"/);
-    assert.match(profiles, /systemPromptInjection:\s*"(?:session_meta|initial_turn)"/);
+    assert.match(profiles, /systemPromptInjection:\s*"(?:session_meta|launch_argument|initial_turn)"/);
     assert.match(profiles, /acpMcpServers/);
     assert.match(profiles, /compactionManagedByProvider:\s*true/);
     assert.match(profiles, /"mcode"/);

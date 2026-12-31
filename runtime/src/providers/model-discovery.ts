@@ -33,9 +33,9 @@ import {
     COPILOT_DECLARED_MODEL_IDS,
     COPILOT_MODEL_DECLARATION_SOURCE,
     OPENCLI_PROVIDERS,
-    type OpencliProvider,
-    providerModelRouteability
+    type OpencliProvider
 } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
+import { providerModelRouteability } from "@simulatorlife/autodev-runtime/shared/provider-model-routeability";
 import { resolveManagedSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 import { ExponentialBackoff, type IBackoff, noJitterGenerator } from "cockatiel";

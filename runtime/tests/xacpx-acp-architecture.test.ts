@@ -521,7 +521,11 @@ test("ACP provider profiles project canonical role capabilities, native mcpServe
             assert.equal(spec.isolation.nativeSkills, "unverified_gap");
             assert.equal(spec.isolation.gaps.length, 1);
         } else {
-            assert.equal(spec.isolation.systemPromptInjection, "initial_turn");
+            // MiniMax Code takes the role as its system prompt; the rest get it ahead of the first message.
+            const isLaunchArgument = provider === "mcode";
+            assert.equal(spec.isolation.systemPromptInjection, isLaunchArgument ? "launch_argument" : "initial_turn");
+            assert.equal(spec.args.includes("Static role prompt"), isLaunchArgument);
+            if (isLaunchArgument) assert.deepEqual(spec.args, ["acp", "--system-prompt", "Static role prompt"]);
             assert.equal(spec.sessionMeta, null);
             assert.ok(spec.isolation.gaps.length > 0);
         }
@@ -1992,7 +1996,7 @@ test("XacpxSessionManager executes live ACP turns, enforces read-only permission
         }
     });
     assert.equal(mcodeLaunch.command, "mcode");
-    assert.deepEqual(mcodeLaunch.args, ["acp"]);
+    assert.deepEqual(mcodeLaunch.args, ["acp", "--system-prompt", "Worker"]);
     assert.equal(mcodeLaunch.env.MINIMAX_API_KEY, "minimax-secret");
     assert.equal(mcodeLaunch.env.CONTEXT7_API_KEY, undefined);
     // MiniMax Code reads its profile from MINIMAX_DATA_DIR and never from

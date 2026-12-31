@@ -1213,6 +1213,9 @@ function modelApiProfileSettings(): Record<string, unknown> {
         },
         memory: { enabled: false, proactive: false },
         askUser: { enabled: false },
+        // The role prompt names the skills a role holds. MiniMax Code would list
+        // every skill on the machine, for a `skill` tool this agent does not carry.
+        skills: { external: { enabled: false } },
         skillEvolve: { enabled: false },
         beta: { threadGoal: false, mcodeTools: false, ptc: false, ptcScripts: false, ptcStore: false, autoMemory: false }
     };

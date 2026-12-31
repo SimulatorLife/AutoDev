@@ -12,7 +12,7 @@ import {
     validateRoutingConfig
 } from "@simulatorlife/autodev-runtime/router/routing";
 import { ROUTING_POLICY } from "@simulatorlife/autodev-runtime/router/routing-state";
-import { providerModelRouteability } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
+import { providerModelRouteability } from "@simulatorlife/autodev-runtime/shared/provider-model-routeability";
 
 function withTemporaryDirectory(run: (directory: string) => void): void {
     const directory = mkdtempSync(path.join(tmpdir(), "autodev-provider-registry-"));

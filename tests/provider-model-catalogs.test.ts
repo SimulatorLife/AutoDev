@@ -5,7 +5,7 @@ import test from "node:test";
 
 import { parseJsoncObject } from "@simulatorlife/autodev-data/files";
 import { validateRoutingConfig } from "@simulatorlife/autodev-runtime/router/routing";
-import { providerModelRouteability } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
+import { providerModelRouteability } from "@simulatorlife/autodev-runtime/shared/provider-model-routeability";
 
 import { providerCatalogDisplayNames, providerCatalogModels, providerReasoningLevels } from "../runtime/src/shared/model-catalog.ts";
 import { temporaryDirectory } from "../runtime/tests/support/temporary-directory.ts";
@@ -58,13 +58,13 @@ test("every catalog belongs to a registered provider and names each model once",
     }
 });
 
-test("catalog entries are routeable by their owning provider adapter", () => {
+test("catalog entries are routeable by their owning provider adapter unless their window cannot hold an agent", () => {
     for (const [provider, models] of catalogs) {
         for (const model of models) {
             assert.equal(
                 providerModelRouteability(provider, model.slug).status,
-                "supported",
-                `${provider} catalog slug "${model.slug}" must be routeable by its provider adapter`
+                model.slug === "nemotron-bolt-e2b" ? "unsupported" : "supported",
+                `${provider} catalog slug "${model.slug}"`
             );
         }
     }
