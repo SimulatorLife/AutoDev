@@ -14,7 +14,10 @@ request the vendor just asked us not to make.
 
 Claude's quota is read through one small Claude Code inference call (see
 `quotaAxiArguments`), so every read spends a little of the quota it reports.
-Claude is therefore asked at most once per `QUOTA_READ_INTERVAL_MS.claude`.
+Antigravity's is read by starting its CLI, which brings up every MCP server
+the user configured before it answers. Both are therefore asked at most once
+per their `QUOTA_READ_INTERVAL_MS`, and the read times are merged across worker
+generations, so a draining worker does not repeat the current worker's read.
 
 Both waits outlive the process: the record is persisted with the router's
 state, so a restart neither forgets a retry moment nor spends another read.
@@ -64,10 +67,10 @@ type QuotaAxiEntry = QuotaAxiProvider;
 
 /**
 The shortest time between two vendor reads of one provider, for vendors
-whose quota endpoint cannot be read on every poll tick. A provider absent
-here is read on every tick.
+whose quota is too costly to read on every poll tick. A provider absent here
+is read on every tick.
 */
-const QUOTA_READ_INTERVAL_MS: Readonly<Record<string, number>> = Object.freeze({ claude: 5 * 60_000 });
+const QUOTA_READ_INTERVAL_MS: Readonly<Record<string, number>> = Object.freeze({ agy: 5 * 60_000, claude: 5 * 60_000 });
 
 /**
 What one poll tick should ask quota-axi for.
@@ -130,7 +133,7 @@ function observationScope(observation: RoutingQuotaObservation): string {
 
 const CREDENTIAL_GENERATION = /^[a-f0-9]{64}$/u;
 
-// No-reset evidence must be requalified; Claude is read every five minutes.
+// No-reset evidence must be requalified; the slowest providers are read every five minutes.
 const QUOTA_ROUTING_MAX_AGE_MS = 10 * 60_000;
 
 function isRetryPending(entry: QuotaAxiEntry, nowMs: number): boolean {

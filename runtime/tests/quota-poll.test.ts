@@ -150,6 +150,23 @@ test("providers without a read interval are read on every tick", () => {
     assert.deepEqual(planAt(poll, NOW + MINUTE), FULL_READ);
 });
 
+test("Antigravity's quota is read once per its read interval, whichever worker generation read it", () => {
+    // Each Antigravity read starts a whole CLI session with every MCP server
+    // the user configured, so a tick, and a draining worker, must not repeat it.
+    const reader = pollAfterRead([provider("agy"), provider("codex")]);
+    const other = pollAfterRead([provider("agy"), provider("codex")]);
+    const readAgain = NOW + 5 * MINUTE;
+    reader.beginRead(readAgain)!.accept(report([provider("agy"), provider("codex")]), readAgain);
+    other.restore(mergeQuotaPollPersistence(other.persistenceSnapshot(), reader.persistenceSnapshot(), readAgain), readAgain);
+
+    for (const poll of [reader, other]) {
+        const plan = planAt(poll, readAgain + 4 * MINUTE);
+        assert.deepEqual(plan?.providers, ["codex"]);
+        assert.deepEqual([...(plan?.deferred ?? [])], ["agy"]);
+        assert.deepEqual(planAt(poll, readAgain + 5 * MINUTE), FULL_READ);
+    }
+});
+
 test("a tick on which every provider is waiting reads nothing", () => {
     const poll = pollAfterRead([RATE_LIMITED_CLAUDE]);
     assert.equal(planAt(poll, NOW + MINUTE), null);
