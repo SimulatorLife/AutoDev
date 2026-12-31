@@ -341,6 +341,51 @@ test("attribution ignores prefix-sibling paths and symlinks that resolve outside
     }
 });
 
+test("attribution reads only files inside the authorized workspace, even within the same repository", async () => {
+    resetChangeAttributionCacheForTest();
+    const { repository, cleanup } = initGitRepository();
+    try {
+        const workspace = path.join(repository, "packages");
+        const folder = path.join(workspace, "folder");
+        const other = path.join(repository, "other");
+        for (const directory of [workspace, folder, other]) mkdirSync(directory);
+        for (const directory of [workspace, folder, other]) writeFileSync(path.join(directory, "notes.txt"), "one\n");
+        writeFileSync(path.join(workspace, ".env"), "KEY=value\n");
+        const append = async (target: string) => {
+            const snapshot = await snapshotFilesystemMutation(workspace, "append_file", { path: target, content: "two\n" });
+            assert.ok(snapshot);
+            return snapshot;
+        };
+        for (const target of [path.join(repository, "base.txt"), path.join(other, "notes.txt"), ".env"]) {
+            const snapshot = await append(target);
+            assert.equal(snapshot.before[0]?.sha256, null, target);
+            assert.equal(snapshot.before[0].lines, null, target);
+            assert.equal(snapshot.payloadProof?.expectedAppendedSha256, null, target);
+            assert.deepEqual(confirmFilesystemMutation(snapshot, baseContext(), true), [], target);
+        }
+
+        // Inside it, an append is still measured.
+        const allowed = await append("notes.txt");
+        writeFileSync(path.join(workspace, "notes.txt"), "one\ntwo\n");
+        const [measured] = confirmFilesystemMutation(allowed, baseContext(), true);
+        assert.deepEqual([measured?.path, measured?.lineStatus, measured?.linesAdded], ["packages/notes.txt", "measured", 1]);
+
+        // A directory replaced while the change ran is not followed, and its
+        // disappearance is not proof that a file was deleted.
+        const redirected = await append("folder/notes.txt");
+        const removal = await snapshotFilesystemMutation(workspace, "delete_file", { path: "folder/notes.txt" });
+        assert.ok(removal);
+        rmSync(folder, { recursive: true });
+        symlinkSync(other, folder);
+        rmSync(path.join(other, "notes.txt"));
+        const [unmeasured] = confirmFilesystemMutation(redirected, baseContext(), true);
+        assert.deepEqual([unmeasured?.path, unmeasured?.lineStatus], ["packages/folder/notes.txt", "unavailable"]);
+        assert.deepEqual(confirmFilesystemMutation(removal, baseContext(), true), []);
+    } finally {
+        cleanup();
+    }
+});
+
 test("attribution resolves double-dot prefixed in-repo filenames cleanly", async () => {
     resetChangeAttributionCacheForTest();
     const { repository, cleanup } = initGitRepository();

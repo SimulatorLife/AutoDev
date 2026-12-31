@@ -47,6 +47,7 @@ import { safeAutoDevelopmentWorkspaceKey } from "@simulatorlife/autodev-runtime/
 
 import { safeAutoDevelopmentAgentRole } from "../shared/execution-contract.ts";
 import { sha256Hex } from "../shared/secure-digest.ts";
+import { observeWorkspacePath, resolveWorkspaceRoot, type WorkspaceObservation, type WorkspaceRoot } from "../shared/workspace-observation.ts";
 import { measureGitCommitDetail } from "./git-change-metrics.ts";
 
 const LEDGER_FILENAME = "change-attribution.jsonl";
@@ -338,7 +339,7 @@ interface FileSnapshot {
     readonly absolutePath: string;
     readonly repoRelativePath: string | null;
     readonly exists: boolean;
-    readonly kind: "file" | "directory" | "other" | "missing";
+    readonly kind: WorkspaceObservation["kind"] | "unobserved";
     readonly size: number;
     readonly sha256: string | null;
     readonly isBinary: boolean;
@@ -361,95 +362,40 @@ function splitLines(text: string): readonly string[] {
     return lines;
 }
 
-function snapshotSinglePath(workspace: string, repositoryRoot: string, rawTarget: string): FileSnapshot {
-    const resolved = path.isAbsolute(rawTarget) ? path.resolve(rawTarget) : path.resolve(workspace, rawTarget);
-    const candidatePhysical = existsSync(resolved) ? resolveObservationalPath(resolved) : resolved;
-    const relative = isPathWithin(repositoryRoot, candidatePhysical)
-        ? safeRepositoryRelativePath(path.relative(repositoryRoot, candidatePhysical))
-        : null;
+/**
+A target nothing is known about. It counts as existing, so its absence is never
+taken as proof that it was deleted.
+*/
+function unobservedSnapshot(absolutePath: string): FileSnapshot {
+    return { absolutePath, repoRelativePath: null, exists: true, kind: "unobserved", size: 0, sha256: null, isBinary: false, lines: null };
+}
 
-    let stats;
-    try {
-        stats = lstatSync(resolved);
-    } catch {
-        return {
-            absolutePath: resolved,
-            repoRelativePath: relative,
-            exists: false,
-            kind: "missing",
-            size: 0,
-            sha256: null,
-            isBinary: false,
-            lines: null
-        };
-    }
+interface ObservedTarget {
+    readonly snapshot: FileSnapshot;
+    readonly content: Buffer | null;
+}
 
-    if (stats.isDirectory()) {
-        return {
-            absolutePath: resolved,
-            repoRelativePath: relative,
-            exists: true,
-            kind: "directory",
-            size: 0,
-            sha256: null,
-            isBinary: false,
-            lines: null
-        };
-    }
-
-    if (!stats.isFile()) {
-        return {
-            absolutePath: resolved,
-            repoRelativePath: relative,
-            exists: true,
-            kind: "other",
-            size: stats.size,
-            sha256: null,
-            isBinary: false,
-            lines: null
-        };
-    }
-
-    if (stats.size > MAX_HASH_BYTES) {
-        return {
-            absolutePath: resolved,
-            repoRelativePath: relative,
-            exists: true,
-            kind: "file",
-            size: stats.size,
-            sha256: `oversized:${stats.size}:${stats.mtimeMs}`,
-            isBinary: false,
-            lines: null
-        };
-    }
-
-    try {
-        const content = readFileSync(resolved);
-        const digest = sha256Hex(content);
-        const isBinary = isBinaryBuffer(content);
-        const lines = !isBinary && stats.size <= MAX_TEXT_DIFF_BYTES ? splitLines(content.toString("utf8")) : null;
-        return {
-            absolutePath: resolved,
-            repoRelativePath: relative,
-            exists: true,
-            kind: "file",
-            size: stats.size,
-            sha256: digest,
+function observeTarget(root: WorkspaceRoot | null, repositoryRoot: string, absolutePath: string): ObservedTarget {
+    const observation = root && observeWorkspacePath(root, absolutePath);
+    if (!observation) return { snapshot: unobservedSnapshot(absolutePath), content: null };
+    const { kind, physicalPath } = observation;
+    const content = observation.kind === "file" ? observation.content : null;
+    const isBinary = content !== null && isBinaryBuffer(content);
+    return {
+        content,
+        snapshot: {
+            absolutePath,
+            repoRelativePath: isPathWithin(repositoryRoot, physicalPath)
+                ? safeRepositoryRelativePath(path.relative(repositoryRoot, physicalPath))
+                : null,
+            exists: kind !== "missing",
+            kind,
+            size: observation.kind === "file" ? observation.size : 0,
+            sha256: content && sha256Hex(content),
             isBinary,
-            lines
-        };
-    } catch {
-        return {
-            absolutePath: resolved,
-            repoRelativePath: relative,
-            exists: true,
-            kind: "file",
-            size: stats.size,
-            sha256: null,
-            isBinary: false,
-            lines: null
-        };
-    }
+            lines: content && !isBinary && content.length <= MAX_TEXT_DIFF_BYTES ? splitLines(content.toString("utf8")) : null
+        }
+    };
 }
 
 /**
@@ -580,11 +526,10 @@ export interface FilesystemMutationPayloadProof {
 
 export interface FilesystemMutationSnapshot {
     readonly tool: string;
-    readonly workspace: string;
+    readonly root: WorkspaceRoot | null;
     readonly repositoryRoot: string;
     readonly worktreeId: string;
     readonly repositoryRootDigest: string;
-    readonly targets: readonly string[];
     readonly before: readonly FileSnapshot[];
     readonly payloadProof?: FilesystemMutationPayloadProof | undefined;
     readonly fallbackOperationId: string;
@@ -638,7 +583,7 @@ export function parseUnifiedDiffLineCounts(
 function capturePayloadProof(
     tool: string,
     toolArguments: Readonly<Record<string, unknown>>,
-    beforeFile: FileSnapshot | undefined
+    target: ObservedTarget | undefined
 ): FilesystemMutationPayloadProof | null {
     if (tool === "write_file" && typeof toolArguments.content === "string") {
         const buffer = Buffer.from(toolArguments.content, "utf8");
@@ -650,17 +595,9 @@ function capturePayloadProof(
     }
     if (tool === "append_file" && typeof toolArguments.content === "string") {
         const appendBuffer = Buffer.from(toolArguments.content, "utf8");
-        let expectedAppendedSha256: string | null = null;
-        if (beforeFile?.exists && beforeFile.kind === "file" && beforeFile.size + appendBuffer.length <= MAX_HASH_BYTES) {
-            try {
-                const existing = readFileSync(beforeFile.absolutePath);
-                expectedAppendedSha256 = sha256Hex(Buffer.concat([existing, appendBuffer]));
-            } catch {
-                expectedAppendedSha256 = null;
-            }
-        } else if (!beforeFile?.exists && appendBuffer.length <= MAX_HASH_BYTES) {
-            expectedAppendedSha256 = sha256Hex(appendBuffer);
-        }
+        const existing = target?.snapshot.kind === "missing" ? Buffer.alloc(0) : target?.content;
+        const isBounded = existing && existing.length + appendBuffer.length <= MAX_HASH_BYTES;
+        const expectedAppendedSha256 = isBounded ? sha256Hex(Buffer.concat([existing, appendBuffer])) : null;
         return {
             appendByteLength: appendBuffer.length,
             expectedAppendedSha256,
@@ -681,11 +618,13 @@ export async function snapshotFilesystemMutation(
     const targets = rawTargets.filter((value): value is string => typeof value === "string" && value.trim().length > 0);
     if (targets.length !== rawTargets.length) return null;
 
-    const physicalWorkspace = resolveObservationalPath(workspace);
+    const root = resolveWorkspaceRoot(workspace);
+    const physicalWorkspace = root?.path ?? path.resolve(workspace);
     const repositoryRoot = await resolveRepositoryRoot(physicalWorkspace);
     const repositoryRootDigest = shortDigest(repositoryRoot);
-    const before = targets.map((target) => snapshotSinglePath(physicalWorkspace, repositoryRoot, target));
-    const payloadProof = capturePayloadProof(tool, toolArguments, before[0]);
+    const observed = targets.map((target) => observeTarget(root, repositoryRoot, path.resolve(physicalWorkspace, target)));
+    const before = observed.map(({ snapshot }) => snapshot);
+    const payloadProof = capturePayloadProof(tool, toolArguments, observed[0]);
     const leaseKeys = [
         ...new Set(
             before
@@ -697,11 +636,10 @@ export async function snapshotFilesystemMutation(
     const leaseToken = registerTargetMutationLease(leaseKeys);
     return {
         tool,
-        workspace: physicalWorkspace,
+        root,
         repositoryRoot,
         worktreeId: shortDigest(physicalWorkspace),
         repositoryRootDigest,
-        targets,
         before,
         ...(payloadProof !== null && { payloadProof }),
         fallbackOperationId: randomUUID(),
@@ -1057,7 +995,7 @@ export function confirmFilesystemMutation(
         return [];
     }
     const hasConcurrentOverlap = didReleaseOverlappedTargetLease(snapshot.leaseKeys, snapshot.leaseToken);
-    const after = snapshot.targets.map((target) => snapshotSinglePath(snapshot.workspace, snapshot.repositoryRoot, target));
+    const after = snapshot.before.map(({ absolutePath }) => observeTarget(snapshot.root, snapshot.repositoryRoot, absolutePath).snapshot);
 
     if (snapshot.tool === "create_directory") {
         const beforeDirectory = snapshot.before[0];

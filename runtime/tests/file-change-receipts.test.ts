@@ -1,5 +1,16 @@
 import assert from "node:assert/strict";
-import { linkSync, mkdirSync, mkdtempDisposableSync, readdirSync, realpathSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+    linkSync,
+    mkdirSync,
+    mkdtempDisposableSync,
+    readdirSync,
+    realpathSync,
+    renameSync,
+    symlinkSync,
+    truncateSync,
+    unlinkSync,
+    writeFileSync
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -90,6 +101,56 @@ test("a path that leads out of the workspace is never compared", async () => {
     renameSync(inside, path.join(workspace, "moved"));
     symlinkSync(outside, inside);
     for (const [name, state] of since()) assert.equal(state, "unobserved", name);
+});
+
+test("a workspace that is no longer the directory it was is never compared", async () => {
+    using directory = mkdtempDisposableSync(path.join(tmpdir(), "autodev-file-receipts-root-"));
+    const { root, workspace, open, listed } = fixture(directory.path);
+    const target = path.join(workspace, "file.txt");
+    const outside = path.join(root, "outside");
+    mkdirSync(outside);
+    for (const folder of [workspace, outside]) writeFileSync(path.join(folder, "file.txt"), "same");
+    await open("append_file", { path: target, content: "x" });
+    const since = () => listed()[0]?.paths[0]?.since;
+    assert.equal(since(), "unchanged");
+
+    const original = path.join(root, "original");
+    renameSync(workspace, original);
+    symlinkSync(outside, workspace);
+    assert.equal(since(), "unobserved", "a link in its place");
+    unlinkSync(workspace);
+    renameSync(outside, workspace);
+    assert.equal(since(), "unobserved", "another directory in its place");
+    renameSync(workspace, outside);
+    renameSync(original, workspace);
+    assert.equal(since(), "unchanged", "the same directory again");
+});
+
+test("a file the tools may not read, or too large to read, is never compared", async () => {
+    using directory = mkdtempDisposableSync(path.join(tmpdir(), "autodev-file-receipts-denied-"));
+    const { workspace, open, listed } = fixture(directory.path);
+    const expected = { ".env": "unobserved", ".env.local": "unobserved", ".env.example": "unchanged", "large.bin": "unobserved" };
+    for (const name of Object.keys(expected)) {
+        const file = path.join(workspace, name);
+        writeFileSync(file, "value");
+        if (name === "large.bin") truncateSync(file, 16 * 1024 * 1024 + 1);
+        await open("append_file", { path: file, content: "x" });
+    }
+    const states = listed().flatMap(({ paths }) => paths.map((entry) => [path.basename(entry.path), entry.since]));
+    assert.deepEqual(Object.fromEntries(states), expected);
+});
+
+test("a known outcome removes nothing through a replaced directory", async () => {
+    using directory = mkdtempDisposableSync(path.join(tmpdir(), "autodev-file-receipts-settle-link-"));
+    const { root, workspace, open } = fixture(directory.path);
+    const change = await open("write_file", { path: path.join(workspace, "a.txt"), content: "x" });
+    const receiptRoot = path.join(autodevRunDirectory({ HOME: root }), "file-change-receipts");
+    const [name = ""] = readdirSync(receiptRoot);
+    const elsewhere = path.join(root, "elsewhere");
+    renameSync(path.join(receiptRoot, name), elsewhere);
+    symlinkSync(elsewhere, path.join(receiptRoot, name));
+    change?.settle();
+    assert.equal(readdirSync(elsewhere).length, 1);
 });
 
 test("records are read and removed only in the private directory", async () => {

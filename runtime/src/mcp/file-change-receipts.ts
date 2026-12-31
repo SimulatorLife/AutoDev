@@ -21,8 +21,9 @@ import { isPathWithin } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
 import { autodevRunDirectory } from "../shared/autodev-home.ts";
-import { confinedFileState } from "../shared/confined-file-state.ts";
 import { assertPrivateDirectory, ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
+import { sha256Hex } from "../shared/secure-digest.ts";
+import { observeWorkspacePath, resolveWorkspaceRoot, type WorkspaceRoot } from "../shared/workspace-observation.ts";
 import type { FilesystemMutationSnapshot } from "../telemetry/change-attribution-ledger.ts";
 import type { ChatgptGoalScope } from "./chatgpt-goals.ts";
 
@@ -40,7 +41,16 @@ would have, so a short list is never taken for a complete one.
 const DROPPED_MARKER = "dropped";
 
 const recordedPathSchema = z.strictObject({ path: z.string().min(1), state: z.string().nullable() });
-const receiptSchema = z.strictObject({ tool: z.string().min(1), startedAt: z.iso.datetime(), paths: z.array(recordedPathSchema).min(1) });
+const receiptSchema = z.strictObject({
+    tool: z.string().min(1),
+    startedAt: z.iso.datetime(),
+    /**
+    The physical directory the workspace was. A path is compared only while the
+    workspace is still that directory.
+    */
+    root: z.strictObject({ path: z.string().min(1), identity: z.string().min(1) }),
+    paths: z.array(recordedPathSchema).min(1)
+});
 
 const comparedPathSchema = z.strictObject({ path: z.string(), since: z.enum(["changed", "unchanged", "unobserved"]) });
 
@@ -77,6 +87,20 @@ export interface PendingFileChange {
 
 type StoredReceipt = z.infer<typeof receiptSchema> & { readonly file: string };
 
+/**
+One comparable value for what a path held, or null when that is not known.
+*/
+function comparableState(kind: FilesystemMutationSnapshot["before"][number]["kind"], digest: string | null): string | null {
+    if (kind === "file") return digest && `file:${digest}`;
+    return kind === "missing" || kind === "directory" ? kind : null;
+}
+
+function currentState(root: WorkspaceRoot, target: string): string | null {
+    const observation = observeWorkspacePath(root, target);
+    if (!observation) return null;
+    return comparableState(observation.kind, observation.kind === "file" && observation.content ? sha256Hex(observation.content) : null);
+}
+
 function since(before: string | null, now: string | null): UnconfirmedFileChange["paths"][number]["since"] {
     if (before === null || now === null) return "unobserved";
     return before === now ? "unchanged" : "changed";
@@ -100,6 +124,15 @@ export class FileChangeReceipts {
         return time + RECEIPT_RETENTION_MS > this.#now();
     }
 
+    /**
+    Both directories are ours and neither is a link, so a file named in them is
+    a receipt. Nothing is read, listed or removed otherwise.
+    */
+    #assertOwned(directory: string): void {
+        assertPrivateDirectory(this.#root);
+        assertPrivateDirectory(directory);
+    }
+
     #discardExpiredFile(file: string): void {
         try {
             if (!this.#isRetained(lstatSync(file).mtimeMs)) rmSync(file, { force: true });
@@ -111,7 +144,7 @@ export class FileChangeReceipts {
     #hasDropped(directory: string): boolean {
         const marker = path.join(directory, DROPPED_MARKER);
         try {
-            assertPrivateDirectory(directory);
+            this.#assertOwned(directory);
             if (!existsSync(marker)) return false;
             if (this.#isRetained(Date.parse(privateRead(marker)))) return true;
             rmSync(marker, { force: true });
@@ -124,9 +157,7 @@ export class FileChangeReceipts {
     #read(directory: string): StoredReceipt[] {
         let names: string[];
         try {
-            // A link in place of either directory is never followed.
-            assertPrivateDirectory(this.#root);
-            assertPrivateDirectory(directory);
+            this.#assertOwned(directory);
             names = readdirSync(directory).filter((name) => name.endsWith(RECEIPT_SUFFIX));
         } catch {
             return [];
@@ -161,6 +192,7 @@ export class FileChangeReceipts {
 
     #discardWhenEmpty(directory: string): void {
         try {
+            this.#assertOwned(directory);
             rmdirSync(directory);
         } catch {
             // It still holds receipts, or is already gone.
@@ -174,11 +206,11 @@ export class FileChangeReceipts {
     open(scope: FileChangeScope, snapshot: FilesystemMutationSnapshot): PendingFileChange | null {
         const paths = snapshot.before
             .filter(({ absolutePath }) => isPathWithin(scope.workspace, absolutePath))
-            .map(({ absolutePath }) => ({ path: absolutePath, state: confinedFileState(scope.workspace, absolutePath) }));
-        if (paths.length === 0) return null;
+            .map(({ absolutePath, kind, sha256 }) => ({ path: absolutePath, state: comparableState(kind, sha256) }));
+        if (paths.length === 0 || !snapshot.root) return null;
         const directory = this.#directory(scope);
         const file = path.join(directory, randomUUID() + RECEIPT_SUFFIX);
-        const receipt = { tool: snapshot.tool, startedAt: new Date(this.#now()).toISOString(), paths };
+        const receipt = { tool: snapshot.tool, startedAt: new Date(this.#now()).toISOString(), root: snapshot.root, paths };
         try {
             ensurePrivateDirectory(this.#root);
             if (!existsSync(directory)) this.#sweep();
@@ -194,6 +226,7 @@ export class FileChangeReceipts {
         return {
             settle: () => {
                 try {
+                    this.#assertOwned(directory);
                     rmSync(file, { force: true });
                     this.#discardWhenEmpty(directory);
                 } catch {
@@ -209,11 +242,15 @@ export class FileChangeReceipts {
     */
     unconfirmed(scope: FileChangeScope): FileChangeReport {
         const directory = this.#directory(scope);
-        const compare = (entry: StoredReceipt["paths"][number]) => ({
-            path: entry.path,
-            since: since(entry.state, confinedFileState(scope.workspace, entry.path))
-        });
-        const changes = this.#read(directory).map(({ tool, startedAt, paths }) => ({ tool, startedAt, paths: paths.map(compare) }));
+        const authorized = resolveWorkspaceRoot(scope.workspace);
+        const changes = this.#read(directory).map(({ tool, startedAt, root, paths }) => ({
+            tool,
+            startedAt,
+            paths: paths.map((entry) => ({
+                path: entry.path,
+                since: since(entry.state, authorized?.path === root.path ? currentState(root, entry.path) : null)
+            }))
+        }));
         return {
             ...(changes.length > 0 && { unconfirmedFileChanges: changes }),
             ...(this.#hasDropped(directory) && { hasDroppedFileChanges: true })

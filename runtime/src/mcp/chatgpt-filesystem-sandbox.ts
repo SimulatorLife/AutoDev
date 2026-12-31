@@ -14,6 +14,7 @@ import {
 import { runCommand, runCommandSync } from "@simulatorlife/autodev-data/subprocess";
 import { z } from "zod";
 
+import { ENVIRONMENT_EXAMPLE_PATTERN, ENVIRONMENT_FILE_PATTERN } from "../shared/environment-file-policy.ts";
 import { findRuntimePackageDirectory } from "../shared/executables.ts";
 import { isReadOnlyRole } from "../shared/execution-contract.ts";
 import { resolveSkillRoots } from "../shared/skill-reads.ts";
@@ -431,8 +432,8 @@ function workspaceCodeToolSandboxProfile(options: WorkspaceToolSandboxOptions): 
         "(allow mach-lookup)",
         "(allow file-read*)",
         "(allow file-write* " + writeTargets.join(" ") + ")",
-        String.raw`(deny file-read-data (regex #"/\.env(\.[^/]*)?(/|$)"))`,
-        "(allow file-read-data (require-all " + sandboxSubtree(options.workspace) + String.raw`(regex #"/\.env\.example$")))`,
+        `(deny file-read-data (regex #"${ENVIRONMENT_FILE_PATTERN}"))`,
+        "(allow file-read-data (require-all " + sandboxSubtree(options.workspace) + `(regex #"${ENVIRONMENT_EXAMPLE_PATTERN}")))`,
         ...(options.readableEnvFiles ?? []).map((file) => "(allow file-read-data " + sandboxLiteral(file) + ")"),
         "(deny file-read* " + deniedSecrets.join(" ") + ")"
     ];
@@ -492,8 +493,8 @@ function filesystemSandboxProfile(workspace: string, modules: string, node: stri
             ")",
         // Never expose local .env / .env.* secret files (including via symlinks)
         // through MCP reads; permit only .env.example inside the workspace.
-        String.raw`(deny file-read-data (regex #"/\.env(\.[^/]*)?(/|$)"))`,
-        "(allow file-read-data (require-all " + sandboxSubtree(workspace) + String.raw`(regex #"/\.env\.example$")))`,
+        `(deny file-read-data (regex #"${ENVIRONMENT_FILE_PATTERN}"))`,
+        "(allow file-read-data (require-all " + sandboxSubtree(workspace) + `(regex #"${ENVIRONMENT_EXAMPLE_PATTERN}")))`,
         "(allow file-write-data " + sandboxLiteral("/dev/null") + ")"
     ];
     if (!readOnly) {
@@ -501,8 +502,8 @@ function filesystemSandboxProfile(workspace: string, modules: string, node: stri
         // blocking writes to .env* secret files and anything outside workspace.
         rules.push(
             "(allow file-write* " + sandboxSubtree(workspace) + ")",
-            String.raw`(deny file-write* (regex #"/\.env(\.[^/]*)?(/|$)"))`,
-            "(allow file-write* (require-all " + sandboxSubtree(workspace) + String.raw`(regex #"/\.env\.example$")))`
+            `(deny file-write* (regex #"${ENVIRONMENT_FILE_PATTERN}"))`,
+            "(allow file-write* (require-all " + sandboxSubtree(workspace) + `(regex #"${ENVIRONMENT_EXAMPLE_PATTERN}")))`
         );
     }
     return rules.join("\n");
