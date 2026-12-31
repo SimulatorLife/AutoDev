@@ -7,7 +7,7 @@ import { watch } from "node:fs/promises";
 import { createConnection, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { after, before, describe } from "node:test";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { CallToolResultSchema, CancelTaskResultSchema, CreateTaskResultSchema, ListTasksResultSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -39,7 +39,8 @@ import {
     FIXTURE_SECRET,
     fixtureLocalOrigin,
     fixtureOriginAuthority,
-    fixtureOriginContext
+    fixtureOriginContext,
+    type FixtureProcessAssignment
 } from "./support/commands-service-process-fixture.ts";
 import { externalWorkspacesStorePath } from "./support/external-workspace-store.ts";
 
@@ -248,24 +249,51 @@ test("authenticated Runtime Commands service reuses its scheduler and session ta
 A real native task runs under a separate service process. The frontend may
 disappear before collection without owning either the command or its result.
 */
-test(
-    "[host] Commands service retains real native execution across frontend death and fences service-owner loss",
-    { timeout: 35_000, skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec") },
-    async (t) => {
+describe("[host] Commands service processes", { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec") }, () => {
+    const children = new Map<ChildProcess, Promise<unknown>>();
+    const idle: ChildProcess[] = [];
+
+    async function stopChildren(): Promise<void> {
+        for (const [child, exited] of children) {
+            if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+            await exited;
+        }
+    }
+
+    function nextMessage(child: ChildProcess, signal?: AbortSignal): Promise<unknown[]> {
+        const prematureExit = async (): Promise<never> => {
+            await children.get(child);
+            throw new Error(`Fixture process exited before answering: ${child.exitCode ?? child.signalCode}`);
+        };
+        return Promise.race([once(child, "message", { signal }), prematureExit()]);
+    }
+
+    // Loading four Node processes takes as long as the host needs, so it happens
+    // before the clock below starts. Its limits are about the service alone.
+    before(async () => {
+        for (let count = 0; count < 4; count += 1) {
+            const child = fork(new URL("support/commands-service-process-fixture.ts", import.meta.url), [], {
+                execArgv: [],
+                stdio: ["ignore", "ignore", "inherit", "ipc"]
+            });
+            children.set(child, once(child, "exit"));
+            idle.push(child);
+        }
+        await Promise.all(idle.map((child) => nextMessage(child)));
+    });
+    after(stopChildren);
+
+    test("retains real native execution across frontend death and fences service-owner loss", { timeout: 35_000 }, async (t) => {
         const directory = mkdtempSync(path.join(tmpdir(), "ad-command-process-"));
         const root = realpathSync(directory);
         const socketDirectory = createShortTemporaryDirectory("adcs-", Buffer.byteLength("/commands.sock"));
         const socketPath = path.join(socketDirectory, "commands.sock");
         const scope = createProcessFixtureScope(root);
-        const children = new Map<ChildProcess, Promise<unknown>>();
         const commands = new Map<number, string>();
         const clients = new Set<Client>();
         t.after(async () => {
             await Promise.allSettled(Array.from(clients, (client) => client.close()));
-            for (const [child, exited] of children) {
-                if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-                await exited;
-            }
+            await stopChildren();
             for (const [pid, identity] of commands) {
                 if (isRecordedProcessAlive(pid, identity)) process.kill(pid, "SIGKILL");
             }
@@ -274,40 +302,16 @@ test(
         });
 
         async function startProcess(
-            mode: "service" | "frontend" | "hosted-frontend",
-            {
-                token,
-                submissionId,
-                serviceFence
-            }: {
-                readonly token?: string;
-                readonly submissionId?: string;
-                readonly serviceFence?: { readonly generation: string; readonly catalogueRevision: string };
-            } = {}
+            mode: FixtureProcessAssignment["mode"],
+            options: Pick<FixtureProcessAssignment, "token" | "submissionId" | "serviceFence"> = {}
         ) {
-            const child = fork(
-                new URL("support/commands-service-process-fixture.ts", import.meta.url),
-                [mode, root, socketPath, ...(token ? [token] : []), ...(submissionId ? [submissionId] : [])],
-                {
-                    execArgv: [],
-                    stdio: ["ignore", "ignore", "inherit", "ipc"],
-                    ...(serviceFence && {
-                        env: {
-                            ...process.env,
-                            COMMANDS_FIXTURE_GENERATION: serviceFence.generation,
-                            COMMANDS_FIXTURE_CATALOGUE: serviceFence.catalogueRevision
-                        }
-                    })
-                }
-            );
-            const exited = once(child, "exit");
-            children.set(child, exited);
-            const prematureExit = async (): Promise<never> => {
-                const [code, signal] = await exited;
-                throw new Error(`Fixture ${mode} exited before readiness: ${code ?? signal}`);
-            };
-            const [message] = await Promise.race([once(child, "message", { signal: AbortSignal.timeout(8000) }), prematureExit()]);
-            return { child, message: message as { ready?: boolean; taskId?: string }, exited };
+            const child = idle.pop();
+            assert.ok(child, "a loaded fixture process is waiting");
+            const assignment: FixtureProcessAssignment = { mode, root, socketPath, ...options };
+            const answer = nextMessage(child, AbortSignal.timeout(8000));
+            child.send(assignment);
+            const [message] = await answer;
+            return { child, message: message as { ready?: boolean; taskId?: string }, exited: children.get(child) };
         }
 
         const marker = path.join(scope.workspace, "started");
@@ -542,9 +546,12 @@ test(
         assert.deepEqual(await recoveredPeer.transport.requestHostedRecovery({ operation: "recover", submissionId, commandId: "test" }), recovery);
         // Existing supervisor owns actual cleanup after its broker disappears;
         // the task report intentionally does not infer verified cleanup from
-        // owner death. Allow that independent bounded cleanup to settle.
-        await new Promise((resolve) => setTimeout(resolve, 1500));
-        assert.equal(isRecordedProcessAlive(secondPid, commands.get(secondPid)), false);
+        // owner death. Wait for that independent cleanup itself.
+        assert.equal(
+            await didWaitForProbe({ probe: async () => !isRecordedProcessAlive(secondPid, commands.get(secondPid)), sleep }, 8000),
+            true,
+            "the supervisor stops the orphaned command"
+        );
         assert.deepEqual(pending(), interruptedMutation, "owner loss and receipt reads do not fabricate physical goal settlement");
 
         writeFileSync(path.join(root, "revoked"), "");
@@ -552,8 +559,8 @@ test(
         await recovered.close();
         restored.child.send("close");
         await restored.exited;
-    }
-);
+    });
+});
 
 test("Commands service binds verified origins, refuses stale scope and restricts discovery protocol", { timeout: 15_000 }, async (t) => {
     const directory = mkdtempSync(path.join(tmpdir(), "ad-command-origin-"));

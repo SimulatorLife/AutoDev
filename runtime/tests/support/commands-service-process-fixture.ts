@@ -1,6 +1,7 @@
 /**
 Real process boundaries for the Commands service host fixture.
 */
+import { once } from "node:events";
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 
@@ -129,12 +130,28 @@ export async function sendHostedFixtureTask(transport: CommandsServiceClientTran
     }
 }
 
+/**
+What a loaded fixture process is told to be.
+*/
+export interface FixtureProcessAssignment {
+    readonly mode: "service" | "frontend" | "hosted-frontend";
+    readonly root: string;
+    readonly socketPath: string;
+    readonly token?: string;
+    readonly submissionId?: string;
+    readonly serviceFence?: { readonly generation: string; readonly catalogueRevision: string };
+}
+
+// The process says when its modules are loaded and then waits for its
+// assignment, so a test can time what the service does apart from how long the
+// host takes to start Node.
 if (isEntryPoint(import.meta.url) && process.send) {
-    const [mode, root, socketPath, token, hostedSubmissionId] = process.argv.slice(2);
-    if (!root || !socketPath) throw new Error("Missing fixture scope.");
+    const assigned = once(process, "message") as Promise<[FixtureProcessAssignment]>;
+    process.send({ loaded: true });
+    const [{ mode, root, socketPath, token, submissionId: hostedSubmissionId, serviceFence }] = await assigned;
     if (mode === "service") {
-        const scope = { ...createProcessFixtureScope(root), digest: process.env.COMMANDS_FIXTURE_CATALOGUE ?? FIXTURE_DIGEST };
-        const generation = process.env.COMMANDS_FIXTURE_GENERATION ?? FIXTURE_GENERATION;
+        const scope = { ...createProcessFixtureScope(root), digest: serviceFence?.catalogueRevision ?? FIXTURE_DIGEST };
+        const generation = serviceFence?.generation ?? FIXTURE_GENERATION;
         const service = await startRuntimeCommandsService({
             codexHome: path.join(root, ".codex"),
             originContext: fixtureOriginContext(root, scope.workspace),
@@ -147,7 +164,7 @@ if (isEntryPoint(import.meta.url) && process.send) {
         process.once("message", () => {
             void service.close().finally(() => process.disconnect?.());
         });
-    } else if (mode === "frontend" || mode === "hosted-frontend") {
+    } else {
         if (!token) throw new Error("Missing fixture token.");
         const client = new Client({ name: "commands-service-process-frontend", version: "1.0.0" });
         const transport = new CommandsServiceClientTransport({ socketPath, token });
@@ -168,7 +185,5 @@ if (isEntryPoint(import.meta.url) && process.send) {
         process.once("message", () => {
             void client.close().finally(() => process.disconnect?.());
         });
-    } else {
-        throw new Error("Unknown fixture process mode.");
     }
 }
