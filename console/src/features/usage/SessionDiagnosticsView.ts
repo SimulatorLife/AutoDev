@@ -690,8 +690,25 @@ const TASK_FAILURE_KIND_LABELS: Readonly<Record<TaskFailureKind, string>> = {
     generation_lost: "Router generation lost"
 };
 
+/**
+How long the task ran before its worker's first recorded file change. Records
+that start after the task did may have lost an earlier one, so the time is
+then an upper bound.
+*/
+function firstFileChangeValue(task: DelegatedTaskEvidence, changes: SessionDiagnosticsReport["changeAttribution"]): string {
+    if (!changes || changes.coverage.status === "unavailable") return NOT_OBSERVED_LABEL;
+    const startedMs = Date.parse(task.createdAt);
+    const { firstMutationAt } = changes.direct;
+    const { retainedSince } = changes.coverage;
+    const isStartRetained = retainedSince !== null && Date.parse(retainedSince) <= startedMs;
+    if (firstMutationAt === null) return isStartRetained ? "None recorded" : NOT_OBSERVED_LABEL;
+    const elapsed = formatDurationMs(Math.max(0, Date.parse(firstMutationAt) - startedMs));
+    return isStartRetained ? `After ${elapsed}` : `Within ${elapsed}`;
+}
+
 function renderTaskScopePanel(
     task: DelegatedTaskEvidence,
+    changes: SessionDiagnosticsReport["changeAttribution"],
     state: SessionDiagnosticsViewState,
     workspaces: ObservedProjectCatalog
 ): React.JSX.Element {
@@ -718,6 +735,7 @@ function renderTaskScopePanel(
     const statusValue = task.failureKind
         ? `${task.status.replaceAll("_", " ")} (${TASK_FAILURE_KIND_LABELS[task.failureKind]})`
         : task.status.replaceAll("_", " ");
+    const firstChangeValue = firstFileChangeValue(task, changes);
     const eventsValue = String(task.events.length);
     const startedValue = React.createElement(InstantDisplay, { value: task.createdAt, label: "Started" });
     // The role is a named agent with its own page, and the workspace is a
@@ -760,6 +778,7 @@ function renderTaskScopePanel(
             React.createElement(DetailValue, { label: "Started" }, startedValue),
             React.createElement(DetailValue, { label: "Ended" }, endedValue),
             React.createElement(DetailValue, { label: "Duration" }, durationValue),
+            React.createElement(DetailValue, { label: "First file change" }, firstChangeValue),
             React.createElement(DetailValue, { label: "Lifecycle events" }, eventsValue)
         ),
         sharedNotice
@@ -3669,7 +3688,7 @@ export function SessionDiagnosticsView({
             catalog: observedProjectCatalog,
             identityValue: projectIdentity
         }),
-        task === null || task === undefined ? null : renderTaskScopePanel(task, state, observedProjectCatalog),
+        task === null || task === undefined ? null : renderTaskScopePanel(task, report?.changeAttribution, state, observedProjectCatalog),
         report === null
             ? React.createElement("div")
             : React.createElement(

@@ -9,7 +9,13 @@ record above it and its parent session linked.
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { isSessionDiagnosticsReport, type UsageSessionEvidence, type UsageSessionSpanSummary } from "@simulatorlife/autodev-core";
+import {
+    CHANGE_ATTRIBUTION_REPORT_SCHEMA,
+    emptyChangeAttributionScopeCounts,
+    isSessionDiagnosticsReport,
+    type UsageSessionEvidence,
+    type UsageSessionSpanSummary
+} from "@simulatorlife/autodev-core";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { DIAGNOSTICS_SESSION_ID, sessionDiagnosticsReport } from "../e2e/session-diagnostics-fixture.ts";
@@ -130,27 +136,28 @@ test("a task scope keeps every link inside the task", () => {
     assert.equal(parameters.get("tab"), "threads");
 });
 
+const TASK_STATE: SessionDiagnosticsViewState = {
+    scope: taskDetailScope(TASK_ID, WORKER_SESSION),
+    sessionId: WORKER_SESSION,
+    range: "24H",
+    tab: "overview",
+    spanOffset: 0,
+    spanLimit: 50,
+    spanSort: "desc",
+    eventsOffset: 0,
+    eventsLimit: 50,
+    itemsOffset: 0,
+    itemsLimit: 50,
+    threadId: undefined,
+    failureCategory: undefined
+};
+
 test("the task page is the session page with the task's record and its parent session", () => {
-    const state: SessionDiagnosticsViewState = {
-        scope: taskDetailScope(TASK_ID, WORKER_SESSION),
-        sessionId: WORKER_SESSION,
-        range: "24H",
-        tab: "overview",
-        spanOffset: 0,
-        spanLimit: 50,
-        spanSort: "desc",
-        eventsOffset: 0,
-        eventsLimit: 50,
-        itemsOffset: 0,
-        itemsLimit: 50,
-        threadId: undefined,
-        failureCategory: undefined
-    };
     const base = sessionDiagnosticsReport();
     assert.ok(isSessionDiagnosticsReport(base));
     const markup = renderToStaticMarkup(
         SessionDiagnosticsView({
-            state,
+            state: TASK_STATE,
             report: {
                 ...base,
                 nativeSession: {
@@ -286,4 +293,44 @@ test("the task's scope, id and lineage are stated once, in the task's own record
     // The scope header that repeated them is gone.
     assert.doesNotMatch(markup, />Scope</u);
     assert.doesNotMatch(markup, />Task window</u);
+});
+
+test("the task page says how long the worker took to change its first file, and no more than the records show", () => {
+    const base = sessionDiagnosticsReport();
+    assert.ok(isSessionDiagnosticsReport(base));
+    const counts = emptyChangeAttributionScopeCounts();
+    const shown = (firstMutationAt: string | null, retainedSince: string | null, status: "partial" | "unavailable" = "partial") => {
+        const direct = { ...counts, firstMutationAt };
+        const markup = renderToStaticMarkup(
+            SessionDiagnosticsView({
+                state: TASK_STATE,
+                report: {
+                    ...base,
+                    changeAttribution: {
+                        schema: CHANGE_ATTRIBUTION_REPORT_SCHEMA,
+                        coverage: { status, capturedPaths: [], gaps: [], observedAt: TASK.endedAt, retainedSince, truncated: false },
+                        direct,
+                        inclusive: direct,
+                        delegated: counts,
+                        eventsPage: { items: [], total: 0, offset: 0, limit: 50, hasMore: false }
+                    }
+                },
+                observedProjectCatalog: { readOnly: true, status: "available", projects: [] },
+                diagnosticsFailure: null,
+                spans: null,
+                spansFailure: null,
+                childUsage: null,
+                task: TASK,
+                spanHrefFor: () => "/usage"
+            })
+        );
+        const [, value = ""] = /First file change<\/dt><dd[^>]*>(.*?)<\/dd>/u.exec(markup) ?? [];
+        return value.replaceAll(/<[^>]*>/gu, "");
+    };
+    const [before, after] = ["2026-12-01T00:00:00.000Z", "2026-12-03T12:00:10.000Z"];
+    assert.equal(shown("2026-12-03T12:00:42.000Z", before), "After 42 s");
+    assert.equal(shown("2026-12-03T12:00:42.000Z", after), "Within 42 s", "an earlier change may have been rotated out");
+    assert.equal(shown(null, before), "None recorded");
+    assert.equal(shown(null, after), "–Unknown");
+    assert.equal(shown(null, null, "unavailable"), "–Unknown");
 });

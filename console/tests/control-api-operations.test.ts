@@ -643,6 +643,7 @@ test("diagnostics reads use generated Incur paths and defer defaults to the Runt
             capturedPaths: [],
             gaps: [],
             observedAt: "2026-12-10T12:00:00.000Z",
+            retainedSince: null,
             truncated: false
         },
         direct: emptyChangeAttributionScopeCounts(),

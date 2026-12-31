@@ -37,6 +37,10 @@ import {
 
 const LEDGER_FILENAME = "change-attribution.jsonl";
 const LEDGER_ROTATED_FILENAME = "change-attribution.1.jsonl";
+/**
+For each file. The writer rotates a ledger once it has passed 8 MiB, so a
+rotated one is always a little larger than that.
+*/
 const MAX_LEDGER_READ_BYTES = 16 * 1024 * 1024;
 const MAX_PARSED_RECORDS = 50_000;
 const MAX_BREAKDOWN_ROWS = 64;
@@ -48,10 +52,11 @@ interface LedgerReadResult {
     readonly extraGaps: readonly string[];
 }
 
-function readPrivateLedgerFile(
-    file: string,
-    maxBytes: number
-): { readonly status: "ok" | "missing" | "unreadable"; readonly text: string; readonly truncated: boolean } {
+function readPrivateLedgerFile(file: string): {
+    readonly status: "ok" | "missing" | "unreadable";
+    readonly text: string;
+    readonly truncated: boolean;
+} {
     if (!existsSync(file)) return { status: "missing", text: "", truncated: false };
     let descriptor: number;
     let before: Stats;
@@ -74,8 +79,8 @@ function readPrivateLedgerFile(
             return { status: "unreadable", text: "", truncated: false };
         }
         const raw = readFileSync(descriptor, "utf8");
-        if (Buffer.byteLength(raw, "utf8") > maxBytes) {
-            const slice = raw.slice(-maxBytes);
+        if (Buffer.byteLength(raw, "utf8") > MAX_LEDGER_READ_BYTES) {
+            const slice = raw.slice(-MAX_LEDGER_READ_BYTES);
             const firstNewline = slice.indexOf("\n");
             return {
                 status: "ok",
@@ -152,8 +157,8 @@ function parseLedgerRecords(combinedText: string, isRotatedTruncated: boolean, i
 
 export function readChangeAttributionLedger(codexHome: string): LedgerReadResult {
     const runDirectory = path.join(codexHome, "run");
-    const rotated = readPrivateLedgerFile(path.join(runDirectory, LEDGER_ROTATED_FILENAME), Math.floor(MAX_LEDGER_READ_BYTES / 2));
-    const current = readPrivateLedgerFile(path.join(runDirectory, LEDGER_FILENAME), MAX_LEDGER_READ_BYTES);
+    const rotated = readPrivateLedgerFile(path.join(runDirectory, LEDGER_ROTATED_FILENAME));
+    const current = readPrivateLedgerFile(path.join(runDirectory, LEDGER_FILENAME));
 
     if (current.status === "unreadable" || rotated.status === "unreadable") {
         return unavailableLedger("change_attribution_ledger_unreadable");
@@ -708,6 +713,18 @@ function buildActorBreakdown(aggregation: ScopeAggregation): ChangeAttributionAc
         .slice(0, MAX_BREAKDOWN_ROWS);
 }
 
+/**
+Concurrent calls settle out of order, so the ledger's first line need not be
+its earliest change.
+*/
+function earliestTimestamp(records: readonly { readonly timestamp: string }[]): string | null {
+    let earliest: string | null = null;
+    for (const { timestamp } of records) {
+        if (earliest === null || Date.parse(timestamp) < Date.parse(earliest)) earliest = timestamp;
+    }
+    return earliest;
+}
+
 function aggregateRecords(records: readonly ChangeAttributionLedgerRecord[]): ChangeAttributionScopeCounts {
     if (records.length === 0) return emptyChangeAttributionScopeCounts();
 
@@ -725,6 +742,7 @@ function aggregateRecords(records: readonly ChangeAttributionLedgerRecord[]): Ch
         partialCommits,
         distinctFilesTouched: aggregation.distinctTouched.size,
         mutationEvents: mutations.length,
+        firstMutationAt: earliestTimestamp(mutations),
         filesAdded: aggregation.filesAdded.size,
         filesModified: aggregation.filesModified.size,
         filesDeleted: aggregation.filesDeleted.size,
@@ -823,6 +841,7 @@ export function queryChangeAttribution(query: ChangeAttributionQuery): SessionCh
         capturedPaths: [...CHANGE_ATTRIBUTION_CAPTURED_PATHS],
         gaps,
         observedAt,
+        retainedSince: earliestTimestamp(ledger.records),
         truncated: ledger.truncated
     };
 

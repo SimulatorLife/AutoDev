@@ -65,6 +65,21 @@ test("the attribution reader rejects multiply linked ledgers on every platform",
     }
 });
 
+test("a ledger the writer rotated is read whole", () => {
+    const { codexHome, cleanup } = writeLedger([fileRecord({ eventId: "evt-current", timestamp: "2026-12-08T11:00:00.000Z" })]);
+    try {
+        const oldest = JSON.stringify(fileRecord({ eventId: "evt-oldest" }));
+        const rotated = `${oldest}\n${"\n".repeat(8 * 1024 * 1024)}`;
+        writeFileSync(path.join(codexHome, "run", "change-attribution.1.jsonl"), rotated, { mode: 0o600 });
+        const { coverage, inclusive } = queryChangeAttribution({ codexHome });
+        assert.equal(coverage.truncated, false);
+        assert.equal(coverage.retainedSince, "2026-12-08T10:00:00.000Z");
+        assert.equal(inclusive.mutationEvents, 2);
+    } finally {
+        cleanup();
+    }
+});
+
 test("the attribution reader rejects a group-readable POSIX ledger", { skip: process.platform === "win32" }, () => {
     const { codexHome, cleanup } = writeLedger([fileRecord({})]);
     try {
@@ -186,13 +201,6 @@ test("queryChangeAttribution deduplicates direct vs delegated renames and pagina
 test("queryChangeAttribution taskWindow excludes records belonging to other tasks on a shared worker session", () => {
     const { codexHome, cleanup } = writeLedger([
         fileRecord({
-            eventId: "evt-own-task",
-            timestamp: "2026-12-08T10:01:00.000Z",
-            sessionId: "worker-shared",
-            taskId: "task-target-1",
-            path: "src/target.ts"
-        }),
-        fileRecord({
             eventId: "evt-other-task",
             timestamp: "2026-12-08T10:02:00.000Z",
             sessionId: "worker-shared",
@@ -205,6 +213,13 @@ test("queryChangeAttribution taskWindow excludes records belonging to other task
             sessionId: "worker-shared",
             taskId: null,
             path: "src/untagged.ts"
+        }),
+        fileRecord({
+            eventId: "evt-own-task",
+            timestamp: "2026-12-08T10:01:00.000Z",
+            sessionId: "worker-shared",
+            taskId: "task-target-1",
+            path: "src/target.ts"
         })
     ]);
     try {
@@ -219,6 +234,8 @@ test("queryChangeAttribution taskWindow excludes records belonging to other task
         });
         const eventIds = report.eventsPage.items.map((item) => item.eventId);
         assert.deepEqual(eventIds, ["evt-untagged-in-window", "evt-own-task"]);
+        assert.equal(report.direct.firstMutationAt, "2026-12-08T10:01:00.000Z", "written last, and still the task's first change");
+        assert.equal(report.coverage.retainedSince, "2026-12-08T10:01:00.000Z");
         assert.equal(report.inclusive.distinctFilesTouched, 2);
     } finally {
         cleanup();

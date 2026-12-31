@@ -8148,6 +8148,7 @@ export interface operations {
                                     Format: date-time
                                     */
                                     observedAt: string;
+                                    retainedSince: string | null;
                                     truncated: boolean;
                                 };
                                 direct: {
@@ -8155,6 +8156,7 @@ export interface operations {
                                     partialCommits: number;
                                     distinctFilesTouched: number;
                                     mutationEvents: number;
+                                    firstMutationAt: string | null;
                                     filesAdded: number;
                                     filesModified: number;
                                     filesDeleted: number;
@@ -8199,6 +8201,7 @@ export interface operations {
                                     partialCommits: number;
                                     distinctFilesTouched: number;
                                     mutationEvents: number;
+                                    firstMutationAt: string | null;
                                     filesAdded: number;
                                     filesModified: number;
                                     filesDeleted: number;
@@ -8243,6 +8246,7 @@ export interface operations {
                                     partialCommits: number;
                                     distinctFilesTouched: number;
                                     mutationEvents: number;
+                                    firstMutationAt: string | null;
                                     filesAdded: number;
                                     filesModified: number;
                                     filesDeleted: number;
@@ -9935,6 +9939,7 @@ export interface operations {
                                 Format: date-time
                                 */
                                 observedAt: string;
+                                retainedSince: string | null;
                                 truncated: boolean;
                             };
                             direct: {
@@ -9942,6 +9947,7 @@ export interface operations {
                                 partialCommits: number;
                                 distinctFilesTouched: number;
                                 mutationEvents: number;
+                                firstMutationAt: string | null;
                                 filesAdded: number;
                                 filesModified: number;
                                 filesDeleted: number;
@@ -9986,6 +9992,7 @@ export interface operations {
                                 partialCommits: number;
                                 distinctFilesTouched: number;
                                 mutationEvents: number;
+                                firstMutationAt: string | null;
                                 filesAdded: number;
                                 filesModified: number;
                                 filesDeleted: number;
@@ -10030,6 +10037,7 @@ export interface operations {
                                 partialCommits: number;
                                 distinctFilesTouched: number;
                                 mutationEvents: number;
+                                firstMutationAt: string | null;
                                 filesAdded: number;
                                 filesModified: number;
                                 filesDeleted: number;

@@ -224,6 +224,10 @@ export const changeAttributionScopeCountsSchema = z
         partialCommits: nonNegativeIntSchema,
         distinctFilesTouched: nonNegativeIntSchema,
         mutationEvents: nonNegativeIntSchema,
+        /**
+        The earliest file change in the scope; null when none is recorded.
+        */
+        firstMutationAt: z.string().datetime().nullable(),
         filesAdded: nonNegativeIntSchema,
         filesModified: nonNegativeIntSchema,
         filesDeleted: nonNegativeIntSchema,
@@ -246,6 +250,10 @@ export const changeAttributionCoverageSchema = z
         capturedPaths: z.array(z.string()),
         gaps: z.array(z.string()),
         observedAt: z.string().datetime(),
+        /**
+        The oldest change still kept. Earlier ones may have been rotated out.
+        */
+        retainedSince: z.string().datetime().nullable(),
         truncated: z.boolean()
     })
     .strict();
@@ -322,6 +330,7 @@ export function emptyChangeAttributionScopeCounts(): ChangeAttributionScopeCount
         partialCommits: 0,
         distinctFilesTouched: 0,
         mutationEvents: 0,
+        firstMutationAt: null,
         filesAdded: 0,
         filesModified: 0,
         filesDeleted: 0,

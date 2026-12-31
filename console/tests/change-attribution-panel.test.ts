@@ -24,6 +24,7 @@ function sampleReport(overrides?: Partial<SessionChangeAttributionReport>): Sess
             capturedPaths: ["mcp_filesystem (edit_file)", "mcp_commands (git_commit)"],
             gaps: ["direct_shell_outside_mcp_gateway"],
             observedAt: "2026-12-08T12:00:00.000Z",
+            retainedSince: null,
             truncated: false
         },
         direct: {
