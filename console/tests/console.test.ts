@@ -7606,7 +7606,7 @@ test("EvaluationsView keeps missing verdicts unobserved", () => {
     });
     assert.match(markup, /data-evaluation-pass-rate-observed="false"/);
     // A result without a verdict is its own category, named as one.
-    assert.match(markup, /quality: 0\.99 · No verdict/);
+    assert.match(markup, />1 no verdict<\/span><span[^>]*>quality 0\.99</u);
     // Assert on the badge, not the word. The filter bar offers "Failed" as a
     // selectable outcome, so the string alone can no longer distinguish "this run
     // failed" from "the operator may filter to failed runs". `data-status` is the
@@ -9685,7 +9685,7 @@ test("an evaluation with no metrics reads as unobserved, not as an empty cell", 
     });
     const historyRow = markup.slice(markup.indexOf('data-evaluation-result-id="eval-no-metrics"'));
     assert.match(historyRow, /Not observed/);
-    assert.equal(historyRow.includes("data-evaluation-metric="), false);
+    assert.equal(historyRow.includes("data-evaluation-metrics="), false);
 });
 
 test("the pass-rate denominator counts only supplied verdicts", () => {
@@ -10350,41 +10350,48 @@ test("EvaluationsView renders metrics, pass rate, and outcome badges when evalua
     assert.match(markup, /100%/);
     assert.match(markup, /orchestrator/);
     assert.match(markup, /gpt-5\.6-terra/);
-    assert.match(markup, /relevance: 0\.95/);
+    assert.match(markup, />1 passed<\/span><span[^>]*>relevance 0\.95</u);
     assert.match(markup, /Passed/);
 });
 
-test("the metric chips wrap between items instead of clipping each to its prefix", () => {
-    // Live rows carry two metrics whose names share a prefix -- `tool_calls` and
-    // `tool_failures`. In a `flex` row that cannot wrap, both chips were clipped
-    // inside their own boxes and rendered as `to…` and `to…`: two readings that
-    // were the same reading twice, which is worse than either one being cut.
-    //
-    // Wrapping is the fix the target state asks for directly ("discrete cell
-    // content ... wraps between items, never mid-token"), and it is also what
-    // makes the column's width budget legible, since the budget now has to fit
-    // one chip rather than half of two.
-    const markup = renderEvaluations({
-        evaluations: [
-            {
-                id: "eval-two-metrics",
-                agentRole: "orchestrator",
-                model: "gemini-3.8-flash-high",
-                metrics: [
-                    { name: "tool_calls", value: 14, pass: true },
-                    { name: "tool_failures", value: 4, pass: false }
-                ],
-                passed: false,
-                timestamp: "2026-10-05T09:48:00.000Z"
-            }
-        ]
-    });
+test("a history row counts metric verdicts in words and names the failures first", () => {
+    const passing = Array.from({ length: 6 }, (_, index) => ({ name: `check_${index}`, value: index, pass: true }));
+    const render = (
+        metrics: ReadonlyArray<{ readonly name: string; readonly value: number; readonly pass: boolean | null }>,
+        selection?: string
+    ): string =>
+        renderEvaluations({
+            evaluations: [
+                {
+                    id: "eval-metrics",
+                    agentRole: "orchestrator",
+                    model: "gemini-3.8-flash-high",
+                    metrics,
+                    passed: false,
+                    timestamp: "2026-10-05T09:48:00.000Z"
+                }
+            ],
+            ...(selection !== undefined && { selection })
+        });
 
-    assert.match(markup, /flex flex-wrap/, "metric chips must be able to wrap");
-    // Each metric keeps its own full text, so a clipped chip is still told apart
-    // from its neighbour by the name rather than by position.
-    assert.match(markup, /tool_calls: 14 · Passed/);
-    assert.match(markup, /tool_failures: 4 · Failed/);
+    const mixed = [
+        ...passing,
+        { name: "tool_failures", value: 4, pass: false },
+        { name: "an_exceptionally_long_metric_name_without_any_break", value: 0, pass: false },
+        { name: "latency", value: 12, pass: false },
+        { name: "tone", value: 0.5, pass: null }
+    ];
+    const history = render(mixed);
+    assert.match(history, />3 failed, 6 passed, 1 no verdict</u);
+    // A zero is a value, and what is left out is counted rather than dropped.
+    assert.match(history, />Failed: tool_failures 4, an_exceptionally_long_metric_name_without_any_break 0, and 1 more</u);
+    assert.doesNotMatch(history, /check_0/u);
+
+    assert.match(render(passing), />6 passed<\/span><span[^>]*>check_0 0, check_1 1, and 4 more</u);
+
+    // The run's own detail is where every metric is read.
+    const detail = render(mixed, "eval-metrics");
+    for (const { name } of mixed) assert.ok(detail.includes(`>${name}<`), `${name} is listed in the detail`);
 });
 
 const PROVIDERS_FIXTURE: ControlApiProvidersResponse = {

@@ -28,7 +28,6 @@ import {
     type StatusBadgeVariant,
     TraceStatus
 } from "../../components/status/StatusBadge.ts";
-import { Tag } from "../../components/status/Tag.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { TabNav } from "../../components/tabs/Tabs.ts";
 import { namedAfterVisible } from "../../components/ui/accessible-name.ts";
@@ -43,7 +42,6 @@ import {
     MUTED_TEXT_CLASS,
     SECTION_LABEL_CLASS
 } from "../../components/ui/text-classes.ts";
-import { ERROR_TONE_CLASS, NEUTRAL_TONE_CLASS, SUCCESS_TONE_CLASS } from "../../components/ui/tones.ts";
 import { agentDetailHref } from "../../lib/routes.ts";
 import {
     clampEvaluationsPage,
@@ -207,64 +205,50 @@ function outcomeBadge(evaluation: EvaluationResult): React.JSX.Element {
     return React.createElement(StatusBadge, { status, label });
 }
 
+const LISTED_METRICS = 2;
+
 /**
-A metric's own verdict, which is not the evaluation's outcome.
+How many metrics reached each verdict, in words, failures first. A verdict no
+metric reached is left out.
 */
-function metricVerdict(metric: EvaluationMetric): {
-    readonly label: string;
-    readonly tone: string;
-} {
-    return {
-        label: verdictOf(metric.pass).label,
-        tone: metric.pass === true ? SUCCESS_TONE_CLASS : metric.pass === false ? ERROR_TONE_CLASS : NEUTRAL_TONE_CLASS
-    };
+function metricVerdictSummary(metrics: readonly EvaluationMetric[]): string {
+    const tally = (pass: boolean | null): number => metrics.filter((metric) => (metric.pass ?? null) === pass).length;
+    const counts: ReadonlyArray<readonly [number, string]> = [
+        [tally(false), "failed"],
+        [tally(true), "passed"],
+        [tally(null), "no verdict"]
+    ];
+    return counts
+        .filter(([count]) => count > 0)
+        .map(([count, verdict]) => `${count} ${verdict}`)
+        .join(", ");
 }
 
 /**
-One metric as a chip.
-
-`wrap` rather than the default truncation, because the chip carries three
-separate facts -- the measurement's name, its value, and its verdict -- and
-the verdict is what says whether this particular measurement passed. Cut at
-`tool_failures: 4 · Fai…`, the chip stops being a reading and becomes a
-measurement whose result is unknown, which is the one thing the target state
-forbids inferring. Wrapping keeps all three.
-*/
-function metricChip(metric: EvaluationMetric): React.JSX.Element {
-    const verdict = metricVerdict(metric);
-    return React.createElement(Tag, {
-        className: `font-mono ${verdict.tone}`,
-        children: `${metric.name}: ${metric.value} · ${verdict.label}`,
-        dataAttributes: { "data-evaluation-metric": metric.name }
-    });
-}
-
-/**
-The metric list inside a history row.
-
-An evaluation with no metrics renders the same Not observed badge every other
-unobserved verdict does, rather than an empty cell. The empty cell and the
-missing measurement are different answers, and a blank box is indistinguishable
-from a row that failed to render.
+The metrics inside a history row: how many reached each verdict, then the ones
+worth reading first by name and value. Failures are named before anything
+else; the run's own detail lists every metric.
 */
 function metricCell(evaluation: EvaluationResult): React.JSX.Element {
-    if (evaluation.metrics.length === 0) {
+    const { metrics } = evaluation;
+    if (metrics.length === 0) {
         return React.createElement(StatusBadge, {
             status: NOT_OBSERVED_STATUS,
             label: NOT_OBSERVED_LABEL,
             title: "This evaluation reported no metrics, so none were observed."
         });
     }
+    const failed = metrics.filter((metric) => metric.pass === false);
+    const candidates = failed.length > 0 ? failed : metrics;
+    const listed = candidates.slice(0, LISTED_METRICS).map((metric) => `${metric.name} ${metric.value}`);
+    const unlisted = candidates.length - listed.length;
+    const isMixed = failed.length > 0 && failed.length < metrics.length;
+    const names = `${isMixed ? "Failed: " : ""}${listed.join(", ")}${unlisted > 0 ? `, and ${unlisted} more` : ""}`;
     return React.createElement(
         "div",
-        { className: "flex flex-wrap gap-2" },
-        ...evaluation.metrics.map((metric) =>
-            // The item needs its own `max-w-full`, not just the chip's. A flex item is
-            // sized to max-content, so the chip's `max-w-full` would resolve against a
-            // wrapper already as wide as the chip and constrain nothing -- the longest
-            // metric would then paint past the cell instead of wrapping in it.
-            React.createElement("span", { key: metric.name, className: "min-w-0 max-w-full" }, metricChip(metric))
-        )
+        { className: "flex min-w-0 flex-col gap-0.5 text-xs", "data-evaluation-metrics": String(metrics.length) },
+        React.createElement("span", { className: failed.length > 0 ? "font-medium text-error" : "text-fg" }, metricVerdictSummary(metrics)),
+        React.createElement("span", { className: `wrap-anywhere ${MUTED_TEXT_CLASS}` }, names)
     );
 }
 
@@ -1490,10 +1474,8 @@ export function EvaluationsView({
             header: "Metrics",
             cell: ({ row }) => metricCell(row.original),
             meta: {
-                // The widest column, and deliberately so. The metric list is the reason
-                // the row exists, and every chip carries its own verdict; a budget that
-                // fits half a chip reports two halves of one reading rather than one
-                // reading. It wraps between chips rather than between characters.
+                // Wide enough for a verdict count on one line and a metric name with
+                // its value on the next.
                 weight: 200,
                 align: "tokens"
             }
