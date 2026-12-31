@@ -1009,15 +1009,15 @@ process.on("SIGTERM", () => server.close(() => process.exit(0)));
 
         // The drained service exits by itself and another takes its port while the drain is being confirmed.
         let isReplaced = false;
-    const [, raced] = await restart(service.child.pid!, async () => {
-        if (isReplaced) return;
-        isReplaced = true;
-        const exited = once(service.child, "exit");
-        service.child.kill("SIGTERM");
-        await exited;
-        owner = await start(service.port);
-    });
-    assert.match(raced, /not verifiably the only process on its port; preserving it/u);
+        const [, raced] = await restart(service.child.pid!, async () => {
+            if (isReplaced) return;
+            isReplaced = true;
+            const exited = once(service.child, "exit");
+            service.child.kill("SIGTERM");
+            await exited;
+            owner = await start(service.port);
+        });
+        assert.match(raced, /not verifiably the only process on its port; preserving it/u);
         assert.deepEqual(signalled, []);
         assert.deepEqual(observeTcpListeners(owner.port), observed([owner.child.pid!]), "the replacement keeps serving");
 
