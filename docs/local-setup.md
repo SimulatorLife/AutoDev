@@ -1448,6 +1448,17 @@ active provider work or enrolled goal continuation. Qualify the new release
 with normal operator-authorized sessions before retiring the old installed
 generation.
 
+The OpenCLI proxy has its own authenticated, replay-safe maintenance v2 contract.
+Status observes the exact service incarnation and its current open-cycle
+challenge without acquiring a lease. A conditional drain closes fresh admission
+only with zero observed browser work and the matching challenge/caller nonce;
+existing result lookup and settlement remain available. A release, lease expiry,
+or its definite pre-admission refusal spends that challenge, so a delayed request or
+confirmation cannot reacquire it. Replacing the process requires the exact live
+incarnation's unexpired proof, not a PID or health response alone. An older or
+unverifiable proxy remains running until safely coordinated maintenance; a lost
+reply cannot authorize a restart or replay of browser work.
+
 Every normal install also reconciles the shared MCP gateway service
 (`com.codex.autodev-mcp-gateway`, Supergateway plus the backend pool on
 `127.0.0.1:3312`, one authenticated ChatGPT surface at `/chatgpt/mcp` that

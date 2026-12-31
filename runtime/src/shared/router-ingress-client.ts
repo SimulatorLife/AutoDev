@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import { errorMessage } from "./error-message.ts";
 import type { HostPressureReading } from "./host-pressure/host-pressure-monitor.ts";
+import { remainingMaintenanceLeaseMs } from "./maintenance-challenge.ts";
 import type { XacpxOperatorRecoveryRequest } from "./xacpx-recovery-contract.ts";
 
 /** Default managed Router lifecycle budgets. The outer launchd job must
@@ -313,9 +314,7 @@ export async function requestIngressMaintenance(
     } else if (!isSameChallenge || status.data.state === "open") {
         throw new Error("Router ingress maintenance acknowledgement does not match the requested challenge.");
     }
-    // Subtract the whole observed round trip conservatively; a delayed response
-    // must never extend the server's lease in the installer's local view.
-    const expiresInMs = status.data.expiresInMs === null ? null : Math.max(0, status.data.expiresInMs - Math.ceil(performance.now() - startedAt));
+    const expiresInMs = remainingMaintenanceLeaseMs(status.data.expiresInMs, startedAt);
     if (status.data.state === "committed" && ((expiresInMs ?? 0) <= 0 || status.data.blockers.length > 0)) {
         throw new Error("Router ingress maintenance committed acknowledgement is no longer verified.");
     }

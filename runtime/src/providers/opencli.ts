@@ -49,12 +49,7 @@ import {
     createOpencliBridgeReadiness,
     type OpencliBrowserBridgeReadiness
 } from "../shared/opencli-bridge-readiness.ts";
-import {
-    OPENCLI_MAINTENANCE_LEASE_MS,
-    OPENCLI_MAINTENANCE_PREFIX,
-    opencliMaintenanceRequestSchema,
-    type OpencliMaintenanceStatus
-} from "../shared/opencli-maintenance.ts";
+import { OPENCLI_MAINTENANCE_PREFIX, OPENCLI_MAINTENANCE_STATUS_PATH, opencliMaintenanceRequestSchema } from "../shared/opencli-maintenance.ts";
 import {
     OPENCLI_SETTLEMENT_REASONS,
     type OpencliExecutionRecord,
@@ -63,6 +58,7 @@ import {
     type OpencliSettlementReason,
     sanitizeOpencliDiagnostic
 } from "./opencli-executions.ts";
+import { OpencliMaintenanceOwner } from "./opencli-maintenance-owner.ts";
 import { classifyOpencliFailure } from "./opencli-readiness.ts";
 import {
     executeOpencliRoleTurn,
@@ -550,7 +546,11 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
     const modelLists = new Map<OpencliSite, { at: number; models: readonly string[] | null }>();
     const modelRefreshes = new Map<OpencliSite, Promise<SiteObservation>>();
     const discoveryShutdown = new AbortController();
-    let drain: { readonly nonce: string; readonly expiry: NodeJS.Timeout } | null = null;
+    const maintenance = new OpencliMaintenanceOwner(() => {
+        const liveCommands = options.liveCommands?.() ?? 0;
+        if (!Number.isSafeInteger(liveCommands) || liveCommands < 0) throw new Error("OpenCLI command ownership observation unavailable.");
+        return Math.max(activeExecutions.size + modelRefreshes.size, liveCommands);
+    });
 
     function isAuthorizedRoleRequest(request: IncomingMessage): boolean {
         return (
@@ -619,7 +619,10 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
             await handleExecutionRoute(request, response, url);
             return;
         }
-        if (url.pathname.startsWith(OPENCLI_MAINTENANCE_PREFIX) && request.method === "POST") {
+        if (
+            (url.pathname.startsWith(OPENCLI_MAINTENANCE_PREFIX) && request.method === "POST") ||
+            (url.pathname === OPENCLI_MAINTENANCE_STATUS_PATH && request.method === "GET")
+        ) {
             await handleMaintenance(request, response, url.pathname.slice(OPENCLI_MAINTENANCE_PREFIX.length));
             return;
         }
@@ -637,7 +640,7 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
                 sendJson(response, 401, { error: { message: "Model refresh is not authorized." } });
                 return;
             }
-            if (isOperatorRequested && drain) {
+            if (isOperatorRequested && maintenance.isAdmissionClosed()) {
                 sendJson(response, 503, { error: { code: SERVICE_DRAINING, message: DRAINING_MESSAGE } });
                 return;
             }
@@ -649,26 +652,19 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
         });
     }
 
-    function reopen(): void {
-        if (drain) clearTimeout(drain.expiry);
-        drain = null;
-    }
-
-    function maintenanceStatus(): OpencliMaintenanceStatus {
-        return {
-            pid: process.pid,
-            drainedFor: drain?.nonce ?? null,
-            activeWork: Math.max(activeExecutions.size + modelRefreshes.size, options.liveCommands?.() ?? 0)
-        };
-    }
-
     /**
-  Close admission only when nothing is running. The count and the closure are
-  one synchronous step, so no turn can start between them.
+  Authenticate both observations and exact owner mutations. Status does not
+  expose another caller's nonce or acquire admission by itself.
   */
     async function handleMaintenance(request: IncomingMessage, response: ServerResponse, action: string): Promise<void> {
         if (!isAuthorizedRoleRequest(request)) {
             sendJson(response, 401, { error: { message: "OpenCLI maintenance is not authorized." } });
+            return;
+        }
+        if (action === "status" && request.method === "GET") {
+            const status = maintenance.status();
+            if (status) sendJson(response, 200, status);
+            else sendJson(response, 503, { error: { message: "OpenCLI maintenance owner evidence is unavailable." } });
             return;
         }
         const parsed = opencliMaintenanceRequestSchema.safeParse(await readJsonBody(request, response));
@@ -677,15 +673,9 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
             sendJson(response, 400, { error: { message: "Invalid OpenCLI maintenance request." } });
             return;
         }
-        const { nonce } = parsed.data;
-        const isHolder = drain?.nonce === nonce;
-        if (action === "release") {
-            if (isHolder) reopen();
-        } else if (isHolder || (!drain && maintenanceStatus().activeWork === 0)) {
-            reopen();
-            drain = { nonce, expiry: setTimeout(reopen, OPENCLI_MAINTENANCE_LEASE_MS).unref() };
-        }
-        sendJson(response, 200, maintenanceStatus());
+        const status = action === "release" ? maintenance.release(parsed.data) : maintenance.drain(parsed.data);
+        if (status) sendJson(response, 200, status);
+        else sendJson(response, 409, { error: { message: "OpenCLI maintenance claim was refused or owner evidence is unavailable." } });
     }
 
     /**
@@ -849,7 +839,7 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
         }
         const executionId = task.executionId ?? randomUUID();
         // An execution this service already admitted is still answered.
-        if (drain && !executionStore.get(executionId)) {
+        if (maintenance.isAdmissionClosed() && !executionStore.get(executionId)) {
             sendRoleTurnFailure(response, {
                 status: 503,
                 message: DRAINING_MESSAGE,
@@ -1175,7 +1165,7 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
     }
 
     async function close(): Promise<void> {
-        if (drain) clearTimeout(drain.expiry);
+        maintenance.stop();
         discoveryShutdown.abort();
         const pending: Promise<void>[] = Array.from(modelRefreshes.values(), async (refresh) => {
             try {

@@ -29,7 +29,7 @@ import {
 } from "@simulatorlife/autodev-runtime/shared/router-ingress-client";
 import { SERVICE_TEMPORARY_FAILURE_EXIT_CODE } from "@simulatorlife/autodev-runtime/shared/service-lifecycle";
 
-import { requestOpencliMaintenance } from "../shared/opencli-maintenance.ts";
+import { queryOpencliMaintenance, requestOpencliMaintenance } from "../shared/opencli-maintenance.ts";
 import {
     type Observation,
     observeProcessCommandLine,
@@ -381,7 +381,10 @@ export function createDefaultServiceRestartDependencies(
             const token = readEnvironmentFileValue(path.join(restartOptions.codexHome, ".env"), BRIDGE_ROUTER_AUTH_VARIABLES.opencli);
             if (!token) return Promise.resolve({ refusal: "the OpenCLI service credential is unavailable" });
             const baseUrl = `http://127.0.0.1:${SERVICE_PORTS[LABEL_OPENCLI_PROXY]}`;
-            return drainOpencliProxy((action, nonce) => requestOpencliMaintenance(baseUrl, token, action, nonce));
+            return drainOpencliProxy({
+                query: () => queryOpencliMaintenance(baseUrl, token),
+                request: (action, claim) => requestOpencliMaintenance(baseUrl, token, action, claim)
+            });
         },
         tryActivateRouterGeneration: async (restartOptions) => {
             const controlSocket = ingressControlSocketPath(restartOptions.codexHome);

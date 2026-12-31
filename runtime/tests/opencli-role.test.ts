@@ -26,7 +26,7 @@ import {
 import { isOpencliModelSelectionRefusal, OpencliCommandError, parseOpencliOutput } from "../src/providers/opencli-turn.ts";
 import { type ChatgptConversationRoleBinding, roleBindingPrompt } from "../src/shared/chatgpt-conversation-roles.ts";
 import type { OpencliBrowserBridgeReadiness } from "../src/shared/opencli-bridge-readiness.ts";
-import { requestOpencliMaintenance } from "../src/shared/opencli-maintenance.ts";
+import { type OpencliMaintenanceClaim, queryOpencliMaintenance, requestOpencliMaintenance } from "../src/shared/opencli-maintenance.ts";
 import { providerPhasesFromResponse } from "../src/telemetry/provider-phases.ts";
 import { installControlApiCredential } from "./support/control-api-harness.ts";
 
@@ -929,7 +929,14 @@ test("maintenance closes admission only while no browser work runs, and reopens 
     });
     const { port } = server.address() as AddressInfo;
     const baseUrl = `http://127.0.0.1:${port}`;
-    const maintain = (action: "drain" | "release", nonce: string) => requestOpencliMaintenance(baseUrl, token, action, nonce);
+    const query = () => queryOpencliMaintenance(baseUrl, token);
+    const maintain = (action: "drain" | "release", claim: OpencliMaintenanceClaim) => requestOpencliMaintenance(baseUrl, token, action, claim);
+    const control = { query, request: maintain };
+    const newClaim = async (): Promise<OpencliMaintenanceClaim> => {
+        const status = await query();
+        assert.ok(status);
+        return { incarnation: status.incarnation.id, challenge: status.challenge, nonce: randomUUID() };
+    };
     const { site: _site, repository: _repository, ...wireTask } = task;
     const runTurn = async (executionId: string): Promise<{ status: number; body: Record<string, unknown> }> => {
         const response = await fetch(`${baseUrl}${OPENCLI_ROLE_TURN_PATH}`, {
@@ -939,29 +946,32 @@ test("maintenance closes admission only while no browser work runs, and reopens 
         });
         return { status: response.status, body: (await response.json()) as Record<string, unknown> };
     };
-    const nonce = randomUUID();
+    const claim = await newClaim();
 
-    assert.equal(await requestOpencliMaintenance(baseUrl, "wrong", "drain", nonce), null, "an unauthenticated caller learns and changes nothing");
+    assert.equal(await queryOpencliMaintenance(baseUrl, "wrong"), null);
+    assert.equal(await requestOpencliMaintenance(baseUrl, "wrong", "drain", claim), null, "an unauthenticated caller learns and changes nothing");
 
     const finishedId = randomUUID();
     const running = runTurn(finishedId);
     await started.promise;
-    const busy = await maintain("drain", nonce);
+    const busy = await maintain("drain", claim);
     assert.deepEqual([busy?.drainedFor, busy?.activeWork], [null, 1]);
-    assert.match(JSON.stringify(await drainOpencliProxy(maintain)), /1 browser operation\(s\) are running/u);
+    assert.match(JSON.stringify(await drainOpencliProxy(control)), /1 browser operation\(s\) are running/u);
     answer.resolve();
     assert.equal((await running).status, 200, "a refused drain leaves the running turn alone");
 
+    assert.equal(await maintain("drain", claim), null, "a refused busy claim cannot acquire a later idle service");
     liveCommands = 1;
-    assert.equal((await maintain("drain", nonce))?.drainedFor, null, "a command that outlived its turn still counts");
+    const commandClaim = await newClaim();
+    assert.equal((await maintain("drain", commandClaim))?.drainedFor, null, "a command that outlived its turn still counts");
     liveCommands = 0;
 
-    const outcome = await drainOpencliProxy(maintain);
+    const outcome = await drainOpencliProxy(control);
     assert.ok("lease" in outcome);
     assert.equal(outcome.lease.pid, process.pid);
     assert.equal(await outcome.lease.confirm(), true);
-    assert.match(JSON.stringify(await drainOpencliProxy(maintain)), /another maintenance drain is in progress/u);
-    await maintain("release", nonce);
+    assert.match(JSON.stringify(await drainOpencliProxy(control)), /another maintenance drain is in progress/u);
+    await maintain("release", commandClaim);
     assert.equal(await outcome.lease.confirm(), true, "only the holder can release");
 
     const refusedId = randomUUID();
@@ -971,5 +981,6 @@ test("maintenance closes admission only while no browser work runs, and reopens 
     assert.equal((await runTurn(finishedId)).status, 200, "a recorded result stays readable");
 
     await outcome.lease.release();
+    assert.equal(await outcome.lease.confirm(), false, "a released caller lease cannot reacquire admission");
     assert.equal((await runTurn(refusedId)).status, 200, "the refused turn was never admitted, so it can still run");
 });

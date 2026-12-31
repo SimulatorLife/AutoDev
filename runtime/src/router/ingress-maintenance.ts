@@ -9,6 +9,7 @@ Nothing here stops a process: a committed answer is permission, not an effect.
 */
 import { randomUUID } from "node:crypto";
 
+import { MaintenanceChallenge } from "../shared/maintenance-challenge.ts";
 import {
     INGRESS_MAINTENANCE_PROTOCOL_VERSION,
     type IngressIncarnation,
@@ -74,10 +75,7 @@ interface Transaction {
 export class IngressMaintenance {
     private readonly owners: IngressMaintenanceOwners;
     private transaction: Transaction | null = null;
-    // One open-cycle challenge, plus only the latest exact release receipt.
-    // Every older cycle is rejected without retaining an unbounded nonce set.
-    private challenge = randomUUID();
-    private lastEnded: Pick<Transaction, "challenge" | "nonce"> | null = null;
+    private readonly challenge = new MaintenanceChallenge();
     private isStopped = false;
 
     readonly incarnation: IngressIncarnation = { id: randomUUID(), pid: process.pid };
@@ -178,14 +176,9 @@ export class IngressMaintenance {
             return;
         }
         this.transaction = null;
-        this.spendChallenge(transaction);
+        this.challenge.spend(transaction);
         this.owners.setAdmission("open");
         this.owners.onReopened();
-    }
-
-    private spendChallenge({ challenge, nonce }: Pick<Transaction, "challenge" | "nonce">): void {
-        this.lastEnded = { challenge, nonce };
-        this.challenge = randomUUID();
     }
 
     /**
@@ -204,7 +197,7 @@ export class IngressMaintenance {
         return {
             protocolVersion: INGRESS_MAINTENANCE_PROTOCOL_VERSION,
             incarnation: this.incarnation,
-            challenge: this.challenge,
+            challenge: this.challenge.current,
             state: transaction?.state ?? "open",
             expiresInMs:
                 transaction && transaction.state !== "reopening" ? Math.max(0, Math.round(transaction.deadlineAt - performance.now())) : null,
@@ -219,7 +212,7 @@ export class IngressMaintenance {
     */
     prepare(request: IngressMaintenanceRequest, leaseMs = DEFAULT_MAINTENANCE_LEASE_MS): IngressMaintenanceStatus {
         this.assertIncarnation(request);
-        if (this.isStopped || request.challenge !== this.challenge) throw new MaintenanceRefusedError("maintenance_not_prepared");
+        if (this.isStopped || !this.challenge.isCurrent(request)) throw new MaintenanceRefusedError("maintenance_not_prepared");
         const existing = this.transaction;
         if (existing) {
             if (existing.nonce !== request.nonce || !this.isLive(existing)) throw new MaintenanceRefusedError("maintenance_in_progress");
@@ -259,12 +252,11 @@ export class IngressMaintenance {
         this.assertIncarnation(request);
         if (this.isStopped) throw new MaintenanceRefusedError("maintenance_not_prepared");
         if (!this.transaction) {
-            const ended = this.lastEnded;
-            if (ended && request.challenge === ended.challenge && request.nonce === ended.nonce) return this.getStatus();
-            if (request.challenge !== this.challenge) throw new MaintenanceRefusedError("maintenance_not_prepared");
+            if (this.challenge.wasLastEnded(request)) return this.getStatus();
+            if (!this.challenge.isCurrent(request)) throw new MaintenanceRefusedError("maintenance_not_prepared");
             // A caller may abandon a prepare whose delivery is unknown. Consume
             // its still-open challenge before that delayed prepare can arrive.
-            this.spendChallenge(request);
+            this.challenge.spend(request);
             return this.getStatus();
         }
         const transaction = this.current(request);
