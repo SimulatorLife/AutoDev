@@ -403,7 +403,8 @@ export async function measureGitCommitChanges({
 }
 
 /**
-Commits created in `range`, oldest-first.
+The oldest commits created in `range`, oldest-first, bounded per observation.
+Git's own `--max-count` keeps the newest ones, which would skip the rest.
 
 An empty range is a normal result meaning "nothing was committed", so it
 returns an empty list rather than an error.
@@ -420,10 +421,11 @@ export async function listCommitsInRange(
     }> = defaultRunGit
 ): Promise<readonly string[]> {
     if (range.trim().length === 0) return [];
-    const result = await runGit(repositoryRoot, ["rev-list", "--reverse", "--max-count", String(MAX_COMMITS_PER_OBSERVATION), range]);
+    const result = await runGit(repositoryRoot, ["rev-list", "--reverse", range]);
     if (result.exitCode !== 0) return [];
     return result.stdout
         .split("\n")
         .map((line) => line.trim())
-        .filter((line) => COMMIT_PATTERN.test(line));
+        .filter((line) => COMMIT_PATTERN.test(line))
+        .slice(0, MAX_COMMITS_PER_OBSERVATION);
 }

@@ -25,7 +25,6 @@ import {
     METRIC_GIT_LINES_REMOVED,
     recordRouterAllocationDecision,
     resetTelemetryExporter,
-    resetTrackedGitCommitsForTest,
     sanitizeCategoricalLabel,
     setTelemetryExporter,
     setTelemetryMetricExporterForTest,
@@ -33,6 +32,7 @@ import {
     startLogicalRequestSpan,
     withLogicalSpan
 } from "@simulatorlife/autodev-runtime/router/telemetry";
+import { resetGitCommitClaimsForTest } from "@simulatorlife/autodev-runtime/telemetry";
 
 interface SpanRecord {
     name: string;
@@ -370,7 +370,7 @@ test("privacy protection sanitizes IDs, paths, prompt content, and high-cardinal
 
 test("a git commit's change output is recorded once, with no identity in dimensions", async () => {
     installExporter();
-    resetTrackedGitCommitsForTest();
+    resetGitCommitClaimsForTest();
 
     const commit = "a".repeat(40);
     const recorded = didRecordGitCommit({
@@ -440,7 +440,7 @@ test("a git commit's change output is recorded once, with no identity in dimensi
 
 test("an actor the observer merely guessed is dropped, not blended onto a role", async () => {
     installExporter();
-    resetTrackedGitCommitsForTest();
+    resetGitCommitClaimsForTest();
 
     // An actor the observing Runtime merely guessed is dropped, so a commit made
     // in a workspace shared with subagents cannot be blended onto the root role.
@@ -472,7 +472,7 @@ test("an actor the observer merely guessed is dropped, not blended onto a role",
 
 test("a partially measurable commit is labelled rather than silently shrunk", async () => {
     installExporter();
-    resetTrackedGitCommitsForTest();
+    resetGitCommitClaimsForTest();
 
     didRecordGitCommit({
         commit: "b".repeat(40),
@@ -494,7 +494,7 @@ test("a partially measurable commit is labelled rather than silently shrunk", as
 
 test("an unmeasurable commit is refused rather than recorded as zero changes", async () => {
     installExporter();
-    resetTrackedGitCommitsForTest();
+    resetGitCommitClaimsForTest();
     await flushTelemetryMetrics();
     const totalBefore = totalGitCommits();
 
@@ -535,7 +535,7 @@ test("an unmeasurable commit is refused rather than recorded as zero changes", a
 
 test("an invalid observation does not consume the commit's idempotency claim", async () => {
     installExporter();
-    resetTrackedGitCommitsForTest();
+    resetGitCommitClaimsForTest();
     await flushTelemetryMetrics();
     const totalBefore = totalGitCommits();
     const commit = "e".repeat(40);

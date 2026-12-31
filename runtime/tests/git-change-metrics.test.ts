@@ -237,6 +237,23 @@ test("a commit git cannot read is omitted, never reported as zero changes", asyn
     });
 });
 
+test("a range longer than one observation lists its oldest commits, so a cursor drains all of them", async () => {
+    await withGitRepository(async (root) => {
+        const total = 205;
+        const stream = Array.from({ length: total }, (_, index) => {
+            const message = `commit ${index}`;
+            return `commit refs/heads/drain\ncommitter Fixture <fixture@example.com> ${1_700_000_000 + index} +0000\ndata ${message.length}\n${message}\n`;
+        }).join("");
+        execFileSync("git", ["-C", root, "fast-import", "--quiet"], { input: stream });
+        const every = execGit(root, ["rev-list", "--reverse", "drain"]).split("\n");
+        assert.equal(every.length, total);
+
+        const first = await listCommitsInRange(root, "drain");
+        assert.deepEqual(first, every.slice(0, 200));
+        assert.deepEqual(await listCommitsInRange(root, `${first.at(-1)}..drain`), every.slice(200));
+    });
+});
+
 test("an empty commit range lists no commits rather than failing", async () => {
     await withGitRepository(async (root) => {
         await writeFile(join(root, "a.txt"), "x\n");

@@ -109,6 +109,13 @@ export function changeAttributionLedgerPath(codexHome?: string): string {
     return path.join(resolved, "run", LEDGER_FILENAME);
 }
 
+/**
+Where the ledger's previous file is kept once it reaches its size bound.
+*/
+export function rotatedChangeAttributionLedgerPath(codexHome?: string): string {
+    return path.join(path.dirname(changeAttributionLedgerPath(codexHome)), LEDGER_ROTATED_FILENAME);
+}
+
 function shortDigest(value: string): string {
     return sha256Hex(value).slice(0, 16);
 }

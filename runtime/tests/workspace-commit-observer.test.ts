@@ -19,11 +19,11 @@ import {
     METRIC_GIT_COMMITS,
     observeRouterWorkspaceGitCommits,
     resetTelemetryExporter,
-    resetTrackedGitCommitsForTest,
     setTelemetryExporter,
     setTelemetryMetricExporterForTest
 } from "../src/router/telemetry.ts";
 import { gitCommitIdentity, gitCommitIdentityEnvironment } from "../src/shared/git-commit-identity.ts";
+import { resetGitCommitClaimsForTest } from "../src/telemetry/git-commit-claims.ts";
 import { createWorkspaceCommitObserver, gitCommitObservationToRecordOptions } from "../src/telemetry/workspace-commit-observer.ts";
 import { XACPX_TURN_OBSERVATION } from "../src/xacpx/http.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
@@ -563,7 +563,7 @@ test("reset() clears the per-observer cursor", async () => {
 });
 
 test("a workspace boundary emits only commit-identity Git metrics", async () => {
-    resetTrackedGitCommitsForTest();
+    resetGitCommitClaimsForTest();
     metricExporter.reset();
 
     await withGitRepository(async (root) => {
@@ -618,7 +618,7 @@ test("a workspace boundary emits only commit-identity Git metrics", async () => 
 });
 
 test("an XACPX session's turns are each one measured request, and their boundaries measure the commits its agent made", async () => {
-    resetTrackedGitCommitsForTest();
+    resetGitCommitClaimsForTest();
     resetTelemetryExporter();
     metricExporter.reset();
     // ACP sessions are admitted to the shared MCP gateway.

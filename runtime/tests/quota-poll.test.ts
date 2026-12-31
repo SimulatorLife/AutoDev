@@ -128,8 +128,8 @@ test("a refusal that names no retry moment waits only for the read interval", ()
 
 test("Claude's quota is read at most once per its read interval", () => {
     // Each Claude read spends a small inference call, and the vendor rations
-    // its quota reads, so a sixty-second poll is never right for Claude. Every
-    // other provider is still read every tick.
+    // its quota reads, so a sixty-second poll is never right for Claude. A
+    // provider without an interval is still read every tick.
     const poll = pollAfterRead([provider("claude", { windows: [SESSION_WINDOW] }), provider("codex")]);
 
     for (let tick = 1; tick * MINUTE < CLAUDE_INTERVAL; tick += 1) {

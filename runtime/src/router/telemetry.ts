@@ -53,9 +53,11 @@ import { buildOtlpSpanProcessors, registerTracerProvider } from "@simulatorlife/
 
 import { SKILL_READ_SOURCE } from "../shared/skill-read-observation.ts";
 import type { RecordGitCommitOptions } from "../telemetry/git-change-metrics.ts";
+import { didClaimGitCommit } from "../telemetry/git-commit-claims.ts";
 import { createRouterWorkspaceGitCommitObserver } from "./git-commit-observation.ts";
 import type { RouterIngressEvent } from "./ingress.ts";
 import { safeMetricLabel } from "./metric-label.ts";
+import { createRecordedCommitCounter } from "./recorded-commit-metrics.ts";
 // Experimental (incubating) attribute keys are imported via the package's
 // `./incubating` subpath. NodeNext module resolution does not always resolve
 // the subpath declaration, so the keys are also declared inline below to
@@ -106,29 +108,6 @@ be able to exclude the unattributed ones rather than average over them.
 */
 export const ATTR_AUTODEV_GIT_ATTRIBUTION = "autodev.git.attribution" as const;
 export const GIT_ATTRIBUTION_VALUES = Object.freeze(["commit_identity", "unattributed"] as const);
-/**
-Process-local commit-idempotency bound. A commit observed by two producers
-(a session and a later reconciliation pass) must still be counted once.
-*/
-const MAX_TRACKED_GIT_COMMITS = 1000;
-const trackedGitCommits = new Set<string>();
-
-function didClaimGitCommit(commit: string): boolean {
-    if (trackedGitCommits.has(commit)) return false;
-    trackedGitCommits.add(commit);
-    if (trackedGitCommits.size > MAX_TRACKED_GIT_COMMITS) {
-        const oldest = trackedGitCommits.values().next().value;
-        if (oldest !== undefined) trackedGitCommits.delete(oldest);
-    }
-    return true;
-}
-
-/**
-Test seam: the commit dedup set is process-wide and must be resettable.
-*/
-export function resetTrackedGitCommitsForTest(): void {
-    trackedGitCommits.clear();
-}
 
 const METRIC_GEN_AI_CLIENT_TOKEN_USAGE = "gen_ai.client.token.usage";
 const METRIC_GEN_AI_CLIENT_OPERATION_DURATION = "gen_ai.client.operation.duration";
@@ -706,6 +685,11 @@ export function didRecordGitCommit(options: RecordGitCommitOptions): boolean {
 Router event listener for commit observations; this module owns the metric emitter.
 */
 export const observeRouterWorkspaceGitCommits = createRouterWorkspaceGitCommitObserver(didRecordGitCommit);
+
+/**
+Counts the commits the shared gateway recorded since the last call.
+*/
+export const countRecordedGitCommits = createRecordedCommitCounter(didRecordGitCommit);
 
 export interface LogicalRequestSpanOptions {
     requestId: string | null;

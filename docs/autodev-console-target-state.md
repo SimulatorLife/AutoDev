@@ -1480,7 +1480,7 @@ Privacy and cardinality are stricter here than for most signals:
 
 Deduplication and scope:
 
-- the same commit must not be counted twice when more than one producer can observe it, for example a session producer and a later workspace reconciliation pass;
+- the same commit must not be counted twice when more than one producer can observe it, for example a turn boundary, the gateway's own commit record and another Router worker; the producer that claims the commit id first counts it, across processes and restarts;
 - a rate or ratio — commits per logical request, lines per commit, files per session — is valid only when numerator and denominator are defined for the **same scope and time range**. Otherwise it renders unavailable.
 
 Git Usage must show source-confirmed counts and time series, with bounded breakdowns only for dimensions its producer or authorized correlation proves. The commit observer supplies workspace, provider and agent role; requested model is currently absent from its commit identity, while skill, session, task and goal remain unavailable without a separate source-confirmed event/trace association. Those identifiers never become Git metric dimensions.

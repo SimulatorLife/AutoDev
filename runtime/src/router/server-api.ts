@@ -13,7 +13,6 @@ import { isRecord, resolveServiceHost, resolveServicePort, serviceEndpointOrigin
 import { getDefaultRouterLifecycle } from "@simulatorlife/autodev-runtime/router/lifecycle";
 import { didLoadRouterState, persistRouterStateNow, scheduleRouterStatePersist } from "@simulatorlife/autodev-runtime/router/persistence";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
-import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 
 import { readControlApiModelCatalog } from "../control-api/model-catalog.ts";
@@ -23,7 +22,6 @@ import { didHandleControlApiRequest, warmupDefaultPlaytestingRepository } from "
 import { readControlApiRoutingView } from "../control-api/routing-view.ts";
 import { createProviderCliVersionService } from "../providers/cli-versions.ts";
 import { createProviderModelDiscoveryService } from "../providers/model-discovery.ts";
-import { didSettleWithin } from "../shared/bounded-wait.ts";
 import { getControlApiAvailability } from "../shared/control-api-authorization.ts";
 import { operatorRecoveryRequestSchema } from "../shared/xacpx-recovery-contract.ts";
 import { resolveXacpxPublicSocketPath } from "../shared/xacpx-socket-path.ts";
@@ -36,9 +34,10 @@ import { WORKER_EXECUTIONS_MESSAGE } from "./ingress.ts";
 import type { ManagedTransportReadiness } from "./managed-transport-readiness.ts";
 import { closePlaytesting, hasOutstandingPlaytestingOperations } from "./playtesting-shutdown.ts";
 import { isClientDisconnectError, ROUTER_INSTANCE_ID, transportErrorInfo } from "./proxy.ts";
-import { QUOTA_POLL, runQuotaAxiPollRead } from "./quota-poll.ts";
+import { QUOTA_POLL } from "./quota-poll.ts";
 import { ROUTING_POLICY } from "./routing-state.ts";
 import type { SharedRouterStateClient } from "./shared-state-ipc.ts";
+import { createWorkerPeriodicReads } from "./worker-periodic-reads.ts";
 import {
     createWorkerRetirementFence,
     WORKER_RETIREMENT_PROBE,
@@ -70,12 +69,6 @@ async function closeRetiredXacpxIpcHandle(ipcHandle: XacpxOrchestrationIpcHandle
         // The handle is already gone; there is nothing left to release.
     }
 }
-
-/**
-How long the router waits for a cancelled quota read to settle before it
-stops waiting and exits anyway.
-*/
-const QUOTA_READ_SETTLE_MS = 2000;
 
 /**
 The fatal error path runs once: a second fatal error must not start a second
@@ -205,12 +198,7 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
     const server = createServer((request, response) =>
         retirementFence.dispatch(request, response, (incoming, outgoing) => handle(incoming, outgoing, isAuthorityReady()))
     );
-    let quotaPollInterval: ReturnType<typeof setInterval> | null = null;
     let backgroundWarmupTimer: ReturnType<typeof setTimeout> | null = null;
-    let quotaAxiRefresh: Promise<void> | null = null;
-    // A quota-axi read still running when the router stops is killed with it,
-    // not orphaned to finish a read nobody will publish and write its cache.
-    const quotaAxiAbort = new AbortController();
     let controlServer: Server | null = null;
     let xacpxIpcServer: XacpxOrchestrationIpcHandle | null = null;
     let sharedStateClient: SharedRouterStateClient | null = null;
@@ -234,20 +222,7 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
               providerIds: () => ROUTING_POLICY.providerIds()
           })
         : null;
-    const refreshQuotaAxi = (): Promise<void> => {
-        if (quotaAxiRefresh) return quotaAxiRefresh;
-        quotaAxiRefresh = (async () => {
-            try {
-                await runQuotaAxiPollRead(quotaAxiAbort.signal, scheduleRouterStatePersist);
-            } catch (error) {
-                writeErrorLine(`AutoDev quota-axi read failed: ${errorMessage(error)}`);
-                throw error;
-            } finally {
-                quotaAxiRefresh = null;
-            }
-        })();
-        return quotaAxiRefresh;
-    };
+    const periodicReads = IS_WORKER_ENTRY ? createWorkerPeriodicReads(scheduleRouterStatePersist) : null;
     installControlApiSources({
         modelDiscovery: modelDiscovery ? () => modelDiscovery.snapshot() : null,
         modelDiscoveryRefresh: modelDiscovery ? (name) => modelDiscovery.refreshProvider(name) : null,
@@ -293,20 +268,6 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
         return xacpxShutdown;
     };
 
-    /**
-   *Wait for the quota read that is still running to settle.
-
-   The read is cancelled on the way out, but a cancelled read is only settled
-   once its process is gone. Waiting for it keeps the quota-axi process from
-   outliving the router and still writing its cache into the home the router
-   was reading.
-   */
-    const settleQuotaRead = async (): Promise<void> => {
-        const inFlight = quotaAxiRefresh;
-        if (!inFlight) return;
-        await didSettleWithin(inFlight, QUOTA_READ_SETTLE_MS);
-    };
-
     const sigtermHandler = (signal: string) => {
         if (processShutdown) return;
         processShutdown = (async () => {
@@ -319,7 +280,7 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
             // its process is gone before this process exits. The provider CLI probes
             // were cancelled the same way, and a CLI that is still installing itself
             // must not outlive the Runtime that asked it for a version.
-            await Promise.all([settleQuotaRead(), cliVersions?.settled(), modelDiscovery?.settled()]);
+            await Promise.all([periodicReads?.settled(), cliVersions?.settled(), modelDiscovery?.settled()]);
             // Direct HTTP ACP sessions may be part of the HTTP drain. Close them
             // only after that drain and coordinator-owned cleanup have settled.
             await Promise.all([closePlaytestingSafely(), closeXacpxSafely()]);
@@ -421,11 +382,7 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
             sharedStateClient.close();
             sharedStateClient = null;
         }
-        if (quotaPollInterval !== null) {
-            clearInterval(quotaPollInterval);
-            quotaPollInterval = null;
-        }
-        quotaAxiAbort.abort();
+        periodicReads?.stop();
         if (controlServer?.listening) controlServer.close();
         modelDiscovery?.stop();
         cliVersions?.stop();
@@ -570,15 +527,7 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
                         if (isCleanedUp) return;
                         cliVersions?.start();
                         modelDiscovery?.start();
-                        if (!IS_WORKER_ENTRY) {
-                            return;
-                        }
-
-                        void refreshQuotaAxi().catch(() => undefined);
-                        quotaPollInterval = setInterval(() => {
-                            void refreshQuotaAxi().catch(() => undefined);
-                        }, 60_000);
-                        quotaPollInterval.unref();
+                        periodicReads?.start();
                     }, 50);
                     backgroundWarmupTimer.unref();
                     writeErrorLine(`Codex model router listening at ${boundHttpOrigin(bound, host, port)}`);
