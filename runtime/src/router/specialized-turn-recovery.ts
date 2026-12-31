@@ -687,6 +687,15 @@ export class SpecializedTurnRecovery {
         return true;
     }
 
+    /**
+    Whether a dedicated launch holds its slot without a supervisor. Nothing can
+    have started before the supervisor registers.
+    */
+    isStarting(id: string): boolean {
+        const record = this.records.get(id);
+        return record !== undefined && !record.worker && !record.supervisor;
+    }
+
     owns(id: string): boolean {
         return this.records.has(id);
     }

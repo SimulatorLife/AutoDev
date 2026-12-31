@@ -604,7 +604,10 @@ export class SharedRouterStateServer {
     }
 
     private observeAgentOccupancy(): AgentOccupancy {
-        const occupancy = this.managedTurns.occupancy((id) => this.unsettledTurnIds.has(id));
+        const occupancy = this.managedTurns.occupancy((id) => {
+            if (this.unsettledTurnIds.has(id)) return "unsettled";
+            return this.specializedRecovery?.isStarting(id) ? "starting" : "running";
+        });
         return { ...occupancy, isComplete: Date.now() >= this.unseenSessionsUntil };
     }
 
@@ -777,7 +780,9 @@ export class SharedRouterStateServer {
         if (!owner || typeof id !== "string" || !client?.isStandalone || !isPositiveSafeInteger(pid)) {
             throw new Error("Invalid specialized supervisor registration.");
         }
-        return { ok: this.recovery().authorize(id, owner, pid) };
+        const isAuthorized = this.recovery().authorize(id, owner, pid);
+        this.publishAgentOccupancy();
+        return { ok: isAuthorized };
     }
 
     private async handleRoleEligibility(payload: Record<string, unknown>, client: ClientRegistration | undefined) {

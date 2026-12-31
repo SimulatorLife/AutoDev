@@ -168,6 +168,12 @@ export class ObservedTurns {
     }
 }
 
+/**
+Whether a reserved turn has a process yet, runs, or is only held by missing
+evidence of its cleanup.
+*/
+type ManagedTurnState = "starting" | "running" | "unsettled";
+
 type ProviderSession = Pick<ObservedTurn, "subject" | "provider">;
 
 /**
@@ -243,11 +249,11 @@ export class ManagedTurnReservations {
     }
 
     /**
-    What holds capacity now, split into running agents and turns that only
-    `isUnsettled` evidence keeps. A turn its host still reports is running.
-    Together the two are exactly what `denial` counts for a provider.
+    What holds capacity now, by the state each reservation's owner observes. A
+    turn its host still reports is running. A starting turn holds its slot, so
+    `denial` counts it, but no agent runs yet and it is in neither list.
     */
-    occupancy(isUnsettled: (id: string) => boolean = () => false): AgentOccupancy {
+    occupancy(stateOf: (id: string) => ManagedTurnState = () => "running"): AgentOccupancy {
         const managed = this.entries
             .values()
             .map(({ reservation }) => reservation)
@@ -256,9 +262,9 @@ export class ManagedTurnReservations {
         const running: RunningAgent[] = [];
         const unsettled = new Map<string, number>();
         for (const { id, subject, provider, model, role } of managed) {
-            if (isUnsettled(id) && !observed.has(providerSessionKey({ provider, subject })))
-                unsettled.set(provider, (unsettled.get(provider) ?? 0) + 1);
-            else running.push({ subject, provider, model, role: role ?? null });
+            const state = observed.has(providerSessionKey({ provider, subject })) ? "running" : stateOf(id);
+            if (state === "running") running.push({ subject, provider, model, role: role ?? null });
+            else if (state === "unsettled") unsettled.set(provider, (unsettled.get(provider) ?? 0) + 1);
         }
         for (const { subject, provider } of this.uncoveredTurns(managed)) running.push({ subject, provider, model: null, role: null });
         return { running, unsettled: Object.fromEntries(unsettled), isComplete: true };

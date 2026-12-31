@@ -51,6 +51,7 @@ async function createFixture(t: test.TestContext) {
     return {
         directory,
         socketPath,
+        runningAgents: () => current.worker.currentSnapshot?.agentOccupancy.running.map(({ subject, provider }) => ({ subject, provider })),
         standalone: () =>
             new SharedRouterStateClient({ socketPath, generationId: "standalone-fixture", clientKind: "standalone-allocation", onSync: () => {} }),
         async reserveWorker(subject: string) {
@@ -107,6 +108,19 @@ test("specialized IPC recovers an unregistered allocation after connection loss 
     await fixture.restart();
     assert.equal(existsSync(first.receiptPath), false);
     assert.deepEqual(await fixture.reserveWorker("recovered"), { reason: null });
+});
+
+test("a specialized allocation holds its slot at once and is an active agent only once its supervisor registers", async (t) => {
+    const fixture = await createFixture(t);
+    const client = fixture.standalone();
+    t.after(() => client.close());
+    await client.connectAndSync();
+    const { id } = await allocate(client);
+    assert.deepEqual(await fixture.reserveWorker("conflict"), { reason: "agent_limit_across_sessions" });
+    assert.deepEqual(fixture.runningAgents(), []);
+    assert.deepEqual(await client.call("authorize_specialized_turn", { id, pid: process.pid }), { ok: true });
+    assert.deepEqual(await fixture.reserveWorker("still-held"), { reason: "agent_limit_across_sessions" });
+    assert.deepEqual(fixture.runningAgents(), [{ subject: "specialized-fixture", provider: "codex" }]);
 });
 
 test(
