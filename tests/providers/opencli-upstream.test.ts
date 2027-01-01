@@ -8,6 +8,7 @@ import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { opencliPatchFileName, opencliPatchKey, pinnedOpencliVersion } from "@simulatorlife/autodev-runtime/cli/opencli-version";
+import { buildOpencliRoleTaskSpec, executeOpencliRoleTurn } from "@simulatorlife/autodev-runtime/providers/opencli-role";
 import { geminiModelLimit, OpencliCommandError } from "@simulatorlife/autodev-runtime/providers/opencli-turn";
 import { Linter } from "eslint";
 import globals from "globals";
@@ -443,6 +444,153 @@ test("the installed ChatGPT ask handler selects its requested model and app in t
     } finally {
         await browser.close();
     }
+});
+
+/**
+A new ChatGPT chat as the adapter observes it: a submission moves the page to
+a provisional `local-chatgpt` route, and the site later replaces that with the
+persisted conversation, unless `persisted` is null.
+*/
+function provisionalChatSite(persisted: string | null) {
+    let url = "https://chatgpt.com/new";
+    let reads = 0;
+    let pendingPrompt = "";
+    const submissions: string[] = [];
+    const ids: string[] = [];
+    const page = {
+        async evaluate(script: string): Promise<unknown> {
+            if (script === "window.location.href") {
+                if (persisted !== null && url.includes("local-chatgpt") && ++reads > 1) url = `https://chatgpt.com/c/${persisted}`;
+                return url;
+            }
+            if (script.includes("return detectGenerating();")) return false;
+            if (script.includes("hasComposer")) return { hasComposer: true, isLoggedIn: true, hasLoginGate: false };
+            if (script.includes("findSendButton();")) {
+                const before = { route: new URL(url).pathname, ids: [...ids], matches: false };
+                submissions.push(pendingPrompt);
+                ids.push(`message-${submissions.length}`);
+                if (before.route === "/new") url = "https://chatgpt.com/c/local-chatgpt:0a1b2c3d-provisional";
+                return before;
+            }
+            if (script.includes("const turns =")) return { route: new URL(url).pathname, ids: [...ids], matches: true };
+            if (script.includes("/backend-api/conversation/")) {
+                return {
+                    text: `reply ${submissions.length}`,
+                    finished: true,
+                    promptText: submissions.at(-1),
+                    promptId: `prompt-${submissions.length}`
+                };
+            }
+            if (script.includes("scrollIntoView")) return { ready: true, x: 1, y: 1 };
+            return true;
+        },
+        async goto(target: string): Promise<void> {
+            url = target;
+            reads = 0;
+        },
+        async wait(): Promise<void> {},
+        async sleep(): Promise<void> {}
+    };
+    return {
+        page,
+        submissions,
+        type: (prompt: string): void => {
+            pendingPrompt = prompt;
+        }
+    };
+}
+
+type ChatgptCommand = { func(page: unknown, arguments_: Record<string, unknown>): Promise<Record<string, unknown>[]> };
+
+async function chatgptCommand(file: string, name: string): Promise<ChatgptCommand> {
+    const directory = resolve(dirname(require.resolve("@jackwener/opencli")), "..", "..", "clis", "chatgpt");
+    const loaded = (await import(pathToFileURL(resolve(directory, file)).href)) as Record<string, ChatgptCommand>;
+    return loaded[name]!;
+}
+
+test("a new ChatGPT conversation is continued under its persisted identity, never the provisional one it was submitted from", async () => {
+    const askCommand = await chatgptCommand("ask.js", "askCommand");
+    const persisted = "12345678-1234-1234-1234-123456789012";
+    const site = provisionalChatSite(persisted);
+    const executionId = "8f1f4d0c-9a6b-4d2e-8f3a-1b2c3d4e5f60";
+    const turn = buildOpencliRoleTaskSpec({
+        executionId,
+        role: "explorer",
+        provider: "opencli-chatgpt",
+        model: "opencli-chatgpt-balanced",
+        sessionId: "worker-session",
+        coordinatorSession: "coordinator-session",
+        workspace: process.cwd(),
+        mcpApp: "AutoDev",
+        roleBinding: { id: "0b5c2f1e-8d7a-4c3b-9e2f-1a2b3c4d5e6f", challenge: "c".repeat(32) },
+        systemPrompt: "",
+        task: "Reply exactly PONG."
+    });
+    const conversations: (string | null)[] = [];
+    const reply = await executeOpencliRoleTurn(
+        turn,
+        async ({ args }) => {
+            const option = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+            site.type(args[2]!);
+            conversations.push(option("--conversation") ?? null);
+            // Model and app selection are DOM behavior covered above.
+            return askCommand.func(site.page, {
+                prompt: args[2]!,
+                new: option("--new"),
+                conversation: option("--conversation"),
+                timeout: 10
+            });
+        },
+        AbortSignal.timeout(60_000),
+        {
+            presentedBy: () => "opaque-platform-session",
+            bindingOf: () => ({
+                conversationKey: "opaque-platform-session",
+                role: "explorer",
+                boundAt: new Date().toISOString(),
+                delegation: {
+                    executionId,
+                    workerSession: "worker-session",
+                    coordinatorSession: "coordinator-session",
+                    workspace: process.cwd()
+                }
+            }),
+            stampExecution: () => true
+        }
+    );
+    assert.deepEqual(conversations, [null, persisted]);
+    assert.equal(reply.conversationId, persisted);
+    assert.equal(reply.outputText, "reply 2");
+    assert.equal(site.submissions.length, 2, "the binding and the task were each submitted exactly once");
+});
+
+test("ask-file reports the persisted identity of the conversation it opened", async (t) => {
+    const askFileCommand = await chatgptCommand("ask-file.js", "askFileCommand");
+    const persisted = "12345678-1234-1234-1234-123456789012";
+    const site = provisionalChatSite(persisted);
+    const file = resolve(temporaryDirectory(t, "autodev-chatgpt-ask-file-"), "body.md");
+    writeFileSync(file, "the body");
+    site.type("marker\n\nthe body");
+    const rows = await askFileCommand.func(site.page, { prompt: "marker", file, inline: true, new: true, timeout: 10 });
+    assert.partialDeepStrictEqual(rows, [{ conversation_id: persisted, conversation_url: `https://chatgpt.com/c/${persisted}` }]);
+});
+
+test("a ChatGPT conversation that never persists reports no identity and is not resubmitted", async () => {
+    const askCommand = await chatgptCommand("ask.js", "askCommand");
+    const site = provisionalChatSite(null);
+    site.type("never persisted");
+    const originalNow = Date.now;
+    let now = originalNow();
+    site.page.sleep = async () => {
+        now += 2000;
+        Date.now = () => now;
+    };
+    try {
+        await assert.rejects(askCommand.func(site.page, { prompt: "never persisted", new: true, timeout: 60 }), /did not create a conversation URL/u);
+    } finally {
+        Date.now = originalNow;
+    }
+    assert.equal(site.submissions.length, 1);
 });
 
 test("the visible disabled reasoning row refuses the requested model even when its stale effort attribute matches", async () => {
@@ -1197,7 +1345,7 @@ interface ChatGPTReplyUtilities {
             conversationUrl?: string;
             baselinePromptId?: string | null;
         }
-    ) => Promise<string>;
+    ) => Promise<{ response: string; conversationId: string; conversationUrl: string }>;
     getChatGPTStoredPromptId: (page: unknown) => Promise<string | null>;
     chatgptReplyFromConversation: (conversation: unknown) => {
         text: string;
@@ -1314,7 +1462,11 @@ test("a ChatGPT reply is the one the site stored, not the page's rendering of it
     assert.ok(utilities, "the patched OpenCLI adapter must be installed");
     const chat = chatgptChat(CHATGPT_SHOWN_REPLY, () => Response.json(storedConversation(true)));
     const reply = await utilities.waitForChatGPTResponse(chat.page, CHATGPT_PROMPT, 30);
-    assert.equal(reply, CHATGPT_STORED_REPLY);
+    assert.deepEqual(reply, {
+        response: CHATGPT_STORED_REPLY,
+        conversationId: CHATGPT_CHAT_ID,
+        conversationUrl: `https://chatgpt.com/c/${CHATGPT_CHAT_ID}`
+    });
     assert.deepEqual(chat.fetched, ["/api/auth/session", `/backend-api/conversation/${CHATGPT_CHAT_ID}`]);
 });
 
@@ -1358,7 +1510,7 @@ test("ChatGPT stored reply progress is written on fd 3, separate from stdout/std
     try {
         const chat = chatgptChat(CHATGPT_SHOWN_REPLY, () => Response.json(storedConversation(++storedReads > 2)));
         const reply = await utilities.waitForChatGPTResponse(chat.page, CHATGPT_PROMPT, 30);
-        assert.equal(reply, CHATGPT_STORED_REPLY);
+        assert.equal(reply.response, CHATGPT_STORED_REPLY);
     } finally {
         if (saved === undefined) delete process.env.OPENCLI_PROGRESS_FD;
         else process.env.OPENCLI_PROGRESS_FD = saved;
@@ -1400,7 +1552,7 @@ test("ChatGPT publishes changing stored text while generation is still active", 
             }
         );
         const reply = await utilities.waitForChatGPTResponse(chat.page, CHATGPT_PROMPT, 5);
-        assert.equal(reply, "Working.\nStill working.\nDone.");
+        assert.equal(reply.response, "Working.\nStill working.\nDone.");
         assert.ok(activeReads >= 3, "generation was active on every stored read");
         assert.equal(reads, 3, "partial records were read before end_turn");
     } finally {
@@ -1432,7 +1584,7 @@ test("a repeated ChatGPT prompt waits for a new stored user node", async () => {
         );
     });
     const reply = await utilities.waitForChatGPTResponse(chat.page, CHATGPT_PROMPT, 2, { baselinePromptId: "old-prompt" });
-    assert.equal(reply, "New reply");
+    assert.equal(reply.response, "New reply");
     assert.equal(reads, 2, "the completed previous turn must be ignored");
 });
 
@@ -1460,7 +1612,7 @@ test("ChatGPT ignores a known previous stored node while the new turn is generat
             now += 2000;
         };
         const result = await utilities.waitForChatGPTResponse(chat.page, CHATGPT_PROMPT, 120, { baselinePromptId: "old-prompt" });
-        assert.equal(result, "New answer");
+        assert.equal(result.response, "New answer");
         assert.equal(reads, 9, "never accept or reject the known old reply while the submitted turn is generating");
     } finally {
         Date.now = originalNow;
@@ -1516,7 +1668,7 @@ test("ChatGPT waits 12 seconds after generation stops before accepting partial t
             now += 2000;
         };
         const result = await utilities.waitForChatGPTResponse(chat.page, CHATGPT_PROMPT, 180);
-        assert.equal(result, "Partial.");
+        assert.equal(result.response, "Partial.");
         assert.equal(polls, 7, "fallback waits 12 seconds after generation stops");
     } finally {
         Date.now = originalNow;
@@ -1543,7 +1695,7 @@ test("ChatGPT starts an unreadable-storage grace period only after generation st
             now += 20_000;
         };
         const result = await utilities.waitForChatGPTResponse(chat.page, CHATGPT_PROMPT, 180);
-        assert.equal(result, "New answer.");
+        assert.equal(result.response, "New answer.");
         assert.equal(reads, 3);
     } finally {
         Date.now = originalNow;
@@ -1658,7 +1810,7 @@ test("the completed stored reply after an indented continuation line is accepted
         expectedConversationId: CHATGPT_CHAT_ID,
         baselinePromptId: "old-probe-prompt"
     });
-    assert.equal(result, "AUTHORIZED_PROBE_OK");
+    assert.equal(result.response, "AUTHORIZED_PROBE_OK");
 });
 
 test("the stored reply must belong to the submitted prompt", async () => {

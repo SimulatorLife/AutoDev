@@ -81,22 +81,22 @@ index b99841e0c9e4001f2c0bf45f7b96328a758b21a7..501c459d0d360dcb89ba5c3747e43af3
 +            const submittedText = `${prompt}\n\n${body}`;
 +            const sent = await sendChatGPTMessage(page, submittedText, route);
 +            if (!sent) throw new CommandExecutionError('ChatGPT did not submit the prompt. Check the composer and conversation.');
-+            const response = await waitForChatGPTResponse(page, submittedText, timeout, {
++            const reply = await waitForChatGPTResponse(page, submittedText, timeout, {
 +                baselinePromptId,
 +                conversationUrl: sent.conversationUrl,
 +            });
 +            return [{
-+                conversation_id: sent.conversationId,
-+                conversation_url: sent.conversationUrl,
++                conversation_id: reply.conversationId,
++                conversation_url: reply.conversationUrl,
 +                attachments: 0,
-+                response,
++                response: reply.response,
 +            }];
 +        }
 +
          // 1. Upload files into composer
          let uploadResult;
          try {
-@@ -73,17 +96,14 @@ export const askFileCommand = cli({
+@@ -73,17 +96,13 @@ export const askFileCommand = cli({
              throw new CommandExecutionError(uploadResult?.reason || 'Failed to attach files to ChatGPT composer');
          }
  
@@ -109,15 +109,15 @@ index b99841e0c9e4001f2c0bf45f7b96328a758b21a7..501c459d0d360dcb89ba5c3747e43af3
          // 2. Send prompt
          const sent = await sendChatGPTMessage(page, prompt, route);
          if (!sent) throw new CommandExecutionError('ChatGPT did not submit the prompt. Check the composer and conversation.');
-         const { conversationId, conversationUrl } = sent;
+-        const { conversationId, conversationUrl } = sent;
  
 -        const responseText = await waitForChatGPTResponse(page, baselineCount, prompt, timeout, { baselinePairCounts, conversationUrl });
-+        const responseText = await waitForChatGPTResponse(page, prompt, timeout, { baselinePromptId, conversationUrl });
++        const { response: responseText, conversationId, conversationUrl } = await waitForChatGPTResponse(page, prompt, timeout, { baselinePromptId, conversationUrl: sent.conversationUrl });
  
          return [{
              conversation_id: conversationId,
 diff --git a/clis/chatgpt/ask.js b/clis/chatgpt/ask.js
-index 10d095519d55284896d301890c97f438c3d75938..9b36348bafab861596da62bed4adf2413749e19d 100644
+index 10d095519d55284896d301890c97f438c3d75938..97b1c51a2074881b5a782ce4d971aef70f46bd43 100644
 --- a/clis/chatgpt/ask.js
 +++ b/clis/chatgpt/ask.js
 @@ -1,15 +1,20 @@
@@ -199,13 +199,13 @@ index 10d095519d55284896d301890c97f438c3d75938..9b36348bafab861596da62bed4adf241
          }
 -        const response = await waitForChatGPTResponse(page, baseline, prompt, timeout, {
 -            baselinePairCounts,
-+        const response = await waitForChatGPTResponse(page, prompt, timeout, {
++        const reply = await waitForChatGPTResponse(page, prompt, timeout, {
 +            baselinePromptId,
              conversationUrl,
          });
 -        return [{ conversationId, conversationUrl, tool: selectedTool?.Tool ?? '', response }];
-+        await reportChatGPTProgress('response_captured', { conversationId });
-+        return [{ conversationId, conversationUrl, tool: selectedTool?.Tool ?? '', app: selectedApp?.App ?? '', response }];
++        await reportChatGPTProgress('response_captured', { conversationId: reply.conversationId });
++        return [{ conversationId: reply.conversationId, conversationUrl: reply.conversationUrl, tool: selectedTool?.Tool ?? '', app: selectedApp?.App ?? '', response: reply.response }];
      },
  });
 diff --git a/clis/chatgpt/utils.d.ts b/clis/chatgpt/utils.d.ts
@@ -260,7 +260,7 @@ index 0000000000000000000000000000000000000000..b02fb1f0cc4f522151670f57cd28f70d
 +): Promise<false | { conversationId: string; conversationUrl: string }>;
 +export declare function parseChatGPTConversationId(value: string): string;
 diff --git a/clis/chatgpt/utils.js b/clis/chatgpt/utils.js
-index 8f75f399b0e7143949a0e1faabc1c97515388614..7db3e3e0daf6049737f0e8e48030f16749833b22 100644
+index 8f75f399b0e7143949a0e1faabc1c97515388614..c43874068a28ecdcdcc35afe9522a43b9c335b51 100644
 --- a/clis/chatgpt/utils.js
 +++ b/clis/chatgpt/utils.js
 @@ -10,6 +10,7 @@
@@ -1108,7 +1108,7 @@ index 8f75f399b0e7143949a0e1faabc1c97515388614..7db3e3e0daf6049737f0e8e48030f167
 +            reportedText = stored.text;
 +        }
 +        if (stored.finished === true || (!generatingNow && now - lastStoredChange >= 12000)) {
-+            return stored.text;
++            return { response: stored.text, conversationId, conversationUrl: CHATGPT_URL + new URL(url).pathname };
 +        }
 +    }
 +    if (!observedConversationId) {
