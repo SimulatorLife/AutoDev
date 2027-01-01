@@ -55,6 +55,7 @@ import {
     OPENCLI_MAINTENANCE_STATUS_PATH,
     opencliMaintenanceRequestSchema
 } from "../shared/opencli-maintenance.ts";
+import { OPENCLI_RUNTIME_IDENTITY_PATH, type OpencliRuntimeIdentity, readOpencliRuntimeIdentity } from "../shared/opencli-runtime-identity.ts";
 import {
     OPENCLI_SETTLEMENT_REASONS,
     type OpencliExecutionRecord,
@@ -526,6 +527,7 @@ export interface OpencliHealthServerOptions {
   before its command does, so maintenance counts both.
   */
     readonly liveCommands?: () => number;
+    readonly runtimeIdentity?: () => OpencliRuntimeIdentity;
     readonly browserHealth?: () =>
         Promise<{ readonly ready: boolean; readonly error: string | null }> | { readonly ready: boolean; readonly error: string | null };
 }
@@ -633,6 +635,16 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
             (url.pathname === OPENCLI_MAINTENANCE_STATUS_PATH && request.method === "GET")
         ) {
             await handleMaintenance(request, response, url.pathname.slice(OPENCLI_MAINTENANCE_PREFIX.length));
+            return;
+        }
+        if (url.pathname === OPENCLI_RUNTIME_IDENTITY_PATH && request.method === "GET") {
+            if (!isAuthorizedRoleRequest(request)) {
+                sendJson(response, 401, { error: { message: "OpenCLI runtime identity is not authorized." } });
+            } else if (options.runtimeIdentity) {
+                sendJson(response, 200, options.runtimeIdentity());
+            } else {
+                sendJson(response, 503, { error: { message: "OpenCLI runtime identity is unavailable." } });
+            }
             return;
         }
         if (url.pathname === OPENCLI_ROLE_TURN_PATH && request.method === "POST") {
@@ -1235,7 +1247,8 @@ if (IS_MAIN) {
         ...(roleTurnToken && { roleTurnToken }),
         roleBindings: createChatgptConversationRoleStore(operatorCodexHome()),
         liveCommands: () => live.size,
-        browserHealth: runner.health
+        browserHealth: runner.health,
+        runtimeIdentity: () => readOpencliRuntimeIdentity(import.meta.dirname)
     });
     const server = createServer((request, response) => {
         void healthServer.handle(request, response);
