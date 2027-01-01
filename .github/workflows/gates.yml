@@ -236,7 +236,6 @@ jobs:
                   --test
                   ../tests/cli/commands.test.ts
                   ../tests/cli/command-usage.test.ts
-                  ../tests/cli/gateway-external.test.ts
                   tests/host-setup-cli.test.ts
                   tests/autodev-mcp.test.ts
                   tests/autodev-operations-cli.test.ts
@@ -271,7 +270,8 @@ jobs:
                   tests/external-workspace-self-service.test.ts
                   tests/chatgpt-goal-enrollment.test.ts
                   tests/chatgpt-supergateway-probe.test.ts
-                  tests/workspace-command-scripts-operations.test.ts
+                  tests/command-scripts.test.ts
+                  tests/external-workspace-state.test.ts
                   tests/control-api-mcp-evidence.test.ts
                   tests/control-api-preflight.test.ts
                   tests/xacpx-socket-path.test.ts
@@ -280,16 +280,6 @@ jobs:
                   tests/operation-supergateway-stdio.integration.test.ts
                   tests/qualification-operation.test.ts
                   tests/control-api-github.test.ts
-
-            - name: Test external-workspace operation parity on Linux
-              working-directory: runtime
-              run: >-
-                  node
-                  --import ./tests/support/isolate-autodev-state.ts
-                  --test
-                  --test-name-pattern
-                  "external workspace admissions share canonical CLI, MCP, and authenticated HTTP operations"
-                  tests/external-workspace-admission.test.ts
 
             - name: Test pinned Supergateway MCP transport on Linux
               env:
@@ -300,7 +290,7 @@ jobs:
                   --import ./tests/support/isolate-autodev-state.ts
                   --test
                   --test-name-pattern
-                  "real combined MCP protocol: pagination, images, cancellation, list changes and backend failure/recovery"
+                  "real combined shared-backend MCP protocol: pagination, images, cancellation, list changes and backend failure/recovery"
                   tests/chatgpt-supergateway.integration.test.ts
 
             - name: Test portable Commands MCP task lifecycle on Linux
@@ -405,7 +395,6 @@ jobs:
                   tests/external-workspace-self-service.test.ts
                   tests/chatgpt-goal-enrollment.test.ts
                   tests/chatgpt-supergateway-probe.test.ts
-                  tests/workspace-command-scripts-operations.test.ts
                   tests/control-api-concurrency-reconciliation.test.ts
                   tests/control-api-mcp-evidence.test.ts
                   tests/control-api-preflight.test.ts
@@ -436,16 +425,6 @@ jobs:
                   --test
                   tests/playtesting-mcp.test.ts
                   tests/playtesting-schema-warmup.test.ts
-
-            - name: Test external-workspace operation parity on latest Node 26
-              working-directory: runtime
-              run: >-
-                  node
-                  --import ./tests/support/isolate-autodev-state.ts
-                  --test
-                  --test-name-pattern
-                  "external workspace admissions share canonical CLI, MCP, and authenticated HTTP operations"
-                  tests/external-workspace-admission.test.ts
 
             - name: Test provider reconciliation execution fixture on latest Node 26
               working-directory: runtime
@@ -510,7 +489,6 @@ jobs:
                   tests/external-workspace-self-service.test.ts
                   tests/chatgpt-goal-enrollment.test.ts
                   tests/chatgpt-supergateway-probe.test.ts
-                  tests/workspace-command-scripts-operations.test.ts
                   tests/control-api-mcp-evidence.test.ts
                   tests/control-api-preflight.test.ts
                   tests/xacpx-socket-path.test.ts
@@ -519,16 +497,6 @@ jobs:
                   tests/operation-supergateway-stdio.integration.test.ts
                   tests/qualification-operation.test.ts
                   tests/control-api-github.test.ts
-
-            - name: Test external-workspace operation parity on Windows
-              working-directory: runtime
-              run: >-
-                  node
-                  --import ./tests/support/isolate-autodev-state.ts
-                  --test
-                  --test-name-pattern
-                  "external workspace admissions share canonical CLI, MCP, and authenticated HTTP operations"
-                  tests/external-workspace-admission.test.ts
 
             - name: Test pinned Supergateway MCP transport on Windows
               env:
@@ -539,7 +507,7 @@ jobs:
                   --import ./tests/support/isolate-autodev-state.ts
                   --test
                   --test-name-pattern
-                  "real combined MCP protocol: pagination, images, cancellation, list changes and backend failure/recovery"
+                  "real combined shared-backend MCP protocol: pagination, images, cancellation, list changes and backend failure/recovery"
                   tests/chatgpt-supergateway.integration.test.ts
 
             - name: Test provider reconciliation execution fixture on Windows

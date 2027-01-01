@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { compareStrings } from "@simulatorlife/autodev-core";
 import { parseJsoncObject } from "@simulatorlife/autodev-data/files";
 import { readRuleSyncSubagent, SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
+import { parse as parseYaml } from "yaml";
 
 const root = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 /**
@@ -437,6 +438,53 @@ test("Gates provisions host test dependencies even when an independent check fai
         assert.ok(workflow.includes("id: " + id + "\n              if: ${{ !cancelled() && steps.install.outcome == 'success' }}"));
         assert.ok(workflow.includes("steps." + id + ".outcome == 'success'"));
     }
+});
+
+interface WorkflowTestStep {
+    readonly label: string;
+    readonly command: string;
+    readonly files: readonly string[];
+}
+
+/**
+Every workflow step that names test files, with each file resolved from the
+directory the step runs in.
+*/
+async function workflowTestSteps(): Promise<readonly WorkflowTestStep[]> {
+    const names = (await readdir(workflows)).filter((name) => name.endsWith(".yml"));
+    const documents = await Promise.all(names.map(async (name) => ({ name, jobs: parseYaml(await readWorkflow(name)).jobs ?? {} })));
+    return documents.flatMap(({ name, jobs }) =>
+        Object.entries<{ readonly steps?: readonly Record<string, string>[] }>(jobs).flatMap(([job, { steps = [] }]) =>
+            steps.flatMap((step) => {
+                const command = step.run ?? "";
+                const files = command.match(/(?<=^|\s)[\w./-]+\.test\.ts(?=\s|$)/gu) ?? [];
+                if (files.length === 0) return [];
+                const directory = path.join(root, step["working-directory"] ?? ".");
+                return { label: `${name} ${job}: ${step.name}`, command, files: files.map((file) => path.join(directory, file)) };
+            })
+        )
+    );
+}
+
+// Node skips a missing file named beside others, and a name filter that matches
+// nothing passes, so a removed or renamed test would leave CI without an error.
+test("every workflow step runs test files and test names that exist", async () => {
+    const steps = await workflowTestSteps();
+    assert.ok(steps.length > 0);
+    const missing = steps.flatMap(({ label, files }) =>
+        files.filter((file) => !existsSync(file)).map((file) => `${label}: ${path.relative(root, file)}`)
+    );
+    assert.deepEqual(missing, []);
+
+    const unmatched = await Promise.all(
+        steps.map(async ({ label, command, files }) => {
+            const filter = /--test-name-pattern[\s=]"(?<name>[^"]+)"/u.exec(command)?.groups?.name;
+            if (filter === undefined) return [];
+            const sources = await Promise.all(files.map((file) => readFile(file, "utf8")));
+            return sources.some((source) => source.includes(`"${filter}`)) ? [] : [`${label}: ${filter}`];
+        })
+    );
+    assert.deepEqual(unmatched.flat(), []);
 });
 
 test("AutoDev CI makes workspace-owned workflow and shell validation mandatory", async () => {
