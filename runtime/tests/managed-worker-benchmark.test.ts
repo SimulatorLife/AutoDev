@@ -106,18 +106,20 @@ const ATTEMPT = {
     spanId: "span",
     traceId: "trace",
     parentSpanId: null,
-    operationName: "gen_ai.client_operation",
+    operationName: "chat",
     timestamp: "2026-12-31T10:00:00.000Z",
     durationNs: 1,
     statusCode: "OK",
     provider: "lattice",
     conversationId: null,
     requestedModel: "gemma-4-12b",
+    reasoningEffort: "high",
     role: "worker",
     workspace: null,
     inputTokens: 100,
     outputTokens: 20,
     cacheReadInputTokens: null,
+    firstOutputMs: 1850,
     costUsd: 0.02,
     compactionProvider: null
 } as const;
@@ -131,9 +133,11 @@ test("a sample keeps unreported figures unknown and refuses another task's usage
         taskId: "task-1",
         provider: "lattice",
         model: "gemma-4-12b",
+        reasoningEffort: "high",
         fault: null,
         durationMs: 60_000,
         firstEditMs: null,
+        firstOutputMs: 1850,
         toolMs: null,
         waitingMs: null,
         toolCalls: null,
@@ -146,6 +150,11 @@ test("a sample keeps unreported figures unknown and refuses another task's usage
         workerBenchmarkSample("edit", TASK, { ...USAGE, hasMore: true }, null, null).inputTokens,
         null,
         "part of a session is not its total"
+    );
+    assert.equal(
+        workerBenchmarkSample("edit", TASK, { ...USAGE, spans: [ATTEMPT, ATTEMPT] }, null, null).firstOutputMs,
+        null,
+        "two attempts have no single first output"
     );
     assert.equal(workerBenchmarkSample("edit", { ...TASK, status: "failed" }, USAGE, null, null).fault, "The task failed.");
     assert.throws(() => workerBenchmarkSample("edit", { ...TASK, sharedWorker: true }, USAGE, null, null), /another task/u);
@@ -172,6 +181,7 @@ test("the comparison counts failed runs without letting them look fast", () => {
         { ...base, durationMs: 5, fault: "The fixture's test does not pass." }
     ]);
     assert.equal(others.length, 0);
+    assert.equal(summarizeWorkerBenchmark([base, { ...base, reasoningEffort: "low" }]).length, 2, "another effort is another group");
     assert.deepEqual([group?.runs, group?.passed], [3, 2]);
     assert.deepEqual(group?.measures.durationMs, { samples: 2, p50: 60_000, p95: 90_000 });
     assert.deepEqual(group?.measures.inputTokens, { samples: 1, p50: 100, p95: 100 });

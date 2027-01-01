@@ -41,11 +41,13 @@ function sessionSpan(index: number) {
         provider: null,
         conversationId: null,
         requestedModel: null,
+        reasoningEffort: null,
         role: null,
         workspace: null,
         inputTokens: null,
         outputTokens: null,
         cacheReadInputTokens: null,
+        firstOutputMs: null,
         costUsd: null,
         compactionProvider: null
     };
@@ -1342,7 +1344,7 @@ test("OpenLITUsageClient reads a bounded exact-session span view without metric 
             requestUrl = String(input);
             requestInit = init;
             return response({
-                schema: "autodev-openlit-session-usage-v8",
+                schema: "autodev-openlit-session-usage-v9",
                 toolCalls: { status: "observed", partial: false, rows: [] },
                 providerToolActivity: { status: "not-reported" },
                 toolElapsedMs: 5900,
@@ -1368,11 +1370,13 @@ test("OpenLITUsageClient reads a bounded exact-session span view without metric 
                         toolName: "workspace__set_goal",
                         goalId: "45ea1579-ef8a-4706-a3d9-b251e65fccd3",
                         requestedModel: "autodev/orchestrator",
+                        reasoningEffort: "high",
                         role: "orchestrator",
                         workspace: "SimulatorLife/AutoDev",
                         inputTokens: 12,
                         outputTokens: 3,
                         cacheReadInputTokens: 4,
+                        firstOutputMs: 1850,
                         costUsd: 0.001,
                         compactionProvider: "claude"
                     }
@@ -1407,6 +1411,8 @@ test("OpenLITUsageClient reads a bounded exact-session span view without metric 
     assert.equal(result.data.spans[0]?.conversationId, "codex-thread-123");
     assert.equal(result.data.spans[0]?.toolName, "workspace__set_goal");
     assert.equal(result.data.spans[0]?.goalId, "45ea1579-ef8a-4706-a3d9-b251e65fccd3");
+    assert.equal(result.data.spans[0]?.reasoningEffort, "high");
+    assert.equal(result.data.spans[0]?.firstOutputMs, 1850);
     assert.equal(Object.hasOwn(result.data, "sessionId"), false);
     assert.equal(result.data.total, 438);
     assert.equal(result.data.limit, 50);
@@ -1421,7 +1427,7 @@ test("OpenLIT session evidence keeps unknown conversation identity distinct", as
         serviceToken: "session-secret",
         fetchImpl: async () =>
             response({
-                schema: "autodev-openlit-session-usage-v8",
+                schema: "autodev-openlit-session-usage-v9",
                 toolCalls: { status: "observed", partial: false, rows: [] },
                 providerToolActivity: { status: "not-reported" },
                 toolElapsedMs: 5900,
@@ -1457,7 +1463,7 @@ test("OpenLITUsageClient asks for the requested page of a session's spans", asyn
         fetchImpl: async (_input, init) => {
             requestInit = init;
             return response({
-                schema: "autodev-openlit-session-usage-v8",
+                schema: "autodev-openlit-session-usage-v9",
                 toolCalls: { status: "observed", partial: false, rows: [] },
                 providerToolActivity: { status: "not-reported" },
                 toolElapsedMs: 5900,
@@ -1498,7 +1504,7 @@ test("OpenLITUsageClient asks for the requested page of a session's spans", asyn
 test("OpenLITUsageClient rejects malformed or contradictory v7 session pages", async () => {
     const sessionId = "01a0ba14-d54c-78f2-9367-3f80e9a8f75f";
     const valid = {
-        schema: "autodev-openlit-session-usage-v8",
+        schema: "autodev-openlit-session-usage-v9",
         toolCalls: { status: "observed", partial: false, rows: [] },
         providerToolActivity: { status: "not-reported" },
         toolElapsedMs: 5900,
@@ -1641,7 +1647,7 @@ test("OpenLITUsageClient rejects malformed or contradictory v7 session pages", a
 
 test("OpenLITUsageClient reads the separate session-wide MCP, skill, and provider-reported tool activity", async () => {
     const body = {
-        schema: "autodev-openlit-session-usage-v8",
+        schema: "autodev-openlit-session-usage-v9",
         status: "observed",
         partial: false,
         total: 1,
@@ -1744,7 +1750,7 @@ test("OpenLITUsageClient distinguishes an observed empty session from an unavail
         serviceToken: "session-secret",
         fetchImpl: async () =>
             response({
-                schema: "autodev-openlit-session-usage-v8",
+                schema: "autodev-openlit-session-usage-v9",
                 toolCalls: { status: "observed", partial: false, rows: [] },
                 providerToolActivity: { status: "not-reported" },
                 toolElapsedMs: 5900,
@@ -1773,7 +1779,7 @@ test("OpenLITUsageClient distinguishes an observed empty session from an unavail
         fetchImpl: async () =>
             response(
                 {
-                    schema: "autodev-openlit-session-usage-v8",
+                    schema: "autodev-openlit-session-usage-v9",
                     toolCalls: { status: "observed", partial: false, rows: [] },
                     providerToolActivity: { status: "unavailable" },
                     toolElapsedMs: 5900,

@@ -565,11 +565,20 @@ export interface UsageSessionSpanSummary {
   */
     readonly conversationId: string | null;
     readonly requestedModel: string | null;
+    /**
+    The reasoning effort the attempt asked for; null when it named none.
+    */
+    readonly reasoningEffort: string | null;
     readonly role: string | null;
     readonly workspace: string | null;
     readonly inputTokens: number | null;
     readonly outputTokens: number | null;
     readonly cacheReadInputTokens: number | null;
+    /**
+    From the prompt to the model's first text, reasoning or tool call, as a
+    managed agent's updates arrived. Null on any other span.
+    */
+    readonly firstOutputMs: number | null;
     readonly costUsd: number | null;
     readonly compactionProvider: string | null;
 }

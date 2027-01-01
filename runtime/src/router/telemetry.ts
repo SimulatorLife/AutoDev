@@ -1051,6 +1051,10 @@ export interface AttemptSpanOptions {
   AutoDev logical model selector, which may differ from the provider target.
   */
     requestedModel?: string | null;
+    /**
+  The reasoning effort the attempt asks for, or null when it names none.
+  */
+    reasoningEffort?: string | null;
     selection: string;
     attemptNumber: number;
     role?: string | null;
@@ -1093,6 +1097,8 @@ export function startAttemptSpan(options: AttemptSpanOptions): Span {
     if (model) attributes[ATTR_GEN_AI_REQUEST_MODEL] = model;
     const requestedModel = safeModelName(options.requestedModel);
     if (requestedModel) attributes["autodev.requested_model"] = requestedModel;
+    const reasoningEffort = safeTrim(options.reasoningEffort);
+    if (reasoningEffort) attributes["autodev.requested_reasoning_effort"] = reasoningEffort;
     const threadId = safeTrim(options.threadId);
     if (threadId) attributes["gen_ai.conversation.id"] = threadId;
     const span = state.tracer.startSpan(
@@ -1138,6 +1144,13 @@ export interface ProviderToolActivityEvidence {
     Null under the same conditions as `runningMs`.
     */
     readonly waitingMs: number | null;
+}
+
+/**
+How long an attempt waited for the model's first text, reasoning or tool call.
+*/
+export function recordAttemptFirstOutput(span: Span, elapsedMs: number): void {
+    span.setAttribute("autodev.attempt.first_output_ms", elapsedMs);
 }
 
 export function recordProviderToolActivity(span: Span, evidence: ProviderToolActivityEvidence): void {

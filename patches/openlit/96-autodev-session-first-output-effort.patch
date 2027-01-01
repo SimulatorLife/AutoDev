@@ -1,0 +1,111 @@
+diff --git a/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts b/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts
+index 2cd67f2..ee7371f 100644
+--- a/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts
++++ b/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts
+@@ -41,6 +41,8 @@ function span(index = 0) {
+ 			"gen_ai.provider.name": "openai",
+ 			"gen_ai.conversation.id": "codex-thread-123",
+ 			"autodev.requested_model": "gpt-6-luna",
++			"autodev.requested_reasoning_effort": "high",
++			"autodev.attempt.first_output_ms": "1850",
+ 			"autodev.agent.role": "worker",
+ 			"autodev.workspace": "owner/repo",
+ 			"gen_ai.usage.input_tokens": "12",
+@@ -130,7 +132,7 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+ 
+ 		expect(response.status).toBe(200);
+ 		expect(body).toEqual({
+-			schema: "autodev-openlit-session-usage-v8",
++			schema: "autodev-openlit-session-usage-v9",
+ 			toolElapsedMs: null,
+ 			status: "observed",
+ 			partial: false,
+@@ -151,11 +153,13 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+ 					provider: "openai",
+ 					conversationId: "codex-thread-123",
+ 					requestedModel: "gpt-6-luna",
++					reasoningEffort: "high",
+ 					role: "worker",
+ 					workspace: "owner/repo",
+ 					inputTokens: 12,
+ 					outputTokens: 3,
+ 					cacheReadInputTokens: 2,
++					firstOutputMs: 1850,
+ 					costUsd: 0.00042,
+ 					compactionProvider: "openai",
+ 				},
+@@ -181,11 +185,13 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+ 			"conversationId",
+ 			"costUsd",
+ 			"durationNs",
++			"firstOutputMs",
+ 			"inputTokens",
+ 			"operationName",
+ 			"outputTokens",
+ 			"parentSpanId",
+ 			"provider",
++			"reasoningEffort",
+ 			"requestedModel",
+ 			"role",
+ 			"spanId",
+@@ -441,7 +447,7 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+ 		const empty = await POST(request({ sessionId: SESSION_ID, range: "24H" }));
+ 		expect(empty.status).toBe(200);
+ 		expect(await empty.json()).toEqual({
+-			schema: "autodev-openlit-session-usage-v8",
++			schema: "autodev-openlit-session-usage-v9",
+ 			toolElapsedMs: null,
+ 			status: "observed",
+ 			partial: false,
+@@ -461,7 +467,7 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+ 		const failedBody = await failed.json();
+ 		expect(failed.status).toBe(503);
+ 		expect(failedBody).toEqual({
+-			schema: "autodev-openlit-session-usage-v8",
++			schema: "autodev-openlit-session-usage-v9",
+ 			toolElapsedMs: null,
+ 			status: "unavailable",
+ 			partial: false,
+diff --git a/src/client/src/app/api/autodev/usage/session/route.ts b/src/client/src/app/api/autodev/usage/session/route.ts
+index fd0e50d..1eef863 100644
+--- a/src/client/src/app/api/autodev/usage/session/route.ts
++++ b/src/client/src/app/api/autodev/usage/session/route.ts
+@@ -15,7 +15,7 @@ import { runUsageQuery } from "@/lib/autodev/usage-query-scheduler";
+ export const runtime = "nodejs";
+ 
+ const SERVICE_TOKEN = process.env.AUTODEV_OPENLIT_USAGE_TOKEN ?? "";
+-const SESSION_USAGE_SCHEMA = "autodev-openlit-session-usage-v8" as const;
++const SESSION_USAGE_SCHEMA = "autodev-openlit-session-usage-v9" as const;
+ const MAX_SESSION_SPAN_LIMIT = 200;
+ const DEFAULT_SESSION_SPAN_LIMIT = 50;
+ const MAX_SESSION_SPAN_OFFSET = 100_000;
+@@ -53,11 +53,13 @@ interface SessionSpanSummary {
+ 	readonly provider: string | null;
+ 	readonly conversationId: string | null;
+ 	readonly requestedModel: string | null;
++	readonly reasoningEffort: string | null;
+ 	readonly role: string | null;
+ 	readonly workspace: string | null;
+ 	readonly inputTokens: number | null;
+ 	readonly outputTokens: number | null;
+ 	readonly cacheReadInputTokens: number | null;
++	readonly firstOutputMs: number | null;
+ 	readonly costUsd: number | null;
+ 	readonly compactionProvider: string | null;
+ }
+@@ -574,6 +576,7 @@ function spanSummary(
+ 		provider: safeLabel(attributes["gen_ai.provider.name"]),
+ 		conversationId: safeLabel(attributes["gen_ai.conversation.id"]),
+ 		requestedModel: safeLabel(attributes["autodev.requested_model"]),
++		reasoningEffort: safeLabel(attributes["autodev.requested_reasoning_effort"]),
+ 		role: safeLabel(attributes["autodev.agent.role"]),
+ 		workspace: safeLabel(attributes["autodev.workspace"]),
+ 		inputTokens: safeCount(attributes["gen_ai.usage.input_tokens"]),
+@@ -581,6 +584,7 @@ function spanSummary(
+ 		cacheReadInputTokens: safeCount(
+ 			attributes["gen_ai.usage.cache_read.input_tokens"],
+ 		),
++		firstOutputMs: safeCount(attributes["autodev.attempt.first_output_ms"]),
+ 		costUsd: safeCost(attributes["gen_ai.usage.cost"]),
+ 		compactionProvider: safeLabel(attributes["autodev.compaction.provider"]),
+ 	};

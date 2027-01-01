@@ -3541,6 +3541,18 @@ function spanColumns(): readonly ColumnDef<DataTableFeatures, UsageSessionSpanSu
             meta: { weight: 90, align: "tokens" }
         },
         {
+            id: "effort",
+            header: "Effort",
+            cell: ({ row: { original: span } }) => span.reasoningEffort ?? NOT_OBSERVED_VALUE,
+            meta: { weight: 90, align: "tokens" }
+        },
+        {
+            id: "first-output",
+            header: "First output",
+            cell: ({ row: { original: span } }) => (span.firstOutputMs === null ? NOT_OBSERVED_VALUE : formatDurationMs(span.firstOutputMs)),
+            meta: { weight: 110, align: "tokens" }
+        },
+        {
             id: "cost",
             header: "Cost",
             cell: ({ row: { original: span } }) => (span.costUsd === null ? NOT_OBSERVED_VALUE : formatCostUsd(span.costUsd)),

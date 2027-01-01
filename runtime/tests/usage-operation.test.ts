@@ -192,7 +192,7 @@ test("get-usage reads v7 session, goal, and trace detail through the Runtime-own
                 const limit = typeof payload?.limit === "number" ? payload.limit : 50;
                 const offset = typeof payload?.offset === "number" ? payload.offset : 0;
                 body = {
-                    schema: "autodev-openlit-session-usage-v8",
+                    schema: "autodev-openlit-session-usage-v9",
                     status: "observed",
                     partial: false,
                     total: offset + 2,
@@ -216,11 +216,13 @@ test("get-usage reads v7 session, goal, and trace detail through the Runtime-own
                             provider: "claude",
                             conversationId: "codex-thread-123",
                             requestedModel: "autodev/orchestrator",
+                            reasoningEffort: null,
                             role: "orchestrator",
                             workspace: "SimulatorLife/AutoDev",
                             inputTokens: 12,
                             outputTokens: 3,
                             cacheReadInputTokens: 4,
+                            firstOutputMs: null,
                             costUsd: 0.001,
                             compactionProvider: "claude"
                         }

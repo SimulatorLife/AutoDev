@@ -267,7 +267,7 @@ function assertRemovedOpenlitAdminSurfaces(directory: string) {
     assert.match(usageSchedulerTests, /toBeLessThanOrEqual\(USAGE_QUERY_CONCURRENCY\)/u);
     assert.match(usageSchedulerTests, /starts\)\.toEqual\(Array\.from/u);
     const usageSessionRoute = readFileSync(join(directory, "src/client/src/app/api/autodev/usage/session/route.ts"), "utf8");
-    assert.match(usageSessionRoute, /SESSION_USAGE_SCHEMA = "autodev-openlit-session-usage-v8"/u);
+    assert.match(usageSessionRoute, /SESSION_USAGE_SCHEMA = "autodev-openlit-session-usage-v9"/u);
     assert.match(usageSessionRoute, /fn: "min", field: "Timestamp", as: "first_called_at"/u);
     assert.match(usageSessionRoute, /fn: "elapsed", as: "elapsed_ms"/u);
     assert.match(usageSessionRoute, /ACP_ACTIVITY_FIELDS, "running_ms", "waiting_ms"\]/u);
@@ -317,7 +317,7 @@ function assertRemovedOpenlitAdminSurfaces(directory: string) {
     // carries the provider that ran it.
     assert.ok(!usageSessionRoute.includes("autodev.request_kind"), "the session span summary must not carry the retired request-kind attribute");
     const usageSessionTests = readFileSync(join(directory, "src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts"), "utf8");
-    assert.match(usageSessionTests, /autodev-openlit-session-usage-v8/u);
+    assert.match(usageSessionTests, /autodev-openlit-session-usage-v9/u);
     assert.match(usageSessionTests, /autodev\.session\.id/u);
     assert.match(usageSessionTests, /private prompt content/u);
     assert.match(usageSessionTests, /status: "unavailable"/u);

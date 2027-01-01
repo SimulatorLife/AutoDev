@@ -917,7 +917,7 @@ test("OpenLITUsageClient does not fabricate $0 cost when total is 0 or no span c
         serviceToken: "secret",
         fetchImpl: async () =>
             Response.json({
-                schema: "autodev-openlit-session-usage-v8",
+                schema: "autodev-openlit-session-usage-v9",
                 toolCalls: { status: "observed", partial: false, rows: [] },
                 providerToolActivity: { status: "not-reported" },
                 toolElapsedMs: 5900,
@@ -941,7 +941,7 @@ test("OpenLITUsageClient does not fabricate $0 cost when total is 0 or no span c
         serviceToken: "secret",
         fetchImpl: async () =>
             Response.json({
-                schema: "autodev-openlit-session-usage-v8",
+                schema: "autodev-openlit-session-usage-v9",
                 toolCalls: { status: "observed", partial: false, rows: [] },
                 providerToolActivity: { status: "not-reported" },
                 toolElapsedMs: 5900,
@@ -965,11 +965,13 @@ test("OpenLITUsageClient does not fabricate $0 cost when total is 0 or no span c
                         provider: "antigravity-gemini",
                         conversationId: null,
                         requestedModel: "gemini-4-neon-medium",
+                        reasoningEffort: null,
                         role: "worker",
                         workspace: "AutoDev",
                         inputTokens: 1000,
                         outputTokens: 200,
                         cacheReadInputTokens: null,
+                        firstOutputMs: null,
                         costUsd: null,
 
                         compactionProvider: null

@@ -752,7 +752,9 @@ export class XacpxSessionManager {
                 ? `<system_instructions>\n${handle.systemPrompt.trim()}\n</system_instructions>\n\n${request.promptOrTask}`
                 : request.promptOrTask;
         handle.promptSent = true;
-        const toolActivity = handle.toolActivity.startTurn();
+        const toolActivity = handle.toolActivity.startTurn((elapsedMs) => {
+            this.eventSink?.emit({ ...turn, type: "turn_first_output", elapsedMs });
+        });
         const activeTurn = this.activeTurns.get(request.sessionId);
         if (activeTurn) activeTurn.toolProgress = toolActivity.progress;
         let isToolObservationComplete = false;
@@ -991,7 +993,7 @@ export class XacpxSessionManager {
             allocation: plan.allocation
         };
         this.beginSessionActivity(plan.session, plan.kind, turn.turnId, clientSurface);
-        this.eventSink?.emit({ ...turn, type: "turn_started" });
+        this.eventSink?.emit({ ...turn, type: "turn_started", reasoningEffort: plan.session.reasoningEffort });
         const opencliState: OpencliTurnExecutionState = {
             isExecutorStarted: false,
             isOpencliCancelled: false

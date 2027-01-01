@@ -32,6 +32,7 @@ import {
     endAttemptSpan,
     endLogicalRequestSpan,
     observeRouterWorkspaceGitCommits,
+    recordAttemptFirstOutput,
     recordContextCompaction,
     recordProviderToolActivity,
     startAttemptSpan,
@@ -249,7 +250,7 @@ nothing -- while the same model was published on the attempt. The served
 model stays a separate fact: it is what the provider reports back, and it is
 not inferred from the request.
 */
-function startTurnSpans(event: XacpxTurnEvent, workspaceKey: string | null): void {
+function startTurnSpans(event: Extract<XacpxTurnEvent, { readonly type: "turn_started" }>, workspaceKey: string | null): void {
     const context = {
         role: event.role,
         workspace: workspaceKey ? { key: workspaceKey } : null,
@@ -272,6 +273,7 @@ function startTurnSpans(event: XacpxTurnEvent, workspaceKey: string | null): voi
         // "Requested model" filter is a span-scope filter: it has to be on
         // the attempt span to filter the attempt widgets.
         requestedModel: event.model,
+        reasoningEffort: event.reasoningEffort,
         selection: "pinned",
         attemptNumber: 1,
         parent: logical
@@ -343,8 +345,10 @@ function publishCompactionSpan(event: Extract<XacpxTurnEvent, { readonly type: "
     });
 }
 
-function recordTurnRouterEvent(event: XacpxTurnEvent, workspaceKey: string | null): void {
-    if (event.type === "turn_compaction" || event.type === "turn_tool_activity") return;
+function recordTurnRouterEvent(
+    event: Extract<XacpxTurnEvent, { readonly type: "turn_started" | "turn_completed" | "turn_failed" }>,
+    workspaceKey: string | null
+): void {
     const origin = event.parentSessionId ? "subagent" : event.role === "orchestrator" ? "orchestrator" : "direct";
     const shared = {
         requestId: event.turnId,
@@ -405,8 +409,12 @@ export const XACPX_TURN_OBSERVATION: XacpxTurnEventSink = {
             if (openTurn) recordProviderToolActivity(openTurn.attempt, event.activity);
             return;
         }
+        if (event.type === "turn_first_output") {
+            if (openTurn) recordAttemptFirstOutput(openTurn.attempt, event.elapsedMs);
+            return;
+        }
         const workspaceKey = openTurn ? openTurn.workspaceKey : workspaceTelemetryKey(event.cwd);
-        recordTurnRouterEvent(event, workspaceKey);
+        if (event.type !== "turn_compaction") recordTurnRouterEvent(event, workspaceKey);
         if (event.type === "turn_started") startTurnSpans(event, workspaceKey);
         else if (event.type === "turn_compaction") publishCompactionSpan(event, workspaceKey);
         else endTurnSpans(event);

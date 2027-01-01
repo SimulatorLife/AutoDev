@@ -59,11 +59,13 @@ function span(timestamp: string): UsageSessionSpanSummary {
         provider: "claude",
         conversationId: null,
         requestedModel: "autodev/worker",
+        reasoningEffort: null,
         role: "worker",
         workspace: "AutoDev",
         inputTokens: 100,
         outputTokens: 20,
         cacheReadInputTokens: 0,
+        firstOutputMs: null,
         costUsd: 0.01,
 
         compactionProvider: null

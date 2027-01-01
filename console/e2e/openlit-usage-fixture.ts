@@ -500,11 +500,13 @@ function sessionSpan(index: number): Record<string, unknown> {
         provider: index % 2 === 0 ? "claude" : null,
         conversationId: DIAGNOSTICS_SESSION_ID,
         requestedModel: index % 2 === 0 ? "autodev/worker" : "autodev/orchestrator",
+        reasoningEffort: null,
         role: index % 2 === 0 ? "worker" : "orchestrator",
         workspace: "SimulatorLife/AutoDev",
         inputTokens: 12,
         outputTokens: 3,
         cacheReadInputTokens: 4,
+        firstOutputMs: null,
         costUsd: 0.001,
 
         compactionProvider: null
@@ -541,7 +543,7 @@ function respondSessionUsage(body: string, response: ServerResponse): void {
     const page = ordered.slice(offset, offset + limit);
     response.writeHead(200, { "content-type": "application/json" }).end(
         JSON.stringify({
-            schema: "autodev-openlit-session-usage-v8",
+            schema: "autodev-openlit-session-usage-v9",
             toolCalls: { status: "observed", partial: false, rows: [] },
             providerToolActivity: { status: "not-reported" },
             toolElapsedMs: 5900,

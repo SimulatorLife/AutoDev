@@ -48,7 +48,11 @@ export interface TurnToolProgress {
 export class AcpToolActivityCollector {
     private readonly seen = new Set<string>();
 
-    startTurn() {
+    /**
+    Start one turn, as its prompt is submitted. `onFirstOutput` is called once,
+    with how long the model took to send its first text, reasoning or call.
+    */
+    startTurn(onFirstOutput: (elapsedMs: number) => void = () => {}) {
         type ToolUpdate = Extract<SessionUpdate, { sessionUpdate: "tool_call" | "tool_call_update" }>;
         const calls = new Map<string, ToolObservation>();
         let isObserved = false;
@@ -59,6 +63,13 @@ export class AcpToolActivityCollector {
         // Since when no call has run and the model has sent nothing.
         let waitingSinceMs: number | null = Date.now();
         let waitingMs = 0;
+        const startedMs = Date.now();
+        let hasOutput = false;
+        const markOutput = (): void => {
+            if (hasOutput) return;
+            hasOutput = true;
+            onFirstOutput(Math.max(0, Date.now() - startedMs));
+        };
         const endWaiting = (nowMs: number): void => {
             if (waitingSinceMs !== null) waitingMs += Math.max(0, nowMs - waitingSinceMs);
             waitingSinceMs = null;
@@ -70,6 +81,7 @@ export class AcpToolActivityCollector {
             The model sent text or reasoning.
             */
             observeOutput: (): void => {
+                markOutput();
                 if ((progress?.openToolCalls ?? 0) === 0) endWaiting(Date.now());
             },
             observe: (update: ToolUpdate): void => {
@@ -91,7 +103,10 @@ export class AcpToolActivityCollector {
                     calls.set(id, entry);
                 }
                 const isNewCall = update.sessionUpdate === "tool_call" && !entry.created;
-                if (isNewCall) entry.created = true;
+                if (isNewCall) {
+                    entry.created = true;
+                    markOutput();
+                }
                 const terminal = terminalStatus(update.status);
                 const wasOpen = !isNewCall && entry.created && entry.terminal === null;
                 const isOpen = entry.created && entry.terminal === null && terminal === null;

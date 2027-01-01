@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import {
     type FormNavigationRouter,
     type FormNavigationStatus,
+    fragmentTarget,
     registerFormNavigation,
     scheduleFeedbackDismissal
 } from "../src/components/navigation/form-navigation.ts";
@@ -1189,10 +1190,11 @@ test("scroll and focus: preserves window scroll position and restores element fo
     let focusedId = "";
     let preventScrollOption: boolean | undefined;
 
+    const inputId = 'search-input [one] "quoted" \\ path';
     const mockFocusedElement = {
-        id: "search-input",
+        id: inputId,
         focus: (options?: { preventScroll?: boolean }) => {
-            focusedId = "search-input";
+            focusedId = inputId;
             preventScrollOption = options?.preventScroll;
         }
     };
@@ -1210,11 +1212,10 @@ test("scroll and focus: preserves window scroll position and restores element fo
 
     const mockDocument = {
         activeElement: mockFocusedElement,
-        querySelector: (selector: string) => {
-            if (selector === "#search-input" || selector === '[id="search-input"]') {
-                return mockFocusedElement;
-            }
-            return null;
+        querySelector: () => null,
+        getElementById: (id: string) => {
+            assert.equal(id, inputId, "DOM lookup receives the exact identity, not a CSS selector");
+            return mockFocusedElement;
         }
     };
 
@@ -1255,7 +1256,7 @@ test("scroll and focus: preserves window scroll position and restores element fo
 
         assert.equal(scrolledX, 120);
         assert.equal(scrolledY, 340);
-        assert.equal(focusedId, "search-input");
+        assert.equal(focusedId, inputId);
         assert.equal(preventScrollOption, true);
     } finally {
         Object.defineProperties(globalThis, {
@@ -1270,6 +1271,110 @@ test("scroll and focus: preserves window scroll position and restores element fo
                 writable: true
             }
         });
+    }
+});
+
+test("fragment target resolves the exact decoded document ID without CSS interpretation", () => {
+    const previousDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+    const previousLocation = Object.getOwnPropertyDescriptor(globalThis, "location");
+    const id = 'drawer:# [one] "quoted" \\ path';
+    const element = { focus: () => {} };
+    const lookups: string[] = [];
+    const location = { hash: "#" + encodeURIComponent(id) };
+    Object.defineProperties(globalThis, {
+        document: {
+            value: {
+                getElementById: (candidate: string) => {
+                    lookups.push(candidate);
+                    return candidate === id ? element : null;
+                },
+                querySelector: () => assert.fail("an exact ID is not a CSS selector")
+            },
+            configurable: true
+        },
+        location: { value: location, configurable: true }
+    });
+    try {
+        assert.equal(fragmentTarget(), element);
+        location.hash = "#%invalid";
+        assert.equal(fragmentTarget(), null);
+        location.hash = "#missing";
+        assert.equal(fragmentTarget(), null);
+        assert.deepEqual(lookups, [id, "missing"]);
+    } finally {
+        if (previousDocument) Object.defineProperty(globalThis, "document", previousDocument);
+        else Reflect.deleteProperty(globalThis, "document");
+        if (previousLocation) Object.defineProperty(globalThis, "location", previousLocation);
+        else Reflect.deleteProperty(globalThis, "location");
+    }
+});
+
+test("focus restoration retains structural control identity and refuses ambiguous exact names", async () => {
+    const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+    const previousDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+    const name = 'filter [one] "quoted" \\ path';
+    const focused: string[] = [];
+    const control = (id: string, value: string) => ({
+        tagName: "INPUT",
+        name,
+        getAttribute: (attribute: string) => (attribute === "value" ? value : null),
+        focus: (options?: { readonly preventScroll?: boolean }) => {
+            assert.equal(options?.preventScroll, true);
+            focused.push(id);
+        }
+    });
+    const original = control("original", "old");
+    const active = { ...original, parentElement: { children: [] as unknown[], parentElement: null } };
+    active.parentElement.children.push(active);
+    const transformed = control("transformed", "new");
+    const same = control("same", "old");
+    const unique = control("unique", "new");
+    let pathMatch = transformed;
+    let nameMatches = [transformed, same];
+    let nameLookups = 0;
+    Object.defineProperties(globalThis, {
+        window: {
+            value: { location: { href: "http://console.test/usage" }, addEventListener: () => {}, scrollTo: () => {} },
+            configurable: true
+        },
+        document: {
+            value: {
+                activeElement: active,
+                querySelector: (selector: string) => (selector === "input:nth-child(1)" ? pathMatch : null),
+                getElementsByName: (candidate: string) => {
+                    assert.equal(candidate, name);
+                    nameLookups += 1;
+                    return nameMatches;
+                }
+            },
+            configurable: true
+        }
+    });
+    async function submit(): Promise<void> {
+        const native = new Event("submit", { cancelable: true });
+        await submitThroughRegisteredOwner(
+            { preventDefault: () => native.preventDefault(), target: { action: "/usage", method: "GET", elements: [] } },
+            { router: createMockRouter().router, currentUrl: "http://console.test/usage" }
+        );
+    }
+    try {
+        await submit();
+        assert.deepEqual(focused, [], "the transformed path cannot identify a control among duplicate names");
+        assert.equal(nameLookups, 1);
+        pathMatch = same;
+        await submit();
+        assert.deepEqual(focused, ["same"], "matching path, tag, name and value still identify the control");
+        assert.equal(nameLookups, 1, "structural identity takes precedence over name lookup");
+        pathMatch = transformed;
+        nameMatches = [unique];
+        await submit();
+        assert.deepEqual(focused, ["same", "unique"], "the unique original name remains the fallback");
+        assert.equal(nameLookups, 2);
+    } finally {
+        if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow);
+        else Reflect.deleteProperty(globalThis, "window");
+        if (previousDocument) Object.defineProperty(globalThis, "document", previousDocument);
+        else Reflect.deleteProperty(globalThis, "document");
     }
 });
 

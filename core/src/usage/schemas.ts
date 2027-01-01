@@ -392,11 +392,13 @@ const usageSessionSpanSchema = z.strictObject({
     provider: usageSessionLabelSchema.nullable(),
     conversationId: usageSessionLabelSchema.nullable(),
     requestedModel: usageSessionLabelSchema.nullable(),
+    reasoningEffort: usageSessionLabelSchema.nullable(),
     role: usageSessionLabelSchema.nullable(),
     workspace: usageSessionLabelSchema.nullable(),
     inputTokens: z.number().int().nonnegative().nullable(),
     outputTokens: z.number().int().nonnegative().nullable(),
     cacheReadInputTokens: z.number().int().nonnegative().nullable(),
+    firstOutputMs: z.number().int().nonnegative().nullable(),
     costUsd: z.number().nonnegative().nullable(),
     compactionProvider: usageSessionLabelSchema.nullable()
 });

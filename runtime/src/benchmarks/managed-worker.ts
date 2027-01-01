@@ -175,12 +175,17 @@ export interface WorkerBenchmarkSample {
     readonly taskId: string;
     readonly provider: string | null;
     readonly model: string | null;
+    readonly reasoningEffort: string | null;
     readonly fault: string | null;
     readonly durationMs: number | null;
     /**
     From the start of the task to its first recorded file change.
     */
     readonly firstEditMs: number | null;
+    /**
+    From the prompt to the model's first output. Null unless the task was one attempt.
+    */
+    readonly firstOutputMs: number | null;
     /**
     Time in tools, waiting for the model, and neither. Null when not observed.
     */
@@ -193,7 +198,16 @@ export interface WorkerBenchmarkSample {
     readonly costUsd: number | null;
 }
 
-type AttemptFigures = "cacheReadInputTokens" | "costUsd" | "inputTokens" | "operationName" | "outputTokens" | "provider" | "requestedModel";
+type AttemptFigures =
+    | "cacheReadInputTokens"
+    | "costUsd"
+    | "firstOutputMs"
+    | "inputTokens"
+    | "operationName"
+    | "outputTokens"
+    | "provider"
+    | "reasoningEffort"
+    | "requestedModel";
 
 type BenchmarkUsage = Pick<UsageSessionEvidence, "hasMore" | "partial" | "providerToolActivity"> & {
     readonly spans: readonly Pick<UsageSessionSpanSummary, AttemptFigures>[];
@@ -242,7 +256,8 @@ export function workerBenchmarkSample(
 ): WorkerBenchmarkSample {
     if (task.endedAt === null) throw new Error("The delegated task has not finished.");
     if (task.sharedWorker) throw new Error("The worker session also ran another task, so its usage is not this task's.");
-    const attempts = usage.spans.filter((span) => span.operationName === "gen_ai.client_operation");
+    // An attempt reads as the GenAI operation it declares, not its span's name.
+    const attempts = usage.spans.filter((span) => span.operationName === "chat");
     // A page that is not the whole session would undercount.
     const counted = usage.hasMore || usage.partial ? [] : attempts;
     const activity = usage.providerToolActivity.status === "reported" ? usage.providerToolActivity : null;
@@ -251,9 +266,11 @@ export function workerBenchmarkSample(
         taskId: task.taskId,
         provider: only(attempts.map((span) => span.provider)),
         model: only(attempts.map((span) => span.requestedModel)),
+        reasoningEffort: only(attempts.map((span) => span.reasoningEffort)),
         fault: task.status === "completed" ? fault : `The task ${task.status}.`,
         durationMs: task.durationMs,
         firstEditMs: firstEditMs(task, changes),
+        firstOutputMs: counted.length === 1 ? counted[0]!.firstOutputMs : null,
         toolMs: activity?.runningMs ?? null,
         waitingMs: activity?.waitingMs ?? null,
         toolCalls: activity === null || activity.partial ? null : activity.observedCalls,
@@ -267,6 +284,7 @@ export function workerBenchmarkSample(
 const MEASURES = [
     "durationMs",
     "firstEditMs",
+    "firstOutputMs",
     "toolMs",
     "waitingMs",
     "toolCalls",
@@ -284,6 +302,7 @@ export interface WorkerBenchmarkGroup {
     readonly variant: string;
     readonly provider: string | null;
     readonly model: string | null;
+    readonly reasoningEffort: string | null;
     readonly runs: number;
     readonly passed: number;
     /**
@@ -293,11 +312,13 @@ export interface WorkerBenchmarkGroup {
 }
 
 /**
-Compare the samples by variant, provider and model. A failed run counts against
+Compare the samples by variant, provider, model and effort. A failed run counts against
 its group and never makes it look faster.
 */
 export function summarizeWorkerBenchmark(samples: readonly WorkerBenchmarkSample[]): WorkerBenchmarkGroup[] {
-    const groups = Map.groupBy(samples, ({ variant, provider, model }) => JSON.stringify([variant, provider, model]));
+    const groups = Map.groupBy(samples, ({ variant, provider, model, reasoningEffort }) =>
+        JSON.stringify([variant, provider, model, reasoningEffort])
+    );
     return Array.from(groups.values(), (group) => {
         const passed = group.filter((sample) => sample.fault === null);
         const measures = MEASURES.map((measure) => {
@@ -306,11 +327,12 @@ export function summarizeWorkerBenchmark(samples: readonly WorkerBenchmarkSample
             const summary = values.length === 0 ? null : { samples: values.length, p50: percentile(values, 0.5), p95: percentile(values, 0.95) };
             return [measure, summary] as const;
         });
-        const { variant, provider, model } = group[0]!;
+        const { variant, provider, model, reasoningEffort } = group[0]!;
         return {
             variant,
             provider,
             model,
+            reasoningEffort,
             runs: group.length,
             passed: passed.length,
             measures: Object.fromEntries(measures) as unknown as WorkerBenchmarkGroup["measures"]

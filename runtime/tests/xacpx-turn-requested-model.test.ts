@@ -37,6 +37,7 @@ test("a turn's logical request carries the model the session was allocated", () 
 
     XACPX_TURN_OBSERVATION.emit({
         type: "turn_started",
+        reasoningEffort: "high",
         turnId: "turn-requested-model",
         sessionId: "child-worker-00000001",
         parentSessionId: "local:orchestrator:00000000",
@@ -74,6 +75,7 @@ test("a turn's logical request carries the model the session was allocated", () 
     assert.ok(attempt, "the provider attempt span");
     assert.equal(attempt.attributes["gen_ai.request.model"], MODEL);
     assert.equal(attempt.attributes["autodev.requested_model"], MODEL);
+    assert.equal(attempt.attributes["autodev.requested_reasoning_effort"], "high");
     // A provider that confirmed no model leaves the served model unobserved
     // rather than inferred from the requested one.
     assert.equal(attempt.attributes["gen_ai.response.model"], undefined);
@@ -84,6 +86,7 @@ test("an attempt publishes the model the provider confirmed, not the one request
 
     XACPX_TURN_OBSERVATION.emit({
         type: "turn_started",
+        reasoningEffort: null,
         turnId: "turn-served-model",
         sessionId: "child-worker-00000002",
         parentSessionId: "local:orchestrator:00000000",

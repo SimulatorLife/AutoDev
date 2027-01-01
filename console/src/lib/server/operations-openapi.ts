@@ -20034,11 +20034,13 @@ export interface operations {
                                                     provider: string | null;
                                                     conversationId: string | null;
                                                     requestedModel: string | null;
+                                                    reasoningEffort: string | null;
                                                     role: string | null;
                                                     workspace: string | null;
                                                     inputTokens: number | null;
                                                     outputTokens: number | null;
                                                     cacheReadInputTokens: number | null;
+                                                    firstOutputMs: number | null;
                                                     costUsd: number | null;
                                                     compactionProvider: string | null;
                                                 }[];

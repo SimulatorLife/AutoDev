@@ -123,3 +123,22 @@ test("tool observation capacity is bounded without counting overflow as zero or 
     assert.equal(next.evidence(true)?.coverage, "partial");
     assert.equal(next.evidence(true)?.observedCalls, 0);
 });
+
+test("the first output is timed once from the prompt, whichever kind it is", (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: 1000 });
+    const collector = new AcpToolActivityCollector();
+    const firstOutputs: number[] = [];
+    const turn = collector.startTurn((elapsedMs) => void firstOutputs.push(elapsedMs));
+    // An update for a call this turn did not start is not the model's output.
+    turn.observe({ sessionUpdate: "tool_call_update", toolCallId: "earlier", status: "completed" });
+    t.mock.timers.tick(1850);
+    turn.observe({ sessionUpdate: "tool_call", toolCallId: "read", title: "Read" });
+    t.mock.timers.tick(500);
+    turn.observeOutput();
+    assert.deepEqual(firstOutputs, [1850]);
+
+    const reasoning = collector.startTurn((elapsedMs) => void firstOutputs.push(elapsedMs));
+    t.mock.timers.tick(20);
+    reasoning.observeOutput();
+    assert.deepEqual(firstOutputs, [1850, 20]);
+});

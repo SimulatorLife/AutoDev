@@ -230,11 +230,13 @@ const sessionUsageResponse: UsageOperationSessionPage = {
             provider: "claude",
             conversationId: threadId,
             requestedModel: "autodev/worker",
+            reasoningEffort: null,
             role: "worker",
             workspace: "SimulatorLife/AutoDev",
             inputTokens: 12,
             outputTokens: 3,
             cacheReadInputTokens: 4,
+            firstOutputMs: null,
             costUsd: 0.001,
             compactionProvider: null
         }
@@ -994,9 +996,11 @@ test("native ChatGPT session renders direct MCP activity, measured child usage, 
                             goalId,
                             provider: null,
                             requestedModel: null,
+                            reasoningEffort: null,
                             inputTokens: null,
                             outputTokens: null,
                             cacheReadInputTokens: null,
+                            firstOutputMs: null,
                             costUsd: null
                         }
                     ]

@@ -272,4 +272,5 @@ test("ACP tool notifications publish bounded provider tool activity without clai
     assert.equal(typeof timed.attributes["autodev.acp.tool_activity.waiting_ms"], "number");
     const withoutUpdates = await attemptSpanOf(null);
     assert.equal(withoutUpdates.attributes["autodev.acp.tool_activity.observed_calls"], undefined);
+    assert.equal(typeof timed.attributes["autodev.attempt.first_output_ms"], "number", "a tool call is the model's output");
 });

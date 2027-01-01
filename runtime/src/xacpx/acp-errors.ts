@@ -130,7 +130,21 @@ export type XacpxTurnEvent = {
   */
     readonly allocation?: readonly AllocationCandidateVerdict[];
 } & (
-    | { readonly type: "turn_started" }
+    | {
+          readonly type: "turn_started";
+          /**
+    The effort the session was allocated, or null when its provider or
+    assignment names none.
+    */
+          readonly reasoningEffort: string | null;
+      }
+    | {
+          /**
+    The model's first text, reasoning or tool call, timed from the prompt.
+    */
+          readonly type: "turn_first_output";
+          readonly elapsedMs: number;
+      }
     | { readonly type: "turn_tool_activity"; readonly activity: ProviderToolActivityEvidence }
     | {
           readonly type: "turn_completed";

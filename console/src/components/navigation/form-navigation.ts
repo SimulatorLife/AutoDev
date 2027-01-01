@@ -459,13 +459,6 @@ function resolveSnapshotControl(document: Document, snapshot: ScrollAndFocusSnap
     return element as HTMLElement;
 }
 
-function escapeCssSelector(value: string): string {
-    if (globalThis.CSS?.escape) {
-        return globalThis.CSS.escape(value);
-    }
-    return value.replaceAll(/["\\]/gu, String.raw`\$&`);
-}
-
 /**
 The element the current URL's fragment names, if there is one.
 
@@ -486,11 +479,7 @@ export function fragmentTarget(): HTMLElement | null {
         return null;
     }
     if (id.length === 0) return null;
-    const escaped = escapeCssSelector(id);
-    const element = globalThis.document.querySelector<HTMLElement>(
-        // eslint-disable-next-line unicorn/require-css-escape -- escapeCssSelector delegates to CSS.escape when available
-        `[id="${escaped}"]`
-    );
+    const element = globalThis.document.getElementById(id);
     if (element === null) return null;
     return typeof element.focus === "function" ? element : null;
 }
@@ -504,9 +493,7 @@ function restoreScrollAndFocus(snapshot: ScrollAndFocusSnapshot): void {
     if (!document || typeof document.querySelector !== "function") return;
 
     if (snapshot.activeId) {
-        const escapedId = escapeCssSelector(snapshot.activeId);
-        // eslint-disable-next-line unicorn/require-css-escape -- escapeCssSelector delegates to CSS.escape when available
-        const element = document.querySelector<HTMLElement>(`[id="${escapedId}"]`);
+        const element = document.getElementById(snapshot.activeId);
         if (element && typeof element.focus === "function") {
             element.focus({ preventScroll: true });
             return;
@@ -523,19 +510,9 @@ function restoreScrollAndFocus(snapshot: ScrollAndFocusSnapshot): void {
     // guessing the first match moves the operator to a different control, so
     // the focus is left where the browser put it instead.
     if (snapshot.activeName) {
-        try {
-            const escapedName = escapeCssSelector(snapshot.activeName);
-            const matches = document.querySelectorAll<HTMLElement>(
-                // eslint-disable-next-line unicorn/require-css-escape -- escapeCssSelector delegates to CSS.escape when available
-                `[name="${escapedName}"]`
-            );
-            const only = matches.length === 1 ? matches[0] : undefined;
-            if (only) {
-                only.focus({ preventScroll: true });
-            }
-        } catch {
-            // Ignore invalid selector queries.
-        }
+        const matches = document.getElementsByName(snapshot.activeName);
+        const only = matches.length === 1 ? matches[0] : undefined;
+        if (typeof only?.focus === "function") only.focus({ preventScroll: true });
     }
 }
 

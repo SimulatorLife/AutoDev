@@ -56,7 +56,7 @@ const USAGE_API_PATH = "/api/autodev/usage";
 const TRACE_DETAIL_API_PATH = "/api/autodev/usage/span";
 const SESSION_USAGE_API_PATH = "/api/autodev/usage/session";
 const GOAL_USAGE_API_PATH = "/api/autodev/usage/goal";
-const SESSION_USAGE_SCHEMA = "autodev-openlit-session-usage-v8";
+const SESSION_USAGE_SCHEMA = "autodev-openlit-session-usage-v9";
 const GOAL_USAGE_SCHEMA = "autodev-openlit-goal-usage-v1";
 const MAX_SESSION_SPANS = 200;
 const DEFAULT_SESSION_SPAN_LIMIT = 50;
@@ -498,11 +498,13 @@ const SESSION_SPAN_KEYS = new Set([
     "provider",
     "conversationId",
     "requestedModel",
+    "reasoningEffort",
     "role",
     "workspace",
     "inputTokens",
     "outputTokens",
     "cacheReadInputTokens",
+    "firstOutputMs",
     "costUsd",
     "compactionProvider"
 ]);
@@ -617,22 +619,26 @@ function parseOpenLITSessionSpan(candidate: unknown, spanIds: Set<string>): Usag
     const provider = safeSessionLabel(candidate.provider);
     const conversationId = safeSessionLabel(candidate.conversationId);
     const requestedModel = safeSessionLabel(candidate.requestedModel);
+    const reasoningEffort = safeSessionLabel(candidate.reasoningEffort);
     const role = safeSessionLabel(candidate.role);
     const workspace = safeSessionLabel(candidate.workspace);
     const compactionProvider = safeSessionLabel(candidate.compactionProvider);
     const inputTokens = sessionNumber(candidate.inputTokens, true);
     const outputTokens = sessionNumber(candidate.outputTokens, true);
     const cacheReadInputTokens = sessionNumber(candidate.cacheReadInputTokens, true);
+    const firstOutputMs = sessionNumber(candidate.firstOutputMs, true);
     if (
         provider === undefined ||
         conversationId === undefined ||
         requestedModel === undefined ||
+        reasoningEffort === undefined ||
         role === undefined ||
         workspace === undefined ||
         compactionProvider === undefined ||
         inputTokens === undefined ||
         outputTokens === undefined ||
-        cacheReadInputTokens === undefined
+        cacheReadInputTokens === undefined ||
+        firstOutputMs === undefined
     ) {
         return null;
     }
@@ -651,11 +657,13 @@ function parseOpenLITSessionSpan(candidate: unknown, spanIds: Set<string>): Usag
         provider,
         conversationId,
         requestedModel,
+        reasoningEffort,
         role,
         workspace,
         inputTokens,
         outputTokens,
         cacheReadInputTokens,
+        firstOutputMs,
         costUsd,
         compactionProvider
     };

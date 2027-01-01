@@ -30,7 +30,7 @@
     pnpm run bench:managed-worker -- summary --results=tmp/bench/results.jsonl
     ```
 
-The summary groups runs by variant, provider and model, with how many ran, how many passed, and the median and p95 of task time, time to the first recorded file change, time in tools, time waiting for the model, tool calls, tokens and cost. Only passing runs count toward the times, and `samples` says how many of them reported the figure. A figure the provider did not report stays `null`.
+The summary groups runs by variant, provider, model and reasoning effort, with how many ran, how many passed, and the median and p95 of task time, time to the first recorded file change, time to the model's first output, time in tools, time waiting for the model, tool calls, tokens and cost. Only passing runs count toward the times, and `samples` says how many of them reported the figure. A figure the provider did not report stays `null`. Agents do not report how many model calls a turn made, so there is no figure for it.
 
 `record` reads Usage from the running OpenLIT, so it needs an installed release at least as new as the checkout. When Usage cannot be read it records nothing and says so.
 
