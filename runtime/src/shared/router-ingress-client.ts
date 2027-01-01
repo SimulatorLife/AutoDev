@@ -37,7 +37,8 @@ export const ROUTER_INGRESS_CONTRACT_VERSION = 27;
 // admits against in every shared snapshot, so a worker counts what admission counts.
 // Version 18 accepts actual owned execution lifecycle evidence and refuses
 // finite-cap additions while native occupancy evidence is incomplete.
-export const SHARED_ROUTER_STATE_CONTRACT_VERSION = 18;
+// Version 19 lets a worker withdraw a reservation whose admission it never completed.
+export const SHARED_ROUTER_STATE_CONTRACT_VERSION = 19;
 
 /**
 Single authoritative catalogue of shared-state RPC actions supported by the
@@ -50,6 +51,7 @@ export const SHARED_ROUTER_STATE_RPC_ACTIONS = [
     "record_concurrency_denial",
     "reset_concurrency_telemetry",
     "reserve_managed_turn",
+    "withdraw_managed_turn",
     "report_managed_turn_lifecycle",
     "bind_managed_executor",
     "register_managed_executor",

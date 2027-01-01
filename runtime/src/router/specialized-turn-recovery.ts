@@ -739,6 +739,20 @@ export class SpecializedTurnRecovery {
         return this.records.has(id);
     }
 
+    /**
+    Drop a worker's reservation that its own admission never completed, such as
+    after a lost reply. A turn with a bound executor or a recorded outcome may
+    have run, so only its settlement can release it.
+    */
+    withdraw(id: string, owner: string): boolean {
+        const record = this.records.get(id);
+        if (!record?.worker || record.reservation.owner !== owner || record.executorId) return false;
+        const receipt = this.readReceipt(record);
+        if (receipt !== "" && receipt !== MANAGED_TURN_AUTHORIZED) return false;
+        this.remove(record);
+        return true;
+    }
+
     release(id: string, owner: string, isSuccessful = false): boolean {
         const record = this.records.get(id);
         if (!record || record.reservation.owner !== owner || !this.canRelease(record)) return false;

@@ -9,10 +9,8 @@ import {
     type ControlApiProviderHealth,
     type ControlApiProviderModelDiscovery,
     type EndpointHost,
-    isManagedTurnDenial,
     isRecord,
     type ListenerPort,
-    type ManagedTurnDenial,
     providerActiveFailure,
     resolveBoundedInteger,
     resolveDurationMs,
@@ -64,7 +62,7 @@ import { didHandleControlApiRequest } from "../control-api/request-handler.ts";
 import { didRestoreProviderModelDiscoveryPersistence, providerModelDiscoveryPersistenceSnapshot } from "../providers/model-discovery.ts";
 import { providerCapabilities } from "../shared/execution-contract.ts";
 import { readHttpRequestBody } from "../shared/http-request-body.ts";
-import { authorizeManagedTurnReceipt, openManagedTurnReceipt, settleManagedTurnReceipt } from "../shared/managed-turn-receipt.ts";
+import { settleManagedTurnReceipt } from "../shared/managed-turn-receipt.ts";
 import type { NativeCodexHookObservation } from "../shared/native-session-observation.ts";
 import { didHandleAcpRoute } from "../xacpx/http.ts";
 import { type NativeCodexObservationResult, nativeCodexObservationResultSchema } from "./native-codex-observation.ts";
@@ -92,7 +90,7 @@ import {
     UPSTREAM_TRANSPORT_MAX_ATTEMPTS
 } from "./proxy.ts";
 import { mergeQuotaPollPersistence, QUOTA_POLL } from "./quota-poll.ts";
-import { SharedRouterStateClient, type SharedRouterStateSnapshot, sumCountsExcludingGeneration } from "./shared-state-ipc.ts";
+import { admitManagedTurn, SharedRouterStateClient, type SharedRouterStateSnapshot, sumCountsExcludingGeneration } from "./shared-state-ipc.ts";
 import { withExtractedTraceContext } from "./telemetry.ts";
 import { getDefaultUsageTracker, type RecordUsageEventParameters, usageOrigin, type UsageTracker } from "./usage.ts";
 
@@ -1108,26 +1106,9 @@ export async function initializeWorkerSharedState(): Promise<SharedRouterStateCl
             roleEligibilitySnapshotSchema.parse(await client.call("inspect_role_eligibility", { role, sessionId })),
         agentOccupancy: () => (client.isReady ? (client.currentSnapshot?.agentOccupancy ?? null) : null),
         acquire: async (reservation, transport) => {
-            const response = await client.call("reserve_managed_turn", {
-                ...reservation,
-                pid: process.pid,
-                ...(transport && { transport })
-            });
-            if (!isRecord(response) || (response.reason !== null && !isManagedTurnDenial(response.reason))) {
-                throw new Error("Invalid shared managed turn admission response.");
-            }
-            if (response.reason === null) {
-                if (typeof response.receiptPath !== "string") throw new TypeError("Managed turn admission has no durable receipt.");
-                const fd = openManagedTurnReceipt(response.receiptPath, reservation.id);
-                try {
-                    authorizeManagedTurnReceipt(fd);
-                    managedReceipts.set(reservation.id, fd);
-                } catch (error) {
-                    closeSync(fd);
-                    throw error;
-                }
-            }
-            return response.reason as ManagedTurnDenial | null;
+            const admission = await admitManagedTurn(client, reservation, transport);
+            if (admission.reason === null) managedReceipts.set(reservation.id, admission.receipt);
+            return admission.reason;
         },
         reportLifecycle: (id, state) => client.notify("report_managed_turn_lifecycle", { id, state }),
         bindExecutor: async (id, existingId) => {

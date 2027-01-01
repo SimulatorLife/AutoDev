@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { closeSync } from "node:fs";
 import { connect as connectUnixSocket, createServer, type Socket } from "node:net";
 import { isDeepStrictEqual } from "node:util";
 
@@ -6,7 +7,9 @@ import {
     type AgentOccupancy,
     agentOccupancySchema,
     isCodexNativeThreadId,
+    isManagedTurnDenial,
     isRecord,
+    type ManagedTurnDenial,
     type ManagedTurnReservation,
     ManagedTurnReservations,
     ObservedTurns,
@@ -35,6 +38,7 @@ import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-messag
 import { z } from "zod";
 
 import { operatorCodexHome } from "../shared/codex-login.ts";
+import { authorizeManagedTurnReceipt, openManagedTurnReceipt } from "../shared/managed-turn-receipt.ts";
 import { nativeCodexHookObservationSchema } from "../shared/native-session-observation.ts";
 import {
     SHARED_ROUTER_STATE_CONTRACT_VERSION,
@@ -289,6 +293,7 @@ export class SharedRouterStateServer {
         record_concurrency_denial: (socket, payload) => this.handleRecordConcurrencyDenial(socket, payload),
         reset_concurrency_telemetry: (_socket, _payload, client) => this.handleResetConcurrencyTelemetry(client),
         reserve_managed_turn: (socket, payload, client) => this.handleReserveManagedTurn(socket, payload, client),
+        withdraw_managed_turn: (_socket, payload, client) => this.handleWithdrawManagedTurn(payload, client),
         report_managed_turn_lifecycle: (_socket, payload, client) => this.handleManagedTurnLifecycle(payload, client),
         bind_managed_executor: (_socket, payload, client) => this.handleBindManagedExecutor(payload, client),
         register_managed_executor: (_socket, payload, client) => this.handleRegisterManagedExecutor(payload, client),
@@ -344,6 +349,8 @@ export class SharedRouterStateServer {
     private unseenSessionsUntil = Infinity;
     private observationStartedAt = Infinity;
     private unsettledTurnIds: ReadonlySet<string> = new Set();
+    // Reservations still awaiting transport readiness, by id.
+    private readonly pendingAdmissions = new Map<string, { readonly owner: string; isWithdrawn: boolean }>();
     private agentOccupancy: AgentOccupancy = NO_AGENT_OCCUPANCY;
     private readonly closedGenerationAdmissions = new Set<string>();
     private admission: IngressAdmission = "open";
@@ -829,7 +836,14 @@ export class SharedRouterStateServer {
         if (initialPolicy.allocationBlocker(candidate)?.reason === "reasoning_effort_unsupported") {
             return { reason: "reasoning_effort_unsupported" };
         }
-        await initialPolicy.refreshManagedTransportReadiness(provider);
+        const pending = { owner, isWithdrawn: false };
+        this.pendingAdmissions.set(id, pending);
+        try {
+            await initialPolicy.refreshManagedTransportReadiness(provider);
+        } finally {
+            this.pendingAdmissions.delete(id);
+        }
+        if (pending.isWithdrawn) throw new Error("Managed turn admission was withdrawn by its worker.");
         if (socket.destroyed || this.clients.get(socket) !== client) throw new Error("Managed turn owner disconnected during readiness check.");
         if (this.isGenerationAdmissionClosed(owner)) throw new Error("Router generation admission is closed for retirement.");
         this.reconcileSpecializedReservations();
@@ -862,6 +876,20 @@ export class SharedRouterStateServer {
         const receiptPath = this.reserveWithRollback(reservation, () => this.recovery().reserveManaged(reservation, pid, transport));
         this.publishAgentOccupancy();
         return { reason: null, receiptPath };
+    }
+
+    private handleWithdrawManagedTurn(payload: Record<string, unknown>, client: ClientRegistration | undefined): unknown {
+        const owner = client?.generationId;
+        const { id } = payload;
+        if (!owner || typeof id !== "string") throw new Error("Invalid managed turn withdrawal.");
+        const pending = this.pendingAdmissions.get(id);
+        if (pending?.owner === owner) {
+            pending.isWithdrawn = true;
+            return { ok: true };
+        }
+        const ok = this.recovery().withdraw(id, owner);
+        if (ok) this.publishAgentOccupancy();
+        return { ok };
     }
 
     private handleManagedTurnLifecycle(payload: Record<string, unknown>, client: ClientRegistration | undefined): unknown {
@@ -1736,5 +1764,37 @@ export class SharedRouterStateClient {
             this.socket.destroy();
         }
         this.socket = null;
+    }
+}
+
+/**
+Admit one managed turn from its worker and open its settlement receipt. The
+ingress can hold a reservation this worker never learns of, such as after a
+lost reply, so a failed admission withdraws it instead of leaving the slot held
+for the worker's lifetime.
+*/
+export async function admitManagedTurn(
+    client: Pick<SharedRouterStateClient, "call" | "notify">,
+    reservation: Omit<ManagedTurnReservation, "owner">,
+    transport?: "opencli" | "acp"
+): Promise<{ readonly reason: ManagedTurnDenial } | { readonly reason: null; readonly receipt: number }> {
+    const { id } = reservation;
+    try {
+        const response = await client.call("reserve_managed_turn", { ...reservation, pid: process.pid, ...(transport && { transport }) });
+        if (!isRecord(response)) throw new Error("Invalid shared managed turn admission response.");
+        if (isManagedTurnDenial(response.reason)) return { reason: response.reason };
+        if (response.reason !== null) throw new Error("Invalid shared managed turn admission response.");
+        if (typeof response.receiptPath !== "string") throw new TypeError("Managed turn admission has no durable receipt.");
+        const receipt = openManagedTurnReceipt(response.receiptPath, id);
+        try {
+            authorizeManagedTurnReceipt(receipt);
+        } catch (error) {
+            closeSync(receipt);
+            throw error;
+        }
+        return { reason: null, receipt };
+    } catch (error) {
+        client.notify("withdraw_managed_turn", { id });
+        throw error;
     }
 }

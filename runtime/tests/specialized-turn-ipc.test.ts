@@ -14,8 +14,9 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { isRecordedProcessAlive } from "../src/mcp/command-process-tree.ts";
+import { ManagedTransportReadiness } from "../src/router/managed-transport-readiness.ts";
 import { loadRoutingConfig } from "../src/router/routing.ts";
-import { SharedRouterStateClient, SharedRouterStateServer } from "../src/router/shared-state-ipc.ts";
+import { admitManagedTurn, SharedRouterStateClient, SharedRouterStateServer } from "../src/router/shared-state-ipc.ts";
 import { didWaitForProbe } from "../src/shared/bounded-wait.ts";
 import { authorizeManagedTurnReceipt, openManagedTurnReceipt, settleManagedTurnReceipt } from "../src/shared/managed-turn-receipt.ts";
 import { seedMatureNativeEvidence } from "./support/mature-native-evidence.ts";
@@ -25,10 +26,21 @@ interface Allocation {
     readonly receiptPath: string;
 }
 
-async function createFixture(t: test.TestContext) {
+interface FixtureOptions {
+    readonly provider?: string;
+    readonly model?: string;
+    readonly managedTransportReadiness?: ManagedTransportReadiness;
+}
+
+async function createFixture(t: test.TestContext, { provider = "codex", model = "gpt-6-luna", managedTransportReadiness }: FixtureOptions = {}) {
     const directory = await mkdtemp(path.join(tmpdir(), "ad-specialized-"));
     const socketPath = path.join(directory, "state.sock");
-    const makeServer = () => new SharedRouterStateServer({ socketPath, stateFile: () => path.join(directory, "state.json") });
+    const makeServer = () =>
+        new SharedRouterStateServer({
+            socketPath,
+            stateFile: () => path.join(directory, "state.json"),
+            ...(managedTransportReadiness && { managedTransportReadiness })
+        });
     const makeWorker = () => new SharedRouterStateClient({ socketPath, generationId: "fixture-worker", onSync: () => {} });
     const current = { server: makeServer(), worker: makeWorker() };
     t.after(async () => {
@@ -42,20 +54,23 @@ async function createFixture(t: test.TestContext) {
     const providers = Object.keys(loadRoutingConfig().config.providers);
     await current.worker.call("patch_routing_policy", {
         routingPolicy: {
-            disabledProviders: providers.filter((provider) => provider !== "codex"),
-            roleAssignments: { codex: { subagent: { priority: 1, model: "gpt-6-luna" } } },
-            providerLimits: { codex: { perSession: null, acrossSessions: 1 } }
+            disabledProviders: providers.filter((name) => name !== provider),
+            roleAssignments: { [provider]: { subagent: { priority: 1, model } } },
+            providerLimits: { [provider]: { perSession: null, acrossSessions: 1 } }
         }
     });
     await current.worker.call("report_persisted_sections", {
-        sections: { providerModelDiscovery: { providers: [{ provider: "codex", models: [{ id: "gpt-6-luna" }] }] } }
+        sections: { providerModelDiscovery: { providers: [{ provider, models: [{ id: model }] }] } }
     });
     return {
         directory,
         socketPath,
-        runningAgents: () => current.worker.currentSnapshot?.agentOccupancy.running.map(({ subject, provider }) => ({ subject, provider })),
+        runningAgents: () =>
+            current.worker.currentSnapshot?.agentOccupancy.running.map((agent) => ({ subject: agent.subject, provider: agent.provider })),
         standalone: () =>
             new SharedRouterStateClient({ socketPath, generationId: "standalone-fixture", clientKind: "standalone-allocation", onSync: () => {} }),
+        worker: () => current.worker,
+        turn: (subject: string) => ({ id: randomUUID(), role: "worker", subject, sessionId: subject, provider, model }),
         async reserveWorker(subject: string) {
             const id = randomUUID();
             const result = (await current.worker.call("reserve_managed_turn", {
@@ -63,8 +78,8 @@ async function createFixture(t: test.TestContext) {
                 role: "worker",
                 subject,
                 sessionId: subject,
-                provider: "codex",
-                model: "gpt-6-luna",
+                provider,
+                model,
                 pid: process.pid
             })) as { reason: string | null; receiptPath?: string };
             if (result.reason === null) {
@@ -359,4 +374,64 @@ test("shared-state RPC dispatch rejects unknown or prototype action names and re
         worker.close();
         standalone.close();
     }
+});
+
+test("a worker whose reservation reply is lost gives the slot back", async (t) => {
+    const fixture = await createFixture(t);
+    const worker = fixture.worker();
+    const turn = fixture.turn("lost-reply");
+    let isReserved = false;
+    const lossy: Pick<SharedRouterStateClient, "call" | "notify"> = {
+        async call(action, payload) {
+            const reply = (await worker.call(action, payload)) as { reason: string | null };
+            isReserved = reply.reason === null;
+            throw new Error("reply lost");
+        },
+        notify: (action, payload) => worker.notify(action, payload)
+    };
+    await assert.rejects(admitManagedTurn(lossy, turn, "acp"), /reply lost/u);
+    assert.equal(isReserved, true, "the ingress had recorded the reservation");
+    assert.deepEqual(await fixture.reserveWorker("next"), { reason: null });
+});
+
+test("a reservation withdrawn while its transport is still checked is never recorded", async (t) => {
+    const probe = Promise.withResolvers<Response>();
+    const probed = Promise.withResolvers<void>();
+    const fixture = await createFixture(t, {
+        provider: "opencli-chatgpt",
+        model: "opencli-chatgpt-balanced",
+        managedTransportReadiness: new ManagedTransportReadiness(() => {
+            probed.resolve();
+            return probe.promise;
+        })
+    });
+    const worker = fixture.worker();
+    const turn = { ...fixture.turn("slow"), pid: process.pid, transport: "opencli" };
+    const admission = assert.rejects(worker.call("reserve_managed_turn", turn), /withdrawn by its worker/u);
+    await probed.promise;
+    assert.deepEqual(await worker.call("withdraw_managed_turn", { id: turn.id }), { ok: true });
+    probe.resolve(Response.json({ provider: "opencli", status: "ok" }));
+    await admission;
+    assert.deepEqual(await worker.call("withdraw_managed_turn", { id: turn.id }), { ok: false }, "nothing was recorded");
+});
+
+test("a turn that may have run cannot be withdrawn", async (t) => {
+    const fixture = await createFixture(t);
+    const worker = fixture.worker();
+    const bound = fixture.turn("bound");
+    const admission = await admitManagedTurn(worker, bound, "acp");
+    assert.ok(admission.reason === null);
+    await worker.call("bind_managed_executor", { id: bound.id });
+    assert.deepEqual(await worker.call("withdraw_managed_turn", { id: bound.id }), { ok: false }, "an executor is bound");
+    assert.deepEqual(await fixture.reserveWorker("waiting"), { reason: "agent_limit_across_sessions" });
+    settleManagedTurnReceipt(admission.receipt, true);
+    closeSync(admission.receipt);
+    assert.deepEqual(await worker.call("release_managed_turn", { id: bound.id }), { ok: true });
+
+    const uncertain = fixture.turn("uncertain");
+    const second = await admitManagedTurn(worker, uncertain);
+    assert.ok(second.reason === null);
+    settleManagedTurnReceipt(second.receipt, false);
+    closeSync(second.receipt);
+    assert.deepEqual(await worker.call("withdraw_managed_turn", { id: uncertain.id }), { ok: false }, "its outcome is recorded as uncertain");
 });
