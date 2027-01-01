@@ -42,12 +42,12 @@ import { hasRoleContract } from "../shared/execution-contract.ts";
 import { catalogReasoning, isCatalogReasoningEffortSupported, modelEffort, providerReasoningLevels } from "../shared/model-catalog.ts";
 import {
     classifyProviderRoutingUpdate,
-    ProviderRoutingMutationError,
     type ProviderRoutingMutationKind,
     type ProviderRoutingUpdateRequest,
     providerRoutingUpdateSchema,
-    type ProviderRoutingUpdateSettings
-} from "../shared/provider-routing-contract.ts";
+    type ProviderRoutingUpdateSettings,
+    RouterSettingsMutationError
+} from "../shared/router-settings-contract.ts";
 import { createSourceSlot } from "../shared/source-slot.ts";
 import { getControlApiProviderModelDiscoverySnapshot } from "./model-catalog.ts";
 import { auditOperatorMutation, buildAppliedMutationReconciliation, type OperatorMutationReconciliation } from "./operation-audit.ts";
@@ -210,15 +210,15 @@ function assertProviderRoleChangeAllowed(
 ): void {
     if (!isReasoningEffortValid || !isProviderRolePriority(priority) || (model !== null && typeof model !== "string")) {
         audit("error", null, { reason: "invalid_body" });
-        throw new ProviderRoutingMutationError(BAD_BODY_ERROR, invalidRoleAssignmentMessage());
+        throw new RouterSettingsMutationError(BAD_BODY_ERROR, invalidRoleAssignmentMessage());
     }
     if (!isProviderKnown(provider)) {
         audit("error", { priority, model, ...(rawEffort !== undefined && { reasoningEffort }) }, { reason: "unknown_provider" });
-        throw new ProviderRoutingMutationError(UNKNOWN_PROVIDER_ERROR, UNKNOWN_PROVIDER_MESSAGE);
+        throw new RouterSettingsMutationError(UNKNOWN_PROVIDER_ERROR, UNKNOWN_PROVIDER_MESSAGE);
     }
     if (ROUTING_POLICY.isProviderDisabled(provider)) {
         audit("denied", { priority, model, ...(rawEffort !== undefined && { reasoningEffort }) }, { reason: "provider_disabled" });
-        throw new ProviderRoutingMutationError(
+        throw new RouterSettingsMutationError(
             "autodev_control_api_provider_disabled",
             "This provider is disabled. Enable it before changing its roles."
         );
@@ -226,7 +226,7 @@ function assertProviderRoleChangeAllowed(
     const capabilityReason = ROUTING_POLICY.providerRoleCapabilityExplanation(provider, role);
     if (capabilityReason !== null && priority !== "disabled") {
         audit("denied", { priority, model, ...(rawEffort !== undefined && { reasoningEffort }) }, { reason: "provider_cannot_delegate" });
-        throw new ProviderRoutingMutationError(
+        throw new RouterSettingsMutationError(
             "autodev_control_api_provider_cannot_delegate",
             capabilityReason + " Enable a provider with a delegation path for the " + role + " role instead."
         );
@@ -235,7 +235,7 @@ function assertProviderRoleChangeAllowed(
         return;
     }
     audit("error", null, { reason: "invalid_body" });
-    throw new ProviderRoutingMutationError(BAD_BODY_ERROR, invalidRoleAssignmentMessage());
+    throw new RouterSettingsMutationError(BAD_BODY_ERROR, invalidRoleAssignmentMessage());
 }
 
 async function updateProviderRole<T>(
@@ -283,7 +283,7 @@ async function updateProviderRole<T>(
         const update: ProviderRoutingUpdateSettings = { scope: role, priority, model, reasoningEffort };
         if (!ROUTING_POLICY.updateProviderSettings(provider, update)) {
             audit("error", null, { reason: "invalid_body" });
-            throw new ProviderRoutingMutationError(BAD_BODY_ERROR, invalidRoleAssignmentMessage());
+            throw new RouterSettingsMutationError(BAD_BODY_ERROR, invalidRoleAssignmentMessage());
         }
     }
     try {
@@ -291,14 +291,14 @@ async function updateProviderRole<T>(
     } catch {
         restorePolicy(snapshot);
         audit("error", { priority, model, ...(rawEffort !== undefined && { reasoningEffort }), previous }, { reason: "persistence_failed" });
-        throw new ProviderRoutingMutationError(PERSISTENCE_ERROR, "Provider role change could not be persisted.");
+        throw new RouterSettingsMutationError(PERSISTENCE_ERROR, "Provider role change could not be persisted.");
     }
 
     try {
         await updateLiveRouting();
     } catch {
         audit("error", { priority, model, ...(rawEffort !== undefined && { reasoningEffort }), previous }, { reason: "live_routing_update_failed" });
-        throw new ProviderRoutingMutationError(ROUTING_SYNC_ERROR, "Provider role was persisted but live Router state could not be updated.");
+        throw new RouterSettingsMutationError(ROUTING_SYNC_ERROR, "Provider role was persisted but live Router state could not be updated.");
     }
 
     const observed = ROUTING_POLICY.assignmentFor(provider, role) ?? null;
@@ -343,21 +343,21 @@ async function updateProviderAgentModel<T>(
 
     if (!isProviderKnown(provider)) {
         audit("error", null, { reason: "unknown_provider" });
-        throw new ProviderRoutingMutationError(UNKNOWN_PROVIDER_ERROR, UNKNOWN_PROVIDER_MESSAGE);
+        throw new RouterSettingsMutationError(UNKNOWN_PROVIDER_ERROR, UNKNOWN_PROVIDER_MESSAGE);
     }
     if (role === "orchestrator" || !hasRoleContract(role)) {
         audit("error", null, { reason: "unknown_role" });
-        throw new ProviderRoutingMutationError("autodev_control_api_unknown_agent_role", "Unknown agent role.");
+        throw new RouterSettingsMutationError("autodev_control_api_unknown_agent_role", "Unknown agent role.");
     }
     if (ROUTING_POLICY.isProviderDisabled(provider)) {
         audit("error", null, { reason: "provider_disabled" });
-        throw new ProviderRoutingMutationError("autodev_control_api_provider_disabled", "Enable the provider before changing its agent models.");
+        throw new RouterSettingsMutationError("autodev_control_api_provider_disabled", "Enable the provider before changing its agent models.");
     }
 
     const previous = ROUTING_POLICY.agentModelFor(provider, role) ?? null;
     if (model !== null && (typeof model !== "string" || !isProviderModelChoice(provider, model, previous))) {
         audit("error", null, { reason: "invalid_body" });
-        throw new ProviderRoutingMutationError(
+        throw new RouterSettingsMutationError(
             BAD_BODY_ERROR,
             "Agent model body must carry only a model that is null (use the tier's model), unchanged, or routeable with a current provider listing or documented declaration."
         );
@@ -366,21 +366,21 @@ async function updateProviderAgentModel<T>(
     const snapshot = ROUTING_POLICY.runtimeState();
     if (!ROUTING_POLICY.updateProviderSettings(provider, { agentRole: role, model })) {
         audit("error", null, { reason: "invalid_body" });
-        throw new ProviderRoutingMutationError(BAD_BODY_ERROR, "Agent model body is invalid.");
+        throw new RouterSettingsMutationError(BAD_BODY_ERROR, "Agent model body is invalid.");
     }
     try {
         await persistRoutingPolicy();
     } catch {
         restorePolicy(snapshot);
         audit("error", { model, previous }, { reason: "persistence_failed" });
-        throw new ProviderRoutingMutationError(PERSISTENCE_ERROR, "Agent model change could not be persisted.");
+        throw new RouterSettingsMutationError(PERSISTENCE_ERROR, "Agent model change could not be persisted.");
     }
 
     try {
         await updateLiveRouting();
     } catch {
         audit("error", { model, previous }, { reason: "live_routing_update_failed" });
-        throw new ProviderRoutingMutationError(ROUTING_SYNC_ERROR, "Agent model was persisted but live Router state could not be updated.");
+        throw new RouterSettingsMutationError(ROUTING_SYNC_ERROR, "Agent model was persisted but live Router state could not be updated.");
     }
     const applied = ROUTING_POLICY.agentModelFor(provider, role) ?? null;
     const desiredGeneration = role + "=" + (model ?? "tier");
@@ -414,28 +414,28 @@ async function updateProviderEnabled<T>(
 
     if (!isProviderKnown(provider)) {
         audit("error", null, { reason: "unknown_provider" });
-        throw new ProviderRoutingMutationError(UNKNOWN_PROVIDER_ERROR, UNKNOWN_PROVIDER_MESSAGE);
+        throw new RouterSettingsMutationError(UNKNOWN_PROVIDER_ERROR, UNKNOWN_PROVIDER_MESSAGE);
     }
 
     const previous = ROUTING_POLICY.isProviderDisabled(provider);
     const snapshot = ROUTING_POLICY.runtimeState();
     if (!ROUTING_POLICY.updateProviderSettings(provider, { enabled: request.enabled })) {
         audit("error", null, { reason: "invalid_body" });
-        throw new ProviderRoutingMutationError(BAD_BODY_ERROR, "Provider enablement body must contain a boolean enabled value.");
+        throw new RouterSettingsMutationError(BAD_BODY_ERROR, "Provider enablement body must contain a boolean enabled value.");
     }
     try {
         await persistRoutingPolicy();
     } catch {
         restorePolicy(snapshot);
         audit("error", { disabled: isDisabled, previous }, { reason: "persistence_failed" });
-        throw new ProviderRoutingMutationError(PERSISTENCE_ERROR, "Provider enablement change could not be persisted.");
+        throw new RouterSettingsMutationError(PERSISTENCE_ERROR, "Provider enablement change could not be persisted.");
     }
 
     try {
         await updateLiveRouting();
     } catch {
         audit("error", { disabled: isDisabled, previous }, { reason: "live_routing_update_failed" });
-        throw new ProviderRoutingMutationError(ROUTING_SYNC_ERROR, "Provider enablement was persisted but live Router state could not be updated.");
+        throw new RouterSettingsMutationError(ROUTING_SYNC_ERROR, "Provider enablement was persisted but live Router state could not be updated.");
     }
     const isObserved = ROUTING_POLICY.isProviderDisabled(provider) === isDisabled;
     const desiredGeneration = "disabled=" + (isDisabled ? "true" : "false");
@@ -466,7 +466,7 @@ function updateProviderRoutingControl<T>(
 ): Promise<ProviderRoutingMutationResult<T>> {
     const parsed = providerRoutingUpdateSchema.safeParse(input);
     if (!parsed.success) {
-        throw new ProviderRoutingMutationError(BAD_BODY_ERROR, "Provider routing update is invalid.");
+        throw new RouterSettingsMutationError(BAD_BODY_ERROR, "Provider routing update is invalid.");
     }
 
     const { provider } = parsed.data;
@@ -506,7 +506,7 @@ function updateProviderRoutingControl<T>(
                     reason: "unknown_provider"
                 });
             }
-            throw new ProviderRoutingMutationError(UNKNOWN_PROVIDER_ERROR, UNKNOWN_PROVIDER_MESSAGE);
+            throw new RouterSettingsMutationError(UNKNOWN_PROVIDER_ERROR, UNKNOWN_PROVIDER_MESSAGE);
         }
 
         const snapshot = ROUTING_POLICY.runtimeState();
@@ -520,7 +520,7 @@ function updateProviderRoutingControl<T>(
                     reason: "invalid_body"
                 });
             }
-            throw new ProviderRoutingMutationError(BAD_BODY_ERROR, "Provider routing update is invalid.");
+            throw new RouterSettingsMutationError(BAD_BODY_ERROR, "Provider routing update is invalid.");
         }
         try {
             await persistRoutingPolicy();
@@ -536,7 +536,7 @@ function updateProviderRoutingControl<T>(
                     reason: "persistence_failed"
                 });
             }
-            throw new ProviderRoutingMutationError(PERSISTENCE_ERROR, "Provider routing change could not be persisted.");
+            throw new RouterSettingsMutationError(PERSISTENCE_ERROR, "Provider routing change could not be persisted.");
         }
 
         let data: T;
@@ -553,7 +553,7 @@ function updateProviderRoutingControl<T>(
                     reason: "live_routing_update_failed"
                 });
             }
-            throw new ProviderRoutingMutationError(ROUTING_SYNC_ERROR, "Provider routing was persisted but live Router state could not be updated.");
+            throw new RouterSettingsMutationError(ROUTING_SYNC_ERROR, "Provider routing was persisted but live Router state could not be updated.");
         }
         if (actor) {
             auditOperatorMutation({
@@ -605,7 +605,7 @@ export function resetProviderSettings(_request: ControlApiProvidersResetRequest,
                 changes: { cleared },
                 reason: "persistence_failed"
             });
-            throw new ProviderRoutingMutationError(PERSISTENCE_ERROR, "Provider reset could not be persisted.");
+            throw new RouterSettingsMutationError(PERSISTENCE_ERROR, "Provider reset could not be persisted.");
         }
 
         const desiredGeneration = `cleared=${JSON.stringify(cleared)}`;
@@ -636,7 +636,7 @@ export function updateProviderLimits(request: ControlApiProviderLimitsUpdateOpti
     const resource = providerControlOperationAuditResource(CONTROL_API_PROVIDER_LIMITS_UPDATE_OPERATION_NAME, provider);
     if (!isProviderKnown(provider)) {
         auditOperatorMutation({ actor, action: PROVIDER_CONTROL_AUDIT_ACTIONS.limits, resource, outcome: "error", reason: "unknown_provider" });
-        throw new ProviderRoutingMutationError(UNKNOWN_PROVIDER_ERROR, UNKNOWN_PROVIDER_MESSAGE);
+        throw new RouterSettingsMutationError(UNKNOWN_PROVIDER_ERROR, UNKNOWN_PROVIDER_MESSAGE);
     }
 
     return serializeRouterStateMutation(async () => {
@@ -663,7 +663,7 @@ export function updateProviderLimits(request: ControlApiProviderLimitsUpdateOpti
                 changes: { ...next, previous },
                 reason: "persistence_failed"
             });
-            throw new ProviderRoutingMutationError(PERSISTENCE_ERROR, "Provider agent limits change could not be persisted.");
+            throw new RouterSettingsMutationError(PERSISTENCE_ERROR, "Provider agent limits change could not be persisted.");
         }
 
         const applied = ROUTING_POLICY.limitsFor(provider) ?? null;
@@ -698,13 +698,13 @@ export function updateProviderHost(request: ControlApiProviderHostUpdateOptions,
     const resource = providerControlOperationAuditResource(CONTROL_API_PROVIDER_HOST_UPDATE_OPERATION_NAME, provider);
     if (!isProviderKnown(provider)) {
         auditOperatorMutation({ actor, action: PROVIDER_CONTROL_AUDIT_ACTIONS.host, resource, outcome: "error", reason: "unknown_provider" });
-        throw new ProviderRoutingMutationError(UNKNOWN_PROVIDER_ERROR, UNKNOWN_PROVIDER_MESSAGE);
+        throw new RouterSettingsMutationError(UNKNOWN_PROVIDER_ERROR, UNKNOWN_PROVIDER_MESSAGE);
     }
 
     const modelApi = ROUTING_POLICY.modelApiFor(provider);
     if (!modelApi) {
         auditOperatorMutation({ actor, action: PROVIDER_CONTROL_AUDIT_ACTIONS.host, resource, outcome: "error", reason: "not_model_api_provider" });
-        throw new ProviderRoutingMutationError(
+        throw new RouterSettingsMutationError(
             "autodev_control_api_not_model_api_provider",
             "This provider runs in its own agent harness; only a model-API provider has a host."
         );
@@ -718,7 +718,7 @@ export function updateProviderHost(request: ControlApiProviderHostUpdateOptions,
             changes: { host },
             reason: "unknown_host"
         });
-        throw new ProviderRoutingMutationError("autodev_control_api_unknown_host", `'${host}' is not a registered ${modelApi.api} host.`);
+        throw new RouterSettingsMutationError("autodev_control_api_unknown_host", `'${host}' is not a registered ${modelApi.api} host.`);
     }
 
     return serializeRouterStateMutation(async () => {
@@ -740,7 +740,7 @@ export function updateProviderHost(request: ControlApiProviderHostUpdateOptions,
                 changes: { host, previous },
                 reason: "persistence_failed"
             });
-            throw new ProviderRoutingMutationError(PERSISTENCE_ERROR, "Provider host change could not be persisted.");
+            throw new RouterSettingsMutationError(PERSISTENCE_ERROR, "Provider host change could not be persisted.");
         }
 
         const view = modelApiView(provider)!;
@@ -773,12 +773,12 @@ export async function runProviderCheck(request: ControlApiProviderCheckOptions, 
     const resource = providerControlOperationAuditResource(CONTROL_API_PROVIDER_REFRESH_OPERATION_NAME, provider);
     if (!isProviderKnown(provider)) {
         auditOperatorMutation({ actor, action: PROVIDER_CONTROL_AUDIT_ACTIONS.check, resource, outcome: "error", reason: "unknown_provider" });
-        throw new ProviderRoutingMutationError(UNKNOWN_PROVIDER_ERROR, UNKNOWN_PROVIDER_MESSAGE);
+        throw new RouterSettingsMutationError(UNKNOWN_PROVIDER_ERROR, UNKNOWN_PROVIDER_MESSAGE);
     }
     const source = providerCheckSource.current;
     if (source === null) {
         auditOperatorMutation({ actor, action: PROVIDER_CONTROL_AUDIT_ACTIONS.check, resource, outcome: "error", reason: "check_unavailable" });
-        throw new ProviderRoutingMutationError("autodev_control_api_provider_check_unavailable", "No router is running to check this provider with.");
+        throw new RouterSettingsMutationError("autodev_control_api_provider_check_unavailable", "No router is running to check this provider with.");
     }
 
     try {
@@ -795,8 +795,8 @@ export async function runProviderCheck(request: ControlApiProviderCheckOptions, 
         });
         return controlApiProviderCheckResponseSchema.parse(result);
     } catch (error) {
-        if (error instanceof ProviderRoutingMutationError) throw error;
+        if (error instanceof RouterSettingsMutationError) throw error;
         auditOperatorMutation({ actor, action: PROVIDER_CONTROL_AUDIT_ACTIONS.check, resource, outcome: "error", reason: "check_failed" });
-        throw new ProviderRoutingMutationError("autodev_control_api_provider_check_failed", "The provider check could not be run.");
+        throw new RouterSettingsMutationError("autodev_control_api_provider_check_failed", "The provider check could not be run.");
     }
 }

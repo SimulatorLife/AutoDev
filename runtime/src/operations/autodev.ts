@@ -49,26 +49,20 @@ import {
 } from "@simulatorlife/autodev-runtime/platform";
 import { Cli, z } from "incur";
 
-import {
-    CONCURRENCY_UPDATE_AUDIT_ACTION,
-    CONCURRENCY_UPDATE_AUDIT_RESOURCE,
-    ConcurrencyMutationError,
-    updateRuntimeConcurrency
-} from "../control-api/concurrency-mutations.ts";
+import { CONCURRENCY_UPDATE_AUDIT_ACTION, CONCURRENCY_UPDATE_AUDIT_RESOURCE } from "../control-api/concurrency-mutations.ts";
 import { MODEL_ENABLEMENT_AUDIT_ACTION, MODEL_ENABLEMENT_AUDIT_RESOURCE, modelResource } from "../control-api/model-catalog.ts";
-import { ModelEnablementMutationError, updateModelEnablement } from "../control-api/model-mutations.ts";
-import {
-    PROVIDER_CONTROL_AUDIT_ACTIONS,
-    providerControlOperationAuditResource,
-    resetProviderSettings,
-    runProviderCheck,
-    updateProviderHost
-} from "../control-api/provider-routing-mutations.ts";
+import { PROVIDER_CONTROL_AUDIT_ACTIONS, providerControlOperationAuditResource } from "../control-api/provider-routing-mutations.ts";
 import type { ChatgptBrowserTabDriver } from "../mcp/chatgpt-browser-turns.ts";
 import type { discoverMcpServerTools } from "../mcp/tool-inventory.ts";
 import { createAutoDevelopmentPlaytestingOperations } from "../playtesting/mcp-main.ts";
 import { PROVIDER_CONTROL_CATALOG_RPC_METHOD, providerControlCatalogRpcResponseSchema } from "../shared/provider-catalog-rpc.ts";
-import { PROVIDER_LIMITS_UPDATE_RPC_METHOD, ProviderRoutingMutationError, providerRoutingUpdateSchema } from "../shared/provider-routing-contract.ts";
+import {
+    providerRoutingUpdateSchema,
+    requiresOperator,
+    ROUTER_SETTINGS_UPDATE_RPC_METHOD,
+    RouterSettingsMutationError,
+    type RouterSettingsUpdate
+} from "../shared/router-settings-contract.ts";
 import { PROVIDER_ROUTING_VIEW_RPC_METHOD, RUNTIME_STATUS_RPC_METHOD } from "../shared/router-view-rpc.ts";
 import type { ScopedCoordinatorTaskLookup } from "../shared/scoped-task-evidence.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
@@ -273,40 +267,11 @@ function createCommandExecutionTaskSessionResolver(
     };
 }
 
-async function runProviderControlOperation<T>(
-    environment: NodeJS.ProcessEnv,
-    operatorActor: string | null | undefined,
-    message: string,
-    operation: (actor: string) => Promise<T>
-): Promise<T> {
-    resolveAutoDevelopmentMcpScope(environment);
-    const actor = requireOperatorActor(operatorActor, message);
-    try {
-        return await operation(actor);
-    } catch (error) {
-        if (error instanceof ProviderRoutingMutationError) {
-            throw new AutoDevelopmentDiagnosticsError(error.code, error.message);
-        }
-        throw error;
-    }
-}
-
-async function runConcurrencyControlOperation(
-    environment: NodeJS.ProcessEnv,
-    operatorActor: string | null | undefined,
-    options: z.infer<typeof controlApiConcurrencyUpdateOptionsSchema>
-): Promise<z.infer<typeof controlApiConcurrencyUpdateResponseSchema>> {
-    resolveAutoDevelopmentMcpScope(environment);
-    const actor = requireOperatorActor(operatorActor, "Updating orchestrator concurrency requires an operator.");
-    try {
-        return await updateRuntimeConcurrency(options, actor);
-    } catch (error) {
-        if (error instanceof ConcurrencyMutationError) {
-            throw new AutoDevelopmentDiagnosticsError(error.code, error.message);
-        }
-        throw error;
-    }
-}
+/**
+A provider check probes the provider and reads its model listing again, which
+takes longer than any other Router request.
+*/
+const PROVIDER_CHECK_RPC_TIMEOUT_MS = 34_000;
 
 function chatgptTunnelServicePaths(environment: NodeJS.ProcessEnv, repositoryRoot: string) {
     const home = environment.HOME?.trim() || homedir();
@@ -408,30 +373,49 @@ export function createAutoDevelopmentCli({
         }
     };
 
-    const callRouter = async (scope: AutoDevelopmentMcpScope, method: string, parameters: Record<string, unknown>): Promise<unknown> => {
+    const callRouter = async (
+        scope: AutoDevelopmentMcpScope,
+        method: string,
+        parameters: Record<string, unknown>,
+        limits?: Parameters<typeof requestXacpxOrchestration>[3]
+    ): Promise<unknown> => {
         await ensureCoordinator(scope);
-        return request(socketPath, method, parameters);
+        return request(socketPath, method, parameters, limits);
     };
 
     /**
-    Change provider settings on the running Router, which alone holds and saves
+    Send one settings change to the running Router, which alone holds and saves
     them. The change fails when the Router does not answer.
     */
-    const callProviderMutation = async (method: string, parameters: Record<string, unknown>): Promise<unknown> => {
+    const callRouterMutation = async (
+        method: string,
+        parameters: Record<string, unknown>,
+        limits?: Parameters<typeof requestXacpxOrchestration>[3]
+    ): Promise<unknown> => {
         const scope = resolveAutoDevelopmentMcpScope(environment);
         const actor = operatorActor?.trim();
         try {
-            return await callRouter(scope, method, {
-                coordinatorSession: scope.coordinatorSession,
-                ...(actor && { operatorActor: actor }),
-                ...parameters
-            });
+            return await callRouter(
+                scope,
+                method,
+                { coordinatorSession: scope.coordinatorSession, ...(actor && { operatorActor: actor }), ...parameters },
+                limits
+            );
         } catch (error) {
             if (error instanceof XacpxOrchestrationError && error.code.startsWith("autodev_control_api_")) {
-                throw new ProviderRoutingMutationError(error.code, error.message);
+                throw new RouterSettingsMutationError(error.code, error.message);
             }
             throw error;
         }
+    };
+
+    const updateRouterSettings = (update: RouterSettingsUpdate): Promise<unknown> => {
+        if (requiresOperator(update)) requireOperatorActor(operatorActor, `${update.operation} requires an operator.`);
+        return callRouterMutation(
+            ROUTER_SETTINGS_UPDATE_RPC_METHOD,
+            { update },
+            update.operation === CONTROL_API_PROVIDER_REFRESH_OPERATION_NAME ? { timeoutMs: PROVIDER_CHECK_RPC_TIMEOUT_MS } : undefined
+        );
     };
 
     /**
@@ -566,7 +550,12 @@ export function createAutoDevelopmentCli({
                       annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
                   }
                 : false,
-            run: ({ options, error }) => execute({ error }, () => runConcurrencyControlOperation(environment, operatorActor, options))
+            run: ({ options, error }) =>
+                execute({ error }, async () =>
+                    controlApiConcurrencyUpdateResponseSchema.parse(
+                        await updateRouterSettings({ operation: CONTROL_API_CONCURRENCY_UPDATE_OPERATION_NAME, options })
+                    )
+                )
         })
         .command(CONTROL_API_MODEL_ENABLEMENT_UPDATE_OPERATION_NAME, {
             description: [
@@ -595,18 +584,11 @@ export function createAutoDevelopmentCli({
                   }
                 : false,
             run: ({ options, error }) =>
-                execute({ error }, async () => {
-                    resolveAutoDevelopmentMcpScope(environment);
-                    const actor = requireOperatorActor(operatorActor, "Updating model enablement requires an operator.");
-                    try {
-                        return await updateModelEnablement(options, actor);
-                    } catch (handlerError) {
-                        if (handlerError instanceof ModelEnablementMutationError) {
-                            throw new AutoDevelopmentDiagnosticsError(handlerError.code, handlerError.message);
-                        }
-                        throw handlerError;
-                    }
-                })
+                execute({ error }, async () =>
+                    controlApiModelPatchResponseSchema.parse(
+                        await updateRouterSettings({ operation: CONTROL_API_MODEL_ENABLEMENT_UPDATE_OPERATION_NAME, options })
+                    )
+                )
         })
         .command("get-model-catalog", {
             description: [
@@ -737,9 +719,9 @@ export function createAutoDevelopmentCli({
                   }
                 : false,
             run: ({ options, error }) =>
-                execute({ error }, () =>
-                    runProviderControlOperation(environment, operatorActor, "Checking a provider requires an operator.", (actor) =>
-                        runProviderCheck(options, actor)
+                execute({ error }, async () =>
+                    controlApiProviderCheckResponseSchema.parse(
+                        await updateRouterSettings({ operation: CONTROL_API_PROVIDER_REFRESH_OPERATION_NAME, options })
                     )
                 )
         })
@@ -770,7 +752,7 @@ export function createAutoDevelopmentCli({
             run: ({ options, error }) =>
                 execute({ error }, async () =>
                     controlApiProviderLimitsPatchResponseSchema.parse(
-                        await callProviderMutation(PROVIDER_LIMITS_UPDATE_RPC_METHOD, { limits: options })
+                        await updateRouterSettings({ operation: CONTROL_API_PROVIDER_LIMITS_UPDATE_OPERATION_NAME, options })
                     )
                 )
         })
@@ -799,9 +781,9 @@ export function createAutoDevelopmentCli({
                   }
                 : false,
             run: ({ options, error }) =>
-                execute({ error }, () =>
-                    runProviderControlOperation(environment, operatorActor, "Changing a provider host requires an operator.", (actor) =>
-                        updateProviderHost(options, actor)
+                execute({ error }, async () =>
+                    controlApiProviderHostPatchResponseSchema.parse(
+                        await updateRouterSettings({ operation: CONTROL_API_PROVIDER_HOST_UPDATE_OPERATION_NAME, options })
                     )
                 )
         })
@@ -825,9 +807,9 @@ export function createAutoDevelopmentCli({
                   }
                 : false,
             run: ({ options, error }) =>
-                execute({ error }, () =>
-                    runProviderControlOperation(environment, operatorActor, "Resetting provider settings requires an operator.", (actor) =>
-                        resetProviderSettings(options, actor)
+                execute({ error }, async () =>
+                    controlApiProvidersResetResponseSchema.parse(
+                        await updateRouterSettings({ operation: CONTROL_API_PROVIDERS_RESET_OPERATION_NAME, options })
                     )
                 )
         })
@@ -890,7 +872,7 @@ export function createAutoDevelopmentCli({
                             reasoningEffort: options.reasoningEffort === null ? null : options.reasoningEffort.trim()
                         })
                     };
-                    return providerRoutingUpdateOutputSchema.parse(await callProviderMutation("provider.update", routingUpdate));
+                    return providerRoutingUpdateOutputSchema.parse(await callRouterMutation("provider.update", routingUpdate));
                 })
         });
 
@@ -903,6 +885,7 @@ export function createAutoDevelopmentCli({
         environment,
         operatorActor,
         fullDiagnosticsAccess,
+        updateRouterSettings,
         evaluationRepository,
         ...(mcpToolInventory?.discoverServerTools !== undefined && {
             discoverServerTools: mcpToolInventory.discoverServerTools

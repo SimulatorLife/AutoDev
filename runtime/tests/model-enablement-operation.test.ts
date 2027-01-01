@@ -10,6 +10,7 @@ import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { type RouterPersistence, setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { installControlApiCredential, makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { requestRouterSettings, routerSettingsOperationsCli } from "./support/router-settings-request.ts";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const MODEL = "gpt-6-luna";
@@ -108,7 +109,7 @@ test("model enablement is one operator operation across CLI, MCP, and the Contro
             AUTODEV_INTERNAL_REPO_ROOT: REPOSITORY_ROOT,
             AUTODEV_XACPX_COORDINATOR_SESSION: "model-enablement-parity-test"
         };
-        const cli = createAutoDevelopmentCli({ environment, operatorActor: "operator" });
+        const cli = createAutoDevelopmentCli({ environment, operatorActor: "operator", request: requestRouterSettings });
 
         const openapiResponse = await cli.fetch(new Request("http://autodev.test/openapi.json"));
         assert.equal(openapiResponse.status, 200);
@@ -178,11 +179,7 @@ test("model enablement is one operator operation across CLI, MCP, and the Contro
             const response = responseRecorder();
             await didHandleControlApiRequest(request, response, route, {
                 repositoryRoot: REPOSITORY_ROOT,
-                operationsCliFactory: (operationEnvironment, controlActor) =>
-                    createAutoDevelopmentCli({
-                        environment: operationEnvironment,
-                        operatorActor: controlActor.role === "operator" ? controlActor.actor : null
-                    })
+                operationsCliFactory: routerSettingsOperationsCli
             });
             return response;
         };

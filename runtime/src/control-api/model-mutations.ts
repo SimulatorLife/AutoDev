@@ -9,18 +9,9 @@ import { auditEnvelopesToHistory } from "@simulatorlife/autodev-data";
 
 import { persistRoutingPolicy, serializeRouterStateMutation } from "../router/persistence/index.ts";
 import { ROUTING_POLICY } from "../router/routing-state.ts";
+import { RouterSettingsMutationError } from "../shared/router-settings-contract.ts";
 import { getControlApiProviderModelDiscoverySnapshot, MODEL_ENABLEMENT_AUDIT_ACTION, modelAuditEnvelopes, modelResource } from "./model-catalog.ts";
 import { auditOperatorMutation, buildAppliedMutationReconciliation } from "./operation-audit.ts";
-
-export class ModelEnablementMutationError extends Error {
-    readonly code: string;
-
-    constructor(code: string, message: string) {
-        super(message);
-        this.name = "ModelEnablementMutationError";
-        this.code = code;
-    }
-}
 
 function discoveryFor(provider: string) {
     return getControlApiProviderModelDiscoverySnapshot()?.providers.find((entry) => entry.provider === provider)?.discovery ?? null;
@@ -49,7 +40,7 @@ export function updateModelEnablement(options: ControlApiModelEnablementUpdateOp
                     changes: { enabled },
                     reason: "model_not_currently_routeable"
                 });
-                throw new ModelEnablementMutationError(
+                throw new RouterSettingsMutationError(
                     "autodev_control_api_model_not_currently_routeable",
                     "Model enablement requires a routeable model with a current provider listing or documented declaration."
                 );
@@ -62,7 +53,7 @@ export function updateModelEnablement(options: ControlApiModelEnablementUpdateOp
                 changes: { enabled },
                 reason: "unknown_model"
             });
-            throw new ModelEnablementMutationError("autodev_control_api_unknown_model", "Unknown model for this provider.");
+            throw new RouterSettingsMutationError("autodev_control_api_unknown_model", "Unknown model for this provider.");
         }
 
         const previous = ROUTING_POLICY.isModelEnabled(provider, model);
@@ -105,7 +96,7 @@ export function updateModelEnablement(options: ControlApiModelEnablementUpdateOp
                 changes: { enabled, previous },
                 reason: "persistence_failed"
             });
-            throw new ModelEnablementMutationError("autodev_control_api_persistence_failed", "Model change could not be persisted.");
+            throw new RouterSettingsMutationError("autodev_control_api_persistence_failed", "Model change could not be persisted.");
         }
 
         auditOperatorMutation({

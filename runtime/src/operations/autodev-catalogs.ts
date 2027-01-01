@@ -62,7 +62,6 @@ import {
 } from "@simulatorlife/autodev-data";
 import { type Cli, z } from "incur";
 
-import { AgentEnablementMutationError, updateAgentEnablement } from "../control-api/agent-mutations.ts";
 import {
     AGENT_ENABLEMENT_AUDIT_ACTION,
     AGENT_ENABLEMENT_AUDIT_RESOURCE,
@@ -92,6 +91,7 @@ import {
 } from "../control-api/prompt-catalog.ts";
 import { readSkillContent, readSkillsCatalog } from "../control-api/skill-catalog.ts";
 import { discoverMcpServerTools } from "../mcp/tool-inventory.ts";
+import type { RouterSettingsUpdate } from "../shared/router-settings-contract.ts";
 import { AutoDevelopmentDiagnosticsError, resolveAutoDevelopmentCodexHome } from "./autodev-diagnostics.ts";
 import {
     doesOperationOwnMappedOutcome,
@@ -129,12 +129,23 @@ export interface CatalogOperationsContext {
     readonly environment: NodeJS.ProcessEnv;
     readonly operatorActor: string | null;
     readonly fullDiagnosticsAccess: boolean;
+    /**
+    Send one settings change to the running Router.
+    */
+    readonly updateRouterSettings: (update: RouterSettingsUpdate) => Promise<unknown>;
     readonly evaluationRepository: Pick<EvaluationRepository, "listEvaluations">;
     readonly discoverServerTools?: typeof discoverMcpServerTools;
 }
 
 export function registerCatalogOperations(operations: Cli.Cli, context: CatalogOperationsContext): void {
-    const { environment, operatorActor, fullDiagnosticsAccess, evaluationRepository, discoverServerTools = discoverMcpServerTools } = context;
+    const {
+        environment,
+        operatorActor,
+        fullDiagnosticsAccess,
+        updateRouterSettings,
+        evaluationRepository,
+        discoverServerTools = discoverMcpServerTools
+    } = context;
 
     operations
         .command(CONTROL_API_PERMISSIONS_OPERATION_NAME, {
@@ -415,18 +426,11 @@ export function registerCatalogOperations(operations: Cli.Cli, context: CatalogO
                   }
                 : false,
             run: ({ options, error }) =>
-                execute({ error }, async () => {
-                    resolveAutoDevelopmentMcpScope(environment);
-                    const actor = requireOperatorActor(operatorActor, "Updating Agent enablement requires an operator.");
-                    try {
-                        return await updateAgentEnablement(options, actor);
-                    } catch (handlerError) {
-                        if (handlerError instanceof AgentEnablementMutationError) {
-                            throw new AutoDevelopmentDiagnosticsError(handlerError.code, handlerError.message);
-                        }
-                        throw handlerError;
-                    }
-                })
+                execute({ error }, async () =>
+                    controlApiAgentEnablementPatchResponseSchema.parse(
+                        await updateRouterSettings({ operation: CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME, options })
+                    )
+                )
         })
         .command(CONTROL_API_HOOKS_OPERATION_NAME, {
             description: "Read the canonical hook declaration for the Runtime-managed Codex target.",

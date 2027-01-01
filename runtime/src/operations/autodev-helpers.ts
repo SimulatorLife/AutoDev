@@ -8,7 +8,7 @@ import { realpathSync } from "node:fs";
 import { asRecord } from "@simulatorlife/autodev-core";
 
 import { errorMessage } from "../shared/error-message.ts";
-import { ProviderRoutingMutationError } from "../shared/provider-routing-contract.ts";
+import { RouterSettingsMutationError } from "../shared/router-settings-contract.ts";
 import { AutoDevelopmentDiagnosticsError } from "./autodev-diagnostics.ts";
 
 const ROLE_ENV = "AUTODEV_AGENT_ROLE";
@@ -118,7 +118,7 @@ export async function execute<T>(context: OperationErrorContext, operation: () =
     } catch (error) {
         return context.error({
             code:
-                error instanceof ProviderRoutingMutationError || error instanceof AutoDevelopmentDiagnosticsError
+                error instanceof RouterSettingsMutationError || error instanceof AutoDevelopmentDiagnosticsError
                     ? error.code
                     : "autodev_operation_failed",
             message: errorMessage(error)

@@ -1,7 +1,7 @@
 import { isRecord } from "@simulatorlife/autodev-core";
 
 import { PROVIDER_CONTROL_CATALOG_RPC_METHOD } from "./provider-catalog-rpc.ts";
-import { PROVIDER_LIMITS_UPDATE_RPC_METHOD } from "./provider-routing-contract.ts";
+import { ROUTER_SETTINGS_UPDATE_RPC_METHOD } from "./router-settings-contract.ts";
 import { PROVIDER_ROUTING_VIEW_RPC_METHOD, RUNTIME_STATUS_RPC_METHOD } from "./router-view-rpc.ts";
 
 /**
@@ -94,7 +94,7 @@ const COORDINATOR_SESSION_METHODS = new Set([
     PROVIDER_ROUTING_VIEW_RPC_METHOD,
     RUNTIME_STATUS_RPC_METHOD,
     "provider.update",
-    PROVIDER_LIMITS_UPDATE_RPC_METHOD,
+    ROUTER_SETTINGS_UPDATE_RPC_METHOD,
     "task.watch",
     "task.approve",
     "agent.list",

@@ -8,21 +8,12 @@ import {
 import { persistRoutingPolicy, serializeRouterStateMutation } from "../router/persistence/index.ts";
 import { ROUTING_POLICY } from "../router/routing-state.ts";
 import { getDefaultExecutionContract } from "../shared/execution-contract.ts";
+import { RouterSettingsMutationError } from "../shared/router-settings-contract.ts";
 import { AGENT_ENABLEMENT_AUDIT_ACTION, agentAuditResource, agentEnablementRevision, agentEnablementView } from "./agents-catalog.ts";
 import { auditOperatorMutation, buildAppliedMutationReconciliation } from "./operation-audit.ts";
 
-export class AgentEnablementMutationError extends Error {
-    readonly code: string;
-
-    constructor(code: string, message: string) {
-        super(message);
-        this.name = "AgentEnablementMutationError";
-        this.code = code;
-    }
-}
-
-function mutationFailure(code: string, message: string): AgentEnablementMutationError {
-    return new AgentEnablementMutationError(code, message);
+function mutationFailure(code: string, message: string): RouterSettingsMutationError {
+    return new RouterSettingsMutationError(code, message);
 }
 
 /**

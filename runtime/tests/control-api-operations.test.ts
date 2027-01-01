@@ -51,6 +51,7 @@ import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
 import { makeRequest, responseBody, responseRecorder, withControlApiCredential } from "./support/control-api-harness.ts";
 import { localIpcEndpoint } from "./support/ipc-endpoint.ts";
+import { requestRouterSettings, routerSettingsOperationsCli } from "./support/router-settings-request.ts";
 import { createScriptedAcpManager } from "./support/xacpx-ipc.ts";
 
 type AutoDevelopmentOperationAudit = Parameters<NonNullable<AutoDevelopmentOperationsRouteOptions["audit"]>>[0];
@@ -633,7 +634,7 @@ test("agent enablement returns the same canonical mutation through CLI, MCP, and
             AUTODEV_MCP_WORKSPACE: REPOSITORY_ROOT,
             AUTODEV_XACPX_COORDINATOR_SESSION: "agent-enablement-parity"
         };
-        const operatorCli = createAutoDevelopmentCli({ environment, operatorActor: "operator" });
+        const operatorCli = createAutoDevelopmentCli({ environment, operatorActor: "operator", request: requestRouterSettings });
         const runAtBaseline = async <T>(run: () => Promise<T>): Promise<T> => {
             ROUTING_POLICY.restoreRuntimeState(previousPolicyState);
             return run();
@@ -698,7 +699,10 @@ test("agent enablement returns the same canonical mutation through CLI, MCP, and
             });
             const response = responseRecorder();
             await withControlApiCredential(CREDENTIAL, () =>
-                didHandleControlApiRequest(incoming, response, AGENT_ENABLEMENT_OPERATION_PATH, { repositoryRoot: REPOSITORY_ROOT })
+                didHandleControlApiRequest(incoming, response, AGENT_ENABLEMENT_OPERATION_PATH, {
+                    repositoryRoot: REPOSITORY_ROOT,
+                    operationsCliFactory: routerSettingsOperationsCli
+                })
             );
             assert.equal(response.statusCode, 200);
             return controlApiAgentEnablementPatchResponseSchema.parse(responseBody(response)?.data);

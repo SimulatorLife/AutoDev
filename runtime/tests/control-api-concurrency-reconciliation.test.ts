@@ -14,6 +14,7 @@ import { ConcurrencyManager, setDefaultConcurrencyManager } from "../src/router/
 import { type RouterPersistence, setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
 import { installControlApiCredential, responseRecorder } from "./support/control-api-harness.ts";
 import { callIncurMcpTool } from "./support/incur-mcp-client.ts";
+import { requestRouterSettings, routerSettingsOperationsCli } from "./support/router-settings-request.ts";
 
 /**
 The concurrency limit is a mutable resource like every other one the
@@ -103,7 +104,9 @@ function harness(shouldPersistNow: () => Promise<boolean> = async () => true): {
         },
         call: async (method, pathname, body) => {
             const response = responseRecorder();
-            await didHandleControlApiRequest(request(method, pathname, body), response, pathname);
+            await didHandleControlApiRequest(request(method, pathname, body), response, pathname, {
+                operationsCliFactory: routerSettingsOperationsCli
+            });
             let parsed: Record<string, unknown> | null = null;
             if (response.body) {
                 try {
@@ -259,6 +262,7 @@ test("the canonical concurrency operation has matching CLI, MCP, and authenticat
         try {
             const cli = createAutoDevelopmentCli({
                 operatorActor: OPERATOR_ACTOR,
+                request: requestRouterSettings,
                 environment: {
                     ...process.env,
                     AUTODEV_AGENT_ROLE: "orchestrator",

@@ -43,8 +43,9 @@ import {
 } from "../src/control-api/model-catalog.ts";
 import { historyForResource } from "../src/control-api/operation-audit.ts";
 import { readControlApiProviderCatalogSnapshot } from "../src/control-api/provider-catalog.ts";
-import { createProviderRoutingRpcHandler, updateProviderLimits } from "../src/control-api/provider-routing-mutations.ts";
+import { createProviderRoutingRpcHandler } from "../src/control-api/provider-routing-mutations.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { updateRouterSettings } from "../src/control-api/router-settings.ts";
 import { readControlApiRoutingView } from "../src/control-api/routing-view.ts";
 import { readRouterRuntimeStatus } from "../src/control-api/runtime-status.ts";
 import { type AutoDevelopmentDiagnosticsQuery, createAutoDevelopmentCli } from "../src/operations/autodev.ts";
@@ -58,7 +59,7 @@ import { getRouterStatus } from "../src/router/http.ts";
 import { RouterPersistence, setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { providerControlCatalogRpcRequestSchema } from "../src/shared/provider-catalog-rpc.ts";
-import { PROVIDER_LIMITS_UPDATE_RPC_METHOD } from "../src/shared/provider-routing-contract.ts";
+import { ROUTER_SETTINGS_UPDATE_RPC_METHOD } from "../src/shared/router-settings-contract.ts";
 import { readScopedTaskEvidence, SCOPED_TASK_EVIDENCE_ENV } from "../src/shared/scoped-task-evidence.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import { WORKSPACE_GOAL_TOOL_NAMES } from "../src/shared/tool-names.ts";
@@ -1555,7 +1556,7 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
         readProviderCatalogSnapshot: readControlApiProviderCatalogSnapshot,
         readModelCatalog: readControlApiModelCatalog,
         updateProviderRouting: createProviderRoutingRpcHandler((role) => manager.providerInventory(role)),
-        updateProviderLimits
+        updateRouterSettings
     });
     const previousProviderDiscovery = getControlApiProviderModelDiscoverySnapshot();
     const previousCodexAssignment = ROUTING_POLICY.assignmentFor("codex", "subagent");
@@ -1713,9 +1714,10 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
         /require the AutoDev repository coordinator/u
     );
     await assert.rejects(
-        requestXacpxOrchestration(socketPath, PROVIDER_LIMITS_UPDATE_RPC_METHOD, {
+        requestXacpxOrchestration(socketPath, ROUTER_SETTINGS_UPDATE_RPC_METHOD, {
             coordinatorSession: foreignCoordinator,
-            limits: { provider: "codex", perSession: 1 }
+            operatorActor: "test-operator",
+            update: { operation: "update-provider-limits", options: { provider: "codex", perSession: 1 } }
         }),
         /require the AutoDev repository coordinator/u
     );
@@ -1733,6 +1735,49 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
         assert.equal(refusal?.isError, true, `${JSON.stringify(rejected)} is refused`);
     }
     assert.equal(persistCalls, 6, "a refused limit change saves nothing");
+
+    for (const update of [
+        { operation: "reset-provider-settings", options: { confirm: true } },
+        { operation: "refresh-provider", options: { provider: "codex" } },
+        { operation: "update-provider-host", options: { provider: "codex", host: null } },
+        { operation: "update-runtime-concurrency", options: { maxConcurrentThreadsPerSession: 2 } },
+        { operation: "update-model-enablement", options: { provider: "codex", model: "gpt-6-luna", enabled: false } },
+        { operation: "update-agent-enablement", options: { role: "worker", enabled: false, expectedRevision: "0".repeat(64) } }
+    ]) {
+        await assert.rejects(
+            requestXacpxOrchestration(socketPath, ROUTER_SETTINGS_UPDATE_RPC_METHOD, { coordinatorSession: `agent-${coordinatorSession}`, update }),
+            { code: "autodev_control_api_forbidden" },
+            `${update.operation} is refused without an operator`
+        );
+    }
+    assert.equal(persistCalls, 6);
+
+    // The operator's command runs in a process of its own here too, so the
+    // Router's policy changes only because the command reached the Router.
+    await promisify(execFile)(
+        process.execPath,
+        [
+            "--input-type=module",
+            "-e",
+            `import { createAutoDevelopmentCli } from "./runtime/src/operations/autodev.ts";
+             await createAutoDevelopmentCli({ operatorActor: "test-operator" }).serve(["update-model-enablement", "--provider", "codex", "--model", "gpt-6-luna", "--enabled", "false", "--json"]);`
+        ],
+        {
+            cwd: REPOSITORY_ROOT,
+            env: {
+                ...process.env,
+                AUTODEV_AGENT_ROLE: "orchestrator",
+                AUTODEV_MCP_WORKSPACE: REPOSITORY_ROOT,
+                AUTODEV_INTERNAL_REPO_ROOT: REPOSITORY_ROOT,
+                AUTODEV_XACPX_COORDINATOR_SESSION: `operator-${coordinatorSession}`,
+                XACPX_ORCHESTRATION_SOCKET: socketPath
+            },
+            timeout: 60_000
+        }
+    );
+    assert.equal(ROUTING_POLICY.isModelEnabled("codex", "gpt-6-luna"), false, "the operator's command changed the running Router");
+    assert.equal(persistCalls, 7);
+    ROUTING_POLICY.setModelEnabled("codex", "gpt-6-luna", true);
 
     await orchestration.close();
     const unanswered = await mcpToolCall(agentClient, "update-provider-limits", { provider: "codex", perSession: 9 });

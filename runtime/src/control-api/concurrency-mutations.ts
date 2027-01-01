@@ -9,22 +9,11 @@ import {
 import { getDefaultConcurrencyManager } from "@simulatorlife/autodev-runtime/router/concurrency";
 
 import { persistRoutingPolicy, serializeRouterStateMutation } from "../router/persistence/index.ts";
+import { RouterSettingsMutationError } from "../shared/router-settings-contract.ts";
 import { auditOperatorMutation, buildAppliedMutationReconciliation } from "./operation-audit.ts";
 
 export const CONCURRENCY_UPDATE_AUDIT_ACTION = "patch_runtime_concurrency";
 export const CONCURRENCY_UPDATE_AUDIT_RESOURCE = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_CONCURRENCY_UPDATE_OPERATION_NAME}`;
-
-export type ConcurrencyMutationErrorCode = "autodev_control_api_conflict" | "autodev_control_api_persistence_failed";
-
-export class ConcurrencyMutationError extends Error {
-    readonly code: ConcurrencyMutationErrorCode;
-
-    constructor(code: ConcurrencyMutationErrorCode, message: string) {
-        super(message);
-        this.name = "ConcurrencyMutationError";
-        this.code = code;
-    }
-}
 
 function concurrencyLimitGeneration(limit: number | null): string {
     return limit === null ? "limit:unlimited" : `limit:${String(limit)}`;
@@ -68,7 +57,7 @@ export function updateRuntimeConcurrency(options: ControlApiConcurrencyUpdateOpt
                     changes: { expectedRevision, currentRevision: mutationResult.currentRevision },
                     reason: "conflict"
                 });
-                throw new ConcurrencyMutationError(
+                throw new RouterSettingsMutationError(
                     "autodev_control_api_conflict",
                     "Concurrency limit configuration was changed by another operator. Reload to see current state."
                 );
@@ -81,7 +70,7 @@ export function updateRuntimeConcurrency(options: ControlApiConcurrencyUpdateOpt
                 changes: { nextLimit, previousLimit },
                 reason: "persistence_failed"
             });
-            throw new ConcurrencyMutationError("autodev_control_api_persistence_failed", "Concurrency limit change could not be persisted.");
+            throw new RouterSettingsMutationError("autodev_control_api_persistence_failed", "Concurrency limit change could not be persisted.");
         }
 
         if (!isRemote) {
@@ -103,7 +92,7 @@ export function updateRuntimeConcurrency(options: ControlApiConcurrencyUpdateOpt
                     changes: { nextLimit, previousLimit },
                     reason: "persistence_failed"
                 });
-                throw new ConcurrencyMutationError("autodev_control_api_persistence_failed", "Concurrency limit change could not be persisted.");
+                throw new RouterSettingsMutationError("autodev_control_api_persistence_failed", "Concurrency limit change could not be persisted.");
             }
         }
 

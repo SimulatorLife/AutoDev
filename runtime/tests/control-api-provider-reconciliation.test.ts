@@ -29,24 +29,20 @@ import { modelApiView, readControlApiProviderCatalogSnapshot } from "../src/cont
 import {
     createProviderRoutingRpcHandler,
     providerControlOperationAuditResource,
-    setControlApiProviderCheckSource,
-    updateProviderLimits
+    setControlApiProviderCheckSource
 } from "../src/control-api/provider-routing-mutations.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { updateRouterSettings } from "../src/control-api/router-settings.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { type RouterPersistence, setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
-import {
-    PROVIDER_LIMITS_UPDATE_RPC_METHOD,
-    providerLimitsUpdateRpcSchema,
-    ProviderRoutingMutationError,
-    type ProviderRoutingUpdateSettings
-} from "../src/shared/provider-routing-contract.ts";
+import { type ProviderRoutingUpdateSettings, RouterSettingsMutationError } from "../src/shared/router-settings-contract.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { XacpxOrchestrationError } from "../src/xacpx/orchestration-client.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
 import { installControlApiCredential, responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { requestRouterSettings } from "./support/router-settings-request.ts";
 
 const SERVICE_TOKEN = "provider-reconciliation-secret-token-0123456789abcdef";
 const OPERATOR_ACTOR = "provider-operator";
@@ -133,7 +129,7 @@ async function harness(): Promise<{
         env: environment,
         manager: new XacpxSessionManager(),
         readProviderCatalogSnapshot: readControlApiProviderCatalogSnapshot,
-        updateProviderLimits
+        updateRouterSettings
     });
     const previousSocket = process.env.XACPX_ORCHESTRATION_SOCKET;
     process.env.XACPX_ORCHESTRATION_SOCKET = socketPath;
@@ -233,15 +229,11 @@ function createProviderOperationCli(events: string[], updateWorker?: () => void 
     return createAutoDevelopmentCli({
         environment,
         operatorActor: OPERATOR_ACTOR,
-        request: async (_socketPath, method, parameters) => {
-            if (method === "coordinator.register_external") return null;
+        request: async (socketPath, method, parameters) => {
+            if (method !== "provider.update") return requestRouterSettings(socketPath, method, parameters);
             const { coordinatorSession, operatorActor, provider, ...update } = parameters;
             assert.equal(coordinatorSession, "provider-routing-parity");
             assert.equal(operatorActor, OPERATOR_ACTOR);
-            if (method === PROVIDER_LIMITS_UPDATE_RPC_METHOD) {
-                return updateProviderLimits(providerLimitsUpdateRpcSchema.parse(parameters).limits, OPERATOR_ACTOR);
-            }
-            assert.equal(method, "provider.update");
             assert.equal(typeof provider, "string");
             const handleProviderRoutingUpdate = createProviderRoutingRpcHandler(async () => {
                 events.push("worker.update");
@@ -256,7 +248,7 @@ function createProviderOperationCli(events: string[], updateWorker?: () => void 
                     operatorActor: OPERATOR_ACTOR
                 });
             } catch (error) {
-                if (error instanceof ProviderRoutingMutationError) throw new XacpxOrchestrationError(error.code, error.message);
+                if (error instanceof RouterSettingsMutationError) throw new XacpxOrchestrationError(error.code, error.message);
                 throw error;
             }
         }
@@ -798,7 +790,7 @@ test("provider updates revalidate queued mutations after the prior commit", asyn
 
         await disable;
         await assert.rejects(roleChange, (error: unknown) => {
-            assert.ok(error instanceof ProviderRoutingMutationError);
+            assert.ok(error instanceof RouterSettingsMutationError);
             assert.equal(error.code, "autodev_control_api_provider_disabled");
             return true;
         });

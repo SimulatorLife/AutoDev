@@ -49,7 +49,7 @@ import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/
 
 import { readPublishedGatewayRoles } from "../shared/local-admission.ts";
 import { catalogEffortBlocker } from "../shared/model-catalog.ts";
-import { providerRoutingUpdateSchema, type ProviderRoutingUpdateSettings } from "../shared/provider-routing-contract.ts";
+import { providerRoutingUpdateSchema, type ProviderRoutingUpdateSettings } from "../shared/router-settings-contract.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import { COOLDOWNS } from "./cooldown/index.ts";
 import type { ManagedTransportReadiness } from "./managed-transport-readiness.ts";

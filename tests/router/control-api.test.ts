@@ -69,21 +69,14 @@ import {
     readControlApiProvidersView,
     setControlApiProviderQuotaAxiSource
 } from "../../runtime/src/control-api/provider-catalog.ts";
-import {
-    createProviderRoutingRpcHandler,
-    setControlApiProviderCheckSource,
-    updateProviderLimits
-} from "../../runtime/src/control-api/provider-routing-mutations.ts";
+import { createProviderRoutingRpcHandler, setControlApiProviderCheckSource } from "../../runtime/src/control-api/provider-routing-mutations.ts";
 import { createAutoDevelopmentCli } from "../../runtime/src/operations/autodev.ts";
 import { ProviderModelDiscoveryService } from "../../runtime/src/providers/model-discovery.ts";
-import {
-    PROVIDER_LIMITS_UPDATE_RPC_METHOD,
-    providerLimitsUpdateRpcSchema,
-    ProviderRoutingMutationError
-} from "../../runtime/src/shared/provider-routing-contract.ts";
+import { RouterSettingsMutationError } from "../../runtime/src/shared/router-settings-contract.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../../runtime/src/shared/short-temporary-directory.ts";
 import { XacpxOrchestrationError } from "../../runtime/src/xacpx/orchestration-client.ts";
 import { startXacpxOrchestrationIpcServer } from "../../runtime/src/xacpx/orchestration-ipc.ts";
+import { routerSettingsOperationsCli } from "../../runtime/tests/support/router-settings-request.ts";
 import { temporaryDirectory } from "../../runtime/tests/support/temporary-directory.ts";
 import { useNonDelegatingContract } from "./non-delegating-contract.ts";
 
@@ -326,12 +319,16 @@ async function callAgentDetail(role: string, options: ControlApiCallOptions = {}
 }
 
 async function callAgentEnablementOperation(role: string, actor: string, body: Record<string, unknown>) {
-    const operation = await call("PATCH", AGENT_ENABLEMENT_OPERATION_PATH, { actor, body: { role, ...body } });
+    const operation = await call("PATCH", AGENT_ENABLEMENT_OPERATION_PATH, {
+        actor,
+        body: { role, ...body },
+        operationsCliFactory: routerSettingsOperationsCli
+    });
     return { ...operation, body: operation.body?.data ?? operation.body };
 }
 
 async function callIncurMutationOperation(path: string, method: "PATCH" | "POST", options: ControlApiCallOptions = {}) {
-    const operation = await call(method, path, options);
+    const operation = await call(method, path, { operationsCliFactory: routerSettingsOperationsCli, ...options });
     return { ...operation, body: operation.body?.data ?? operation.body };
 }
 
@@ -356,15 +353,12 @@ const PROVIDER_ROUTING_OPERATIONS_CLI_FACTORY: NonNullable<ControlApiRequestOpti
         operatorActor: actor.actor,
         request: async (_socketPath, method, parameters) => {
             if (method === "coordinator.register_external") return null;
+            assert.equal(method, "provider.update");
             const { coordinatorSession, operatorActor, provider, ...update } = parameters;
             assert.equal(coordinatorSession, "control-api-router-test");
             assert.equal(operatorActor, actor.actor);
             const updateProviderRouting = createProviderRoutingRpcHandler(() => PROVIDER_ROUTING_INVENTORY);
             try {
-                if (method === PROVIDER_LIMITS_UPDATE_RPC_METHOD) {
-                    return await updateProviderLimits(providerLimitsUpdateRpcSchema.parse(parameters).limits, actor.actor);
-                }
-                assert.equal(method, "provider.update");
                 return await updateProviderRouting({
                     provider: String(provider),
                     update,
@@ -372,7 +366,7 @@ const PROVIDER_ROUTING_OPERATIONS_CLI_FACTORY: NonNullable<ControlApiRequestOpti
                     inventoryRole: "orchestrator"
                 });
             } catch (error) {
-                if (error instanceof ProviderRoutingMutationError) {
+                if (error instanceof RouterSettingsMutationError) {
                     throw new XacpxOrchestrationError(error.code, error.message);
                 }
                 throw error;
@@ -416,8 +410,7 @@ async function callProviderRoleOperation(provider: string, scope: "orchestrator"
 async function callProviderLimitsOperation(update: Record<string, unknown>) {
     return callIncurMutationOperation(PROVIDER_LIMITS_UPDATE_OPERATION_PATH, "PATCH", {
         ...DEFAULT_PROVIDER_OPERATION_OPTIONS,
-        body: { provider: PROVIDER_LIMITS_TARGET, ...update },
-        operationsCliFactory: PROVIDER_ROUTING_OPERATIONS_CLI_FACTORY
+        body: { provider: PROVIDER_LIMITS_TARGET, ...update }
     });
 }
 

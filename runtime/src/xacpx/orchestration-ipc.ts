@@ -28,7 +28,6 @@ import { createServer, type Server, type Socket } from "node:net";
 import path from "node:path";
 
 import {
-    type ControlApiProviderLimitsUpdateOptions,
     controlApiRoutingResponseSchema,
     controlApiRuntimeResponseSchema,
     type DelegationRecovery,
@@ -54,12 +53,14 @@ import {
     providerControlCatalogRpcResponseSchema
 } from "../shared/provider-catalog-rpc.ts";
 import {
-    PROVIDER_LIMITS_UPDATE_RPC_METHOD,
-    providerLimitsUpdateRpcSchema,
-    ProviderRoutingMutationError,
     type ProviderRoutingUpdateRequest,
-    providerRoutingUpdateRpcSchema
-} from "../shared/provider-routing-contract.ts";
+    providerRoutingUpdateRpcSchema,
+    requiresOperator,
+    ROUTER_SETTINGS_UPDATE_RPC_METHOD,
+    RouterSettingsMutationError,
+    type RouterSettingsUpdate,
+    routerSettingsUpdateRpcSchema
+} from "../shared/router-settings-contract.ts";
 import { PROVIDER_ROUTING_VIEW_RPC_METHOD, routerViewRpcRequestSchema, RUNTIME_STATUS_RPC_METHOD } from "../shared/router-view-rpc.ts";
 import { createKeyedSerialQueue } from "../shared/serial-queue.ts";
 import {
@@ -165,7 +166,7 @@ export interface XacpxOrchestrationIpcOptions {
     readonly readRoutingView?: () => Promise<unknown>;
     readonly readRuntimeStatus?: () => Promise<unknown>;
     readonly updateProviderRouting?: (request: ProviderRoutingUpdateRequest) => Promise<unknown>;
-    readonly updateProviderLimits?: (request: ControlApiProviderLimitsUpdateOptions, actor: string) => Promise<unknown>;
+    readonly updateRouterSettings?: (update: RouterSettingsUpdate, actor: string) => Promise<unknown>;
     /**
   Catalogue startup may register an identity, but cannot launch agents.
   */
@@ -1952,19 +1953,23 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
     }
 
     /**
-    Change a provider's agent limits on the Router that enforces them. A change
-    no operator made is recorded under the coordinator session that made it.
+    Change settings on the Router that holds them. A change no operator made is
+    recorded under the coordinator session that made it.
     */
-    function handleProviderLimitsUpdate(method: string, parameters: Record<string, unknown>, coordinatorSession: string | null): unknown {
-        const session = requireRepositoryCoordinator(coordinatorSession, "Provider limit updates");
-        const request = providerLimitsUpdateRpcSchema.safeParse(parameters);
+    function handleRouterSettingsUpdate(method: string, parameters: Record<string, unknown>, coordinatorSession: string | null): unknown {
+        const session = requireRepositoryCoordinator(coordinatorSession, "Router settings changes");
+        const request = routerSettingsUpdateRpcSchema.safeParse(parameters);
         if (!request.success) {
-            throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", `${method} limits are invalid or incomplete`);
+            throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", `${method} settings are invalid or incomplete`);
         }
-        if (!options.updateProviderLimits) {
-            throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "Provider limit changes are unavailable on this Router.");
+        const { operatorActor, update } = request.data;
+        if (!operatorActor && requiresOperator(update)) {
+            throw new RouterSettingsMutationError("autodev_control_api_forbidden", `${update.operation} requires an operator.`);
         }
-        return options.updateProviderLimits(request.data.limits, request.data.operatorActor ?? session);
+        if (!options.updateRouterSettings) {
+            throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "Router settings changes are unavailable on this Router.");
+        }
+        return options.updateRouterSettings(update, operatorActor ?? session);
     }
 
     /**
@@ -2784,7 +2789,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         [RUNTIME_STATUS_RPC_METHOD, handleRuntimeStatus],
         ["provider.model-catalog", handleProviderModelCatalog],
         ["provider.update", handleProviderUpdate],
-        [PROVIDER_LIMITS_UPDATE_RPC_METHOD, handleProviderLimitsUpdate],
+        [ROUTER_SETTINGS_UPDATE_RPC_METHOD, handleRouterSettingsUpdate],
         ["group.new", handleGroupNew],
         ["delegate.request", handleDelegateRequest],
         ["task.get", handleTaskGet],
@@ -2906,7 +2911,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                         }
                     } catch (error) {
                         const code =
-                            error instanceof OrchestrationRpcError || error instanceof ProviderRoutingMutationError
+                            error instanceof OrchestrationRpcError || error instanceof RouterSettingsMutationError
                                 ? error.code
                                 : "ORCHESTRATION_INTERNAL_ERROR";
                         const response: XacpxRpcResponse = {

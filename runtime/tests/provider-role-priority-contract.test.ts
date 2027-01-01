@@ -5,7 +5,7 @@ import test from "node:test";
 
 import { isProviderRolePriority, PROVIDER_ROLES, providerRoleSchema } from "@simulatorlife/autodev-core";
 
-import { providerRoutingUpdateSchema } from "../src/shared/provider-routing-contract.ts";
+import { providerRoutingUpdateSchema } from "../src/shared/router-settings-contract.ts";
 
 const runtimeRoot = path.join(import.meta.dirname, "..");
 
@@ -53,7 +53,7 @@ test("the Runtime holds no second copy of the provider role priority vocabulary"
         assert.doesNotMatch(text, /new Set\(\[1, 2, 3, "auto", "disabled"\]\)/u, `${file} must not keep its own priority set`);
         assert.match(text, /isProviderRolePriority/u, `${file} must ask Core what a priority is`);
     }
-    const contract = source("src/shared/provider-routing-contract.ts");
+    const contract = source("src/shared/router-settings-contract.ts");
     assert.match(contract, /providerRolePrioritySchema/u);
     assert.match(contract, /providerRoleSchema/u);
     assert.doesNotMatch(contract, /z\.enum\(\["orchestrator", "subagent"\]\)/u);

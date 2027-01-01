@@ -17,8 +17,8 @@ import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 
 import { readControlApiModelCatalog } from "../control-api/model-catalog.ts";
 import { readControlApiProviderCatalogSnapshot } from "../control-api/provider-catalog.ts";
-import { createProviderRoutingRpcHandler, updateProviderLimits } from "../control-api/provider-routing-mutations.ts";
 import { didHandleControlApiRequest, warmupDefaultPlaytestingRepository } from "../control-api/request-handler.ts";
+import { routerSettingsHandlers } from "../control-api/router-settings.ts";
 import { readControlApiRoutingView } from "../control-api/routing-view.ts";
 import { readRouterRuntimeStatus } from "../control-api/runtime-status.ts";
 import { createProviderCliVersionService } from "../providers/cli-versions.ts";
@@ -62,7 +62,7 @@ function boundHttpOrigin(address: AddressInfo | string | null | undefined, fallb
 }
 
 const IS_WORKER_ENTRY = isEntryPoint(new URL("server.ts", import.meta.url));
-const updateProviderRouting = createProviderRoutingRpcHandler((role) => SHARED_XACPX_SESSION_MANAGER.providerInventory(role));
+const settingsHandlers = routerSettingsHandlers((role) => SHARED_XACPX_SESSION_MANAGER.providerInventory(role));
 
 async function closeRetiredXacpxIpcHandle(ipcHandle: XacpxOrchestrationIpcHandle): Promise<void> {
     try {
@@ -449,8 +449,7 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
                             readModelCatalog: readControlApiModelCatalog,
                             readRoutingView: () => readControlApiRoutingView(Date.now()),
                             readRuntimeStatus: () => readRouterRuntimeStatus(),
-                            updateProviderRouting,
-                            updateProviderLimits,
+                            ...settingsHandlers,
                             ...(workerGenerationId && {
                                 onActiveOperationsChanged: (activeExecutions: number) => {
                                     if (!process.connected || !process.send) return;
@@ -483,8 +482,7 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
                                     readModelCatalog: readControlApiModelCatalog,
                                     readRoutingView: () => readControlApiRoutingView(Date.now()),
                                     readRuntimeStatus: () => readRouterRuntimeStatus(),
-                                    updateProviderRouting,
-                                    updateProviderLimits
+                                    ...settingsHandlers
                                 });
                                 if (isCleanedUp || processShutdown) {
                                     await closeRetiredXacpxIpcHandle(ipcHandle);
