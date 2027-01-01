@@ -21,7 +21,12 @@ import { runCheckedCommandSync } from "@simulatorlife/autodev-data/subprocess";
 import { findExecutable } from "@simulatorlife/autodev-runtime/shared/executables";
 import { findPnpmGlobalBinary, managedNode, pinnedPnpmVersion, pnpmHome } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
 
-import { isPnpmAdmissionCurrent, type PnpmExecutableObservation, type PnpmManifestObservation, workspaceExecutables } from "./command-pnpm-version.ts";
+import {
+    isPnpmAdmissionCurrent,
+    type PnpmExecutableObservation,
+    type PnpmManifestObservation,
+    workspaceExecutables
+} from "./command-pnpm-version.ts";
 import type { SupervisedCommandProgress } from "./command-supervisor.ts";
 import { type CommandDefinition, commandExecutableNameSchema, type CommandResult, isPackageRegistryRequired } from "./commands-catalogue.ts";
 import { type GitHubOperation, type GitHubTransport, isSafeGitBranchName, parseGitHubRepositoryIdentity } from "./commands-github-policy.ts";
