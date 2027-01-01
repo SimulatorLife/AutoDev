@@ -436,12 +436,12 @@ export function WorkspacesView({
         React.createElement(StatCard, {
             title: "Enabled Workspaces",
             value: enabledCount,
-            subtitle: "Configuration, not runtime availability"
+            subtitle: "Turned on in settings"
         }),
         React.createElement(StatCard, {
             title: "Approved for Playtesting",
             value: approvedValue,
-            subtitle: approvedCount.observed ? "Workspaces with a grant in force" : "Approval state unavailable"
+            subtitle: approvedCount.observed ? "Workspaces agents may playtest" : "Approval state unavailable"
         })
     );
     const configuredWorkspaces = React.createElement(

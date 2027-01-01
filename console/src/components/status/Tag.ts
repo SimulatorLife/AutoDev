@@ -19,7 +19,7 @@ state word and is fully rounded to read as a pill; a tag is an identifier or
 category and is squared to a 4px radius so the two never read as the same
 kind of thing in a dense table.
 */
-export const TAG_SHAPE = "block max-w-full min-w-0 whitespace-normal wrap-anywhere rounded border px-2 py-0.5 text-xs";
+export const TAG_SHAPE = "block w-fit max-w-full min-w-0 whitespace-normal wrap-anywhere rounded border px-2 py-0.5 text-xs";
 
 /**
 Tags fit their content and wrap only if the enclosing layout cannot fit it.

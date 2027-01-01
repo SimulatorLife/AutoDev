@@ -1136,7 +1136,7 @@ test("an unobserved stat reads as an absence, not as a large measurement", () =>
         React.createElement(StatCard, {
             title: "Input / Output Tokens",
             value: `${NOT_OBSERVED_LABEL} / ${NOT_OBSERVED_LABEL}`,
-            subtitle: "Physical attempt totals"
+            subtitle: "Across every attempt, retries included"
         })
     );
     assert.match(compositeUnobserved, /data-stat-unobserved="true"/);
@@ -4479,7 +4479,7 @@ test("UsageView with empty arrays still reports no synthetic counts", () => {
         })
     );
     assert.match(markup, /Unknown/);
-    assert.match(markup, /No logical requests were recorded in this time range/);
+    assert.match(markup, /No requests were recorded in this time range/);
     assert.match(markup, /No provider attempts were recorded in this time range/);
     assert.match(markup, /Per-tool telemetry is unavailable/);
     assert.match(markup, /data-usage-observed="true"/);
@@ -5832,7 +5832,7 @@ test("WorkspacesView keeps availability and unconfigured role scope explicit", (
     assert.equal(markup.includes("Available"), false);
     assert.equal(markup.includes("All roles"), false);
     assert.match(markup, /data-workspace-availability-observed="false"/);
-    assert.match(markup, /Configuration, not runtime availability/);
+    assert.match(markup, /Turned on in settings/);
     assert.match(markup, /data-enablement="workspace"/u);
     assert.match(markup, />Any role<\/dd>/u);
     assert.match(markup, />No roles<\/dd>/u);
@@ -12337,7 +12337,7 @@ test("ProvidersView renders configuration columns and live provider counts", () 
     const roleForms = forms.filter((form) => form.includes("data-role-form="));
     assert.equal(roleForms.length, PROVIDERS_FIXTURE.providers.length * 2);
     for (const roleForm of roleForms) {
-        assert.match(roleForm, /grid-cols-\[5\.75rem_5rem_12rem_7rem\]/u);
+        assert.match(roleForm, /grid-cols-\[5\.75rem_6rem_12\.25rem_5\.75rem\]/u);
         assert.doesNotMatch(roleForm, /flex-wrap/u);
     }
     assert.doesNotMatch(markup, /data-apply-role|>Apply<\/button>/u);
@@ -12723,7 +12723,7 @@ test("ProviderDetailView keeps the provider's role and model toggles on its page
     assert.match(markup, /session_limit · HTTP 429/);
     assert.match(markup, /Last check/);
     assert.match(markup, /data-section="provider-usage"[^>]*data-provider-usage-status="observed"/u);
-    assert.match(markup, /Physical attempts · last 7 days/u);
+    assert.match(markup, /Attempts · last 7 days/u);
     assert.match(markup, /Failed attempts · last 7 days/u);
     assert.match(markup, /href="\/usage\?range=7D&amp;provider=claude"/u);
     // The provider's own pages come from its record and open outside the Console.
@@ -15730,7 +15730,7 @@ test("EmptyState keeps box and inline distinct and never invents its message", (
 
     const inline = renderToStaticMarkup(
         React.createElement(EmptyState, {
-            message: "No logical requests were recorded in this time range.",
+            message: "No requests were recorded in this time range.",
             variant: "inline"
         })
     );

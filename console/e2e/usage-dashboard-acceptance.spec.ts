@@ -105,7 +105,7 @@ test("a partial snapshot shows the measured metric beside the unobserved ones", 
     // The source reported one signal, so the page is observed -- but only for
     // that signal.
     await expect(page.locator("[data-usage-observed]")).toHaveAttribute("data-usage-observed", "true");
-    await expect(statValue(page, "Logical Routed Requests")).toHaveText(LOGICAL_REQUESTS);
+    await expect(statValue(page, "Requests")).toHaveText(LOGICAL_REQUESTS);
 
     // The signals the source did not report are absent, not zero. A cost of
     // nothing is not a measured cost of zero, so it reads as not observed.
@@ -123,7 +123,7 @@ test("the breakdown chart draws the measured breakdown, and agrees with the coun
     // wrong number would have gone unnoticed. The role breakdown is observed
     // now, and it is read the way a reader reads it.
     const chart = page.getByRole("list", {
-        name: "Logical routed requests by agent role"
+        name: "Requests by agent role"
     });
     await expect(chart).toBeVisible();
     await expect(chart.getByText("orchestrator")).toBeVisible();
@@ -151,7 +151,7 @@ for (const width of [390, 768, 2048]) {
         await page.setViewportSize({ width, height: 800 });
         await page.goto("/usage");
 
-        const chart = page.getByRole("list", { name: "Physical attempts by model" });
+        const chart = page.getByRole("list", { name: "Attempts by model" });
         await expect(chart.getByText("claude-sonnet-4-5", { exact: true })).toBeVisible();
         const rows = await chart.locator("li").evaluateAll((items) =>
             items.map((item) => {
@@ -331,7 +331,7 @@ test("the Active Sessions scope is its own scope, not a time range", async ({ pa
     // The historical widgets are not on this scope. A live scope that also
     // carried the last window's numbers would be a time range with a different
     // label.
-    await expect(page.getByText("Logical Routed Requests")).toHaveCount(0);
+    await expect(page.getByText("Each counted once, however many attempts it took")).toHaveCount(0);
     await expect(page.getByText("Recent provider attempts")).toHaveCount(0);
 
     // The Runtime did not say which sessions run, so there is no count and no
@@ -436,7 +436,7 @@ test("Usage freshness controls retain a stale snapshot on refresh failure and re
         await expect(bar).toHaveAttribute("data-usage-freshness", "stale");
         await expect(bar.locator('[data-usage-freshness-error="autodev_openlit_usage_http_503"]')).toBeVisible();
         // Retained last-known metrics must remain visible while labeled stale.
-        await expect(statValue(page, "Logical Routed Requests")).toHaveText(LOGICAL_REQUESTS);
+        await expect(statValue(page, "Requests")).toHaveText(LOGICAL_REQUESTS);
 
         await setUsageFixtureMode(request, "normal");
         await refreshButton.click();
@@ -475,6 +475,6 @@ test("a cold-cache navigation commits before the telemetry read answers and fill
     await expect(page.locator("[data-usage-observed]")).toHaveAttribute("data-usage-observed", "true");
     await expect(page.locator("[data-usage-freshness]")).toHaveAttribute("data-usage-freshness", "current");
     await expect(page.locator("[data-usage-telemetry]")).toHaveCount(0);
-    await expect(statValue(page, "Logical Routed Requests")).toHaveText(LOGICAL_REQUESTS);
+    await expect(statValue(page, "Requests")).toHaveText(LOGICAL_REQUESTS);
     await expect(page).toHaveURL(new RegExp(`${address.replaceAll("?", String.raw`\?`)}$`, "u"));
 });

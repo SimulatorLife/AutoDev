@@ -77,6 +77,6 @@ export function EmptyState({ message, variant = "box", testId, dataAttributes }:
             size: 24,
             className: "mx-auto mb-3"
         }),
-        React.createElement("p", { className: "text-sm" }, message)
+        React.createElement("p", { className: "mx-auto text-sm" }, message)
     );
 }

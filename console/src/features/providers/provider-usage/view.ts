@@ -55,7 +55,7 @@ function usageEvidence(reading: ProviderUsageReading): React.ReactNode {
         return React.createElement(
             DetailGrid,
             { columns: 2 },
-            React.createElement(DetailValue, { label: "Physical attempts · last 7 days" }, PROVIDER_USAGE_COUNT_FORMATTER.format(reading.attempts)),
+            React.createElement(DetailValue, { label: "Attempts · last 7 days" }, PROVIDER_USAGE_COUNT_FORMATTER.format(reading.attempts)),
             React.createElement(
                 DetailValue,
                 { label: "Failed attempts · last 7 days" },
@@ -130,7 +130,7 @@ export function providerUsageView({
         React.createElement(
             "p",
             { className: `mb-3 ${MUTED_META_CLASS}` },
-            "Provider attempts are physical attempts. Logical routed requests are not attributed to a single provider."
+            "A request can try more than one provider, so this counts attempts, not requests."
         ),
         evidence
     );

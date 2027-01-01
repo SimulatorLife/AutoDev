@@ -476,7 +476,7 @@ export function UsageFleetDiagnosticsView({
               : React.createElement(
                     "p",
                     { className: MUTED_META_CLASS },
-                    "Select a fleet view to read the session diagnostics across the newest sessions."
+                    "Totals for the chosen time range. The other tabs list recent sessions and the tool calls hooks blocked."
                 )
     );
 }

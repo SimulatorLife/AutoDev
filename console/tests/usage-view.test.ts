@@ -526,7 +526,7 @@ test("UsageView keeps scope filters but omits metrics until a snapshot is valida
     assert.match(markup, /value="agent-skill"/);
     assert.match(markup, /data-usage-observed="false"/);
     assert.doesNotMatch(markup, /Requests &amp; model usage/);
-    assert.doesNotMatch(markup, /Logical Routed Requests/);
+    assert.doesNotMatch(markup, /Each counted once, however many attempts it took/);
     assert.doesNotMatch(markup, /Requests by Agent Role/);
     assert.doesNotMatch(markup, /Calls by server and backend tool/);
 });
@@ -556,7 +556,7 @@ test("UsageView groups validated request, reliability, skill, and MCP metrics wi
     assert.match(markup, /Requests &amp; model usage/);
     assert.match(markup, /Estimated Cost/);
     assert.match(markup, /\$0\.0081/);
-    assert.match(markup, /Logical Routed Requests/);
+    assert.match(markup, /Each counted once, however many attempts it took/);
     assert.match(markup, />42</);
     assert.match(markup, /Requests by Agent Role/);
     assert.match(markup, /MCP tool activity/);
@@ -795,16 +795,16 @@ test("UsageView keeps aggregate metrics visible when a selected trace is unavail
 
     assert.match(markup, /data-trace-state="not-found"/);
     assert.match(markup, /OpenLIT no longer has this span/);
-    assert.match(markup, /Logical Routed Requests/);
+    assert.match(markup, /Each counted once, however many attempts it took/);
     assert.match(markup, /Back to recent attempts/);
 });
 
-test("UsageView renders Requests by Model and Physical Attempts by Model beside role and provider charts", () => {
+test("UsageView renders Requests by Model and Attempts by Model beside role and provider charts", () => {
     const observed = renderToStaticMarkup(React.createElement(UsageView, { metrics: observedMetrics }));
     assert.match(observed, /Requests by Model/u);
     assert.match(observed, /autodev\/orchestrator/u);
     assert.match(observed, /autodev\/worker/u);
-    assert.match(observed, /Physical Attempts by Model/u);
+    assert.match(observed, /Attempts by Model/u);
     assert.match(observed, /gpt-5\.4/u);
     assert.match(observed, /claude-sonnet-4-5/u);
     assert.equal(observed.includes('href="/providers/openai/models/autodev%2Forchestrator"'), false);
@@ -821,7 +821,7 @@ test("UsageView renders Requests by Model and Physical Attempts by Model beside 
         })
     );
     const requestedModelStart = providerScoped.indexOf("Requests by Model");
-    const physicalModelStart = providerScoped.indexOf("Physical Attempts by Model");
+    const physicalModelStart = providerScoped.indexOf("Attempts by Model");
     const compactionModelStart = providerScoped.indexOf("Context Compactions by Requested Model");
     const compactionRoleStart = providerScoped.indexOf("Context Compactions by Agent Role");
     const requestedModelChart = providerScoped.slice(requestedModelStart, physicalModelStart);

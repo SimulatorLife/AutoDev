@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import React from "react";
 
+import { PAGE_SECTION_STACK_CLASS } from "../../src/components/layout/PageBody.ts";
 import { mcpLiveProjectionFromRead } from "../../src/components/mcp-live/mcp-live-projection.ts";
 import { McpLiveProjectionProvider } from "../../src/components/mcp-live/McpLiveProjectionProvider.ts";
 import { ResourceUnavailable } from "../../src/components/status/ResourceUnavailable.ts";
@@ -77,12 +78,9 @@ export default async function McpsPage({
     const liveRead = mcpLiveReadFromResult(runtimeResult);
     const liveProjection = liveRead === undefined ? undefined : mcpLiveProjectionFromRead(liveRead);
     const goalOffset = resolveMcpsListOffset(resolvedParameters?.goalOffset, goalsResult.kind === "ok" ? goalsResult.data.goals.length : 0);
-    return React.createElement(
-        ConsolePageShell,
-        {
-            section,
-            counts: result.data.valid ? { MCPs: servers.length } : {}
-        },
+    const panels = React.createElement(
+        "div",
+        { className: PAGE_SECTION_STACK_CLASS },
         mutationNotice(tunnelOutcome, "ChatGPT tunnel settings updated.", "ChatGPT tunnel update failed; review status and installer diagnostics."),
         mutationNotice(
             goalOutcome,
@@ -112,5 +110,13 @@ export default async function McpsPage({
                 validationIssues: result.data.issues
             })
         )
+    );
+    return React.createElement(
+        ConsolePageShell,
+        {
+            section,
+            counts: result.data.valid ? { MCPs: servers.length } : {}
+        },
+        panels
     );
 }

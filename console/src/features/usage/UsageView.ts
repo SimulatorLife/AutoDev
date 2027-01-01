@@ -1741,14 +1741,14 @@ function usageBarChartPanel(
 function usageRequestSummary(metrics: UsageMetricsData): React.JSX.Element {
     const heading = React.createElement("h2", { className: SECTION_HEADING_CLASS }, "Requests & model usage");
     const requestCard = React.createElement(StatCard, {
-        title: "Logical Routed Requests",
+        title: "Requests",
         value: formatCount(metrics.logicalRequests),
-        subtitle: "autodev.routed_request"
+        subtitle: "Each counted once, however many attempts it took"
     });
     const tokenCard = React.createElement(StatCard, {
         title: "Input / Output Tokens",
         value: `${formatTokenCount(metrics.totalInputTokens)} / ${formatTokenCount(metrics.totalOutputTokens)}`,
-        subtitle: "Physical attempt totals"
+        subtitle: "Across every attempt, retries included"
     });
     const cacheRateCard = React.createElement(StatCard, {
         title: "Cache-read Rate",
@@ -1769,7 +1769,7 @@ function usageAttemptLatencySummary(metrics: UsageMetricsData): React.JSX.Elemen
     const latencyCard = React.createElement(StatCard, {
         title: "P95 Latency",
         value: formatLatencyMs(metrics.p95LatencyMs),
-        subtitle: "Physical attempt duration"
+        subtitle: "How long one attempt takes"
     });
     const queueCard = React.createElement(StatCard, {
         title: "P95 Provider Queue",
@@ -1812,15 +1812,15 @@ function usageRequestBreakdownCharts(metrics: UsageMetricsData, selection?: Usag
     const roleChart = usageBarChartPanel(
         "Requests by Agent Role",
         requestsByRole,
-        "Logical routed requests by agent role",
+        "Requests by agent role",
         "Role telemetry unavailable.",
-        "No logical requests were recorded in this time range.",
+        "No requests were recorded in this time range.",
         CHART_PALETTE.series1
     );
     const providerChart = usageBarChartPanel(
-        "Physical Attempts by Provider",
+        "Attempts by Provider",
         attemptsByProvider,
-        "Physical attempts by provider",
+        "Attempts by provider",
         "Provider attempt telemetry unavailable.",
         "No provider attempts were recorded in this time range.",
         CHART_PALETTE.series2
@@ -1828,16 +1828,16 @@ function usageRequestBreakdownCharts(metrics: UsageMetricsData, selection?: Usag
     const modelChart = usageBarChartPanel(
         "Requests by Model",
         requestsByModel,
-        "Logical routed requests by model",
+        "Requests by model",
         "Requested model telemetry unavailable.",
-        "No logical requests were recorded in this time range.",
+        "No requests were recorded in this time range.",
         CHART_PALETTE.series1
     );
     const servedModelReason = metrics.unobservedSignals.find((candidate) => candidate.signal === "served-model")?.reason ?? null;
     const servedModelChart = usageBarChartPanel(
-        "Physical Attempts by Model",
+        "Attempts by Model",
         attemptsByModel,
-        "Physical attempts by model",
+        "Attempts by model",
         servedModelReason === null
             ? "Served model attempt telemetry unavailable."
             : `Served model attempt telemetry unavailable: ${servedModelReason}`,
@@ -1862,7 +1862,7 @@ function contextCompactionNotices(metrics: UsageMetricsData): React.JSX.Element 
                       role: "status",
                       "data-context-compaction-scope": NOT_APPLICABLE_STATUS
                   },
-                  `Context compaction data is unavailable for the selected ${unsupportedFilters.join(" and ")} filter${unsupportedFilters.length === 1 ? "" : "s"}; this source attributes compactions to logical requests, not those dimensions.`
+                  `Context compaction data is unavailable for the selected ${unsupportedFilters.join(" and ")} filter${unsupportedFilters.length === 1 ? "" : "s"}; compactions are recorded per request, not by those filters.`
               );
     const partialNotice = metrics.contextCompactionsBreakdownsPartial
         ? React.createElement(
@@ -1882,19 +1882,19 @@ function contextCompactionNotices(metrics: UsageMetricsData): React.JSX.Element 
 function contextCompactionSummary(metrics: UsageMetricsData): React.JSX.Element {
     const unsupportedFilters = metrics.contextCompactionsUnsupportedFilters;
     const attempts = React.createElement(StatCard, {
-        title: "Physical Attempts",
+        title: "Attempts",
         value: formatCount(metrics.physicalAttempts),
-        subtitle: "Provider/model attempt spans"
+        subtitle: "Every try at a provider, retries included"
     });
     const failures = React.createElement(StatCard, {
         title: "Failed Provider Attempts",
         value: formatCount(metrics.failedAttempts),
-        subtitle: "GenAI attempt spans with error status"
+        subtitle: "Attempts that ended in an error"
     });
     const compactions = React.createElement(StatCard, {
         title: "Context Compactions",
         value: formatSignalCount(metrics.contextCompactions, unsupportedFilters),
-        subtitle: "Source-confirmed logical requests"
+        subtitle: "Requests whose context was shortened"
     });
     const rate =
         metrics.contextCompactionRatePercent === null && unsupportedFilters.length > 0

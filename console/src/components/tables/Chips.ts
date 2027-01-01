@@ -123,10 +123,11 @@ export function StatusChip({ status, stateLabel, label, title, href, className }
         {
             ...(href !== undefined && { href }),
             label: title ?? label,
-            className: `gap-1.5 ${className ?? "font-mono"}`
+            className: className ?? "font-mono"
         },
         React.createElement(StatusDot, { status, label: stateLabel }),
-        label
+        // The chip wraps as text, so the space after the mark belongs to the name.
+        React.createElement("span", { className: "ml-1.5" }, label)
     );
 }
 

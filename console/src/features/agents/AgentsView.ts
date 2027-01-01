@@ -130,7 +130,7 @@ export function AgentsView({
                 // enablement projection was cut mid-sentence with nothing to say that
                 // anything was cut.
                 align: "tokens",
-                weight: 215
+                weight: 205
             }
         },
         {
@@ -227,7 +227,10 @@ export function AgentsView({
             },
             meta: {
                 align: "tokens",
-                weight: 122
+                // The longest word of a skill's name, `simplification`, is a 119px chip:
+                // 151 with the cell's own 32px of inset. A narrower column breaks the
+                // word itself rather than wrapping between words.
+                weight: 132
             }
         },
         {
@@ -286,7 +289,7 @@ export function AgentsView({
             React.createElement(StatCard, {
                 title: "In-Flight Requests",
                 value: inFlightRequests,
-                subtitle: runtime === undefined ? NOT_OBSERVED_VALUE : "Active router turns"
+                subtitle: runtime === undefined ? NOT_OBSERVED_VALUE : "Requests being answered now"
             }),
             React.createElement(LiveActiveAgentsStatCard, { initialLiveAgents: runtime?.liveAgents })
         ),

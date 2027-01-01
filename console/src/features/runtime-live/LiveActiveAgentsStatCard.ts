@@ -32,6 +32,6 @@ export function LiveActiveAgentsStatCard({ initialLiveAgents }: LiveActiveAgents
     return React.createElement(StatCard, {
         title: "Active Agent Instances",
         value: isObserved ? liveAgents.count : NOT_OBSERVED_VALUE,
-        subtitle: isObserved ? "Runtime live sessions and subagents" : "No live activity source"
+        subtitle: isObserved ? "Sessions and subagents running now" : "Live activity unavailable"
     });
 }

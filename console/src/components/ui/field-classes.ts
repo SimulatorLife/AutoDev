@@ -38,7 +38,7 @@ button acts. One shared string could only ever spell one of those, and
 spelling it for the most common case gave the other two the wrong one.
 */
 const FIELD_CONTROL_CLASS =
-    "appearance-none rounded border border-border-strong bg-input pl-3 pr-8 py-1.5 text-sm text-fg-secondary transition-colors hover:border-fg-muted disabled:cursor-not-allowed disabled:opacity-60 max-w-full min-w-0";
+    "appearance-none rounded border border-border-strong bg-input pl-3 pr-8 py-1.5 text-sm text-fg-secondary transition-colors hover:border-fg-muted disabled:cursor-not-allowed disabled:opacity-60 max-w-full min-w-0 text-ellipsis";
 
 /**
 A select is a target: clicking it opens a list of choices.

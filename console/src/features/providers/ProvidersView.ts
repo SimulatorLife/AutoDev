@@ -189,12 +189,12 @@ function ProvidersTab({
         React.createElement(StatCard, {
             title: "Disabled",
             value: records.filter((provider) => provider.disabled).length,
-            subtitle: "Configuration preserved"
+            subtitle: "Settings are kept"
         }),
         React.createElement(StatCard, {
             title: "Cooling down",
             value: healthObserved && records.length > 0 ? records.filter((p) => p.health?.cooldown).length : NOT_OBSERVED_VALUE,
-            subtitle: healthObserved ? "Live router evidence" : "No router evidence"
+            subtitle: healthObserved ? "Paused after an error or a limit" : "Router status unavailable"
         }),
         React.createElement(LiveActiveAgentsStatCard, { initialLiveAgents: runtime?.liveAgents })
     );

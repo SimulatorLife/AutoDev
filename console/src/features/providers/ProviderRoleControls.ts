@@ -37,7 +37,7 @@ so it emitted no rule at all and the chip carried no fill of its own -- the
 value looked like the placeholder beside it. The type treatment is the shared
 mono-value one rather than a hand-written copy of it.
 */
-const ROLE_EFFORT_CHIP_CLASS = `min-w-0 w-28 whitespace-normal wrap-anywhere rounded border border-border bg-input px-2 py-1 text-center ${MONO_VALUE_CLASS}`;
+const ROLE_EFFORT_CHIP_CLASS = `min-w-0 w-23 whitespace-normal wrap-anywhere rounded border border-border bg-input px-2 py-1 text-center ${MONO_VALUE_CLASS}`;
 
 /**
 The Roles column: the fixed roles, each with its priority and its model.
@@ -230,7 +230,7 @@ function RoleModelSelect({
         // The width matches the model track in RoleRow's aligned grid. The shared
         // table preserves this budget at narrow viewports and scrolls rather than
         // letting the select push its row out of alignment.
-        className: "min-w-0 w-48",
+        className: "min-w-0 w-49",
         testId: `role-model-${provider}-${role}`,
         dataAttributes: {
             "data-role-model": role,
@@ -270,7 +270,7 @@ function RoleEffortSelect({
         return React.createElement(
             "span",
             {
-                className: "min-w-0 w-28 text-center text-xs " + MUTED_META_CLASS,
+                className: "min-w-0 w-23 text-center text-xs " + MUTED_META_CLASS,
                 title: `${assignment.model ?? "This model"} has no reasoning-effort control.`,
                 "data-role-effort-unsupported": `${provider}-${role}`
             },
@@ -299,7 +299,7 @@ function RoleEffortSelect({
         return React.createElement(
             "span",
             {
-                className: "min-w-0 w-28 text-center text-xs " + MUTED_META_CLASS,
+                className: "min-w-0 w-23 text-center text-xs " + MUTED_META_CLASS,
                 ...(assignment.model === null && {
                     title: "Automatic reasoning effort. Choose a model to configure effort."
                 }),
@@ -335,7 +335,7 @@ function RoleEffortSelect({
         name: "reasoningEffort",
         label: `${ROLE_LABELS[role]} reasoning effort`,
         hideLabel: true,
-        className: "min-w-0 w-28",
+        className: "min-w-0 w-23",
         testId: `role-effort-${provider}-${role}`,
         dataAttributes: {
             "data-role-effort": role,
@@ -367,8 +367,12 @@ The gaps are `1.5` because the four tracks sum to 494px against a 496px
 cell: the columns were sized to fill that cell exactly, so the four pixels
 the label needed came from the gaps rather than from a column that was
 already measured.
+
+The controls take the small text size: at the shared size neither "Disabled"
+nor a model name such as `claude-opus-5-5-medium` fits its track, and a wider
+track would push the table past a 1440px window.
 */
-const ROLE_GRID_CLASS = "grid min-w-0 grid-cols-[5.75rem_5rem_12rem_7rem] items-center gap-1.5";
+const ROLE_GRID_CLASS = "grid min-w-0 grid-cols-[5.75rem_6rem_12.25rem_5.75rem] items-center gap-1.5 [&_[id^=select-]]:text-xs";
 
 function RoleRow({
     provider,
@@ -460,7 +464,7 @@ function RoleRow({
             name: "priority",
             label: `${ROLE_LABELS[role]} priority`,
             hideLabel: true,
-            className: "min-w-0 w-20",
+            className: "min-w-0 w-24",
             testId: `role-priority-${provider}-${role}`,
             tone: isRoleDisabled || cannotServeReason !== undefined ? "warning" : undefined,
             dataAttributes: { "data-role-priority": role },
@@ -488,7 +492,7 @@ function RoleRow({
                       discovery,
                       returnTo
                   }),
-                  className: "max-w-48 justify-self-start",
+                  className: "max-w-49 justify-self-start",
                   // The opened menu takes a row of its own under the role's controls,
                   // so the scrolling strip never clips it.
                   menuClassName: "col-span-full row-start-2"
@@ -604,7 +608,7 @@ function AgentModelRow({
             name: "model",
             label: `${entry.role} agent model`,
             hideLabel: true,
-            className: "min-w-0 w-48",
+            className: "min-w-0 w-49",
             testId: `agent-model-${provider}-${entry.role}`,
             dataAttributes: {
                 "data-agent-model": entry.role,

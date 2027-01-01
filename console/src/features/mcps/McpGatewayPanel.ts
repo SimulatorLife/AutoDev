@@ -90,9 +90,10 @@ function gatewayDetails(gateway: ControlApiMcpGateway, grants: readonly React.Re
     const grantsHeading = React.createElement(
         "h3",
         { className: SECTION_HEADING_CLASS },
-        "Effective grants for ",
+        "Tools allowed for ",
         gateway.role ? roleLink(gateway.role) : "the primary role"
     );
+    const permissionsFile = React.createElement("code", null, ".rulesync/permissions.jsonc");
     return React.createElement(
         React.Fragment,
         null,
@@ -114,7 +115,7 @@ function gatewayDetails(gateway: ControlApiMcpGateway, grants: readonly React.Re
             chipList({
                 items: gateway.roles,
                 renderKey: (role) => role,
-                renderItem: (role) => roleLink(role),
+                renderItem: (role) => React.createElement(Chip, { href: agentDetailHref(role), label: `Open agent ${role}` }, role),
                 emptyLabel: gateway.installed ? "No role is served" : "No role is served until the gateway is installed",
                 testId: "mcp-gateway-roles"
             })
@@ -126,7 +127,9 @@ function gatewayDetails(gateway: ControlApiMcpGateway, grants: readonly React.Re
             React.createElement(
                 "p",
                 { className: MUTED_BODY_CLASS },
-                "Read-only. Grants come from the role definitions and `.rulesync/permissions.jsonc`; an operator may only narrow them."
+                "Read-only. They come from the role's definition and ",
+                permissionsFile,
+                "; an operator can only take tools away."
             ),
             grants.length === 0
                 ? React.createElement("p", { className: MUTED_BODY_CLASS }, "No reviewed MCP tool grants.")

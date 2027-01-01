@@ -87,6 +87,28 @@ for (const { route, width } of LAYOUTS) {
     });
 }
 
+test("a role's controls are wide enough for the longest choice and a long model name", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/providers");
+    await waitForPageContent(page);
+    const spare = await page.evaluate(() => {
+        const pixels = (length: string): number => Number(length.replace("px", ""));
+        const context = document.createElement("canvas").getContext("2d")!;
+        const spareFor = (name: string, text: string): number[] =>
+            Array.from(document.querySelectorAll<HTMLSelectElement>(`[data-provider-roles] select[name="${CSS.escape(name)}"]`), (select) => {
+                const style = getComputedStyle(select);
+                context.font = style.font;
+                const padding = pixels(style.paddingLeft) + pixels(style.paddingRight);
+                // The field fills its track, so a narrower select could still grow to it.
+                const track = pixels(getComputedStyle(select.closest("form")!).gridTemplateColumns.split(" ")[name === "priority" ? 1 : 2]!);
+                return track - 2 - padding - context.measureText(text).width;
+            });
+        return [...spareFor("priority", "Disabled"), ...spareFor("model", "claude-opus-5-5-medium")];
+    });
+    expect(spare.length).toBeGreaterThan(0);
+    expect(Math.min(...spare), `a choice is cut off: ${spare.join(", ")}`).toBeGreaterThanOrEqual(0);
+});
+
 test("opening and closing the Subagent model never scrolls the app shell", async ({ page }) => {
     // A short viewport puts the last provider's control below the fold, where
     // focusing a toggle positioned against the shell instead of the control
