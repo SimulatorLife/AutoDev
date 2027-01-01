@@ -1,6 +1,7 @@
 import React from "react";
 
 import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge, type StatusBadgeVariant } from "../../components/status/StatusBadge.ts";
+import { instantLabel } from "../../components/ui/instant.ts";
 import {
     type ProviderModelAvailability,
     providerModelAvailabilityLabel,
@@ -43,7 +44,7 @@ export function ProviderModelDiscoveryBadge({ discovery }: { readonly discovery:
         case "observed": {
             status = "valid";
             label = `Listed · ${discovery.models.length} models`;
-            title = `Current listing from ${discovery.source}, observed ${discovery.observedAt}.`;
+            title = `Current listing from ${discovery.source}, observed ${instantLabel(discovery.observedAt)}.`;
             break;
         }
         case "stale": {

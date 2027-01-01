@@ -2,6 +2,7 @@ import type { ControlApiProviderVersionsResponse } from "@simulatorlife/autodev-
 import React from "react";
 
 import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS } from "../../components/status/StatusBadge.ts";
+import { instantLabel } from "../../components/ui/instant.ts";
 import { NUMERIC_VALUE_CLASS } from "../../components/ui/text-classes.ts";
 
 const NOT_INSTALLED = "Not installed";
@@ -152,7 +153,7 @@ Why the version reads the way it does, in one sentence.
 function providerCliVersionTitle(view: ProviderCliVersionView): string {
     switch (view.status) {
         case "observed": {
-            return `${view.command} ${view.version}, observed ${view.observedAt}.`;
+            return `${view.command} ${view.version}, observed ${instantLabel(view.observedAt)}.`;
         }
         case NOT_INSTALLED_STATUS: {
             return view.reason;

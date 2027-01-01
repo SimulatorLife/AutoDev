@@ -1340,7 +1340,12 @@ function renderNativeInvocationSegment(segment: NativeInvocationEvidence["segmen
         React.createElement(
             "span",
             { className: MUTED_BODY_CLASS },
-            `Model: ${segment.model ?? NOT_OBSERVED_VALUE}; started: ${segment.startedAt ?? NOT_OBSERVED_VALUE}; ended: ${segment.endedAt ?? NOT_OBSERVED_VALUE}`
+            "Model: ",
+            segment.model ?? NOT_OBSERVED_VALUE,
+            "; started: ",
+            React.createElement(InstantDisplay, { value: segment.startedAt, label: "Started" }),
+            "; ended: ",
+            React.createElement(InstantDisplay, { value: segment.endedAt, label: "Ended" })
         )
     );
 }

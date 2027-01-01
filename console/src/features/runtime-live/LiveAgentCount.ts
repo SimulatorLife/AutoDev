@@ -10,6 +10,7 @@ import {
 } from "../../components/runtime-live/runtime-live-projection.ts";
 import { useRuntimeLiveProjection } from "../../components/runtime-live/RuntimeLiveProjectionProvider.ts";
 import { presentValue } from "../../components/status/StatusBadge.ts";
+import { instantLabel } from "../../components/ui/instant.ts";
 import { liveAgentBreakdownDimension, liveAgentCount, type LiveAgentCountDimension, liveAgentRoleBreakdown } from "../live-agent-count.ts";
 
 /**
@@ -43,7 +44,9 @@ function liveCountTitle(
     if (runtimeLiveCountState(reading, liveAgents) !== "stale") return breakdown;
     if (reading?.status !== "stale" && reading?.status !== "unavailable") return breakdown;
     const retained =
-        reading.status === "stale" ? `Stale: ${reading.message} (last updated ${reading.projection.observedAt}).` : `Stale: ${reading.message}`;
+        reading.status === "stale"
+            ? `Stale: ${reading.message} (last updated ${instantLabel(reading.projection.observedAt)}).`
+            : `Stale: ${reading.message}`;
     return breakdown === undefined ? retained : `${breakdown}\n${retained}`;
 }
 

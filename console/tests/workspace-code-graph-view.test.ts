@@ -65,7 +65,7 @@ test("WorkspaceDetailView renders distinct code-graph states and fields without 
     assert.match(readyMarkup, />Ready</u);
     assert.match(readyMarkup, /256/u);
     assert.match(readyMarkup, /native semantic analysis \(native backend, 253 native, 2 fallback, 1 degraded\)/u);
-    assert.match(readyMarkup, /2026-12-21T00:10:00\.000Z/u);
+    assert.match(readyMarkup, /<time dateTime="2026-12-21T00:10:00\.000Z">2026-12-21 00:10:00 UTC<\/time>/u);
     assert.match(readyMarkup, /2\.4 s/u);
 
     const indexingMarkup = renderWithGraph({

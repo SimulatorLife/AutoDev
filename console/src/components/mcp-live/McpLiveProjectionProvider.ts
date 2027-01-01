@@ -4,6 +4,7 @@ import type { ControlApiMcpRuntimeResponse } from "@simulatorlife/autodev-core";
 import React from "react";
 
 import { liveProjectionReading, startLivePoll } from "../live-poll/live-poll.ts";
+import { StaleReadingNotice } from "../live-poll/StaleReadingNotice.ts";
 import { readMcpLiveProjectionFromEndpoint } from "./mcp-live-client.ts";
 import {
     MCP_LIVE_PROJECTION_CONTRACT,
@@ -78,15 +79,11 @@ export function McpLiveProjectionProvider({ initial, children }: McpLiveProjecti
         McpLiveProjectionContext.Provider,
         { value: reading },
         reading.status === "stale"
-            ? React.createElement(
-                  "p",
-                  {
-                      role: "status",
-                      className: "text-sm text-warning",
-                      "data-live-projection-state": "stale"
-                  },
-                  `MCP activity is stale: ${reading.message} Last updated ${reading.projection.observedAt}.`
-              )
+            ? React.createElement(StaleReadingNotice, {
+                  subject: "MCP activity is stale",
+                  message: reading.message,
+                  observedAt: reading.projection.observedAt
+              })
             : null,
         children
     );

@@ -199,10 +199,16 @@ export function formatCount(value: number | null): string {
     return value === null ? NOT_OBSERVED_LABEL : COUNT_FORMATTER.format(value);
 }
 
-function formatLifecycle(state: UsageActiveSessions["lifecycle"], changedAt: string | null): string {
+function formatLifecycle(state: UsageActiveSessions["lifecycle"], changedAt: string | null): React.ReactNode {
     if (state === null) return NOT_OBSERVED_LABEL;
     if (state !== "draining") return "Ready";
-    return changedAt === null ? "Draining" : `Draining since ${changedAt}`;
+    if (changedAt === null) return "Draining";
+    return React.createElement(
+        React.Fragment,
+        null,
+        "Draining since ",
+        React.createElement(InstantDisplay, { value: changedAt, label: "Draining since" })
+    );
 }
 
 function renderActiveSessionStats(active: UsageActiveSessions): React.JSX.Element {

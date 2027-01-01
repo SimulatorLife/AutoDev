@@ -24,6 +24,7 @@ import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import { ControlFailureNotice, type ControlFailureNoticeProperties, isControlRefusalReason } from "../../components/status/ControlFailureNotice.ts";
 import { StatusBadge } from "../../components/status/StatusBadge.ts";
 import { SELECT_CONTROL_CLASS, TEXT_CONTROL_CLASS } from "../../components/ui/field-classes.ts";
+import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { MONO_META_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import { readBoundedJsonResponse } from "../../lib/bounded-response.ts";
 import { workspacePath, workspacePlaytestingGrantPath, workspacePlaytestingGrantRevocationPath } from "../../lib/routes.ts";
@@ -115,16 +116,23 @@ function permitted(isPermitted: boolean): string {
     return isPermitted ? "Permitted" : "Not permitted";
 }
 
+/**
+Who did something to the grant, and when.
+*/
+function grantEvent(label: string, at: string | null, by: string | null): React.JSX.Element {
+    return React.createElement(React.Fragment, null, React.createElement(InstantDisplay, { value: at, label }), ` by ${String(by)}`);
+}
+
 function GrantSummary({ grant }: { readonly grant: WorkspacePlaytestingGrant }): React.JSX.Element {
     const isActive = grant.revokedAt === null;
-    const values: readonly { readonly label: string; readonly value: string }[] = [
+    const values: readonly { readonly label: string; readonly value: React.ReactNode }[] = [
         ...playtestingLimitEntries(grant.limits),
         { label: "Inputs", value: grant.inputKinds.map((kind) => INPUT_KIND_LABELS[kind]).join(", ") },
         { label: "Games already served at a URL", value: permitted(grant.allowRunningUrl) },
         { label: "Package registry during install", value: permitted(grant.allowRegistryInstall) },
         { label: "Evidence kept", value: `${String(grant.evidenceRetentionDays)} days` },
         { label: "Issue reporting", value: ISSUE_REPORTING_LABELS[grant.issueReporting] },
-        { label: "Approved", value: `${grant.approvedAt} by ${grant.approvedBy}` }
+        { label: "Approved", value: grantEvent("Approved", grant.approvedAt, grant.approvedBy) }
     ];
     const identity = React.createElement("p", { className: `break-all ${MONO_META_CLASS}` }, `${grant.grantId} · revision ${String(grant.revision)}`);
     const terms = values.map(({ label, value }) =>
@@ -144,7 +152,9 @@ function GrantSummary({ grant }: { readonly grant: WorkspacePlaytestingGrant }):
             : React.createElement(
                   "p",
                   { className: `${MUTED_BODY_CLASS} mt-2` },
-                  `Revoked ${String(grant.revokedAt)} by ${String(grant.revokedBy)}: ${String(grant.revocationReason)}`
+                  "Revoked ",
+                  grantEvent("Revoked", grant.revokedAt, grant.revokedBy),
+                  `: ${String(grant.revocationReason)}`
               )
     );
 }

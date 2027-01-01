@@ -1703,7 +1703,7 @@ test("Antigravity invocation evidence shows session-level tool counts and unavai
     assert.match(text, /Operation categories: shell: 1/u);
     assert.match(text, /Token usage Not reported by hooks/u);
     assert.match(text, /These are model invocations, not human turns/u);
-    assert.match(text, /gemini-3-pro/u);
+    assert.match(text, /Model: gemini-3-pro ?; started: 2026-12-27 03:00:00 UTC ?; ended: 2026-12-27 03:00:01 UTC/u);
 });
 
 test("native Claude usage presents deduplicated provider requests, actual token evidence and separate user events", () => {

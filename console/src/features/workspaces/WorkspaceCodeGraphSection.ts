@@ -6,6 +6,7 @@ import { DETAIL_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import { NOT_OBSERVED_STATUS, StatusBadge, type StatusBadgeVariant } from "../../components/status/StatusBadge.ts";
 import { formatDurationMs } from "../../components/ui/duration.ts";
+import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
 
 interface WorkspaceCodeGraphUnavailable {
@@ -87,7 +88,13 @@ export function WorkspaceCodeGraphSection({ status, unavailable }: WorkspaceCode
         items.push(React.createElement(DetailValue, { key: "analysis", label: "Parser coverage" }, formatParserCoverage(status.analysis)));
     }
     if (status.builtAt !== undefined) {
-        items.push(React.createElement(DetailValue, { key: "builtAt", label: "Built at" }, status.builtAt));
+        items.push(
+            React.createElement(
+                DetailValue,
+                { key: "builtAt", label: "Built at" },
+                React.createElement(InstantDisplay, { value: status.builtAt, label: "Built at" })
+            )
+        );
     }
     if (status.buildMs !== undefined) {
         items.push(React.createElement(DetailValue, { key: "buildMs", label: "Build duration" }, formatDurationMs(status.buildMs)));

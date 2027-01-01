@@ -70,7 +70,7 @@ test("a grant in force shows its terms, says which limits nothing enforces yet, 
     assert.match(markup, /64 MiB/u);
     assert.match(markup, /1 US dollars · recorded, not enforced yet/u);
     assert.match(markup, /Keyboard, Mouse \/ pointer/u);
-    assert.match(markup, /2026-10-20T00:00:00\.000Z by operator-1/u);
+    assert.match(markup, /<time dateTime="2026-10-20T00:00:00\.000Z">2026-10-20 00:00:00 UTC<\/time> by operator-1/u);
     assert.match(markup, /data-playtesting-grant-revoke/u);
     assert.doesNotMatch(markup, /data-playtesting-grant-approval-form/u, "the terms in force are changed by revoking them");
 });

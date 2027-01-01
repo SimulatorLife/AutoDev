@@ -7,6 +7,7 @@ import { CALLOUT_ERROR_CLASS } from "../../components/layout/Callout.ts";
 import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { LoadingSpinner } from "../../components/status/LoadingSpinner.ts";
 import { CopyTextButton } from "../../components/ui/CopyTextButton.ts";
+import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import { readBoundedJsonResponse } from "../../lib/bounded-response.ts";
 import type { operations as AutoDevelopmentOperations } from "../../lib/server/operations-openapi.ts";
@@ -105,7 +106,9 @@ export function ChatgptVerificationAction({ conversationUuid }: ChatgptVerificat
               React.createElement(
                   "p",
                   { className: MUTED_BODY_CLASS },
-                  `Send this single-use prompt once in ChatGPT conversation ${challenge.browserConversationId} before ${challenge.expiresAt}, then reload this page. This verifies read-only diagnostics identity only and does not enable /goal continuation.`
+                  `Send this single-use prompt once in ChatGPT conversation ${challenge.browserConversationId} before `,
+                  React.createElement(InstantDisplay, { value: challenge.expiresAt, label: "Expires" }),
+                  `, then reload this page. This verifies read-only diagnostics identity only and does not enable /goal continuation.`
               ),
               React.createElement("pre", { className: "overflow-x-auto rounded border border-border p-3 text-xs select-all" }, challenge.prompt),
               React.createElement("div", { className: "flex flex-wrap items-center gap-3" }, copyButton, conversationLinkButton)

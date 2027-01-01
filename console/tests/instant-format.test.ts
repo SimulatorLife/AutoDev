@@ -7,6 +7,7 @@ import type { EvaluationResult, UsageTraceDetail, UsageTraceSpan } from "@simula
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { StaleReadingNotice } from "../src/components/live-poll/StaleReadingNotice.ts";
 import { InlineDisplayToggle } from "../src/components/ui/InlineDisplayToggle.ts";
 import { instantLabel, isReadableInstant, localInstantText, relativeInstantText } from "../src/components/ui/instant.ts";
 import { InstantDisplay } from "../src/components/ui/InstantDisplay.ts";
@@ -108,6 +109,13 @@ test("InstantDisplay server-renders the machine value and its storage form, neve
     assert.equal(renderToStaticMarkup(React.createElement(InstantDisplay, { value: "2026-10-07" })), '<time dateTime="2026-10-07">2026-10-07</time>');
 });
 
+test("a stale reading says when it was last updated through the shared display", () => {
+    const markup = renderToStaticMarkup(
+        React.createElement(StaleReadingNotice, { subject: "Live counts are stale", message: "No answer.", observedAt: TIMESTAMP })
+    );
+    assert.ok(markup.includes(`Live counts are stale: No answer. Last updated <time dateTime="${TIMESTAMP}">2026-10-07 12:00:00 UTC</time>.`));
+});
+
 test("the inline display toggle exposes the next representation on its labelled native button", () => {
     const markup = renderToStaticMarkup(
         React.createElement(InlineDisplayToggle, {
@@ -204,6 +212,26 @@ test("the same instant reads the same on the Usage trace and the Evaluations tra
     }
 });
 
+test("the scanner finds an instant shown raw and passes one shown through the toggle", () => {
+    for (const raw of [
+        "`Draining since ${changedAt}`;",
+        "`Revoked ${String(grant.revokedAt)} by ${String(grant.revokedBy)}`",
+        "value: `${grant.approvedAt} by ${grant.approvedBy}`",
+        'items.push(React.createElement(DetailValue, { label: "Built at" }, status.builtAt));',
+        'import { localInstantText } from "../../components/ui/instant.ts";'
+    ]) {
+        assert.equal(isInstantOffence(raw), true, raw);
+    }
+    for (const shared of [
+        "React.createElement(InstantDisplay, { value: status.builtAt }),",
+        "title = `Observed ${instantLabel(view.observedAt)}.`;",
+        'import { instantLabel } from "../../components/ui/instant.ts";',
+        "key: `${checkpoint.revision}:${checkpoint.recordedAt}`,"
+    ]) {
+        assert.equal(isInstantOffence(shared), false, shared);
+    }
+});
+
 /**
 The lines in one file that format an instant themselves.
 */
@@ -231,7 +259,11 @@ function isInstantOffence(trimmed: string): boolean {
         trimmed.includes("Intl.RelativeTimeFormat(") ||
         /new Date\([^)]*\)\.toLocaleString\(/u.test(trimmed) ||
         /function (?:format|split|instant)\w*(?:Instant|Timestamp)\w*\s*\(/u.test(trimmed) ||
-        /from "[./]*(?:components\/ui\/)?instant\.ts"/u.test(trimmed)
+        // Hover text cannot hold a control, so it may take the storage form and no other.
+        (/from "[./]*(?:components\/ui\/)?instant\.ts"/u.test(trimmed) && !trimmed.startsWith("import { instantLabel } from")) ||
+        // A source value written into a sentence, or passed as an element's text, is shown raw.
+        /[\s`(]\$\{(?:String\()?[\w.?]+(?:At|Until)\)?\}/u.test(trimmed) ||
+        (trimmed.includes("createElement(") && /, [\w.?]+(?:At|Until)\)+[,;]?$/u.test(trimmed))
     );
 }
 

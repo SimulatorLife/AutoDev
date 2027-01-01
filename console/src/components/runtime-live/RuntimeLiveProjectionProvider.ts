@@ -3,6 +3,7 @@
 import React from "react";
 
 import { liveProjectionReading, startLivePoll } from "../live-poll/live-poll.ts";
+import { StaleReadingNotice } from "../live-poll/StaleReadingNotice.ts";
 import { readRuntimeLiveProjectionFromEndpoint } from "./runtime-live-client.ts";
 import {
     RUNTIME_LIVE_PROJECTION_CONTRACT,
@@ -45,17 +46,6 @@ export interface RuntimeLiveProjectionProviderProperties {
 }
 
 /**
-The notice a retained reading carries.
-
-A stale reading is not a quiet one. The numbers on the page are the last
-thing that was true, and the operator has to be told they are no longer
-current -- a count that looks current and is not is worse than no count.
-*/
-function staleNotice(message: string, observedAt: string): string {
-    return `Live counts are stale: ${message} Last updated ${observedAt}.`;
-}
-
-/**
 Owns the shared live-projection polling for one surface.
 
 The provider is mounted where the surface mounts its live counts, so a page
@@ -84,15 +74,11 @@ export function RuntimeLiveProjectionProvider({ initial, initialReading, childre
         RuntimeLiveProjectionContext.Provider,
         { value: reading },
         reading.status === "stale"
-            ? React.createElement(
-                  "p",
-                  {
-                      role: "status",
-                      className: "text-sm text-warning",
-                      "data-live-projection-state": "stale"
-                  },
-                  staleNotice(reading.message, reading.projection.observedAt)
-              )
+            ? React.createElement(StaleReadingNotice, {
+                  subject: "Live counts are stale",
+                  message: reading.message,
+                  observedAt: reading.projection.observedAt
+              })
             : null,
         children
     );
