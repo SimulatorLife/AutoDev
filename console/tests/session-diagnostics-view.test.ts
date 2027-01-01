@@ -11,6 +11,7 @@ import {
     type NativeTurnOrigin,
     type NativeTurnSegment,
     renderSessionDiagnosticsReport,
+    type SessionDiagnosticsReport,
     type UsageSessionEvidence
 } from "@simulatorlife/autodev-core";
 import React from "react";
@@ -957,6 +958,36 @@ test("a ChatGPT session's header shows its observed activity instead of an unrep
     assert.match(headerText, /Threads Not applicable/u);
     assert.match(headerText, /Client version Not applicable/u);
     assert.match(headerText, /No tool call in flight/u);
+});
+
+test("a Codex app session reads its activity from its rollout, not from the one hook that fired at its start", () => {
+    const base = sessionDiagnosticsReport() as unknown as SessionDiagnosticsReport;
+    const hookFiredAt = "2026-11-10T11:59:00.000Z";
+    const report = {
+        ...base,
+        acpPins: [],
+        nativeSession: {
+            startedAt: hookFiredAt,
+            lastObservedAt: hookFiredAt,
+            endedAt: null,
+            lastEvent: "session_start",
+            model: null,
+            workspace: "AutoDev"
+        },
+        live: {
+            router: { reachable: false, canonicalLiveCount: null, byState: null, liveByRole: null, startedAt: null },
+            processes: [],
+            services: [],
+            drift: null,
+            openThreads: [{ id: base.threads[0]!.id, modified: "2026-11-10T12:05:00.000Z" }]
+        }
+    };
+    const markup = render("overview", undefined, report as unknown as Record<string, unknown>);
+    const header = markup.slice(0, markup.indexOf("Native session"));
+    const lastRecorded = base.threads.map(({ end }) => end ?? "").reduce((latest, end) => (end > latest ? end : latest));
+    assert.ok(header.includes(lastRecorded), `the header names ${lastRecorded}`);
+    assert.match(header, /Last activity; no end reported/u);
+    assert.match(header, /Open turn/u);
 });
 
 test("native turn rows leave an unreported duration not observed", () => {

@@ -108,7 +108,7 @@ export function WorkspaceConfigForm({ workspace, revision, catalogStatus, return
     const roleScopeCell = React.createElement(
         "div",
         {
-            className: "flex min-w-0 flex-wrap items-center gap-2",
+            className: "flex min-w-0 flex-col items-stretch gap-2",
             "data-workspace-configuration-scope": workspace.id,
             // A scope that is not configured and a scope that names no role are
             // different facts: the first admits every role, the second admits
@@ -119,6 +119,7 @@ export function WorkspaceConfigForm({ workspace, revision, catalogStatus, return
             name: "agentRolesMode",
             id: `${fieldPrefix}-role-scope`,
             label: "Role scope",
+            stacked: true,
             options: [
                 { value: "unscoped", label: "Any role may work here" },
                 { value: "scoped", label: "Only the roles listed below" }
@@ -149,7 +150,7 @@ export function WorkspaceConfigForm({ workspace, revision, catalogStatus, return
             action: workspaceConfigPath(workspace.id),
             // The columns follow the form's own width, because a table cell is
             // narrow in a wide window.
-            className: "grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-3",
+            className: "grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-3",
             "aria-label": `Edit the configuration for ${workspace.id}`,
             "data-workspace-configuration": workspace.id,
             "data-submit-on-change": "true",
@@ -197,6 +198,7 @@ export function WorkspaceConfigForm({ workspace, revision, catalogStatus, return
                   name: DELIVERY_FIELD,
                   id: `${fieldPrefix}-delivery`,
                   label: FINISHED_WORK_LABEL,
+                  stacked: true,
                   options: WORKSPACE_DELIVERIES.map((value) => ({ value, label: WORKSPACE_DELIVERY_LABELS[value] })),
                   defaultValue: workspaceDelivery(workspace),
                   disabled: isDisabled,

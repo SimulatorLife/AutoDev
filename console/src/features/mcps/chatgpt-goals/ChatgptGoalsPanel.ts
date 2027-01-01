@@ -384,6 +384,20 @@ function goalDetailGrid(goal: ChatgptGoalOperatorView): React.ReactElement {
     );
 }
 
+/**
+A goal's requirements and checks run to hundreds of lines, so the list shows
+what state each goal is in and opens the rest on request.
+*/
+function goalDetailsDisclosure(goal: ChatgptGoalOperatorView): React.ReactElement {
+    const label = `Goal details · ${String(goal.progressPercent)}% reported`;
+    return React.createElement(
+        "details",
+        { className: "text-sm", "data-chatgpt-goal-details": goal.recordKey },
+        React.createElement("summary", { className: "cursor-pointer font-medium" }, label),
+        React.createElement("div", { className: "mt-2" }, goalDetailGrid(goal))
+    );
+}
+
 function goalCard(goal: ChatgptGoalOperatorView, isReadOnly = false): React.ReactElement {
     const description = goal.description ? React.createElement("p", { className: MUTED_BODY_CLASS }, goal.description) : null;
     const { exhausted } = goal.remainingBudget;
@@ -416,9 +430,9 @@ function goalCard(goal: ChatgptGoalOperatorView, isReadOnly = false): React.Reac
                   goal.id
               ),
         description,
-        goalDetailGrid(goal),
         stopNotice,
         budgetNotice,
+        isReadOnly ? goalDetailGrid(goal) : goalDetailsDisclosure(goal),
         goal.clearBlockedReason ? React.createElement("p", { className: MUTED_BODY_CLASS }, goal.clearBlockedReason) : null,
         React.createElement(ChatgptGoalHistory, {
             history: {
@@ -576,6 +590,16 @@ function browserTabCard(tab: ChatgptGoalBrowserTabView): React.ReactElement {
     );
 }
 
+function browserTabList(title: string, tabs: readonly ChatgptGoalBrowserTabView[], isOpen: boolean): React.ReactElement | null {
+    if (tabs.length === 0) return null;
+    return React.createElement(
+        "details",
+        { open: isOpen },
+        React.createElement("summary", { className: "cursor-pointer font-medium" }, `${title} (${String(tabs.length)})`),
+        React.createElement("ul", { className: "mt-2 flex flex-col gap-2" }, tabs.map(browserTabCard))
+    );
+}
+
 function enrolledBrowserTabs(tabs: ChatgptGoalsStatus["browserTabs"]): React.ReactElement {
     if (tabs === null) {
         return React.createElement("p", { className: MUTED_BODY_CLASS }, "Enrolled browser tabs are unavailable.");
@@ -595,11 +619,15 @@ function enrolledBrowserTabs(tabs: ChatgptGoalsStatus["browserTabs"]): React.Rea
             "No enrolled browser tab. A goal command in an ordinary ChatGPT conversation enrolls its tab automatically."
         );
     }
+    // A closed tab needs nothing until its goal is continued, so closed tabs
+    // never push the open ones, or the goals, off the page.
+    const closed = visible.filter((tab) => tab.status === "revoked" && tab.lastDecision?.decision === "tab_closed");
+    const current = visible.filter((tab) => !closed.includes(tab));
     return React.createElement(
-        "details",
-        { open: true },
-        React.createElement("summary", { className: "cursor-pointer font-medium" }, "Enrolled browser tabs"),
-        React.createElement("ul", { className: "mt-2 flex flex-col gap-2" }, visible.map(browserTabCard))
+        React.Fragment,
+        null,
+        browserTabList("Enrolled browser tabs", current, true),
+        browserTabList("Closed browser tabs", closed, false)
     );
 }
 

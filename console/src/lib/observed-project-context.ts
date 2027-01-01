@@ -130,6 +130,13 @@ export const UNKNOWN_WORKSPACE_LABEL = "Unknown workspace";
 const PHYSICAL_WORKSPACE_ID_PATTERN = /^project-[0-9a-f]+$/u;
 
 /**
+Whether a record names a workspace only by the ID derived from its directory.
+*/
+export function isPhysicalWorkspaceId(recorded: string): boolean {
+    return PHYSICAL_WORKSPACE_ID_PATTERN.test(recorded);
+}
+
+/**
 The name of the workspace one recorded session worked in.
 
 A session records a label or a path rather than the ID the metrics use, so
@@ -139,7 +146,7 @@ physical ID has no words worth keeping.
 export function recordedWorkspaceLabel(catalog: ObservedProjectCatalog, recorded: string): string {
     const { matches } = resolveObservedProjectContext(catalog, recorded);
     if (matches.length === 1) return workspaceDisplayLabel(matches[0]!.project);
-    return PHYSICAL_WORKSPACE_ID_PATTERN.test(recorded) ? UNKNOWN_WORKSPACE_LABEL : recorded;
+    return isPhysicalWorkspaceId(recorded) ? UNKNOWN_WORKSPACE_LABEL : recorded;
 }
 
 export interface WorkspaceIdentityLabel {

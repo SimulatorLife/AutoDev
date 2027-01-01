@@ -119,12 +119,23 @@ export interface SelectFieldProperties {
     /**
   Marks the control for tests and stable browser assertions.
   */
+    /**
+  Put the label above the control, as a text field beside it does.
+  */
+    readonly stacked?: boolean | undefined;
     readonly testId?: string | undefined;
     /**
   Extra data-* state flags. Visual styling belongs to `tone` or the shared control class.
   */
     readonly dataAttributes?: Readonly<Record<`data-${string}`, string>> | undefined;
 }
+
+const INLINE_LAYOUT = { field: "flex flex-wrap items-center gap-2", control: "" } as const;
+/**
+A stacked field fills its column, so its control does too and the arrow
+stays inside the box.
+*/
+const STACKED_LAYOUT = { field: "flex flex-col gap-1", control: " w-full" } as const;
 
 export function SelectField({
     name,
@@ -140,11 +151,13 @@ export function SelectField({
     showDisabledReason,
     multiple,
     onChange,
+    stacked,
     className,
     testId,
     dataAttributes
 }: SelectFieldProperties): React.JSX.Element {
     const controlId = id ?? `select-${name}`;
+    const layout = stacked === true ? STACKED_LAYOUT : INLINE_LAYOUT;
     // The wrapper carries the control's box. `max-w-full` on the inner span is
     // what lets a caller's width actually bind: a native select sizes to its
     // widest option, so without it the control overflows the wrapper however
@@ -169,7 +182,7 @@ export function SelectField({
     return React.createElement(
         "div",
         {
-            className: `flex flex-wrap items-center gap-2 min-w-0${className === undefined ? "" : ` ${className}`}`
+            className: `${layout.field} min-w-0${className === undefined ? "" : ` ${className}`}`
         },
         React.createElement(
             "label",
@@ -197,7 +210,7 @@ export function SelectField({
                     ...(onChange !== undefined && { onChange }),
                     // `tone` only adds color variants; the shared border, dimensions,
                     // padding, chevron space and disabled behavior remain on every select.
-                    className: `${CONTROL_CLASS}${
+                    className: `${CONTROL_CLASS}${layout.control}${
                         tone === "warning"
                             ? " data-[tone=warning]:border-warning/60 data-[tone=warning]:bg-warning/15 data-[tone=warning]:text-warning"
                             : ""

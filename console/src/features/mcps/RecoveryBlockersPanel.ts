@@ -6,6 +6,7 @@ import { DETAIL_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { EntityLink } from "../../components/navigation/EntityLink.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge, type StatusBadgeStatus } from "../../components/status/StatusBadge.ts";
+import { InlineCodeText } from "../../components/ui/InlineCodeText.ts";
 import { MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import { modelPath, providerPath } from "../../lib/routes.ts";
 
@@ -92,7 +93,8 @@ function renderCoordinatorEntry(coordinator: RecoveryDiagnosticsReportContract["
     return React.createElement(
         "li",
         { key: coordinator.directoryHash, className: MUTED_META_CLASS },
-        `${coordinator.coordinatorSession} — state: ${coordinator.recoveryState}; owner: ${coordinator.liveOwner ? "live" : "offline"}; tickets: ${String(coordinator.settledTickets ?? 0)}/${String(coordinator.recoveryTickets ?? 0)}; action: ${coordinator.recommendedAction}`
+        `${coordinator.coordinatorSession} — state: ${coordinator.recoveryState}; owner: ${coordinator.liveOwner ? "live" : "offline"}; tickets: ${String(coordinator.settledTickets ?? 0)}/${String(coordinator.recoveryTickets ?? 0)}; action: `,
+        React.createElement(InlineCodeText, { text: coordinator.recommendedAction })
     );
 }
 
@@ -112,7 +114,8 @@ function renderTurnEntry(entry: RecoveryDiagnosticsReportContract["specializedTu
         React.createElement(EntityLink, { href: providerPath(entry.provider) }, entry.provider),
         "/",
         React.createElement(EntityLink, { href: modelPath(entry.provider, entry.model) }, entry.model),
-        `; state: ${entry.state}; supervisor: ${String(entry.supervisorPid ?? "none")}; action: ${entry.recommendedAction}`
+        `; state: ${entry.state}; supervisor: ${String(entry.supervisorPid ?? "none")}; action: `,
+        React.createElement(InlineCodeText, { text: entry.recommendedAction })
     );
 }
 

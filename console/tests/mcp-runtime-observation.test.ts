@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import type { ControlApiMcpRuntimeEvidence, ControlApiMcpRuntimeResponse, RecoveryDiagnosticsReportContract } from "@simulatorlife/autodev-core";
+import {
+    CONTROL_API_WORKSPACES_SCHEMA_ID,
+    type ControlApiMcpRuntimeEvidence,
+    type ControlApiMcpRuntimeResponse,
+    type RecoveryDiagnosticsReportContract
+} from "@simulatorlife/autodev-core";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -111,6 +116,68 @@ test("the Console reads the MCP runtime observation the Runtime actually publish
         fetchImpl: async () => incurSuccessResponse(RUNTIME_PUBLISHED)
     });
     assert.equal(result.kind, "ok", "the Runtime's own payload must be readable, or every MCP server reads 'Unknown'");
+});
+
+test("a workspace the gateway recorded by its physical ID is shown by name", async () => {
+    const config = { baseUrl: "http://127.0.0.1:4101", serviceToken: "t" };
+    const known = `project-${"a".repeat(64)}`;
+    const unknown = `project-${"b".repeat(64)}`;
+    const scope = { server: "commands", tool: "test", role: "validator", sessionId: null, count: 1 };
+    const runtime = {
+        ...RUNTIME_PUBLISHED,
+        publishedAt: "2026-11-28T12:00:00.000Z",
+        inFlight: { scopes: [{ ...scope, workspace: known }], overflowCalls: 0 },
+        nativeTasks: { ...NO_NATIVE_TASKS, completed: 3 },
+        nativeTaskScopes: {
+            scopes: [known, unknown, "owner/other"].map((workspace) => ({ ...scope, workspace, status: "completed" })),
+            overflowTasks: 0
+        }
+    };
+    const workspaces = {
+        schema: CONTROL_API_WORKSPACES_SCHEMA_ID,
+        source: "workspaces",
+        readOnly: false,
+        catalogStatus: "valid",
+        revision: null,
+        totalWorkspaces: 0,
+        workspaces: [],
+        reconciliation: {
+            status: {
+                convergence: "not-observed",
+                desiredGeneration: null,
+                observedGeneration: null,
+                lastApplyAt: null,
+                lastObservationAt: null,
+                lastError: null,
+                explanation: "Not read."
+            },
+            history: []
+        },
+        observedProjectCatalog: {
+            readOnly: true,
+            status: "available",
+            projects: [{ projectId: known, configuredWorkspaceIds: [], repositoryIds: ["owner/repository"], checkouts: [] }]
+        }
+    };
+    const read = async (catalog: () => Response) => {
+        const result = await fetchMcpRuntime(config, {
+            fetchImpl: async (request) => (new Request(request).url.includes("list-workspace-catalog") ? catalog() : incurSuccessResponse(runtime))
+        });
+        assert.ok(result.kind === "ok", JSON.stringify(result));
+        return {
+            pending: result.data.inFlight?.scopes.map(({ workspace }) => workspace),
+            tasks: result.data.nativeTaskScopes?.scopes.map(({ workspace }) => workspace)
+        };
+    };
+    assert.deepEqual(await read(() => incurSuccessResponse(workspaces)), {
+        pending: ["owner/repository"],
+        tasks: ["owner/repository", "Unknown workspace", "owner/other"]
+    });
+    // Without the catalog the observation still stands, and no raw ID is shown.
+    assert.deepEqual(await read(() => new Response("{}", { status: 400 })), {
+        pending: ["Unknown workspace"],
+        tasks: ["Unknown workspace", "Unknown workspace", "owner/other"]
+    });
 });
 
 test("the Console still refuses an MCP runtime observation it cannot read", async () => {

@@ -259,13 +259,18 @@ export function modelColumns(
                 );
             },
             meta: {
-                weight: 288
+                weight: 260
             }
         },
         {
             id: "provider",
             header: "Provider",
-            cell: ({ row: { original: model } }) => React.createElement(ProviderLink, { provider: model.provider })
+            cell: ({ row: { original: model } }) => React.createElement(ProviderLink, { provider: model.provider }),
+            meta: {
+                // `antigravity-claude-gpt` wraps at its hyphens; `antigravity-` is
+                // the longest piece, 101px beside the cell's own 32px of inset.
+                weight: 160
+            }
         },
         modelActiveAgentsColumn(liveAgents),
         {

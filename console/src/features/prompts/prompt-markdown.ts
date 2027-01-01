@@ -12,7 +12,6 @@ import React from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 
 import { CODE_SNIPPET_CLASS } from "../../components/code/CodeBlock.ts";
-import { TAG_SHAPE } from "../../components/status/Tag.ts";
 import { MUTED_BODY_CLASS } from "../../components/ui/text-classes.ts";
 
 /**
@@ -51,13 +50,13 @@ const PROMPT_MARKDOWN_COMPONENTS: Components = {
     pre: ({ children }) => React.createElement("pre", { className: `${CODE_SNIPPET_CLASS} mb-3` }, children),
     code: ({ children }) =>
         // Markdown inline code, so the content is whatever the prompt author wrote
-        // and can be any length. An inline element, so it cannot be a Tag; it
-        // titles itself instead.
+        // and can be any length. It stays inside its sentence, so it cannot take
+        // a Tag's block shape.
         React.createElement(
             "code",
             {
                 title: children,
-                className: `${TAG_SHAPE} border-transparent bg-input font-mono text-fg-secondary`
+                className: "wrap-anywhere rounded bg-input px-1 py-0.5 font-mono text-xs text-fg-secondary"
             },
             children
         ),

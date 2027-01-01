@@ -197,6 +197,7 @@ import { DelegateBackoff, handleWhen, retry, TaskCancelledError, timeout, Timeou
 import createClient from "openapi-fetch";
 
 import { readBoundedJsonResponse, readBoundedResponseBytes, readBoundedResponseText } from "../bounded-response.ts";
+import { isPhysicalWorkspaceId, recordedWorkspaceLabel, unavailableObservedProjectCatalog } from "../observed-project-context.ts";
 import type { operations as AutoDevelopmentOperations, paths as AutoDevelopmentOperationPaths } from "./operations-openapi.ts";
 import { readSecretFromFile } from "./secret-file.ts";
 
@@ -1642,7 +1643,36 @@ export async function fetchMcpRuntime(
     );
     if (result.kind !== "ok") return result;
     const parsed = controlApiMcpRuntimeResponseSchema.safeParse(result.data);
-    return parsed.success ? { kind: "ok", data: parsed.data } : invalidResponse("McpRuntime", CONTROL_API_MCP_RUNTIME_SCHEMA_ID);
+    return parsed.success
+        ? { kind: "ok", data: await withWorkspaceNames(parsed.data, config, options) }
+        : invalidResponse("McpRuntime", CONTROL_API_MCP_RUNTIME_SCHEMA_ID);
+}
+
+/**
+Name the workspaces the gateway recorded only by a physical ID.
+
+The gateway keys its calls by that ID, and every page reads its observation
+through here. The workspace catalog is read only when there is an ID to name.
+*/
+async function withWorkspaceNames(
+    runtime: ControlApiMcpRuntimeResponse,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions
+): Promise<ControlApiMcpRuntimeResponse> {
+    const { inFlight, nativeTaskScopes } = runtime;
+    const recorded = [...(inFlight?.scopes ?? []), ...(nativeTaskScopes?.scopes ?? [])];
+    if (recorded.every(({ workspace }) => workspace === null || !isPhysicalWorkspaceId(workspace))) return runtime;
+    const workspaces = await fetchWorkspaces(config, options);
+    const catalog = workspaces.kind === "ok" ? workspaces.data.observedProjectCatalog : unavailableObservedProjectCatalog();
+    const named = <Scope extends { readonly workspace: string | null }>(scope: Scope): Scope => ({
+        ...scope,
+        workspace: scope.workspace === null ? null : recordedWorkspaceLabel(catalog, scope.workspace)
+    });
+    return {
+        ...runtime,
+        inFlight: inFlight && { ...inFlight, scopes: inFlight.scopes.map(named) },
+        nativeTaskScopes: nativeTaskScopes && { ...nativeTaskScopes, scopes: nativeTaskScopes.scopes.map(named) }
+    };
 }
 
 /**

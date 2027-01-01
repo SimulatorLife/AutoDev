@@ -528,7 +528,9 @@ function liveState(report: SessionDiagnosticsReport, rootId: string | undefined,
     const pin = scopedSessionPin(report);
     if (pin && report.threads.length === 0) return pin.closedAt ? "Ended" : NOT_OBSERVED_LABEL;
     const native = ownNativeSession(report);
-    if (!native) return report.live?.openThreads.some((thread) => thread.id === rootId) === true ? "Open turn" : "Not running";
+    // A rollout being written is newer evidence than a hook that fired once.
+    if (report.live?.openThreads.some((thread) => thread.id === rootId) === true) return "Open turn";
+    if (!native) return "Not running";
     if (native.endedAt) return "Ended";
     if (isNativeToolCallInFlight(native.lastEvent, native.lastObservedAt, now)) return "Tool call in flight";
     if (native.lastEvent === "tool_start" || native.lastEvent === "tool_stop") return "No tool call in flight";
@@ -618,16 +620,15 @@ function renderContextHeader(
               .map((thread) => thread.start)
               .filter((value): value is string => typeof value === "string")
               .sort(compareStrings)[0] ?? pin?.createdAt);
-    const ended = native
-        ? (native.endedAt ?? undefined)
-        : (report.threads
-              .map((thread) => thread.end)
-              .filter((value): value is string => typeof value === "string")
-              .sort(compareStrings)
-              .at(-1) ??
-          pin?.closedAt ??
-          undefined);
-    const lastActivity = native?.lastObservedAt ?? pin?.updatedAt;
+    const lastRecorded = report.threads
+        .map((thread) => thread.end)
+        .filter((value): value is string => typeof value === "string")
+        .sort(compareStrings)
+        .at(-1);
+    const ended = native ? (native.endedAt ?? undefined) : (lastRecorded ?? pin?.closedAt ?? undefined);
+    // A Codex host's hook may fire only when the session starts, while its
+    // rollout is written for as long as it works, so the later one counts.
+    const lastActivity = native ? [native.lastObservedAt, lastRecorded ?? ""].sort(compareStrings).at(-1) : pin?.updatedAt;
     // A native host has no rollout threads and, for ChatGPT, no CLI: those
     // fields do not apply rather than being unobserved.
     const isNativeWithoutThreads = native !== undefined && report.threads.length === 0;

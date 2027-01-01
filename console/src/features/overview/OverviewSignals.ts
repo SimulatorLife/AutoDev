@@ -16,6 +16,7 @@ import { McpLiveProjectionProvider } from "../../components/mcp-live/McpLiveProj
 import { SessionIdentityLink } from "../../components/navigation/EntityLink.ts";
 import { NOT_OBSERVED_LABEL, StatusBadge, type StatusBadgeVariant } from "../../components/status/StatusBadge.ts";
 import { redactedSessionLabel } from "../../components/tables/live-session-columns.ts";
+import { InlineCodeText } from "../../components/ui/InlineCodeText.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { formatCostUsd, formatLatencyMs } from "../../components/ui/metrics.ts";
 import { MONO_META_CLASS, MUTED_META_CLASS, NUMERIC_VALUE_CLASS } from "../../components/ui/text-classes.ts";
@@ -134,7 +135,7 @@ function failuresBody(data: OverviewFailures): React.JSX.Element {
                   data.failingSessions.map((row) =>
                       h(
                           "li",
-                          { key: row.id, className: "flex flex-wrap gap-x-3 text-sm" },
+                          { key: row.id, className: "flex flex-wrap items-baseline gap-x-3 text-sm" },
                           h(SessionIdentityLink, { sessionId: row.id, label: redactedSessionLabel(row.id) }),
                           h("span", { className: NUMERIC_VALUE_CLASS }, `${count(row.toolFailures)} tool, ${count(row.routerFailures)} router`),
                           h(InstantDisplay, { value: row.lastWrite, label: "Last written" })
@@ -200,7 +201,9 @@ function qualificationCheckItem(check: QualificationEvidence): React.JSX.Element
         { key: check.id, className: `${PANEL_GROUP_CLASS} min-w-0 break-words`, "data-qualification-status": check.status },
         heading,
         check.detail === undefined ? null : h("p", { className: MUTED_META_CLASS }, check.detail),
-        check.remediation === undefined ? null : h("p", { className: MUTED_META_CLASS }, "Remediation: ", check.remediation)
+        check.remediation === undefined
+            ? null
+            : h("p", { className: MUTED_META_CLASS }, "What to do: ", h(InlineCodeText, { text: check.remediation }))
     );
 }
 

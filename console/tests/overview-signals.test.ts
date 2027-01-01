@@ -680,7 +680,7 @@ test("qualification shows what did not pass before the passed checks and never r
     assert.deepEqual(order(mixed.onDemand), ["passed", "passed"]);
     assert.match(mixed.visible, /data-qualification-verdict="failed"/u);
     assert.match(mixed.visible, /The recorded report says Passed, but its checks do not support that/u);
-    assert.match(mixed.visible, /Remediation: Fix 4/u);
+    assert.match(mixed.visible, /What to do: Fix 4/u);
     assert.doesNotMatch(mixed.visible, /run-1/u);
     assert.match(mixed.onDemand, /run-1/u);
 

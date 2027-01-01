@@ -13,6 +13,7 @@ import { fetchChatgptGoals } from "../src/lib/server/control-api.ts";
 test("ChatgptGoalsPanel renders active goals, budgets, gateway-observed checks, and reconciliation controls", () => {
     const html = renderToStaticMarkup(React.createElement(ChatgptGoalsPanel, { goals: STATUS }));
     assert.match(html, /data-chatgpt-goals-status="1 Active goal"/u);
+    assert.match(html, /<details class="text-sm" data-chatgpt-goal-details="[^"]+"><summary/u);
     assert.match(html, /Harden ChatGPT goal lifecycle/u);
     assert.match(html, /Original objective/u);
     assert.match(html, /Preserve workspace ownership while verifying goal completion/u);
@@ -208,6 +209,9 @@ test("ChatgptGoalsPanel keeps a closed enrolled tab and its reason visible", () 
             }
         })
     );
+    // Closed tabs are folded away; a tab that needs attention stays in view.
+    assert.match(html, /<details open=""><summary[^>]*>Enrolled browser tabs \(1\)</u);
+    assert.match(html, /<details><summary[^>]*>Closed browser tabs \(1\)</u);
     assert.match(html, /Origin.*Operator recovery/u);
     assert.match(html, /Origin.*Goal command/u);
     assert.match(html, /Goal activation.*failed: The focused tab was not the requesting conversation\./u);
