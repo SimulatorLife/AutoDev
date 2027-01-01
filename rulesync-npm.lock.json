@@ -32,19 +32,19 @@
       "skillsPath": "skills"
     },
     "@jackwener/opencli": {
-      "requestedVersion": "latest",
-      "resolvedVersion": "2.1.0",
-      "integrity": "sha512-MybimqwKooFqjp+LPqbeuHvDPDQ2miF3OTIxf4LUoyoMFT5rXHvQtzVVzY9KNKEJBgvw66+dSYskDpY3DRj6JQ==",
-      "resolvedAt": "2026-12-21T07:49:16.864Z",
+      "requestedVersion": "2.2.0",
+      "resolvedVersion": "2.2.0",
+      "integrity": "sha512-Qn+Gu9x9fx7N80gduW6xQHgFESqtT07proEs3n+2SjUIVOwSV+Nh4yNcP9OKwUTsysPFVgoUMyuBNWMxsJLGmA==",
+      "resolvedAt": "2027-01-01T00:47:09.799Z",
       "skills": {
         "opencli-autofix": {
           "integrity": "sha256-7b2c594f381894116d87bf3230e3725affd0fd851671ec957b30ce7547615434"
         },
         "opencli-browser": {
-          "integrity": "sha256-0c64bd25dfb9a0c815e95ca84735bae48a0222e8e81e61f38cd89248049a6b78"
+          "integrity": "sha256-51f887fd80fa74190749aa9ce86c2fe4e24c1104a7aa49b62787408ed851ccc0"
         },
         "opencli-usage": {
-          "integrity": "sha256-c69554aa3b5e7f147f2039fa166a9b0ff203b020ab57d92792250eabe27dcfa5"
+          "integrity": "sha256-8cc5217a537870f62ea4d71b18534147044b4438e7fb6dd763c6d11e1b79b01c"
         }
       },
       "skillSelection": [

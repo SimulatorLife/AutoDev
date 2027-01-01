@@ -254,7 +254,7 @@ patchedDependencies:
   '@agentclientprotocol/claude-agent-acp@0.118.1': 3f1fc6ee68066dcc4d6b514c4455b711224d5e5904e3516d3caeae73613f257e
   '@agentclientprotocol/codex-acp@2.16.1': d77a74c074c634a9c47d8b276355e545ed7e44543802c454f51c47f8c35c69dd
   '@ganglion/xacpx@0.24.10': e109815a8e8ae37d0ebf39e6d97b47040fc9fcb3bcf518bdb0fb65eeda7defb6
-  '@jackwener/opencli@2.1.0': ce0980a91ac6a51c8c9c4bcb59ef515aaa153fa57fba25b03ef323dbf450d811
+  '@jackwener/opencli@2.2.0': fcb5533f3aeddb1b78e799d290aa695e896ec9eb0b52717b3b4c9117f9072ee1
   incur@0.12.1: 851da2ac6c44751c85ba17386827d991f7de6468b430ce7107477961bb096e30
   lsp-mcp-server@1.1.28: 85b23321fc20d8553032436e65467dd4b310134bc73b2391016879611d725f61
   quota-axi@0.1.74: dc3f33cd9a62efd1c0f02900932efdba90f16c5009f39cf938bb9c52b93eeb14
@@ -532,8 +532,8 @@ importers:
         specifier: 1.0.129
         version: 1.0.129
       '@jackwener/opencli':
-        specifier: 2.1.0
-        version: 2.1.0(patch_hash=ce0980a91ac6a51c8c9c4bcb59ef515aaa153fa57fba25b03ef323dbf450d811)
+        specifier: 2.2.0
+        version: 2.2.0(patch_hash=fcb5533f3aeddb1b78e799d290aa695e896ec9eb0b52717b3b4c9117f9072ee1)
       '@letta-ai/trajectory':
         specifier: 0.5.0
         version: 0.5.0
@@ -1408,8 +1408,8 @@ packages:
   '@isaacs/nonrecursive-glob-match@1.1.9':
     resolution: {integrity: sha512-uXuV6TxU6czn7KUFnzIMwFCv4WJjOQWFViuBHIagewb5IVG4wvziEE6PIecZ68onEFrvfIRFoI1CqsQrKnC3tA==}
 
-  '@jackwener/opencli@2.1.0':
-    resolution: {integrity: sha512-MybimqwKooFqjp+LPqbeuHvDPDQ2miF3OTIxf4LUoyoMFT5rXHvQtzVVzY9KNKEJBgvw66+dSYskDpY3DRj6JQ==}
+  '@jackwener/opencli@2.2.0':
+    resolution: {integrity: sha512-Qn+Gu9x9fx7N80gduW6xQHgFESqtT07proEs3n+2SjUIVOwSV+Nh4yNcP9OKwUTsysPFVgoUMyuBNWMxsJLGmA==}
     engines: {node: '>=20.18.1'}
     hasBin: true
 
@@ -5409,6 +5409,7 @@ packages:
 
   openapi-typescript@7.13.0:
     resolution: {integrity: sha512-EFP392gcqXS7ntPvbhBzbF8TyBA+baIYEm791Hy5YkjDYKTnk/Tn5OQeKm5BIZvJihpp8Zzr4hzx0Irde1LNGQ==}
+    deprecated: openapi-typescript is in maintenance mode, and will not be getting any new updates or security fixes. please move to an alternative package.
     hasBin: true
     peerDependencies:
       typescript: ^5.x
@@ -6279,8 +6280,8 @@ packages:
     resolution: {integrity: sha512-C+UmjyhIX6k9Mtr3VtxoPU6FmxV44MSEX/y/TSJG67OkAAYdrCUyBf9V9WGGejinKm/x3vj9CYCTmF5NV0cq2w==}
     engines: {node: '>=18.17'}
 
-  undici@7.30.1:
-    resolution: {integrity: sha512-03KrMbjIFDWQR5RNPrSw3bd1r12JpyFQl9/yxjUbJtqkjmllqC5lFjZh6ujeuJCKr8EOQvRW872Oy/az+nLYxg==}
+  undici@7.30.4:
+    resolution: {integrity: sha512-6Rm9gfqCSduFg96dw2p7LwBtT67I8b+5/qYOY9o9+CPdbfs8sEiNvXs7FTn8d7TW5ykMsk+aWE/jIYhDnmNOWg==}
     engines: {node: '>=20.18.1'}
 
   undici@8.14.1:
@@ -7140,7 +7141,7 @@ snapshots:
 
   '@isaacs/nonrecursive-glob-match@1.1.9': {}
 
-  '@jackwener/opencli@2.1.0(patch_hash=ce0980a91ac6a51c8c9c4bcb59ef515aaa153fa57fba25b03ef323dbf450d811)':
+  '@jackwener/opencli@2.2.0(patch_hash=fcb5533f3aeddb1b78e799d290aa695e896ec9eb0b52717b3b4c9117f9072ee1)':
     dependencies:
       '@mozilla/readability': 0.6.0
       acorn: 8.19.2
@@ -7149,7 +7150,7 @@ snapshots:
       js-yaml: 4.3.3
       turndown: 7.2.5
       turndown-plugin-gfm: 1.0.2
-      undici: 7.30.1
+      undici: 7.30.4
       ws: 8.23.4
     transitivePeerDependencies:
       - bufferutil
@@ -12107,7 +12108,7 @@ snapshots:
 
   undici@6.29.2: {}
 
-  undici@7.30.1: {}
+  undici@7.30.4: {}
 
   undici@8.14.1: {}
 

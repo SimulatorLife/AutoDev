@@ -65,7 +65,7 @@ patchedDependencies:
     "lsp-mcp-server@1.1.28": patches/lsp-mcp-server@1.1.28.patch
     quota-axi@0.1.74: patches/quota-axi@0.1.74.patch
     supergateway@4.5.0: patches/supergateway@4.5.0.patch
-    "@jackwener/opencli@2.1.0": patches/@jackwener__opencli@2.1.0.patch
+    "@jackwener/opencli@2.2.0": patches/@jackwener__opencli@2.2.0.patch
 # Transitive dependency ranges that cannot yet be raised upstream.
 # The MCP SDK accepts Zod 4, LSP's shipped bundle has no Zod import, and the
 # XACPX package patch guards oversized arrays in its embedded Zod 3 parser.

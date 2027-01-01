@@ -512,13 +512,16 @@ async function geminiAdapter(): Promise<{
         return null;
     }
     const file = resolve(dirname(entry), "..", "..", "clis", "gemini", "utils.js");
-    const adapter = (await import(pathToFileURL(file).href)) as {
-        selectGeminiThinking: (page: unknown, thinkingValue: string) => Promise<string>;
-        __test__: { openModelPickerForThinkingScript: () => string };
-    };
+    const pickerFile = resolve(dirname(entry), "..", "..", "clis", "gemini", "model-picker.js");
+    const [adapter, picker] = await Promise.all([
+        import(pathToFileURL(file).href) as Promise<{
+            selectGeminiThinking: (page: unknown, thinkingValue: string) => Promise<string>;
+        }>,
+        import(pathToFileURL(pickerFile).href) as Promise<{ openModelPickerScript: () => string }>
+    ]);
     return {
         selectGeminiThinking: adapter.selectGeminiThinking,
-        pickerScript: () => adapter.__test__.openModelPickerForThinkingScript()
+        pickerScript: () => picker.openModelPickerScript()
     };
 }
 
