@@ -52,6 +52,7 @@ import {
     type CooldownRevisionObservation,
     createCooldownDeltaRequest,
     isCooldownRevisionObservation,
+    isCooldownSyncSnapshot,
     mergeObservedCooldownDelta,
     overlayCooldownUpserts
 } from "./cooldown/shared-delta.ts";
@@ -1393,7 +1394,14 @@ What first ended a worker's connection to the shared-state authority. Bounded
 so it can be logged: it never carries a peer's error text or a payload.
 */
 export type SharedStateFailureReason =
-    "not_connected" | "refused" | "unconfirmed_acknowledgement" | "epoch_mismatch" | "disconnected" | "timed_out" | "closed_locally";
+    | "not_connected"
+    | "refused"
+    | "unconfirmed_acknowledgement"
+    | "epoch_mismatch"
+    | "invalid_snapshot"
+    | "disconnected"
+    | "timed_out"
+    | "closed_locally";
 
 export interface SharedStateFailure {
     readonly reason: SharedStateFailureReason;
@@ -1513,6 +1521,10 @@ export class SharedRouterStateClient {
         if (parsed.type === "sync" && isRecord(parsed.snapshot)) {
             const snapshot = parsed.snapshot as unknown as SharedRouterStateSnapshot;
             if (isNegotiated) {
+                if (!isCooldownSyncSnapshot(snapshot.cooldowns)) {
+                    this.close("invalid_snapshot");
+                    return pendingSync;
+                }
                 if (
                     !isCooldownRevisionObservation(snapshot.cooldownObservation) ||
                     !nativeCodexActivityProjectionSchema.safeParse(snapshot.nativeCodexActivity).success ||
@@ -1627,6 +1639,10 @@ export class SharedRouterStateClient {
         const initial = reply as unknown as SharedRouterStateSnapshot;
         const buffered = inbound.pendingSync;
         const snapshot = buffered && buffered.version > initial.version ? buffered : initial;
+        if (!isCooldownSyncSnapshot(initial.cooldowns) || !isCooldownSyncSnapshot(snapshot.cooldowns)) {
+            this.close("invalid_snapshot");
+            throw new Error("Router shared-state handshake has an invalid cooldown snapshot.");
+        }
         if (
             !isCooldownRevisionObservation(initial.cooldownObservation) ||
             !isCooldownRevisionObservation(snapshot.cooldownObservation) ||

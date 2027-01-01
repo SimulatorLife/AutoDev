@@ -43,6 +43,38 @@ function scopesOf({ upsert, remove }: CooldownSyncMapDelta<unknown>): string[] {
     return [...Object.keys(upsert), ...remove];
 }
 
+const cooldownTracks = z.strictObject({
+    cooldowns: z.record(scopeKey, cooldownEntry),
+    modelCooldowns: z.record(scopeKey, cooldownEntry),
+    probeCooldowns: z.record(scopeKey, cooldownEntry),
+    failureStreaks: z.record(scopeKey, streak),
+    probeStreaks: z.record(scopeKey, streak)
+});
+
+function isFailureScope(key: string): boolean {
+    return isProviderScope(key) || isModelScope(key);
+}
+
+function hasValidCooldownTracks(tracks: z.infer<typeof cooldownTracks>): boolean {
+    return (
+        [tracks.cooldowns, tracks.probeCooldowns, tracks.probeStreaks].every((track) => Object.keys(track).every(isProviderScope)) &&
+        Object.keys(tracks.modelCooldowns).every(isModelScope) &&
+        Object.keys(tracks.failureStreaks).every(isFailureScope) &&
+        Object.entries(tracks.modelCooldowns).every(([key, entry]) => entry.kind === "config" && entry.model === key.slice(key.indexOf("\0") + 1)) &&
+        Object.values(tracks.cooldowns).every((entry) => entry.kind !== "probe") &&
+        Object.values(tracks.probeCooldowns).every((entry) => entry.kind === "probe")
+    );
+}
+
+const snapshotSchema = cooldownTracks.refine(hasValidCooldownTracks);
+
+/**
+A complete authoritative snapshot must be valid before a worker replaces its previous view.
+*/
+export function isCooldownSyncSnapshot(value: unknown): value is CooldownSyncSnapshot {
+    return snapshotSchema.safeParse(value).success;
+}
+
 const deltaSchema = z
     .strictObject({
         cooldowns: mapDelta(cooldownEntry),
@@ -53,14 +85,16 @@ const deltaSchema = z
     })
     .refine(
         (delta) =>
-            [delta.cooldowns, delta.probeCooldowns, delta.probeStreaks].every((track) => scopesOf(track).every(isProviderScope)) &&
-            scopesOf(delta.modelCooldowns).every(isModelScope) &&
-            scopesOf(delta.failureStreaks).every((key) => isProviderScope(key) || isModelScope(key)) &&
-            Object.entries(delta.modelCooldowns.upsert).every(
-                ([key, entry]) => entry.kind === "config" && entry.model === key.slice(key.indexOf("\0") + 1)
-            ) &&
-            Object.values(delta.cooldowns.upsert).every((entry) => entry.kind !== "probe") &&
-            Object.values(delta.probeCooldowns.upsert).every((entry) => entry.kind === "probe")
+            [delta.cooldowns, delta.probeCooldowns, delta.probeStreaks].every((track) => track.remove.every(isProviderScope)) &&
+            delta.modelCooldowns.remove.every(isModelScope) &&
+            delta.failureStreaks.remove.every(isFailureScope) &&
+            hasValidCooldownTracks({
+                cooldowns: delta.cooldowns.upsert,
+                modelCooldowns: delta.modelCooldowns.upsert,
+                probeCooldowns: delta.probeCooldowns.upsert,
+                failureStreaks: delta.failureStreaks.upsert,
+                probeStreaks: delta.probeStreaks.upsert
+            })
     );
 
 const observedScopeRevisions = z.record(scopeKey, z.number().int().positive().nullable());

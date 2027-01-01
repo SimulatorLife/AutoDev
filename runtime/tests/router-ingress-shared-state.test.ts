@@ -1291,6 +1291,74 @@ test("workers refuse the immediately preceding shared-state contract before publ
     }
 });
 
+test("workers reject invalid cooldown deadlines in initial and buffered snapshots before publication", async (t) => {
+    const directory = await mkdtemp(path.join(tmpdir(), "ad-invalid-cooldown-"));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const owner = new SharedRouterStateServer({
+        socketPath: path.join(directory, "unused.sock"),
+        stateFile: () => path.join(directory, "state.json")
+    });
+    const initial = owner.snapshot();
+    const producer = new ProviderCooldowns();
+    producer.cooldownProvider("claude", { failureClass: "quota_exhausted", structured: true });
+    producer.cooldownProvider("minimax", { failureClass: "model_unavailable", model: "model" });
+    producer.cooldownProvider("codex", { failureClass: "probe_unavailable" });
+    const cooldowns = producer.snapshotSyncState();
+    const hold = cooldowns.cooldowns.claude;
+    const probe = cooldowns.probeCooldowns.codex;
+    assert.ok(hold && probe && cooldowns.modelCooldowns["minimax\0model"]);
+    const valid = { ...initial, cooldowns, cooldownObservation: { ...initial.cooldownObservation, revisions: producer.snapshotScopeRevisions() } };
+    const invalid = {
+        ...valid,
+        version: valid.version + 1,
+        cooldowns: { ...cooldowns, cooldowns: { claude: { ...hold, until: 1e20 } } }
+    };
+    const invalidBuffered = {
+        ...valid,
+        version: valid.version + 1,
+        cooldowns: { ...cooldowns, probeCooldowns: { codex: { ...probe, until: 1e20 } } }
+    };
+    const contract = { sharedStateContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION, sharedStateCapabilities: SHARED_ROUTER_STATE_RPC_ACTIONS };
+    for (const mode of ["initial", "buffered", "valid"] as const) {
+        const socketPath = path.join(directory, `${mode}.sock`);
+        let published = 0;
+        const server = createUnixServer((socket) => {
+            socket.once("data", (chunk) => {
+                const { id } = JSON.parse(chunk.toString("utf8").trim());
+                const pending = mode === "buffered" ? `${JSON.stringify({ type: "sync", snapshot: invalidBuffered })}\n` : "";
+                socket.write(
+                    `${pending}${JSON.stringify({ type: "rpc_result", id, ok: true, result: { ...(mode === "initial" ? invalid : valid), ...contract } })}\n`
+                );
+            });
+        });
+        const client = new SharedRouterStateClient({
+            socketPath,
+            generationId: mode,
+            onSync: () => {
+                published += 1;
+            }
+        });
+        try {
+            server.listen(socketPath);
+            await once(server, "listening");
+            if (mode === "valid") {
+                await client.connectAndSync();
+                assert.equal(published, 1);
+                assert.deepEqual(client.currentSnapshot?.cooldowns, valid.cooldowns);
+            } else {
+                await assert.rejects(client.connectAndSync(), /invalid cooldown snapshot/u);
+                assert.equal(published, 0, mode);
+                assert.equal(client.currentSnapshot, null);
+                assert.deepEqual(client.failure, { reason: "invalid_snapshot", observedVersion: null });
+                assert.equal(client.isReady, false);
+            }
+        } finally {
+            client.close();
+            await new Promise<void>((resolve) => server.close(() => resolve()));
+        }
+    }
+});
+
 test("a failed cooldown publication keeps its first cause, admits nothing more and is not replayed", async (t) => {
     const directory = await mkdtemp(path.join(tmpdir(), "ad-first-cause-"));
     t.after(() => rm(directory, { recursive: true, force: true }));
@@ -1311,6 +1379,23 @@ test("a failed cooldown publication keeps its first cause, admits nothing more a
         socket.write(`${JSON.stringify(message)}\n`);
     };
     const otherEpoch = { ...initial, cooldownObservation: { ...initial.cooldownObservation, epoch: randomUUID() } };
+    const invalidCooldown = {
+        ...initial,
+        version: initial.version + 1,
+        cooldowns: {
+            ...initial.cooldowns,
+            modelCooldowns: {
+                "minimax\0model": {
+                    kind: "config",
+                    until: 1e20,
+                    since: Date.now(),
+                    failureClass: "model_unavailable",
+                    resetsAt: null,
+                    model: "model"
+                }
+            }
+        }
+    };
     const cases: readonly [SharedStateFailureReason, Answer, (client: SharedRouterStateClient) => void][] = [
         ["refused", (socket, id) => reply(socket, { type: "rpc_result", id, ok: false, error: SECRET }), () => {}],
         ["unconfirmed_acknowledgement", (socket, id) => reply(socket, { type: "rpc_result", id, ok: true, result: { ok: true } }), () => {}],
@@ -1320,6 +1405,7 @@ test("a failed cooldown publication keeps its first cause, admits nothing more a
             () => {}
         ],
         ["epoch_mismatch", (socket) => reply(socket, { type: "sync", snapshot: otherEpoch }), () => {}],
+        ["invalid_snapshot", (socket) => reply(socket, { type: "sync", snapshot: invalidCooldown }), () => {}],
         ["disconnected", (socket) => socket.destroy(), () => {}],
         ["timed_out", () => t.mock.timers.tick(10_000), () => {}],
         ["closed_locally", () => {}, (client) => client.close()]
@@ -1361,6 +1447,10 @@ test("a failed cooldown publication keeps its first cause, admits nothing more a
             await assert.rejects(client.applyCooldownDelta(delta), /not connected/u);
             client.close();
             assert.deepEqual(client.failure, { reason: expected, observedVersion: initial.version });
+            if (expected === "invalid_snapshot") {
+                assert.equal(client.currentSnapshot?.version, initial.version);
+                assert.deepEqual(client.currentSnapshot?.cooldowns, initial.cooldowns);
+            }
             assert.equal(JSON.stringify(client.failure).includes(SECRET), false);
             assert.equal(client.isReady, false);
             assert.ok(publications.length <= 2, "nothing is retried or admitted after the failure");
