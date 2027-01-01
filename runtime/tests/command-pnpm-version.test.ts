@@ -1,0 +1,202 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import test, { type TestContext } from "node:test";
+
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+
+import { refuseUnavailablePnpm, workspacePnpm } from "../src/mcp/command-pnpm-version.ts";
+import { type CommandDefinition, parseCommandCatalogue } from "../src/mcp/commands-catalogue.ts";
+import { type CommandExecutionScope, prepareCommand, resolveTrustedExecutables, SANDBOX } from "../src/mcp/commands-execution.ts";
+import { createCommandsMcpServer } from "../src/mcp/commands-server.ts";
+import { pinnedPnpmVersion } from "../src/shared/managed-toolchain.ts";
+import { temporaryDirectory } from "./support/temporary-directory.ts";
+
+const HOST_VERSION = "12.21.0";
+const PINNED_VERSION = "12.30.1";
+
+const install = {
+    description: "Install dependencies",
+    executable: "pnpm",
+    args: ["install"],
+    parameters: {},
+    timeoutMs: 20_000,
+    executionClass: "dependency_install",
+    concurrency: "exclusive"
+} satisfies CommandDefinition;
+
+const hostOptions = { skip: process.platform === "win32" };
+const sandboxOptions = { skip: process.platform !== "darwin" || !existsSync(SANDBOX) };
+
+function writePnpm(file: string, version: string): void {
+    mkdirSync(path.dirname(file), { recursive: true });
+    // A version query is answered; anything else leaves the version that ran.
+    writeFileSync(file, `#!/bin/sh\nif [ "$1" = "--version" ]; then echo ${version}; else printf %s ${version} > ran; fi\n`);
+    chmodSync(file, 0o755);
+}
+
+/**
+A pnpm home whose own pnpm is one version and whose store holds others.
+*/
+function fixture(t: TestContext): { home: string; scope: CommandExecutionScope; hold: (version: string, reported?: string) => string } {
+    const home = realpathSync(temporaryDirectory(t, "pnpm-version-"));
+    const pnpmHome = path.join(home, "pnpm-home");
+    writePnpm(path.join(pnpmHome, "bin", "pnpm"), HOST_VERSION);
+    const store = path.join(pnpmHome, "package-manager-store");
+    mkdirSync(store);
+    for (const name of ["workspace", "scratch", "cache", "state"]) mkdirSync(path.join(home, name), { mode: 0o700 });
+    const scope = {
+        workspace: path.join(home, "workspace"),
+        scratch: path.join(home, "scratch"),
+        cache: path.join(home, "cache"),
+        dependencyStateRoot: path.join(home, "state"),
+        registryEndpoint: "http://127.0.0.1:9",
+        ...resolveTrustedExecutables(["pnpm"], { HOME: home, PNPM_HOME: pnpmHome }, home)
+    };
+    const hold = (version: string, reported = version): string => {
+        const entry = path.join(store, "v11", "links", "@", "pnpm", version, "0a1b");
+        writePnpm(path.join(entry, "bin", "pnpm"), version);
+        mkdirSync(path.join(entry, "node_modules", "pnpm"), { recursive: true });
+        writeFileSync(path.join(entry, "node_modules", "pnpm", "package.json"), JSON.stringify({ name: "pnpm", version: reported }));
+        return path.join(entry, "bin", "pnpm");
+    };
+    return { home, scope, hold };
+}
+
+function nameVersion(scope: CommandExecutionScope, packageManager?: string): void {
+    writeFileSync(path.join(scope.workspace, "package.json"), JSON.stringify({ name: "fixture", packageManager }));
+}
+
+test("only an exact pnpm version counts as named", () => {
+    assert.equal(pinnedPnpmVersion("pnpm@12.30.1"), "12.30.1");
+    assert.equal(pinnedPnpmVersion("pnpm@12.30.1+sha512.abc"), "12.30.1");
+    assert.equal(pinnedPnpmVersion("pnpm@13.0.0-rc.1"), "13.0.0-rc.1");
+    for (const value of ["pnpm@12", "pnpm@^12.0.0", "pnpm@../../x", "pnpm@", "yarn@4.0.0", 12, null, undefined]) {
+        assert.equal(pinnedPnpmVersion(value), null, String(value));
+    }
+});
+
+test("a workspace runs the copy pnpm holds of the version it names", hostOptions, (t) => {
+    const { scope, hold } = fixture(t);
+    const host = scope.executables.pnpm!;
+    const held = hold(PINNED_VERSION);
+
+    nameVersion(scope, `pnpm@${PINNED_VERSION}+sha512.abc`);
+    assert.equal(workspacePnpm(scope), held);
+    assert.equal(refuseUnavailablePnpm("install_dependencies", install, scope), null);
+
+    // The choice follows the manifest, without a new scope.
+    nameVersion(scope, `pnpm@${HOST_VERSION}`);
+    assert.equal(workspacePnpm(scope), host);
+    assert.equal(refuseUnavailablePnpm("install_dependencies", install, scope), null);
+    for (const unnamed of [undefined, "pnpm@12", "yarn@4.0.0"]) {
+        nameVersion(scope, unnamed);
+        assert.equal(workspacePnpm(scope), host);
+        assert.equal(refuseUnavailablePnpm("install_dependencies", install, scope), null);
+    }
+    for (const content of ["not json", "null"]) {
+        writeFileSync(path.join(scope.workspace, "package.json"), content);
+        assert.equal(refuseUnavailablePnpm("install_dependencies", install, scope), null, "pnpm reports a manifest it cannot read");
+    }
+    rmSync(path.join(scope.workspace, "package.json"));
+    assert.equal(refuseUnavailablePnpm("install_dependencies", install, scope), null);
+});
+
+test("an install without the named version is refused, and other commands are not", hostOptions, (t) => {
+    const { scope, hold } = fixture(t);
+    nameVersion(scope, `pnpm@${PINNED_VERSION}`);
+    // A copy that reports another version is not the named one.
+    hold(PINNED_VERSION, "12.0.0");
+    const refused = refuseUnavailablePnpm("install_dependencies", install, scope);
+    assert.equal(refused?.status, "startup_failure");
+    assert.match(refused.stderr, /needs pnpm 12\.30\.1, and this computer has only pnpm 12\.21\.0\. Run `pnpm --version` in this workspace/u);
+    assert.equal(refuseUnavailablePnpm("build", { ...install, executionClass: "validation" }, scope), null);
+    assert.equal(workspacePnpm(scope), scope.executables.pnpm);
+
+    writeFileSync(scope.executables.pnpm!, "#!/bin/sh\nexit 1\n");
+    assert.match(refuseUnavailablePnpm("install_dependencies", install, scope)!.stderr, /has no usable pnpm/u);
+});
+
+test("a manifest that leads outside the workspace never chooses a version", hostOptions, (t) => {
+    const { home, scope, hold } = fixture(t);
+    hold(PINNED_VERSION);
+    const outside = path.join(home, "outside.json");
+    writeFileSync(outside, JSON.stringify({ packageManager: `pnpm@${PINNED_VERSION}` }));
+    const manifest = path.join(scope.workspace, "package.json");
+    for (const redirect of [symlinkSync, linkSync]) {
+        redirect(outside, manifest);
+        assert.equal(workspacePnpm(scope), scope.executables.pnpm);
+        assert.match(refuseUnavailablePnpm("install_dependencies", install, scope)!.stderr, /not a plain file/u);
+        rmSync(manifest);
+    }
+});
+
+test("a version store or copy that leads out of the pnpm home is not used", hostOptions, (t) => {
+    const { home, scope, hold } = fixture(t);
+    nameVersion(scope, `pnpm@${PINNED_VERSION}`);
+    const held = hold(PINNED_VERSION);
+    const planted = path.join(scope.workspace, "pnpm");
+    writePnpm(planted, PINNED_VERSION);
+    rmSync(held);
+    symlinkSync(planted, held);
+    assert.equal(workspacePnpm(scope), scope.executables.pnpm);
+
+    const store = scope.pnpmVersionStore!;
+    rmSync(store, { recursive: true });
+    symlinkSync(scope.workspace, store);
+    const resolved = resolveTrustedExecutables(["pnpm"], { HOME: home, PNPM_HOME: path.dirname(store) }, home);
+    assert.equal(resolved.pnpmVersionStore, undefined);
+});
+
+test("the named version leads the PATH a command's children search", sandboxOptions, (t) => {
+    const { scope, hold } = fixture(t);
+    nameVersion(scope, `pnpm@${PINNED_VERSION}`);
+    const held = hold(PINNED_VERSION);
+    const prepared = prepareCommand(scope, install, install.args, scope.scratch);
+    assert.ok(prepared.args.includes(held));
+    const found = spawnSync("/bin/sh", ["-c", "command -v pnpm"], { env: { PATH: prepared.env.PATH }, encoding: "utf8" });
+    assert.equal(found.stdout.trim(), held);
+});
+
+test("the install tool refuses before it starts or records anything, then runs the named version", sandboxOptions, async (t) => {
+    const { home, scope, hold } = fixture(t);
+    nameVersion(scope, `pnpm@${PINNED_VERSION}`);
+    const taskDirectory = path.join(home, "tasks");
+    mkdirSync(taskDirectory, { mode: 0o700 });
+    const created = createCommandsMcpServer({
+        role: "worker",
+        workspaceId: null,
+        catalogue: parseCommandCatalogue({ version: 1, commands: { install_dependencies: install } }),
+        scope,
+        taskDirectory,
+        isAuthorized: () => true,
+        tryAcquireWorkspace: () => ({ noteCommand: () => {}, release: () => {} })
+    });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "pnpm-version-test", version: "1.0.0" });
+    t.after(async () => {
+        await client.close();
+        await created.close();
+    });
+    await created.server.connect(serverTransport);
+    await client.connect(clientTransport);
+    assert.deepEqual(created.commandIds, ["install_dependencies"], "a missing version does not hide the tool");
+
+    const refused = await client.callTool({ name: "install_dependencies", arguments: {} });
+    const result = refused.structuredContent as { status: string; stderr: string; workspaceMayHaveChanged: boolean };
+    assert.equal(refused.isError, true);
+    assert.equal(result.status, "startup_failure");
+    assert.match(result.stderr, /needs pnpm 12\.30\.1/u);
+    assert.equal(result.workspaceMayHaveChanged, false);
+    assert.deepEqual(readdirSync(scope.dependencyStateRoot!), [], "a refused install is not an interrupted one");
+    assert.equal(existsSync(path.join(scope.workspace, "ran")), false);
+
+    // Fetching the version is all it takes; the same server then installs.
+    hold(PINNED_VERSION);
+    const installed = await client.callTool({ name: "install_dependencies", arguments: {} });
+    assert.equal(installed.isError, false, JSON.stringify(installed));
+    assert.equal(readFileSync(path.join(scope.workspace, "ran"), "utf8"), PINNED_VERSION);
+    assert.deepEqual(readdirSync(scope.dependencyStateRoot!), []);
+});

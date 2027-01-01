@@ -11,7 +11,7 @@ import coerce from "semver/functions/coerce.js";
 
 import { readJsonFile } from "../config/config-files.ts";
 import { readNodeRuntimeRange } from "../config/node-runtime.ts";
-import { type ManagedToolchainMode, resolveManagedToolchain } from "../shared/managed-toolchain.ts";
+import { type ManagedToolchainMode, pinnedPnpmVersion, resolveManagedToolchain } from "../shared/managed-toolchain.ts";
 
 export interface ManagedToolchainReport {
     readonly node: { readonly path: string; readonly version: string; readonly required: string };
@@ -20,16 +20,11 @@ export interface ManagedToolchainReport {
     readonly problems: readonly string[];
 }
 
-const PNPM_PACKAGE_MANAGER = /^pnpm@(?<version>[^+]+)/u;
-
 /**
 The pnpm version the repository's `packageManager` field pins, if any.
 */
 function requiredPnpmVersion(repositoryRoot: string): string | null {
-    const { packageManager } = readJsonFile(`${repositoryRoot}/package.json`, "AutoDev package manifest");
-    if (typeof packageManager !== "string") return null;
-    const match = PNPM_PACKAGE_MANAGER.exec(packageManager);
-    return match?.groups?.version ?? null;
+    return pinnedPnpmVersion(readJsonFile(`${repositoryRoot}/package.json`, "AutoDev package manifest").packageManager);
 }
 
 function pnpmVersion(pnpm: string, binDirectory: string): string | null {

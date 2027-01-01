@@ -17,7 +17,7 @@ that only the proxy can reach.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -28,6 +28,7 @@ import type { CommandDefinition } from "../src/mcp/commands-catalogue.ts";
 import { resolveTrustedExecutables, runConfinedCommand } from "../src/mcp/commands-execution.ts";
 import { startRegistryProxy } from "../src/mcp/commands-registry-proxy.ts";
 import { findPnpmGlobalBinary } from "../src/shared/managed-toolchain.ts";
+import { temporaryDirectory } from "./support/temporary-directory.ts";
 
 const SANDBOX = "/usr/bin/sandbox-exec";
 const PACKAGE = "autodev-fixture-pkg";
@@ -133,10 +134,9 @@ test(
             // package manager insists on owning a directory it alone can write to.
             chmodSync(directory, 0o700);
         }
-        // The workspace pins a package manager version that is not the one
-        // installed. The install must not download that version and run it: the
-        // catalogue names an executable, not whatever it fetches at install
-        // time.
+        // The workspace names a pnpm version this computer does not have. The
+        // broker refuses such an install; even one that started anyway must not
+        // download that version and run it.
         writeFileSync(
             path.join(workspace, "package.json"),
             JSON.stringify({
@@ -197,5 +197,32 @@ test(
             ["pnpm-store-operation-locks-" + effectiveUser],
             "the store operation lock did not land in the private cache"
         );
+    }
+);
+
+test(
+    "a command without a registry never waits for one when the workspace names the pnpm that runs",
+    { skip: process.platform !== "darwin" || !existsSync(SANDBOX) || !findPnpmGlobalBinary("pnpm") },
+    async (t) => {
+        const root = realpathSync(temporaryDirectory(t, "autodev-pnpm-offline-"));
+        const trusted = resolveTrustedExecutables(["pnpm", "node"]);
+        const [workspace, scratch, cache] = ["workspace", "scratch", "cache"].map((name) => path.join(root, name)) as [string, string, string];
+        for (const directory of [workspace, scratch, cache]) mkdirSync(directory, { mode: 0o700 });
+        const version = execFileSync(trusted.executables.pnpm!, ["--version"], { cwd: root, encoding: "utf8" }).trim();
+        // No lockfile records this version yet, so pnpm would look it up.
+        writeFileSync(
+            path.join(workspace, "package.json"),
+            JSON.stringify({ name: "offline-fixture", packageManager: `pnpm@${version}`, scripts: { hello: "echo script-ran" } })
+        );
+        const definition = { ...install, args: ["run", "hello"], executionClass: "validation" } satisfies CommandDefinition;
+        const result = await runConfinedCommand(
+            "hello",
+            definition,
+            definition.args,
+            { workspace, scratch, cache, ...trusted },
+            AbortSignal.timeout(20_000)
+        );
+        assert.equal(result.status, "succeeded", result.stdout + result.stderr);
+        assert.match(result.stdout, /script-ran/u);
     }
 );

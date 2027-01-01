@@ -21,6 +21,8 @@ import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, realpathS
 import { homedir } from "node:os";
 import path from "node:path";
 
+import { valid } from "semver";
+
 import { autodevRunDirectory } from "./autodev-home.ts";
 import { isExecutable } from "./executable-path.ts";
 
@@ -61,6 +63,16 @@ export function findPnpmGlobalBinary(name: string, home = homedir(), environment
         if (isExecutable(candidate)) return candidate;
     }
     return null;
+}
+
+/**
+The exact pnpm version a manifest's `packageManager` value names, if any.
+*/
+export function pinnedPnpmVersion(packageManager: unknown): string | null {
+    if (typeof packageManager !== "string" || !packageManager.startsWith("pnpm@")) return null;
+    // A hash may follow the version.
+    const [version = ""] = packageManager.slice("pnpm@".length).split("+", 1);
+    return valid(version) === version ? version : null;
 }
 
 /**

@@ -1545,6 +1545,7 @@ export function resolveCommandsScope(options: CommandsServerOptions): ResolvedCo
         dependencyStateRoot,
         toolchainRoots: executables.toolchainRoots,
         executables: executables.executables,
+        ...(executables.pnpmVersionStore && { pnpmVersionStore: executables.pnpmVersionStore }),
         // A command that commits must attribute the commit to the agent that
         // made it, exactly as the Runtime's other agent paths do. One scope
         // serves agents of several providers, so the identity names only the

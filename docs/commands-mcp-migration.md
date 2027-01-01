@@ -1881,11 +1881,20 @@ the public registry and the operator's home. The settings are now written in
 the namespace of the approved executable, with npm's written alongside it
 because that is the convention the other Node package managers follow.
 
-**The package manager that runs is the approved one.** A workspace that pins
-a different `packageManager` version made the install download that version
-and run it instead. The catalogue names an executable, not whatever it
-fetches at install time. pnpm's own `manage_package_manager_versions`
-setting is now written in the executable's namespace alone.
+**The package manager that runs is the approved one, in the version the
+workspace names.** A workspace that pins a different `packageManager` version
+made the install download that version and run it instead, so pnpm's own
+`manage_package_manager_versions` setting is off. The version is chosen from
+the copies the operator's pnpm already holds in
+`$PNPM_HOME/package-manager-store`, and every pnpm command and its children
+use it (`command-pnpm-version.ts`). Installing with another version leaves
+state the named one refuses, so an install whose exact version is neither held
+nor the operator's own pnpm returns `startup_failure` before it changes
+anything or is recorded as incomplete; running `pnpm --version` in the
+workspace from a terminal makes pnpm fetch it. Other commands then use the
+operator's pnpm. A command without the registry also sets pnpm's `pmOnFail` to
+`ignore`: pnpm otherwise looks up the version it runs to record it in the
+lockfile, and would wait for a registry it cannot reach.
 
 **The store's coordination lock has to be somewhere the command may write.**
 pnpm keeps the locks that coordinate the processes sharing a store outside the

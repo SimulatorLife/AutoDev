@@ -21,6 +21,7 @@ import { runCheckedCommandSync } from "@simulatorlife/autodev-data/subprocess";
 import { findExecutable } from "@simulatorlife/autodev-runtime/shared/executables";
 import { findPnpmGlobalBinary, managedNode, pnpmHome } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
 
+import { workspacePnpm } from "./command-pnpm-version.ts";
 import type { SupervisedCommandProgress } from "./command-supervisor.ts";
 import { type CommandDefinition, commandExecutableNameSchema, type CommandResult, isPackageRegistryRequired } from "./commands-catalogue.ts";
 import { type GitHubOperation, type GitHubTransport, isSafeGitBranchName, parseGitHubRepositoryIdentity } from "./commands-github-policy.ts";
@@ -86,6 +87,10 @@ export interface CommandExecutionScope {
   Executable name to reviewed absolute executable, resolved by the operator.
   */
     readonly executables: Readonly<Record<string, string>>;
+    /**
+  Where the operator's pnpm keeps the versions it switches between.
+  */
+    readonly pnpmVersionStore?: string;
     /**
   The loopback registry proxy endpoint dependency installation is pointed
   at. Absent means dependency installation is not available at all.
@@ -163,6 +168,10 @@ export interface TrustedExecutables {
   The directories the resolved executables and their runtime live in.
   */
     readonly toolchainRoots: readonly string[];
+    /**
+  The pnpm home's own store of pnpm versions, when pnpm is one of them.
+  */
+    readonly pnpmVersionStore?: string;
 }
 
 /**
@@ -222,6 +231,17 @@ function resolveAllowedHomeRoots(environment: NodeJS.ProcessEnv, home: string): 
         allowedHomeRoots.push(resolvedPnpmHome);
     }
     return { resolvedPnpmHome, allowedHomeRoots };
+}
+
+/**
+A store inside the operator's pnpm home, and only there: one that leads
+elsewhere could hold what a workspace wrote.
+*/
+function resolvePnpmVersionStore(environment: NodeJS.ProcessEnv, home: string): string | null {
+    const [root] = resolveAllowedHomeRoots(environment, home).allowedHomeRoots;
+    if (!root) return null;
+    const store = path.join(root, "package-manager-store");
+    return existsSync(store) && realpathSync(store) === store ? store : null;
 }
 
 function addResolvedExecutableRoots(
@@ -307,7 +327,9 @@ export function resolveTrustedExecutables(
         // The running Node binary is always resolvable; a failure here only means
         // the extra root is missing.
     }
-    return { executables, toolchainRoots: [...roots] };
+    const pnpmVersionStore = executables.pnpm ? resolvePnpmVersionStore(environment, home) : null;
+    if (pnpmVersionStore) roots.add(pnpmVersionStore);
+    return { executables, toolchainRoots: [...roots], ...(pnpmVersionStore && { pnpmVersionStore }) };
 }
 
 function directory(value: string): string {
@@ -738,6 +760,28 @@ const GITHUB_GIT_COMMANDS: Readonly<Record<GitHubOperation, GitHubGitCommand>> =
 };
 
 /**
+The physical path of one reviewed executable, inside the trusted toolchain.
+*/
+function trustedExecutable(executables: Readonly<Record<string, string>>, name: string, roots: readonly string[]): string {
+    const configured = Object.hasOwn(executables, name) ? executables[name] : undefined;
+    if (!configured || !path.isAbsolute(configured)) {
+        throw new Error("Command executable is not in the trusted toolchain.");
+    }
+    let executable: string;
+    try {
+        executable = realpathSync(configured);
+        if (!statSync(executable).isFile()) throw new Error("Command executable is not a file.");
+        accessSync(executable, constants.X_OK);
+    } catch {
+        throw new CommandExecutableUnavailableError();
+    }
+    if (roots.every((root) => !isPathWithin(root, executable))) {
+        throw new Error("Command executable is outside the trusted toolchain.");
+    }
+    return executable;
+}
+
+/**
 Build the only Git invocations the GitHub broker permits. The input is the
 catalogue's `<operation> -- <branch>` tuple; URL, refspec and transport
 settings are constructed from trusted broker state.
@@ -878,25 +922,13 @@ export function prepareCommand(
         throw new Error("Command scope overlaps a protected toolchain or scratch root.");
     }
     const { directory: cache, ...cacheBoundary } = commandCacheBoundary(definition, scratch, persistentCache);
-    const configured = Object.hasOwn(scope.executables, definition.executable) ? scope.executables[definition.executable] : undefined;
-    if (!configured || !path.isAbsolute(configured)) {
-        throw new Error("Command executable is not in the trusted toolchain.");
-    }
-    let executable: string;
-    try {
-        executable = realpathSync(configured);
-        if (!statSync(executable).isFile()) throw new Error("Command executable is not a file.");
-        accessSync(executable, constants.X_OK);
-    } catch {
-        throw new CommandExecutableUnavailableError();
-    }
-    if (roots.every((root) => !isPathWithin(root, executable))) {
-        throw new Error("Command executable is outside the trusted toolchain.");
-    }
+    const pnpm = workspacePnpm(scope);
+    const executables = pnpm ? { ...scope.executables, pnpm } : scope.executables;
+    const executable = trustedExecutable(executables, definition.executable, roots);
     // PATH holds only trusted executable directories, OS binaries and the
     // workspace's own tool directory. Everything else a child resolves is
     // confined by the profile.
-    const binDirectories = Object.values(scope.executables).map((entry) => {
+    const binDirectories = Object.values(executables).map((entry) => {
         if (!path.isAbsolute(entry)) throw new Error("Invalid trusted executable path.");
         const resolved = realpathSync(entry);
         if (roots.every((root) => !isPathWithin(root, resolved))) {
@@ -915,6 +947,8 @@ export function prepareCommand(
     const environment: Record<string, string> = {
         PATH: [
             ...new Set([
+                // Ahead of Node's directory, which can hold another pnpm.
+                ...(pnpm && pnpm !== scope.executables.pnpm ? [path.dirname(pnpm)] : []),
                 ...runtimeNode,
                 ...binDirectories,
                 "/usr/bin",
@@ -1080,6 +1114,10 @@ export function packageManagerEnvironment(executable: string, proxy: string | un
     }
     if (executable !== "npm") {
         environment[`${executable}_config_manage_package_manager_versions`] = "false";
+        // pnpm records the version a workspace names in its lockfile on every
+        // command, resolving it from the registry when it is not there yet. An
+        // install does that; a command without a registry would wait for one.
+        if (!proxy) environment[`${executable}_config_pm_on_fail`] = "ignore";
     }
     return environment;
 }
