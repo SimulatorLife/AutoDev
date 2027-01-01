@@ -1933,7 +1933,7 @@ test("gateway AutoDev inventory discovery repairs stale reviews and retains the 
         writeFileSync(catalogueFile, JSON.stringify(catalogue, null, 2) + "\n");
 
         const requiredTools = roleContract("orchestrator").mcpTools?.[MCP_SERVER_AUTODEV] ?? [];
-        assert.deepEqual(requiredTools, ["list-model-providers", "update-provider-routing"]);
+        assert.deepEqual(requiredTools, ["list-model-providers", "update-provider-routing", "update-provider-limits"]);
         let discoveredAutoDevelopment = 0;
         let autoDevelopmentDiscoveryEnvironment: NodeJS.ProcessEnv | undefined;
         let autoDevelopmentTools: readonly string[] = requiredTools;
@@ -1979,7 +1979,7 @@ test("gateway AutoDev inventory discovery repairs stale reviews and retains the 
 
         await assert.rejects(
             ensureMcpGateway(paths, environment, undefined, dependencies),
-            /required AutoDev operation inventory is incomplete.*list-model-providers.*update-provider-routing/u
+            /required AutoDev operation inventory is incomplete.*list-model-providers.*update-provider-routing.*update-provider-limits/u
         );
         assert.equal(discoveredAutoDevelopment, 2, "an incomplete cached AutoDev review must force rediscovery");
         assert.equal(events.length, eventCount, "a failed AutoDev review must not restart the gateway");

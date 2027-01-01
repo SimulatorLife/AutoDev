@@ -43,7 +43,7 @@ import {
 } from "../src/control-api/model-catalog.ts";
 import { historyForResource } from "../src/control-api/operation-audit.ts";
 import { readControlApiProviderCatalogSnapshot } from "../src/control-api/provider-catalog.ts";
-import { createProviderRoutingRpcHandler } from "../src/control-api/provider-routing-mutations.ts";
+import { createProviderRoutingRpcHandler, updateProviderLimits } from "../src/control-api/provider-routing-mutations.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { readControlApiRoutingView } from "../src/control-api/routing-view.ts";
 import { readRouterRuntimeStatus } from "../src/control-api/runtime-status.ts";
@@ -58,6 +58,7 @@ import { getRouterStatus } from "../src/router/http.ts";
 import { RouterPersistence, setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { providerControlCatalogRpcRequestSchema } from "../src/shared/provider-catalog-rpc.ts";
+import { PROVIDER_LIMITS_UPDATE_RPC_METHOD } from "../src/shared/provider-routing-contract.ts";
 import { readScopedTaskEvidence, SCOPED_TASK_EVIDENCE_ENV } from "../src/shared/scoped-task-evidence.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import { WORKSPACE_GOAL_TOOL_NAMES } from "../src/shared/tool-names.ts";
@@ -1547,10 +1548,12 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
         manager,
         readProviderCatalogSnapshot: readControlApiProviderCatalogSnapshot,
         readModelCatalog: readControlApiModelCatalog,
-        updateProviderRouting: createProviderRoutingRpcHandler((role) => manager.providerInventory(role))
+        updateProviderRouting: createProviderRoutingRpcHandler((role) => manager.providerInventory(role)),
+        updateProviderLimits
     });
     const previousProviderDiscovery = getControlApiProviderModelDiscoverySnapshot();
     const previousCodexAssignment = ROUTING_POLICY.assignmentFor("codex", "subagent");
+    const previousCodexLimits = ROUTING_POLICY.limitsFor("codex");
     const previousCodexModels = ROUTING_POLICY.discoveredModels()
         .filter((entry) => entry.provider === "codex")
         .map(({ id, displayName, routeability }) => ({
@@ -1580,6 +1583,8 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
         ROUTING_POLICY.setDiscoveredProviderModels("codex", previousCodexModels);
         if (previousCodexAssignment) ROUTING_POLICY.setProviderAssignment("codex", "subagent", previousCodexAssignment);
         else ROUTING_POLICY.clearProviderAssignment("codex", "subagent");
+        if (previousCodexLimits) ROUTING_POLICY.setProviderLimits("codex", previousCodexLimits);
+        else ROUTING_POLICY.clearProviderLimits("codex");
         setDefaultPersistenceManager(originalPersistence);
         rmSync(temporaryDirectory, { recursive: true, force: true });
         rmSync(codexHome, { recursive: true, force: true });
@@ -1701,7 +1706,32 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
         }),
         /require the AutoDev repository coordinator/u
     );
+    await assert.rejects(
+        requestXacpxOrchestration(socketPath, PROVIDER_LIMITS_UPDATE_RPC_METHOD, {
+            coordinatorSession: foreignCoordinator,
+            limits: { provider: "codex", perSession: 1 }
+        }),
+        /require the AutoDev repository coordinator/u
+    );
     assert.equal(persistCalls, 4, "a foreign workspace cannot persist Router configuration");
+
+    const limited = objectResult(await mcpToolCall(agentClient, "update-provider-limits", { provider: "codex", perSession: 2, acrossSessions: 5 }));
+    assert.deepEqual(limited.agentLimits, { perSession: 2, acrossSessions: 5 });
+    assert.equal(limited.actor, `agent-${coordinatorSession}`, "an agent's change is recorded under its own session");
+    const raised = objectResult(await mcpToolCall(agentClient, "update-provider-limits", { provider: "codex", acrossSessions: null }));
+    assert.deepEqual(raised.agentLimits, { perSession: 2, acrossSessions: null }, "an omitted limit keeps its value");
+    assert.deepEqual(ROUTING_POLICY.limitsFor("codex"), { perSession: 2, acrossSessions: null });
+    assert.equal(persistCalls, 6);
+    for (const rejected of [{ provider: "codex" }, { provider: "codex", perSession: 0 }, { provider: "no-such-provider", perSession: 1 }]) {
+        const refusal = await mcpToolCall(agentClient, "update-provider-limits", rejected);
+        assert.equal(refusal?.isError, true, `${JSON.stringify(rejected)} is refused`);
+    }
+    assert.equal(persistCalls, 6, "a refused limit change saves nothing");
+
+    await orchestration.close();
+    const unanswered = await mcpToolCall(agentClient, "update-provider-limits", { provider: "codex", perSession: 9 });
+    assert.equal(unanswered?.isError, true, "a limit change fails when the Router does not answer");
+    assert.deepEqual(ROUTING_POLICY.limitsFor("codex"), { perSession: 2, acrossSessions: null }, "the caller's process never applies it itself");
 });
 
 test("canonical read operations have CLI, MCP, and HTTP execution and validation parity", async (t) => {

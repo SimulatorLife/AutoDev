@@ -29,13 +29,19 @@ import { modelApiView, readControlApiProviderCatalogSnapshot } from "../src/cont
 import {
     createProviderRoutingRpcHandler,
     providerControlOperationAuditResource,
-    setControlApiProviderCheckSource
+    setControlApiProviderCheckSource,
+    updateProviderLimits
 } from "../src/control-api/provider-routing-mutations.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { type RouterPersistence, setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
-import { ProviderRoutingMutationError, type ProviderRoutingUpdateSettings } from "../src/shared/provider-routing-contract.ts";
+import {
+    PROVIDER_LIMITS_UPDATE_RPC_METHOD,
+    providerLimitsUpdateRpcSchema,
+    ProviderRoutingMutationError,
+    type ProviderRoutingUpdateSettings
+} from "../src/shared/provider-routing-contract.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { XacpxOrchestrationError } from "../src/xacpx/orchestration-client.ts";
@@ -126,7 +132,8 @@ async function harness(): Promise<{
         repositoryRoot: REPOSITORY_ROOT,
         env: environment,
         manager: new XacpxSessionManager(),
-        readProviderCatalogSnapshot: readControlApiProviderCatalogSnapshot
+        readProviderCatalogSnapshot: readControlApiProviderCatalogSnapshot,
+        updateProviderLimits
     });
     const previousSocket = process.env.XACPX_ORCHESTRATION_SOCKET;
     process.env.XACPX_ORCHESTRATION_SOCKET = socketPath;
@@ -228,10 +235,13 @@ function createProviderOperationCli(events: string[], updateWorker?: () => void 
         operatorActor: OPERATOR_ACTOR,
         request: async (_socketPath, method, parameters) => {
             if (method === "coordinator.register_external") return null;
-            assert.equal(method, "provider.update");
             const { coordinatorSession, operatorActor, provider, ...update } = parameters;
             assert.equal(coordinatorSession, "provider-routing-parity");
             assert.equal(operatorActor, OPERATOR_ACTOR);
+            if (method === PROVIDER_LIMITS_UPDATE_RPC_METHOD) {
+                return updateProviderLimits(providerLimitsUpdateRpcSchema.parse(parameters).limits, OPERATOR_ACTOR);
+            }
+            assert.equal(method, "provider.update");
             assert.equal(typeof provider, "string");
             const handleProviderRoutingUpdate = createProviderRoutingRpcHandler(async () => {
                 events.push("worker.update");

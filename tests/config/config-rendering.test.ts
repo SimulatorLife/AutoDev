@@ -602,7 +602,7 @@ test("orchestrator MCP contract is provider-agnostic and omits Codex-only plugin
     assert.equal("allowProviderHop" in orchestrator, false);
     assert.deepEqual(orchestrator.mcpTools, {
         "code-graph": ["graph_status", "find_symbols", "find_callers", "find_callees", "file_dependencies"],
-        autodev: ["list-model-providers", "update-provider-routing"],
+        autodev: ["list-model-providers", "update-provider-routing", "update-provider-limits"],
         // The Commands grant is the role source's own list, in its order; the
         // contract must carry it unchanged rather than a copy maintained here.
         commands: orchestratorRoleCommands(),

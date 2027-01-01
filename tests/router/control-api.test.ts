@@ -69,10 +69,18 @@ import {
     readControlApiProvidersView,
     setControlApiProviderQuotaAxiSource
 } from "../../runtime/src/control-api/provider-catalog.ts";
-import { createProviderRoutingRpcHandler, setControlApiProviderCheckSource } from "../../runtime/src/control-api/provider-routing-mutations.ts";
+import {
+    createProviderRoutingRpcHandler,
+    setControlApiProviderCheckSource,
+    updateProviderLimits
+} from "../../runtime/src/control-api/provider-routing-mutations.ts";
 import { createAutoDevelopmentCli } from "../../runtime/src/operations/autodev.ts";
 import { ProviderModelDiscoveryService } from "../../runtime/src/providers/model-discovery.ts";
-import { ProviderRoutingMutationError } from "../../runtime/src/shared/provider-routing-contract.ts";
+import {
+    PROVIDER_LIMITS_UPDATE_RPC_METHOD,
+    providerLimitsUpdateRpcSchema,
+    ProviderRoutingMutationError
+} from "../../runtime/src/shared/provider-routing-contract.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../../runtime/src/shared/short-temporary-directory.ts";
 import { XacpxOrchestrationError } from "../../runtime/src/xacpx/orchestration-client.ts";
 import { startXacpxOrchestrationIpcServer } from "../../runtime/src/xacpx/orchestration-ipc.ts";
@@ -348,12 +356,15 @@ const PROVIDER_ROUTING_OPERATIONS_CLI_FACTORY: NonNullable<ControlApiRequestOpti
         operatorActor: actor.actor,
         request: async (_socketPath, method, parameters) => {
             if (method === "coordinator.register_external") return null;
-            assert.equal(method, "provider.update");
             const { coordinatorSession, operatorActor, provider, ...update } = parameters;
             assert.equal(coordinatorSession, "control-api-router-test");
             assert.equal(operatorActor, actor.actor);
             const updateProviderRouting = createProviderRoutingRpcHandler(() => PROVIDER_ROUTING_INVENTORY);
             try {
+                if (method === PROVIDER_LIMITS_UPDATE_RPC_METHOD) {
+                    return await updateProviderLimits(providerLimitsUpdateRpcSchema.parse(parameters).limits, actor.actor);
+                }
+                assert.equal(method, "provider.update");
                 return await updateProviderRouting({
                     provider: String(provider),
                     update,
@@ -405,7 +416,8 @@ async function callProviderRoleOperation(provider: string, scope: "orchestrator"
 async function callProviderLimitsOperation(update: Record<string, unknown>) {
     return callIncurMutationOperation(PROVIDER_LIMITS_UPDATE_OPERATION_PATH, "PATCH", {
         ...DEFAULT_PROVIDER_OPERATION_OPTIONS,
-        body: { provider: PROVIDER_LIMITS_TARGET, ...update }
+        body: { provider: PROVIDER_LIMITS_TARGET, ...update },
+        operationsCliFactory: PROVIDER_ROUTING_OPERATIONS_CLI_FACTORY
     });
 }
 
@@ -1267,7 +1279,7 @@ test("provider agent limits accept Unlimited and reject values that are not limi
             { perSession: -2, acrossSessions: 1 },
             { perSession: 1.5, acrossSessions: 1 },
             { perSession: "3", acrossSessions: 1 },
-            { perSession: 1 },
+            {},
             { perSession: 1, acrossSessions: 1, extra: 2 }
         ]) {
             const rejected = await callProviderLimitsOperation(body);
@@ -1296,6 +1308,10 @@ test("provider agent limits accept Unlimited and reject values that are not limi
             perSession: null,
             acrossSessions: null
         });
+
+        const oneLimit = await callProviderLimitsOperation({ perSession: 4 });
+        assert.equal(oneLimit.response.statusCode, 200);
+        assert.deepEqual(oneLimit.body.agentLimits, { perSession: 4, acrossSessions: 12 }, "an omitted limit keeps its value");
     } finally {
         ROUTING_POLICY.clearProviderLimits("claude");
         setDefaultPersistenceManager(originalPersistence);

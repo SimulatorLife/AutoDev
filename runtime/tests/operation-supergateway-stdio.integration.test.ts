@@ -322,7 +322,7 @@ test("[host] the deployed Runtime qualifies AutoDev, Delivery, and Playtesting t
         AUTODEV_INTERNAL_REPO_ROOT: REPOSITORY_ROOT,
         AUTODEV_DISABLE_KEYCHAIN: "1"
     };
-    const expected = ["list-model-providers", "update-provider-routing"];
+    const expected = ["list-model-providers", "update-provider-limits", "update-provider-routing"];
     let tools = await verifyStagedAutoDevelopmentInventory(
         process.execPath,
         [path.join(runtimeSource, "mcp", "autodev-main.ts")],
