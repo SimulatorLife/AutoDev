@@ -6,6 +6,7 @@ import test from "node:test";
 
 import { type AttributionScopeInput, didObserveGoalToolChange, goalToolAttempt } from "../src/mcp/chatgpt-backend-pool-attribution.ts";
 import { chatgptGoalSetInputSchema, createChatgptGoalStore, goalRevisionObservationSnapshot } from "../src/mcp/chatgpt-goals.ts";
+import type { CommandInputCoverage } from "../src/mcp/commands-catalogue.ts";
 import type { WorkspaceControl } from "../src/mcp/workspace-control.ts";
 import { MCP_SERVER_FILESYSTEM } from "../src/shared/tool-names.ts";
 
@@ -135,6 +136,69 @@ test("a late mutation inside covered inputs cannot disappear behind a newer excl
     assert.equal(goal.lastWorkspaceMutationAt, at(20));
     assert.equal(goal.observedChecks.find(({ name }) => name === "test")?.invalidatedAt, at(10));
     assert.equal(goal.observedChecks.find(({ name }) => name === "typecheck")?.stale, false, "the later check did not cover the newer scratch write");
+});
+
+test("late command receipts use the same covered mutation evidence as already-recorded checks", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-mutation-late-check-"));
+    const store = createChatgptGoalStore(root.path);
+    const { at } = goalWithTwoChecks(store);
+    store.recordWorkspaceMutation(BINDING, { observedAt: at(10), affectedPaths: ["src/index.ts"] });
+    store.recordWorkspaceMutation(BINDING, { observedAt: at(20), affectedPaths: ["tmp/scratch.txt"] });
+    const restarted = createChatgptGoalStore(root.path);
+    const record = (name: string, started: number, inputCoverage: CommandInputCoverage = SCRATCH_COVERAGE, isStale = false) =>
+        restarted.recordObservedCheck(BINDING, {
+            source: "gateway_command",
+            name,
+            outcome: "passed",
+            inputRevision: "b".repeat(64),
+            inputCoverage,
+            startedAt: at(started),
+            observedAt: at(30),
+            stale: isStale
+        });
+    assert.equal(record("late-unaffected", 15), true);
+    assert.equal(record("late-covered", 5), true);
+    assert.equal(record("late-explicitly-stale", 15, SCRATCH_COVERAGE, true), true);
+    assert.equal(record("late-all-inputs", 15, DEFAULT_COVERAGE), true);
+    assert.equal(
+        restarted.recordObservedCheck(BINDING, {
+            source: "gateway_command",
+            name: "late-unverified-coverage",
+            outcome: "passed",
+            inputCoverage: SCRATCH_COVERAGE,
+            startedAt: at(15),
+            observedAt: at(30)
+        }),
+        true
+    );
+    const checks = createChatgptGoalStore(root.path).get(BINDING).goal!.observedChecks;
+    assert.partialDeepStrictEqual(
+        checks.find(({ name }) => name === "late-unaffected"),
+        { stale: false, invalidatedAt: null }
+    );
+    assert.partialDeepStrictEqual(
+        checks.find(({ name }) => name === "late-covered"),
+        {
+            stale: true,
+            invalidatedAt: at(10),
+            reobservationRequired: true
+        }
+    );
+    const explicit = checks.find(({ name }) => name === "late-explicitly-stale")!;
+    assert.equal(explicit.stale, true);
+    assert.equal(explicit.reobservationRequired, undefined);
+    assert.partialDeepStrictEqual(
+        checks.find(({ name }) => name === "late-all-inputs"),
+        {
+            stale: true,
+            invalidatedAt: at(20),
+            reobservationRequired: true
+        }
+    );
+    const unverified = checks.find(({ name }) => name === "late-unverified-coverage")!;
+    assert.equal(unverified.stale, true);
+    assert.equal(unverified.invalidatedAt, at(20));
+    assert.equal(unverified.reobservationRequired, undefined);
 });
 
 test("late path history changes the completion observation fence but exact replay does not", () => {

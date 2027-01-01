@@ -1869,6 +1869,21 @@ function checkMutationProofKey(check: {
     return check.inputCoverage && check.inputRevision ? commandInputProofKey(check.inputCoverage, check.inputRevision) : undefined;
 }
 
+/**
+Invalidate evidence that reached a covered mutation, regardless of whether
+the check receipt or the mutation arrived first. Explicitly stale observations
+remain stale without granting a fresh input proof.
+*/
+function invalidateObservedCheck(check: ChatgptGoalObservedCheck, invalidatedAt: string): ChatgptGoalObservedCheck {
+    if (check.stale) return check;
+    return {
+        ...check,
+        stale: true,
+        invalidatedAt,
+        ...(hasVerifiedInputRevision(check) && { reobservationRequired: true as const })
+    };
+}
+
 function applyMutationFence(goal: ChatgptGoal, mutation: WorkspaceMutationFence): ChatgptGoal {
     const previous = goalMutationFence(goal);
     const fence = mergeMutationFences(previous, mutation);
@@ -1890,12 +1905,7 @@ function applyMutationFence(goal: ChatgptGoal, mutation: WorkspaceMutationFence)
             ) {
                 return check;
             }
-            return {
-                ...check,
-                stale: true,
-                invalidatedAt,
-                ...(hasVerifiedInputRevision(check) && { reobservationRequired: true as const })
-            };
+            return invalidateObservedCheck(check, invalidatedAt);
         })
     };
 }
@@ -1986,7 +1996,7 @@ function buildObservedCheck(check: ResolvedGoalCheckObservation, priorId?: strin
     });
 }
 
-function isReobservedCheck(prior: ChatgptGoalObservedCheck, check: ResolvedGoalCheckObservation): boolean {
+function isReobservedCheck(prior: ChatgptGoalObservedCheck, check: ChatgptGoalObservedCheck): boolean {
     return (
         goalCheckKey(prior) === goalCheckKey(check) &&
         prior.startedAt === check.startedAt &&
@@ -2024,12 +2034,14 @@ function applyObservedCheck(goal: ChatgptGoal, check: GoalCheckObservation): Cha
     if (!Number.isFinite(started) || started < Date.parse(goal.createdAt) || started > Date.parse(observedAt)) {
         return null;
     }
-    const relevantMutationAt = mutationFenceForProof(goalMutationFence(goal), checkMutationProofKey(check));
-    const isStale = check.stale === true || (relevantMutationAt !== null && Date.parse(relevantMutationAt) >= started);
-    if (goal.observedChecks.some((prior) => isReobservedCheck(prior, { ...check, name: parsedName.data, startedAt, observedAt, stale: isStale }))) {
-        return null;
-    }
-    const entry = buildObservedCheck({ ...check, name: parsedName.data, startedAt, observedAt, stale: isStale }, sameRun?.id);
+    const observed = buildObservedCheck({ ...check, name: parsedName.data, startedAt, observedAt, stale: check.stale === true }, sameRun?.id);
+    // Use the same covered fence for delayed and already-recorded receipts.
+    // A coverage without comparable input evidence was not retained by the
+    // observation schema, so it still receives the conservative broad check.
+    const relevantMutationAt = fenceInvalidatesCheck(goalMutationFence(goal), observed);
+    const entry =
+        relevantMutationAt !== null && Date.parse(relevantMutationAt) >= started ? invalidateObservedCheck(observed, relevantMutationAt) : observed;
+    if (goal.observedChecks.some((prior) => isReobservedCheck(prior, entry))) return null;
     const priorChecks = sameRun ? goal.observedChecks.filter((prior) => prior !== sameRun) : goal.observedChecks;
     const validationProgress = goal.validationProgressChecks;
     const progressKey = sha256Hex(goalCheckKey(entry)).slice(0, 16);
@@ -2038,7 +2050,7 @@ function applyObservedCheck(goal: ChatgptGoal, check: GoalCheckObservation): Cha
         check.expectedGoalId === goal.id &&
         entry.outcome === "passed" &&
         entry.inputRevision !== undefined &&
-        !isStale &&
+        !entry.stale &&
         validationProgress.length < MAX_OBSERVED_CHECKS &&
         !validationProgress.includes(progressKey);
     return {
