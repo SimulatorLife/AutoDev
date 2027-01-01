@@ -8,6 +8,8 @@ usable, the MCP app is not offered, or the role's tool surface is missing.
 One generic failure message is what made the first failure unreadable, so
 each refusal is named here and carries the action that resolves it.
 */
+import { SIGN_IN_REQUIRED_FAILURE_CLASS } from "@simulatorlife/autodev-core";
+
 import { OPENCLI_MODEL_UNAVAILABLE, OpencliCommandError } from "./opencli-turn.ts";
 
 type OpencliReadinessDimension = "bridge" | "site_auth" | "composer_model" | "mcp_integration" | "role_capability";
@@ -39,7 +41,8 @@ const SITE_AUTH_REQUIRED =
     /\b(?:not signed in|sign in to chatgpt|logged[- ]out|human verification required|verify that you are human|complete (?:the )?(?:human verification|security challenge|captcha))\b/iu;
 const MCP_APP_UNAVAILABLE =
     /does not offer the .*app|composer menu did not open|tools menu button was not found|app (?:was )?not (?:found|attached)|app did not switch|APP_NOT_FOUND/iu;
-const MODEL_UNAVAILABLE = /model selection|model selector|model picker/iu;
+const MODEL_UNAVAILABLE =
+    /model selection|model selector|model picker|reasoning (?:slider|control|effort)|model did not switch|model option|requested model/iu;
 const COMPOSER_UNAVAILABLE = /visible composer|composer is (?:not|un)available|composer unavailable|no composer/iu;
 const ROLE_CAPABILITY_UNAVAILABLE = /is not available to the [a-z0-9-]+ role/iu;
 
@@ -68,4 +71,20 @@ export function classifyOpencliFailure(error: unknown): OpencliReadiness | null 
         return readiness("role_capability", "ROLE_CAPABILITY_UNAVAILABLE", detail);
     }
     return null;
+}
+
+/**
+The failure class of a turn the site's adapter proved it refused before
+submitting, or null when the refusal says nothing narrower than a failure.
+
+A model or effort the browser could not select says nothing about the site's
+other models, so only that model is held. A signed-out site serves none until
+the operator signs in, which is not an outage. A failure without that proof is
+never narrowed: the site may have done the work.
+*/
+export function opencliRefusalFailureClass(error: unknown): string | null {
+    if (!(error instanceof OpencliCommandError) || error.settled !== true || error.settlementReason !== "rejected_before_start") return null;
+    const code = classifyOpencliFailure(error)?.code;
+    if (code === "MODEL_UNAVAILABLE") return "model_unavailable";
+    return code === "SITE_AUTH_REQUIRED" ? SIGN_IN_REQUIRED_FAILURE_CLASS : null;
 }

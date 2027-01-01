@@ -45,6 +45,7 @@ import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { classifyCliLimit, LIMIT_SOURCE_REPORTED } from "@simulatorlife/autodev-runtime/shared/provider-limits";
 import { roleSystemPrompt } from "@simulatorlife/autodev-runtime/shared/role-skills";
 
+import { opencliRefusalFailureClass } from "../providers/opencli-readiness.ts";
 import {
     cancelOpencliRoleTurn,
     isOpencliProvider,
@@ -54,7 +55,7 @@ import {
     queryOpencliRoleTurn,
     runOpencliRoleTurn
 } from "../providers/opencli-role.ts";
-import { isOpencliModelSelectionRefusal, OpencliCommandError } from "../providers/opencli-turn.ts";
+import { OpencliCommandError } from "../providers/opencli-turn.ts";
 import { writeAndSyncPrivateRecord } from "../shared/private-record.ts";
 import {
     ACP_CANCEL_GRACE_MS,
@@ -884,15 +885,9 @@ export class XacpxSessionManager {
     } {
         const detail = acpErrorDetail(error);
         const diagnostic = isCleanupFailure ? null : classifyAcpError(acpPlanExecutor(plan), error, plan.session.provider);
-        const modelUnavailable = plan.kind === "opencli" && !isExecutorStarted && isOpencliModelSelectionRefusal(error);
-        const limit = isCleanupFailure || modelUnavailable ? null : diagnostic ? diagnostic.limit : classifyCliLimit(detail);
-        const failureClass = isCleanupFailure
-            ? null
-            : modelUnavailable
-              ? "model_unavailable"
-              : diagnostic
-                ? diagnostic.failureClass
-                : "upstream_error";
+        const refusalClass = !isExecutorStarted && plan.kind === "opencli" ? opencliRefusalFailureClass(error) : null;
+        const limit = isCleanupFailure || refusalClass ? null : diagnostic ? diagnostic.limit : classifyCliLimit(detail);
+        const failureClass = isCleanupFailure ? null : (refusalClass ?? (diagnostic ? diagnostic.failureClass : "upstream_error"));
         const effectiveFailureClass = isCancelled || isCleanupFailure ? null : turnFailureClass(failureClass, limit);
         this.recordFailureCooldown(plan, effectiveFailureClass, limit, detail);
         recordLaunch(isExecutorStarted ? (isCancelled ? "cancelled" : "failed") : "failed_before_start", plan.session);

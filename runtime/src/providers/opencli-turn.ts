@@ -45,14 +45,6 @@ const PRE_SUBMIT_AUTH_REQUIRED = "PRE_SUBMIT_AUTH_REQUIRED";
 const PRE_SUBMIT_MODEL_UNAVAILABLE = "PRE_SUBMIT_MODEL_UNAVAILABLE";
 export const OPENCLI_MODEL_UNAVAILABLE = "MODEL_UNAVAILABLE";
 
-export function isOpencliModelSelectionRefusal(error: unknown): boolean {
-    return (
-        error instanceof OpencliCommandError &&
-        error.code === OPENCLI_MODEL_UNAVAILABLE &&
-        error.settled === true &&
-        error.settlementReason === "rejected_before_start"
-    );
-}
 const CHATGPT_COMPOSER_REQUIRED =
     /^ChatGPT (?:ask|(?:model|tool|app) selection) requires a logged-in ChatGPT session with a visible composer\.(?:$|\s)/u;
 const SITE_VERIFICATION_REQUIRED =

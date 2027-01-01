@@ -10,6 +10,7 @@ import test, { type TestContext } from "node:test";
 
 import { drainOpencliProxy } from "../src/platform/opencli-maintenance.ts";
 import { createOpencliHealthServer, processRunner } from "../src/providers/opencli.ts";
+import { opencliRefusalFailureClass } from "../src/providers/opencli-readiness.ts";
 import {
     buildOpencliRoleTaskSpec,
     composeOpencliRolePrompt,
@@ -25,7 +26,7 @@ import {
     resolveOpencliServiceEndpoint,
     runOpencliRoleTurn
 } from "../src/providers/opencli-role.ts";
-import { isOpencliModelSelectionRefusal, OpencliCommandError, parseOpencliOutput } from "../src/providers/opencli-turn.ts";
+import { OpencliCommandError, parseOpencliOutput } from "../src/providers/opencli-turn.ts";
 import { type ChatgptConversationRoleBinding, roleBindingPrompt } from "../src/shared/chatgpt-conversation-roles.ts";
 import type { OpencliBrowserBridgeReadiness } from "../src/shared/opencli-bridge-readiness.ts";
 import { type OpencliMaintenanceClaim, queryOpencliMaintenance, requestOpencliMaintenance } from "../src/shared/opencli-maintenance.ts";
@@ -442,15 +443,21 @@ test("pre-submit adapter errors retain rejection evidence, but unknown outcomes 
         () => parse("PRE_SUBMIT_REJECTED", "unknown"),
         (error: unknown) => error instanceof OpencliCommandError && error.settled === false && error.settlementReason === "cleanup_unverified"
     );
-    assert.throws(() => parse("PRE_SUBMIT_MODEL_UNAVAILABLE"), isOpencliModelSelectionRefusal);
-    assert.throws(
-        () => parse("PRE_SUBMIT_MODEL_UNAVAILABLE", "unknown"),
-        (error) => !isOpencliModelSelectionRefusal(error)
-    );
-    assert.throws(
-        () => parse("MODEL_UNAVAILABLE"),
-        (error) => !isOpencliModelSelectionRefusal(error)
-    );
+    // Only the adapter's proof that nothing was submitted narrows a failure.
+    for (const [code, outcome, failureClass] of [
+        ["PRE_SUBMIT_MODEL_UNAVAILABLE", undefined, "model_unavailable"],
+        ["PRE_SUBMIT_REJECTED", undefined, "model_unavailable"],
+        ["PRE_SUBMIT_AUTH_REQUIRED", undefined, "sign_in_required"],
+        ["PRE_SUBMIT_MODEL_UNAVAILABLE", "unknown", null],
+        ["PRE_SUBMIT_AUTH_REQUIRED", "unknown", null],
+        ["MODEL_UNAVAILABLE", undefined, null],
+        ["COMMAND_EXEC", undefined, null]
+    ] as const)
+        assert.throws(
+            () => parse(code, outcome),
+            (error) => opencliRefusalFailureClass(error) === failureClass,
+            `${code} ${outcome ?? "settled"}`
+        );
     assert.throws(
         () => parse("COMMAND_EXEC"),
         (error: unknown) => error instanceof OpencliCommandError && error.settlementReason === null

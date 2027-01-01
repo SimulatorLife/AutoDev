@@ -56,6 +56,12 @@ test(
                             settlementReason: "rejected_before_start"
                         });
                     }
+                    if (task.prompt.includes("SLIDER_REFUSAL")) {
+                        throw new OpencliRoleTurnRejected("Could not focus the ChatGPT reasoning slider.", "PRE_SUBMIT_REJECTED", null, {
+                            settled: true,
+                            settlementReason: "rejected_before_start"
+                        });
+                    }
                     if (task.prompt.includes("SAFE_REFUSAL")) {
                         throw new OpencliRoleTurnRejected("proved pre-submit refusal", "AUTH_REQUIRED", null, {
                             settled: true,
@@ -190,11 +196,13 @@ test(
             assert.equal(safe.status, 400);
             assert.equal(opencliTasks.length, 3, "one exact attempt, not another model or provider");
             assert.equal(acpPrompts.length, 1);
+            assert.equal(COOLDOWNS.get(EXACT.provider)?.failureClass, "sign_in_required", "a signed-out site is not an outage");
             COOLDOWNS.clear(EXACT.provider);
             const after = await post("after-submit", { ...constrained, promptOrTask: "AFTER_SUBMISSION_FAILURE" }, owner);
             assert.equal(after.status, 400);
             assert.equal(opencliTasks.length, 4, "a post-submit failure is not replayed");
             assert.equal(acpPrompts.length, 1);
+            assert.equal(COOLDOWNS.get(EXACT.provider)?.failureClass, "upstream_error", "a failure after submission holds the provider");
             COOLDOWNS.clear(EXACT.provider);
             const disabled = await post("disabled-model", { ...constrained, promptOrTask: "DISABLED_MODEL" }, owner);
             assert.equal(disabled.status, 400);
@@ -205,6 +213,15 @@ test(
             assert.equal(blocked.status, 400);
             assert.equal(opencliTasks.length, 5, "the known disabled model was not launched again");
             assert.equal(acpPrompts.length, 1);
+            COOLDOWNS.clear(EXACT.provider);
+            const slider = await post("slider-refused", { ...constrained, promptOrTask: "SLIDER_REFUSAL" }, owner);
+            assert.equal(slider.status, 400);
+            assert.equal(opencliTasks.pop()?.sessionId, "slider-refused");
+            assert.equal(acpPrompts.length, 1, "the exact model was not replaced");
+            assert.equal(COOLDOWNS.get(EXACT.provider), null, "one model that could not be selected does not hold the provider");
+            assert.equal(COOLDOWNS.get(EXACT.provider, Date.now(), "opencli-chatgpt-advanced"), null);
+            assert.equal(COOLDOWNS.get(EXACT.provider, Date.now(), EXACT.model)?.failureClass, "model_unavailable");
+            assert.match(policy.allocationBlocker(EXACT)?.detail ?? "", /reasoning slider/u);
             COOLDOWNS.clear(EXACT.provider);
             let observedAt = Date.now();
             let healthStatus = 503;
