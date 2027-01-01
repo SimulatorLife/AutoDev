@@ -29,14 +29,14 @@ Inline documentation is excellent for local meanings, edge cases and API contrac
 
 These findings are complementary: a useful architecture map can coexist with self-documenting code. More context is helpful when it adds otherwise unavailable knowledge and can be reliably retrieved. Loading redundant information or arbitrary checks can make an agent slower or less effective. Prefer actual repo-specific evaluation over inferring an optimal file size from one study.
 
-## Worked documentation audit: a procedural-creature project
+## Worked example: audit an evolving application
 
-In CreatureLab, a direct 2026-12-31 inspection at revision 3bcfee54 found a central ARCHITECTURE.md of 257 lines, 9,448 words, approximately 76 KB, about 50 distinct complete source/test/script paths (all present at that revision), and a Locomotion Contract of roughly 2,436 words. Large size and existing file paths are not proof of inaccuracy; they do suggest high maintenance cost if descriptions mirror many changing implementations.
+Suppose a central architecture document has grown into a large manual containing a current ownership map, many implementation-level paths, per-module algorithms, and several dated verification summaries. Even if all of its file paths resolve, that does not demonstrate correctness of the prose. A useful audit identifies which facts can become stale, which are already retrievable from authoritative source, and which important decisions or boundaries would be lost by deleting the document.
 
-- Keep high-value architecture: dependency direction (already enforced by ESLint), authoritative domain ownership, data-only preset invariants, coordinate/unit conventions, intended SDF-first rendering, stable seed compatibility, and the rationale for constraints. These help unrelated agents collaborate in one main checkout without inventing duplicate systems.
-- Point to a few important source owners to orient readers. Read the actual trait schema and capability/physics solver to learn exact present behavior, rather than treating a manual list of fields or phases as canonical.
-- Verify what is actually redundant. Shorten or relocate per-solver implementation narratives into owner-adjacent documentation only when they explain an important constraint; derive precise schema/inventory/quality data from code or scripts if useful. Dated audit counts and completed tests stay in their existing verification records or history, not the living architecture map.
-- Keep domain workflows in the project's anatomy-driven-creatures skill. Preserve the substantial design rationale with small focused docs/ADRs as needed, not new duplicate descriptions. Add enforceable boundary and identity-invariance tests when feasible. Changes should be assessable in the shared main checkout without making another temporary source copy.
+- Keep high-value architecture: dependency direction, authoritative domain ownership, coordinate and unit conventions where they cross a boundary, important serialization compatibility, and the rationale for technical or product constraints. These are valuable when several agents or developers collaborate in one repository without inventing duplicate systems.
+- Point to a few important source owners to orient readers. Read the actual schemas, capability definitions and solvers to learn exact present behavior, rather than treating a manual list of fields or phases as canonical.
+- Verify what is genuinely redundant. Shorten or relocate per-module implementation narratives into owner-adjacent documentation only when they explain an important constraint; derive exact schemas, inventories and metrics from code or scripts if useful. Dated audit counts and completed tests belong in verification records or history, not the living architecture map.
+- Keep repeatable domain workflows in the relevant domain skill. Preserve substantial design rationale in small focused docs or ADRs as needed, not another duplicate description. Add enforceable boundary and compatibility tests when feasible. Assess changes in the shared checkout without creating another temporary source copy.
 
 ## Related agent skills reviewed
 
