@@ -63,9 +63,8 @@ export const discoveredProviderModelSchema = z.object({
 /**
 Provider-owned model availability, kept separate from operator routing.
 
-`observed` is a current account listing. `declared` is a static list from
-provider documentation. `stale` is a last-known account listing.
-`unavailable` explains why there is no listing.
+`observed` is a current account listing. `stale` is a last-known account
+listing. `unavailable` explains why there is no listing.
 */
 export const providerModelDiscoverySchema = z.discriminatedUnion("status", [
     z.object({
@@ -74,11 +73,6 @@ export const providerModelDiscoverySchema = z.discriminatedUnion("status", [
         observedAt: canonicalTimestampSchema,
         lastAttemptAt: canonicalTimestampSchema,
         models: z.array(discoveredProviderModelSchema)
-    }),
-    z.strictObject({
-        status: z.literal("declared"),
-        source: z.url({ protocol: /^https$/u }),
-        models: z.array(discoveredProviderModelSchema).min(1)
     }),
     z.object({
         status: z.literal("stale"),
@@ -148,8 +142,8 @@ Model selection additionally requires supported routeability.
 */
 export function isSelectableProviderModelDiscovery<T extends { readonly status: string }>(
     discovery: T | null | undefined
-): discovery is T & { readonly status: "observed" | "declared" } {
-    return discovery?.status === "observed" || discovery?.status === "declared";
+): discovery is T & { readonly status: "observed" } {
+    return discovery?.status === "observed";
 }
 
 export type ControlApiProviderModelDiscoveryEntry = z.infer<typeof providerModelDiscoveryEntrySchema>;

@@ -4428,34 +4428,6 @@ export interface operations {
                                                         /**
                                             @constant
                                             */
-                                                        status: "declared";
-                                                        /**
-                                            Format: uri
-                                            */
-                                                        source: string;
-                                                        models: {
-                                                            id: string;
-                                                            displayName: string | null;
-                                                            routeability:
-                                                                | {
-                                                                      /**
-                                                    @constant
-                                                    */
-                                                                      status: "supported";
-                                                                  }
-                                                                | {
-                                                                      /**
-                                                    @constant
-                                                    */
-                                                                      status: "unsupported";
-                                                                      reason: string;
-                                                                  };
-                                                        }[];
-                                                    }
-                                                  | {
-                                                        /**
-                                            @constant
-                                            */
                                                         status: "stale";
                                                         source: string;
                                                         observedAt: string;
@@ -4642,34 +4614,6 @@ export interface operations {
                                           source: string;
                                           observedAt: string;
                                           lastAttemptAt: string;
-                                          models: {
-                                              id: string;
-                                              displayName: string | null;
-                                              routeability:
-                                                  | {
-                                                        /**
-                                            @constant
-                                            */
-                                                        status: "supported";
-                                                    }
-                                                  | {
-                                                        /**
-                                            @constant
-                                            */
-                                                        status: "unsupported";
-                                                        reason: string;
-                                                    };
-                                          }[];
-                                      }
-                                    | {
-                                          /**
-                                    @constant
-                                    */
-                                          status: "declared";
-                                          /**
-                                    Format: uri
-                                    */
-                                          source: string;
                                           models: {
                                               id: string;
                                               displayName: string | null;
@@ -5320,34 +5264,6 @@ export interface operations {
                                                 /**
                                     @constant
                                     */
-                                                status: "declared";
-                                                /**
-                                    Format: uri
-                                    */
-                                                source: string;
-                                                models: {
-                                                    id: string;
-                                                    displayName: string | null;
-                                                    routeability:
-                                                        | {
-                                                              /**
-                                            @constant
-                                            */
-                                                              status: "supported";
-                                                          }
-                                                        | {
-                                                              /**
-                                            @constant
-                                            */
-                                                              status: "unsupported";
-                                                              reason: string;
-                                                          };
-                                                }[];
-                                            }
-                                          | {
-                                                /**
-                                    @constant
-                                    */
                                                 status: "stale";
                                                 source: string;
                                                 observedAt: string;
@@ -5464,34 +5380,6 @@ export interface operations {
                                                     /**
                                         @constant
                                         */
-                                                    status: "declared";
-                                                    /**
-                                        Format: uri
-                                        */
-                                                    source: string;
-                                                    models: {
-                                                        id: string;
-                                                        displayName: string | null;
-                                                        routeability:
-                                                            | {
-                                                                  /**
-                                                @constant
-                                                */
-                                                                  status: "supported";
-                                                              }
-                                                            | {
-                                                                  /**
-                                                @constant
-                                                */
-                                                                  status: "unsupported";
-                                                                  reason: string;
-                                                              };
-                                                    }[];
-                                                }
-                                              | {
-                                                    /**
-                                        @constant
-                                        */
                                                     status: "stale";
                                                     source: string;
                                                     observedAt: string;
@@ -5539,34 +5427,6 @@ export interface operations {
                                             source: string;
                                             observedAt: string;
                                             lastAttemptAt: string;
-                                            models: {
-                                                id: string;
-                                                displayName: string | null;
-                                                routeability:
-                                                    | {
-                                                          /**
-                                        @constant
-                                        */
-                                                          status: "supported";
-                                                      }
-                                                    | {
-                                                          /**
-                                        @constant
-                                        */
-                                                          status: "unsupported";
-                                                          reason: string;
-                                                      };
-                                            }[];
-                                        }
-                                      | {
-                                            /**
-                                @constant
-                                */
-                                            status: "declared";
-                                            /**
-                                Format: uri
-                                */
-                                            source: string;
                                             models: {
                                                 id: string;
                                                 displayName: string | null;
@@ -7714,7 +7574,7 @@ export interface operations {
                             /**
                             @constant
                             */
-                            version: 72;
+                            version: 73;
                         };
                         meta: {
                             command: string;

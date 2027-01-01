@@ -24,10 +24,8 @@ export type ProviderModelDiscoveryView =
 
 type ModelDiscoveryStatus = Exclude<ControlApiProviderModelDiscovery["status"], "unavailable">;
 
-export const DECLARED_MODEL_LABEL = "Declared, not discovered";
-
 export type ProviderModelAvailability =
-    | { readonly status: "observed" | "declared"; readonly source: string }
+    | { readonly status: "observed"; readonly source: string }
     | { readonly status: "stale"; readonly reason: string }
     | {
           readonly status: "unsupported";
@@ -101,10 +99,7 @@ export function providerModelAvailability(state: ProviderModelDiscoveryState, pr
     if (reported === undefined) {
         return {
             status: "not-listed",
-            reason:
-                discovery.status === "declared"
-                    ? "The provider documentation does not declare this model."
-                    : "The current provider listing does not include this model."
+            reason: "The current provider listing does not include this model."
         };
     }
     return { status: discovery.status, source: discovery.source };
@@ -114,9 +109,6 @@ export function providerModelAvailabilityLabel(availability: ProviderModelAvaila
     switch (availability.status) {
         case "observed": {
             return "Listed";
-        }
-        case "declared": {
-            return DECLARED_MODEL_LABEL;
         }
         case "stale": {
             return "Stale";

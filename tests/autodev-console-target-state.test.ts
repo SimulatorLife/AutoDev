@@ -322,13 +322,13 @@ test("AutoDev Console target stays reduced, unified, and TypeScript-first", () =
     );
     assert.match(
         providersSection,
-        /New role assignments and model-enablement writes require a routeable ID from a current account listing or a documented provider declaration[\s\S]*preserve it unchanged/u,
+        /New role assignments and model-enablement writes require a routeable ID from a current account listing[\s\S]*preserve it unchanged/u,
         "stale discovery may preserve an existing routing choice but cannot authorize a new model"
     );
     assert.match(
         providersSection,
-        /`declared` with the documentation as their source[\s\S]*Declared, not discovered[\s\S]*no account observation timestamps[\s\S]*exact ID to the ACP executor using `--model`/u,
-        "Copilot declarations preserve their evidence and select the actual ACP model"
+        /`models\.list` for the signed-in account[\s\S]*exact ID to the ACP executor using `--model`/u,
+        "Copilot models come from the signed-in account and select the actual ACP model"
     );
     assert.match(
         target,

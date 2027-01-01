@@ -2069,16 +2069,16 @@ test("operator model PATCH validates, persists, audits, and rolls back on persis
     }
 });
 
-test("Copilot declared models support assignment and independent enablement for shared IDs", async () => {
+test("Copilot's listed models support assignment and independent enablement for shared IDs", async () => {
     const saved = saveEnvironment();
     const savedPolicy = ROUTING_POLICY.runtimeState();
     const priorDiscovery = ROUTING_POLICY.discoveredModels();
+    const model = "gpt-5.3-codex";
     const service = new ProviderModelDiscoveryService({
         providerIds: () => ["copilot"],
-        adapters: {}
+        adapters: { copilot: { source: "fixture Copilot listing", exhaustive: true, discover: async () => [{ id: model, displayName: null }] } }
     });
     const providers = ["codex", "copilot"];
-    const model = "gpt-5.3-codex";
     const codexModels = [model, "gpt-codex-only-fixture"].map((id) => ({
         id,
         displayName: "Codex fixture model",
@@ -2099,6 +2099,7 @@ test("Copilot declared models support assignment and independent enablement for 
     try {
         configure();
         ROUTING_POLICY.setDiscoveredProviderModels("codex", codexModels);
+        await service.refresh();
         setControlApiProviderModelDiscoverySource(() => {
             const snapshot = service.snapshot();
             const evidence = {
@@ -2120,7 +2121,7 @@ test("Copilot declared models support assignment and independent enablement for 
         });
         const catalog = await readControlApiProviderCatalogSnapshot();
         const { providers: reported } = controlApiProviderModelsResponseSchema.parse(catalog.models);
-        assert.equal(reported[0]?.discovery.status, "declared");
+        assert.equal(reported[0]?.discovery.status, "observed");
 
         const unlisted = await callProviderRoleOperation("copilot", "subagent", {
             actor: "operator-a",

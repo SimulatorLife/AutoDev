@@ -1679,7 +1679,7 @@ test("the Incur recovery operation and CLI xacpx list expose actionable recovery
             taskId: "task-diag",
             role: "explorer",
             provider: "copilot",
-            model: "copilot",
+            model: "auto",
             transport: "acp"
         }
     );

@@ -16,7 +16,7 @@ const MODEL_ID = "sonnet";
 const PROVIDERS_TAB_URL = "/providers?tab=providers";
 const PROVIDER_DETAIL_URL_PATTERN = /\/providers\/[A-Za-z0-9._-]+$/u;
 
-test("Providers distinguishes observed, stale, declared, and unsupported models", async ({ page }) => {
+test("Providers distinguishes observed, stale, and unsupported models", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.addInitScript(() => {
         localStorage.removeItem("autodev.console.sidebar.collapsed");
@@ -27,14 +27,6 @@ test("Providers distinguishes observed, stale, declared, and unsupported models"
     await expect(page.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
     await expect(page.locator(`[data-provider-discovery="${CLAUDE_PROVIDER_ID}"]`)).toContainText("Listed · 2 models");
     await expect(page.locator('[data-provider-discovery="codex"]')).toContainText("Stale · 1 last-known models");
-    const copilot = page.locator('[data-provider-discovery="copilot"]');
-    await expect(copilot).toHaveAttribute("data-discovery-status", "declared");
-    await expect(copilot.getByRole("link", { name: "Declared, not discovered" })).toHaveAttribute(
-        "href",
-        "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#supported-models"
-    );
-    const copilotModel = page.getByRole("row").filter({ hasText: "gpt-5.3-codex" });
-    await expect(copilotModel).toContainText("Declared, not discovered");
     await expect(page.locator(`[data-unsupported-model="${UNSUPPORTED_MODEL_ID}"]`)).toBeVisible();
     await expect(page.getByRole("link", { name: `Open model ${UNSUPPORTED_MODEL_ID}` })).toHaveCount(0);
     expect(await doesDocumentFitViewport(page)).toBe(true);
@@ -48,10 +40,6 @@ test("Providers distinguishes observed, stale, declared, and unsupported models"
         .evaluateAll((options) => options.map((option) => (option as HTMLOptionElement).value));
     expect(currentOptions).toEqual(["", "sonnet"]);
     expect(currentOptions).not.toContain(UNSUPPORTED_MODEL_ID);
-
-    const declaredModel = page.locator('[data-select="role-model-copilot-orchestrator"]');
-    await expect(declaredModel).toBeEnabled();
-    await expect(declaredModel.locator('option[value="gpt-5.3-codex"]')).toHaveText("gpt-5.3-codex — Declared, not discovered");
 
     const staleModel = page.locator('[data-select="role-model-codex-orchestrator"]');
     await expect(staleModel).toBeDisabled();

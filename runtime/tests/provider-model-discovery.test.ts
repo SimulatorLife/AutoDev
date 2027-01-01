@@ -7,6 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { parse } from "yaml";
 
+import { discoverCopilotModels } from "../src/providers/copilot-models.ts";
 import {
     createAntigravityModelDiscoveryAdapters,
     didRestoreProviderModelDiscoveryPersistence,
@@ -1380,68 +1381,102 @@ test("an invalid persisted model snapshot is discarded and remains unavailable",
     ROUTING_POLICY.setDiscoveredProviderModels("antigravity-gemini", previousDiscovered);
 });
 
-test("Copilot declares documented models without probing or persisting a listing", async () => {
-    const previousPersistence = providerModelDiscoveryPersistenceSnapshot();
-    const previousDiscovered = ROUTING_POLICY.discoveredModels()
-        .filter((model) => model.provider === "copilot")
-        .map(({ id, displayName, routeability }) => ({
-            id,
-            displayName,
-            routeability
-        }));
-    assert.equal(
-        didRestoreProviderModelDiscoveryPersistence({
-            schema: "autodev-provider-model-discovery-state-v1",
-            providers: [
-                {
-                    provider: "copilot",
-                    source: "Copilot bridge GET /v1/models",
-                    observedAt: "2026-10-14T12:00:00.000Z",
-                    lastAttemptAt: "2026-10-14T12:00:00.000Z",
-                    reason: null,
-                    models: [{ id: "copilot", displayName: null }]
-                }
-            ]
-        }),
-        true
+/**
+A Copilot CLI in server mode: it answers framed JSON-RPC and records what it
+was asked. Each answer arrives in two pieces, as a pipe may deliver it.
+*/
+function fakeCopilot(answers: Record<string, unknown>): {
+    readonly env: NodeJS.ProcessEnv;
+    readonly observed: () => unknown;
+    readonly cleanup: () => void;
+} {
+    const directory = mkdtempSync(join(tmpdir(), "autodev-copilot-discovery-test-"));
+    const program = join(directory, "fake-copilot.mjs");
+    const observedFile = join(directory, "observed.json");
+    writeFileSync(
+        program,
+        String.raw`#!/usr/bin/env node
+import { writeFileSync } from "node:fs";
+const answers = ${JSON.stringify(answers)};
+const observed = { args: process.argv.slice(2), methods: [], leaked: "AUTODEV_CONTROL_API_TOKEN" in process.env };
+let pending = "";
+process.stdin.on("data", (chunk) => {
+    pending += chunk;
+    for (;;) {
+        const end = pending.indexOf("\r\n\r\n");
+        if (end === -1) return;
+        const length = Number(/Content-Length: (\d+)/.exec(pending.slice(0, end))[1]);
+        if (pending.length < end + 4 + length) return;
+        const message = JSON.parse(pending.slice(end + 4, end + 4 + length));
+        pending = pending.slice(end + 4 + length);
+        observed.methods.push(message.method);
+        writeFileSync(${JSON.stringify(observedFile)}, JSON.stringify(observed));
+        const answer = answers[message.method];
+        if (answer === undefined) continue;
+        const body = JSON.stringify({ jsonrpc: "2.0", id: message.id, ...answer });
+        const framed = "Content-Length: " + Buffer.byteLength(body) + "\r\n\r\n" + body;
+        process.stdout.write(framed.slice(0, 30));
+        setTimeout(() => process.stdout.write(framed.slice(30)), 10);
+    }
+});
+process.stdin.on("end", () => process.exit(0));
+`,
+        { mode: 0o755 }
     );
-    const service = new ProviderModelDiscoveryService({
-        providerIds: () => ["copilot"],
-        adapters: {
-            copilot: {
-                source: "unexpected listing",
-                discover: async () => assert.fail("Copilot declaration must not probe")
+    return {
+        env: { HOME: directory, COPILOT_BIN: program, PATH: "/usr/bin:/bin", AUTODEV_CONTROL_API_TOKEN: "token-must-not-leak" },
+        observed: () => JSON.parse(readFileSync(observedFile, "utf8")),
+        cleanup: () => rmSync(directory, { recursive: true, force: true })
+    };
+}
+
+const COPILOT_SIGNED_IN = { "auth.getStatus": { result: { isAuthenticated: true, login: "private-login" } } };
+
+test("Copilot discovery lists the account's own models without opening a session", async (t) => {
+    const cli = fakeCopilot({
+        ...COPILOT_SIGNED_IN,
+        "models.list": {
+            result: {
+                models: [
+                    { id: "auto", name: "Auto" },
+                    { id: "gpt-6-luna", policy: { state: "enabled" } },
+                    { id: "claude-opus-5.5", name: "Opus", policy: { state: "disabled" } }
+                ]
             }
         }
     });
+    t.after(cli.cleanup);
+    assert.deepEqual(await discoverCopilotModels(cli.env), [
+        { id: "auto", displayName: "Auto" },
+        { id: "gpt-6-luna", displayName: null }
+    ]);
+    assert.deepEqual(cli.observed(), {
+        args: ["--headless", "--stdio", "--no-auto-update"],
+        methods: ["auth.getStatus", "models.list"],
+        leaked: false
+    });
+});
 
-    try {
-        const discovery = service.snapshot().providers[0]?.discovery;
-        assert.ok(discovery?.status === "declared");
-        assert.match(discovery.source, /^https:\/\/docs\.github\.com\/.*#supported-models$/u);
-        assert.deepEqual(new Set(Object.keys(discovery)), new Set(["models", "source", "status"]));
-        assert.ok(discovery.models.some(({ id, routeability }) => id === "gpt-5.3-codex" && routeability.status === "supported"));
-        assert.equal(ROUTING_POLICY.isModelAvailableForProvider("copilot", "gpt-5.3-codex"), true);
-        assert.equal(ROUTING_POLICY.isModelAvailableForProvider("copilot", "gpt-not-declared"), false);
-        await service.refresh();
-        assert.deepEqual(await service.refreshProvider("copilot"), discovery);
-        assert.equal(
-            (
-                providerModelDiscoveryPersistenceSnapshot() as {
-                    providers: Array<{ provider: string }>;
-                }
-            ).providers.some(({ provider }) => provider === "copilot"),
-            false
-        );
-        assert.equal(
-            ROUTING_POLICY.discoveredModels().some((model) => model.provider === "copilot" && model.id === "copilot"),
-            false
-        );
-    } finally {
-        service.stop();
-        didRestoreProviderModelDiscoveryPersistence(previousPersistence);
-        ROUTING_POLICY.setDiscoveredProviderModels("copilot", previousDiscovered);
-    }
+test("Copilot discovery tells a signed-out account from a failed listing and repeats none of the CLI's text", async (t) => {
+    const signedOut = fakeCopilot({ "auth.getStatus": { result: { isAuthenticated: false } } });
+    t.after(signedOut.cleanup);
+    assert.equal(await discoverCopilotModels(signedOut.env), "signed_out");
+
+    const refusing = fakeCopilot({ ...COPILOT_SIGNED_IN, "models.list": { error: { code: -32_603, message: "private-login has no plan" } } });
+    t.after(refusing.cleanup);
+    await assert.rejects(discoverCopilotModels(refusing.env), { message: "GitHub Copilot model discovery failed at models.list." });
+
+    const missing = join(tmpdir(), "no-such-copilot");
+    await assert.rejects(discoverCopilotModels({ ...refusing.env, COPILOT_BIN: missing }), /not installed/u);
+});
+
+test("Copilot discovery stops its CLI when the listing is cancelled", async (t) => {
+    const silent = fakeCopilot({});
+    t.after(silent.cleanup);
+    const cancellation = new AbortController();
+    const listing = discoverCopilotModels(silent.env, cancellation.signal);
+    setTimeout(() => cancellation.abort(new Error("stopped")), 200);
+    await assert.rejects(listing, { message: "stopped" });
 });
 
 test("a bridge listing refused for a signed-out account is reported as a sign-in", async () => {

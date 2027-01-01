@@ -180,12 +180,14 @@ policy.
 v72: a scoped task's metrics carry the `investigation` counts of the full
 session report: files read, searches and code-context calls before the first
 edit.
+v73: provider model discovery no longer has a `declared` status; every listing
+comes from the provider's own account.
 */
 export const CONTROL_API_CONTRACT_OPERATION_NAME = "get-control-api-contract";
 
 export const CONTROL_API_CONTRACT = {
     schema: "autodev-control-api-contract-v1",
-    version: 72
+    version: 73
 } as const;
 
 export const controlApiContractResponseSchema = z

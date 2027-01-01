@@ -422,7 +422,7 @@ export function getAutoDevelopmentModels(): ModelCatalogEntry[] {
         // Copilot
         {
             provider: "copilot",
-            modelId: "copilot",
+            modelId: "auto",
             displayName: "GitHub Copilot",
             modelType: "chat",
             contextWindow: 128_000,

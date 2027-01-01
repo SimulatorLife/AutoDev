@@ -98,10 +98,9 @@ test("adapter-owned routeability accepts fresh new IDs and enforces transport/ca
     assert.equal(providerModelRouteability("lattice", "embeddings-gemma2-multimodal").status, "unsupported");
     assert.equal(providerModelRouteability("lattice", "text-embedding-v3").status, "unsupported");
 
-    // Copilot upstream limitation: only declared models or native default alias.
-    assert.equal(providerModelRouteability("copilot", "copilot").status, "supported");
-    assert.equal(providerModelRouteability("copilot", "gpt-6-luna").status, "supported");
-    assert.equal(providerModelRouteability("copilot", "undeclared-copilot-model").status, "unsupported");
+    // Which models a Copilot account has is its listing's fact, not a route rule.
+    assert.equal(providerModelRouteability("copilot", "auto").status, "supported");
+    assert.equal(providerModelRouteability("copilot", "model-listed-tomorrow").status, "supported");
 
     // OpenCLI transport prefix invariant.
     assert.equal(providerModelRouteability("opencli-chatgpt", "opencli-chatgpt-new-tier").status, "supported");
@@ -194,7 +193,7 @@ test("fresh exhaustive missing/retired IDs are rejected in selection AND shared 
         status: "stale"
     });
     policy.setDiscoveredProviderModels("copilot", [{ id: "gpt-6-luna", displayName: "GPT-6 Luna", routeability: { status: "supported" } }], {
-        status: "declared"
+        status: "observed"
     });
     assert.throws(
         () => policy.selectSessionCandidate("worker", { constraints: { model: "gpt-6-luna" } }),

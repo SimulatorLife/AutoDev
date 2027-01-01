@@ -44,7 +44,6 @@ import {
     parseModelApiSpec,
     resolveModelApiHost
 } from "@simulatorlife/autodev-runtime/shared/model-api-providers";
-import { COPILOT_DECLARED_MODEL_IDS } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 import { canProviderRouteModel, providerModelRouteability } from "@simulatorlife/autodev-runtime/shared/provider-model-routeability";
 import { isKeychainSecretName, resolveManagedSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
@@ -1705,22 +1704,7 @@ export class RoutingPolicy {
     }
 
     /**
-  Load the models Copilot publishes in its documentation. It offers no
-  listing to read, so nothing saves them: a worker's policy and the
-  ingress's admission policy both take them from here.
-  */
-    declareCopilotModels(): readonly ControlApiDiscoveredProviderModel[] {
-        const models = Array.from(COPILOT_DECLARED_MODEL_IDS, (id) => ({
-            id,
-            displayName: null,
-            routeability: this.modelRouteability("copilot", id)
-        }));
-        this.setDiscoveredProviderModels("copilot", models, { status: "declared" });
-        return models;
-    }
-
-    /**
-  Replace a provider's model snapshot, including published declarations.
+  Replace a provider's model snapshot.
   */
     setDiscoveredProviderModels(
         provider: unknown,
@@ -1733,7 +1717,7 @@ export class RoutingPolicy {
         this.discoveryStatus.set(key, effectiveStatus);
         // Only a fresh exhaustive listing proves a model is not offered; a
         // stale, restored or partial one never does.
-        if (exhaustive && (effectiveStatus === "observed" || effectiveStatus === "declared")) this.exhaustiveModelListings.add(key);
+        if (exhaustive && effectiveStatus === "observed") this.exhaustiveModelListings.add(key);
         else this.exhaustiveModelListings.delete(key);
         const discovered = new Map<string, DiscoveredProviderModel>();
         for (const model of models) {
@@ -1750,7 +1734,7 @@ export class RoutingPolicy {
     }
 
     /**
-  Freshly discovered (or declared), routeable, enabled models for automatic
+  Freshly discovered, routeable, enabled models for automatic
   selection when the operator has not set an explicit model preference.
   Stale or unavailable discovery returns an empty list so automatic allocation
   never silently guesses from an unconfirmed snapshot.
@@ -1758,7 +1742,7 @@ export class RoutingPolicy {
     automaticModelsForProvider(provider: string): string[] {
         const key = this.providerKey(provider);
         const status = this.discoveryStatus.get(key);
-        if (status !== "observed" && status !== "declared") return [];
+        if (status !== "observed") return [];
         const models = this.discoveredProviderModels.get(key);
         if (!models || models.size === 0) return [];
         return models

@@ -421,9 +421,7 @@ function assignmentTestPolicy(): RoutingPolicy {
         { id: CLAUDE_DEFAULT_TEST_MODEL, displayName: null, routeability: { status: "supported" } },
         { id: CLAUDE_SMART_TEST_MODEL, displayName: null, routeability: { status: "supported" } }
     ]);
-    policy.setDiscoveredProviderModels("copilot", [{ id: "copilot", displayName: null, routeability: { status: "supported" } }], {
-        status: "declared"
-    });
+    policy.setDiscoveredProviderModels("copilot", [{ id: "auto", displayName: null, routeability: { status: "supported" } }]);
     policy.setDiscoveredProviderModels("minimax", [{ id: MINIMAX_DEFAULT_TEST_MODEL, displayName: null, routeability: { status: "supported" } }]);
     policy.setDiscoveredProviderModels("opencli-gemini", [
         { id: "opencli-gemini-3.8-flash", displayName: null, routeability: { status: "supported" } }
@@ -538,7 +536,7 @@ test("the orchestrator scope admits only providers that can delegate, however th
     assert.equal(policy.providerRoleCapabilityReason("opencli-chatgpt", "orchestrator"), null);
     assert.equal(policy.providerRoleCapabilityExplanation("opencli-chatgpt", "orchestrator"), null);
 
-    policy.setProviderAssignment("copilot", "orchestrator", { priority: 3, model: "copilot" });
+    policy.setProviderAssignment("copilot", "orchestrator", { priority: 3, model: "auto" });
     const withCopilot = policy.orchestratorCandidates(seeded(1));
     assert.deepEqual(distinctProviders(withCopilot), ["claude", "copilot"]);
     policy.setProviderAssignment("opencli-chatgpt", "orchestrator", { priority: 3, model: "opencli-chatgpt-balanced" });

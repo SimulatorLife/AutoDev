@@ -9,8 +9,7 @@ import {
     CONTROL_API_PROVIDERS_OPERATION_NAME,
     CONTROL_API_PROVIDERS_SCHEMA_ID,
     type ControlApiModelRecord,
-    LOCAL_CONTROL_API_ACTOR,
-    providerModelDiscoverySchema
+    LOCAL_CONTROL_API_ACTOR
 } from "@simulatorlife/autodev-core";
 
 import {
@@ -228,28 +227,6 @@ test("provider discovery rejects malformed states and duplicate IDs as one inval
         if (result.kind === "invalid-response") {
             assert.equal(result.code, "autodev_control_api_invalid_provider_model_discovery_response");
         }
-    }
-});
-
-test("declared model evidence requires an HTTPS source and no account observation", () => {
-    const declaration = {
-        status: "declared",
-        source: "https://docs.github.com/example#models",
-        models: [
-            {
-                id: "gpt-5.3-codex",
-                displayName: null,
-                routeability: { status: "supported" }
-            }
-        ]
-    };
-    assert.deepEqual(providerModelDiscoverySchema.parse(declaration), declaration);
-    for (const invalid of [
-        { ...declaration, source: "javascript:alert(1)" },
-        { ...declaration, models: [] },
-        { ...declaration, observedAt: "2026-11-29T12:00:00.000Z" }
-    ]) {
-        assert.equal(providerModelDiscoverySchema.safeParse(invalid).success, false);
     }
 });
 

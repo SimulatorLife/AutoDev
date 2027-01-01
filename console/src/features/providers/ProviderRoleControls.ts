@@ -16,7 +16,6 @@ import { NOT_OBSERVED_LABEL, NOT_OBSERVED_VALUE } from "../../components/status/
 import { MONO_VALUE_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import { agentDetailHref } from "../../lib/routes.ts";
 import {
-    DECLARED_MODEL_LABEL,
     providerModelAvailability,
     providerModelChoices,
     type ProviderModelDiscoveryState,
@@ -94,12 +93,8 @@ export type SubagentModelLayout = "hierarchical" | "rows";
 type ModelChoice = { readonly id: string; readonly label: string };
 
 function availableModels(discovery: ProviderModelDiscoveryState, provider: string): readonly ModelChoice[] {
-    const isDeclared = providerModelDiscoveryView(discovery, provider).status === "declared";
     return providerModelChoices(discovery, provider)
-        .map(({ id }) => ({
-            id,
-            label: isDeclared ? `${id} — ${DECLARED_MODEL_LABEL}` : id
-        }))
+        .map(({ id }) => ({ id, label: id }))
         .sort((left, right) => MODEL_COLLATOR.compare(left.id, right.id));
 }
 
@@ -121,9 +116,6 @@ function preservedModelLabel(discovery: ProviderModelDiscoveryState, provider: s
         case "not-observed": {
             return `${model} — provider availability unknown`;
         }
-        case "declared": {
-            return `${model} — ${DECLARED_MODEL_LABEL}`;
-        }
         case "observed": {
             return model;
         }
@@ -134,7 +126,6 @@ function preservedModelLabel(discovery: ProviderModelDiscoveryState, provider: s
 function modelDiscoveryDisabledReason(discovery: ProviderModelDiscoveryState, provider: string): string | null {
     const state = providerModelDiscoveryView(discovery, provider);
     switch (state.status) {
-        case "declared":
         case "observed": {
             return null;
         }

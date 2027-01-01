@@ -1,7 +1,7 @@
 /**
 Runtime-owned, off-hot-path discovery of provider model capabilities.
 */
-import { type ChildProcess, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -25,13 +25,11 @@ import { reconcileMcodeModelApiModels } from "@simulatorlife/autodev-runtime/pla
 import { findAcpExecutor, MCODE_MANAGED_REGION, mcodeManagedProfileDirectory } from "@simulatorlife/autodev-runtime/shared/acp-executors";
 import { autodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { resolveAgyBinary } from "@simulatorlife/autodev-runtime/shared/executables";
-import { managedToolchainPath } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
 import { parseMcodeModelValue } from "@simulatorlife/autodev-runtime/shared/mcode-model-value";
 import { modelApiHostsFor } from "@simulatorlife/autodev-runtime/shared/model-api-providers";
 import { providerSignInRequiredMessage } from "@simulatorlife/autodev-runtime/shared/provider-http";
 import {
     antigravityPartitionForDiscoveredModel,
-    COPILOT_MODEL_DECLARATION_SOURCE,
     OPENCLI_PROVIDERS,
     type OpencliProvider
 } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
@@ -47,6 +45,8 @@ import { readBoundedResponseText } from "../shared/bounded-response.ts";
 import { didSettleWithin } from "../shared/bounded-wait.ts";
 import { readClaudeOAuthToken } from "./claude-credential.ts";
 import { loadCodexAuth } from "./codex-auth.ts";
+import { discoverCopilotModels } from "./copilot-models.ts";
+import { listingProbeEnvironment, terminateProbe } from "./listing-probe.ts";
 import { resolveOpencliServiceEndpoint } from "./opencli-role.ts";
 import { ProviderRefreshLoop } from "./provider-refresh-loop.ts";
 
@@ -429,11 +429,8 @@ function parseOpenAiModelList(payload: unknown, label: string): readonly Provide
     });
 }
 
-const MCODE_HOST_ENVIRONMENT_KEYS = ["HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TERM"] as const;
 const MCODE_AUTH_ERROR_PATTERN = /\b(?:authentication required|sign[ -]?in required|login required)\b/iu;
-const MCODE_GRACEFUL_EXIT_MS = 250;
-const MCODE_SIGTERM_GRACE_MS = 500;
-// Longer than ending one MiniMax probe takes in the worst case.
+// Longer than ending one CLI probe takes in the worst case.
 const DISCOVERY_SETTLE_MS = 2000;
 
 /**
@@ -469,73 +466,13 @@ export function parseMcodeAdvertisedModels(configOptions: readonly SessionConfig
 function mcodeDiscoveryEnvironment(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     const home = environment.HOME?.trim() || homedir();
     const autodevHomeDirectory = autodevHome(environment, home);
-    const sanitized: NodeJS.ProcessEnv = {};
-    for (const key of MCODE_HOST_ENVIRONMENT_KEYS) {
-        const value = environment[key];
-        if (typeof value === "string" && value.length > 0) sanitized[key] = value;
-    }
-    // The managed `mcode` entry point starts through `env node`, and a
-    // supervised Runtime's own PATH names no Node.
-    sanitized.PATH = managedToolchainPath(environment);
+    const sanitized = listingProbeEnvironment(environment);
     sanitized.AUTODEV_HOME = autodevHomeDirectory;
     sanitized.MINIMAX_DATA_DIR = mcodeManagedProfileDirectory(autodevHomeDirectory);
     sanitized.MAVIS_REGION = MCODE_MANAGED_REGION.native;
     const apiKey = resolveManagedSecret("MINIMAX_API_KEY", environment);
     if (apiKey) sanitized.MINIMAX_API_KEY = apiKey;
     return sanitized;
-}
-
-function signalProcessTree(child: ChildProcess, signal: NodeJS.Signals): void {
-    const pid = child.pid;
-    if (pid === undefined) return;
-    if (process.platform !== "win32") {
-        try {
-            process.kill(-pid, signal);
-            return;
-        } catch {
-            // Fall back to signalling the direct child if the process group already exited.
-        }
-    }
-    try {
-        child.kill(signal);
-    } catch {
-        // Process already exited.
-    }
-}
-
-async function didChildExitWithin(child: ChildProcess, timeoutMs: number): Promise<boolean> {
-    if (child.exitCode !== null || child.signalCode !== null || child.pid === undefined) return true;
-    let onExit: (() => void) | undefined;
-    const exitPromise = new Promise<boolean>((resolve) => {
-        onExit = () => resolve(true);
-        child.once("exit", onExit);
-    });
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeoutPromise = new Promise<boolean>((resolve) => {
-        timer = setTimeout(() => resolve(false), timeoutMs);
-        timer.unref();
-    });
-    try {
-        return await Promise.race([exitPromise, timeoutPromise]);
-    } finally {
-        if (onExit !== undefined) child.off("exit", onExit);
-        if (timer !== undefined) clearTimeout(timer);
-    }
-}
-
-async function terminateProcessTree(child: ChildProcess): Promise<void> {
-    try {
-        child.stdin?.end();
-    } catch {
-        // Best-effort EOF on stdin.
-    }
-    if (await didChildExitWithin(child, MCODE_GRACEFUL_EXIT_MS)) return;
-    signalProcessTree(child, "SIGTERM");
-    if (await didChildExitWithin(child, MCODE_SIGTERM_GRACE_MS)) return;
-    signalProcessTree(child, "SIGKILL");
-    if (!(await didChildExitWithin(child, MCODE_SIGTERM_GRACE_MS))) {
-        throw new Error("MiniMax Code ACP model-discovery process did not exit after termination.");
-    }
 }
 
 /**
@@ -631,7 +568,7 @@ export async function discoverMiniMaxModels(
         throw new Error(`MiniMax Code ACP closed its connection at ${stage}, before advertising its model catalog.`, { cause: error });
     } finally {
         try {
-            await terminateProcessTree(child);
+            await terminateProbe(child, "MiniMax Code ACP");
         } finally {
             rmSync(probeCwd, { recursive: true, force: true });
         }
@@ -1024,6 +961,18 @@ function codexModelAdapter(fetchImpl: typeof fetch = fetch): ProviderModelDiscov
     };
 }
 
+function copilotModelAdapter(environment: NodeJS.ProcessEnv = process.env): ProviderModelDiscoveryAdapter {
+    return {
+        source: "copilot models.list",
+        exhaustive: true,
+        async discover(signal) {
+            const listing = await discoverCopilotModels(environment, signal);
+            if (listing === "signed_out") throw new ProviderSignInRequiredError("GitHub Copilot requires sign-in (run copilot login).");
+            return listing;
+        }
+    };
+}
+
 function defaultAdapters(): Readonly<Record<string, ProviderModelDiscoveryAdapter>> {
     return {
         ...createAntigravityModelDiscoveryAdapters(),
@@ -1031,6 +980,7 @@ function defaultAdapters(): Readonly<Record<string, ProviderModelDiscoveryAdapte
         ...Object.fromEntries(ROUTES.filter((route) => route.modelApi).map((route) => [route.provider, modelApiModelAdapter(route)])),
         codex: codexModelAdapter(),
         claude: claudeModelAdapter(),
+        copilot: copilotModelAdapter(),
         ...Object.fromEntries(OPENCLI_PROVIDERS.map((provider) => [provider, bridgeModelAdapter(opencliModelSource(provider))]))
     };
 }
@@ -1068,19 +1018,10 @@ export class ProviderModelDiscoveryService {
     }
 
     /**
-  Begin from each provider's declaration or last saved listing.
+  Begin from each provider's last saved listing.
   */
     private restoreStates(): void {
         for (const provider of this.providerIds()) {
-            if (provider === "copilot") {
-                persistedProviderModels.delete(provider);
-                this.states.set(provider, {
-                    status: "declared",
-                    source: COPILOT_MODEL_DECLARATION_SOURCE,
-                    models: [...ROUTING_POLICY.declareCopilotModels()]
-                });
-                continue;
-            }
             const adapter = this.adapters[provider];
             if (!adapter) {
                 persistedProviderModels.delete(provider);
@@ -1179,8 +1120,8 @@ export class ProviderModelDiscoveryService {
         await Promise.all(
             providers.map(async (provider) => {
                 const adapter = this.adapters[provider];
+                if (!adapter) return;
                 const previous = this.states.get(provider);
-                if (!adapter || previous?.status === "declared") return;
                 const attemptedAt = this.now().toISOString();
                 try {
                     const discovered = await adapter.discover(signal, { isOperatorRequested });
@@ -1343,14 +1284,11 @@ export class ProviderModelDiscoveryService {
 
     /**
   Re-read one provider's listing now, as an operator's provider check does,
-  and return its discovery state afterwards. A declaration needs no probe.
-  A provider with no listing or declaration returns null.
+  and return its discovery state afterwards. A provider with no listing
+  returns null.
   */
     async refreshProvider(provider: string): Promise<ControlApiProviderModelDiscovery | null> {
-        if (this.refreshLoop.isStopped) return null;
-        const state = this.states.get(provider);
-        if (state?.status === "declared") return state;
-        if (!Object.hasOwn(this.adapters, provider)) return null;
+        if (this.refreshLoop.isStopped || !Object.hasOwn(this.adapters, provider)) return null;
         await this.refreshProviders(AbortSignal.any([this.cancellation.signal, AbortSignal.timeout(ANTIGRAVITY_CLI_TIMEOUT_MS)]), [provider], true);
         return this.states.get(provider) ?? null;
     }

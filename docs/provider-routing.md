@@ -40,7 +40,7 @@ The root-only request has no `parentSessionId` and does not accept the delegated
 
 ### Copilot model assignments
 
-The Runtime ships the named IDs in the [GitHub Copilot CLI command reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#supported-models). The Providers and Models views identify them as **Declared, not discovered**. Account and organization policy can still affect whether the CLI accepts a model. A named assignment passes its exact ID to `copilot --acp --stdio --model <id>`. An Auto assignment uses the provider default. Copilot model enablement is independent of other providers that serve the same ID.
+The Runtime reads the signed-in account's models from the Copilot CLI's server mode (`copilot --headless --stdio`, JSON-RPC `models.list`), which opens no session and sends no prompt. What an account may use depends on its plan and its organization's policy: a listed model the policy disables is left out, and some accounts list only `auto`, which lets Copilot choose. The listing is exhaustive, so a model it omits is refused before launch. Every turn passes its exact ID to `copilot --acp --stdio --model <id>`. When the CLI refuses a model, only that model is held, not the provider. Copilot model enablement is independent of other providers that serve the same ID.
 
 ### Model-API providers (Lattice)
 

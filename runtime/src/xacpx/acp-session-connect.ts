@@ -22,7 +22,6 @@ import type { AcpProviderLaunchSpec } from "@simulatorlife/autodev-runtime/acp/p
 import type { ManagedExecutorBinding } from "@simulatorlife/autodev-runtime/router/routing";
 import { recordXacpxStartupAttempt } from "@simulatorlife/autodev-runtime/router/telemetry";
 import { mcodeVariantEffort, parseMcodeModelValue, selectMcodeModelValue } from "@simulatorlife/autodev-runtime/shared/mcode-model-value";
-import { COPILOT_DEFAULT_MODEL } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 
 import { didSettleWithin, rejectAfter } from "../shared/bounded-wait.ts";
 import { errorMessage } from "../shared/error-message.ts";
@@ -516,10 +515,7 @@ async function confirmAcpSessionAllocation(
     const initialEffortOption = findAcpEffortOption(options);
     const { desiredModel, desiredEffort } = resolveAllocatedModelAndEffort(launch, initialModelOption, initialEffortOption, isRequireModelOption);
 
-    const shouldCheckModel =
-        isClaude ||
-        isRequireModelOption ||
-        (initialModelOption?.type === "select" && (launch.provider !== "copilot" || launch.model !== COPILOT_DEFAULT_MODEL));
+    const shouldCheckModel = isClaude || isRequireModelOption || initialModelOption?.type === "select";
     if (shouldCheckModel) {
         options = await applyAcpConfigOption(
             connection,

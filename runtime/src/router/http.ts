@@ -796,7 +796,7 @@ function providerCheckVerdict(
         failureClass: null,
         models: listing,
         detail:
-            listing === null || listing.status === "declared"
+            listing === null
                 ? "The provider answered its live probe."
                 : listing.status === "observed"
                   ? `The provider answered its live probe and listed ${listing.models.length} model(s).`

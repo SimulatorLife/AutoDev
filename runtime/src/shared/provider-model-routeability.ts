@@ -7,8 +7,6 @@ import { type AntigravityProvider, type ControlApiDiscoveredProviderModel, isRec
 import { providerCatalogModels } from "./model-catalog.ts";
 import {
     ANTIGRAVITY_GEMINI_MODEL_PATTERN,
-    COPILOT_DECLARED_MODEL_IDS,
-    COPILOT_DEFAULT_MODEL,
     isEmbeddingModel,
     OPENCLI_PROVIDER_SITES,
     opencliModel,
@@ -53,8 +51,6 @@ capability invariants live here:
 - Shared Antigravity partition (`antigravity-gemini` vs `antigravity-claude-gpt`)
 - Embedding model exclusions (embeddings cannot serve chat)
 - Models whose catalogued context window cannot hold an agent's instructions
-- Copilot declared model set (upstream limitation: Copilot CLI exposes no
-  machine-readable model listing)
 - OpenCLI shared-bridge site prefixes (`opencli-chatgpt-*`, `opencli-gemini-*`)
 */
 export function providerModelRouteability(provider: string, modelId: string): ControlApiDiscoveredProviderModel["routeability"] {
@@ -78,17 +74,6 @@ export function providerModelRouteability(provider: string, modelId: string): Co
     }
     if (normalizedProvider === "antigravity-gemini" || normalizedProvider === "antigravity-claude-gpt") {
         return antigravityRouteability(normalizedProvider, trimmedModel);
-    }
-    if (normalizedProvider === "copilot") {
-        // Upstream limitation: GitHub Copilot CLI does not expose a
-        // machine-readable model listing, so routeability is bounded to the
-        // documented --model declaration plus the native default alias.
-        return trimmedModel === COPILOT_DEFAULT_MODEL || COPILOT_DECLARED_MODEL_IDS.has(trimmedModel)
-            ? { status: "supported" }
-            : {
-                  status: "unsupported",
-                  reason: "Copilot CLI exposes no model listing; only declared Copilot models or the default alias are routable."
-              };
     }
     if (Object.hasOwn(OPENCLI_PROVIDER_SITES, normalizedProvider)) {
         return opencliModel(trimmedModel)?.provider === normalizedProvider

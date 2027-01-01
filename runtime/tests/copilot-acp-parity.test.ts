@@ -8,7 +8,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { AGENT_METHODS, AgentApp, CLIENT_METHODS, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
+import { AGENT_METHODS, AgentApp, CLIENT_METHODS, PROTOCOL_VERSION, RequestError } from "@agentclientprotocol/sdk";
 
 import { buildAcpProviderLaunchSpec } from "../src/acp/provider-profiles.ts";
 import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
@@ -20,6 +20,7 @@ import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { roleContract } from "../src/shared/execution-contract.ts";
 import { readLocalAdmission } from "../src/shared/local-admission.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
+import { classifyAcpError } from "../src/xacpx/acp-errors.ts";
 import { createAcpRoleClient } from "../src/xacpx/acp-permissions.ts";
 import { didHandleAcpRoute } from "../src/xacpx/http.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
@@ -144,7 +145,7 @@ test("Copilot ACP launch specs enforce canonical role MCP grants, isolation flag
     }
 });
 
-test("Copilot uses its native default and refuses undeclared model arguments", () => {
+test("Copilot is started on exactly the allocated model", () => {
     const options = {
         provider: "copilot",
         role: "worker",
@@ -153,9 +154,19 @@ test("Copilot uses its native default and refuses undeclared model arguments", (
         sessionId: "copilot-model-args"
     } as const;
 
-    const spec = buildAcpProviderLaunchSpec({ ...options, model: "copilot" });
-    assert.equal(spec.args.includes("--model"), false);
-    assert.throws(() => buildAcpProviderLaunchSpec({ ...options, model: "gpt-undeclared" }), /outside the documented declaration/u);
+    for (const model of ["auto", "gpt-listed-later"]) {
+        const { args } = buildAcpProviderLaunchSpec({ ...options, model });
+        assert.equal(args[args.indexOf("--model") + 1], model);
+    }
+});
+
+test("a model the Copilot account does not have is that model's fault, not the provider's", () => {
+    const refusal = new RequestError(
+        -32_603,
+        'Request session.create failed with message: session construction failed: Model "claude-haiku-4.5" is not available.'
+    );
+    assert.equal(classifyAcpError("copilot", refusal)?.failureClass, "invalid_model");
+    assert.equal(classifyAcpError("copilot", new RequestError(-32_603, "Request session.create failed with message: fetch failed")), null);
 });
 
 test("ACP permission boundary enforces exclusive XACPX delegation and role contracts uniformly", async () => {

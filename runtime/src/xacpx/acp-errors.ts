@@ -22,6 +22,7 @@ import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-messag
 import { classifyCliLimit, LIMIT_SOURCE_REPORTED, type ProviderLimit } from "@simulatorlife/autodev-runtime/shared/provider-limits";
 
 import type { OpencliRoleTaskSpec } from "../providers/opencli-role.ts";
+import { normalizeResetsAt } from "../shared/provider-reset-headers.ts";
 import type { ProviderPhaseTiming } from "../telemetry/provider-phases.ts";
 import type { AcpCompactionCollector, AcpCompactionObservation } from "./compaction.ts";
 import { ExecutorCleanupFailure } from "./executor-supervisor.ts";
@@ -501,6 +502,41 @@ export function acpErrorDetail(error: unknown): string {
     return errorMessage(error);
 }
 
+/**
+Claude usage windows that hold one model family while the account's other
+models still serve.
+*/
+const CLAUDE_MODEL_LIMIT_TYPES: ReadonlySet<string> = new Set(["seven_day_opus", "seven_day_sonnet"]);
+
+/**
+The account limit that ended a Claude turn, from the data the adapter attaches
+to the error: the window the account used up and when it opens again. The text
+beside it is a sentence for a person, whose wording and time format change.
+*/
+function classifyClaudeTurnLimit(error: RequestError): AcpTurnFailure | null {
+    if (!isRecord(error.data) || error.data.errorKind !== "rate_limit") return null;
+    const detail = acpErrorDetail(error);
+    const window = error.data.rateLimit;
+    // Without a refused window the request met a short rate limit.
+    if (!isRecord(window) || window.status !== "rejected") {
+        return new AcpTurnFailure(
+            detail,
+            { limitClass: "throttled", limitType: "rate", resetsAt: null, source: LIMIT_SOURCE_REPORTED },
+            "",
+            "throttled"
+        );
+    }
+    const limitType = typeof window.rateLimitType === "string" ? window.rateLimitType : null;
+    if (limitType !== null && CLAUDE_MODEL_LIMIT_TYPES.has(limitType)) return new AcpTurnFailure(detail, null, "", "model_unavailable");
+    const limitClass = limitType === "five_hour" ? "session_limit" : "quota_exhausted";
+    return new AcpTurnFailure(
+        detail,
+        { limitClass, limitType, resetsAt: normalizeResetsAt(window.resetsAt), source: LIMIT_SOURCE_REPORTED },
+        "",
+        limitClass
+    );
+}
+
 export function classifyAcpError(executor: string, error: unknown, routedProvider?: string): AcpTurnFailure | null {
     if (error instanceof AcpTurnFailure) return error;
     if (
@@ -521,6 +557,8 @@ export function classifyAcpError(executor: string, error: unknown, routedProvide
     }
     if (error instanceof RequestError && error.code === RequestError.authRequired().code)
         return new AcpTurnFailure(error.message, null, "", SIGN_IN_REQUIRED_FAILURE_CLASS);
+    const claudeLimit = executor === "claude" && error instanceof RequestError ? classifyClaudeTurnLimit(error) : null;
+    if (claudeLimit) return claudeLimit;
     const detail = acpErrorDetail(error);
     // An error is the diagnostic alone, so its body may span lines. In an
     // answer's text only a whole single line is one.
@@ -650,12 +688,23 @@ function classifyAntigravityDiagnostic(text: string): AcpTurnFailure | null {
 }
 
 /**
+The Copilot CLI refuses to open a session on a model the account does not
+have. Only that model is at fault; the account's others still serve.
+*/
+const COPILOT_MODEL_REFUSAL = /\bModel "[^"]+" is not available\b/u;
+
+function classifyCopilotDiagnostic(text: string): AcpTurnFailure | null {
+    return COPILOT_MODEL_REFUSAL.test(text) ? new AcpTurnFailure(text, null, "", "invalid_model") : null;
+}
+
+/**
 Provider-specific recognition of complete, fixed provider diagnostics.
 */
 const PROVIDER_DIAGNOSTIC_CLASSIFIERS: Readonly<Partial<Record<AcpProviderId, (text: string, routedProvider?: string) => AcpTurnFailure | null>>> = {
     codex: classifyCodexDiagnostic,
     mcode: classifyMcodeDiagnostic,
-    antigravity: classifyAntigravityDiagnostic
+    antigravity: classifyAntigravityDiagnostic,
+    copilot: classifyCopilotDiagnostic
 };
 
 function classifyAcpDiagnostic(executor: string, outputText: string, routedProvider?: string): AcpTurnFailure | null {

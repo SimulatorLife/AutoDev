@@ -170,7 +170,7 @@ test("provider model discovery status is projected from the canonical schema", (
     // The status type is extracted from the discriminated union of
     // ControlApiProviderModelDiscovery. This test ensures that the extracted
     // type remains in sync with the schema and prevents silent changes.
-    type ProviderDiscoveryStatusCheck = AreMutuallyAssignable<ProviderModelDiscoveryStatus, "observed" | "declared" | "stale" | "unavailable">;
+    type ProviderDiscoveryStatusCheck = AreMutuallyAssignable<ProviderModelDiscoveryStatus, "observed" | "stale" | "unavailable">;
     const statusCheck: ProviderDiscoveryStatusCheck = true;
     assert.equal(statusCheck, true);
 });

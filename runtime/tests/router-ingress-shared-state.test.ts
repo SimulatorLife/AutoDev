@@ -1543,40 +1543,6 @@ test("workers reject shared-state ingress missing any required RPC capability ev
     }
 });
 
-test("the ingress admits Copilot on its declared models, which no listing saves", async () => {
-    const directory = await mkdtemp(path.join(tmpdir(), "autodev-copilot-admission-"));
-    const turns = managedTurnFixture();
-    const socketPath = path.join(directory, "state.sock");
-    const server = new SharedRouterStateServer({
-        socketPath,
-        stateFile: () => path.join(directory, "state.json"),
-        isActiveGeneration: () => true
-    });
-    const client = new SharedRouterStateClient({ socketPath, generationId: "a", onSync: () => {} });
-    try {
-        await seedMatureNativeEvidence(path.join(directory, "state.json"));
-        await server.listen();
-        await client.connectAndSync();
-        const providers = Object.keys(loadRoutingConfig().config.providers);
-        await client.call("patch_routing_policy", {
-            routingPolicy: {
-                disabledProviders: providers.filter((provider) => provider !== "copilot"),
-                roleAssignments: { copilot: { subagent: { priority: 1, model: null } } }
-            }
-        });
-        const verdict = roleEligibilitySnapshotSchema.parse(await client.call("inspect_role_eligibility", { role: "explorer", sessionId: "parent" }));
-        const copilot = verdict.candidates.find((candidate) => candidate.provider === "copilot");
-        assert.deepEqual([copilot?.status, copilot?.reason], ["preferred", null]);
-        assert.ok(copilot?.model, "the verdict names the model it would run");
-        assert.deepEqual(await turns.reserve(client, "one", "one", "parent", "copilot", copilot.model), { reason: null });
-    } finally {
-        turns.close();
-        client.close();
-        await server.close();
-        await rm(directory, { recursive: true, force: true });
-    }
-});
-
 test("read-only role readiness observes quota cooldown and managed capacity across generations", async () => {
     const directory = await mkdtemp(path.join(tmpdir(), "autodev-role-readiness-"));
     const turns = managedTurnFixture();

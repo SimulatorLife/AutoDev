@@ -5036,8 +5036,10 @@ const server = createServer(async (request: IncomingMessage, response: ServerRes
                 {
                     provider: "copilot",
                     discovery: {
-                        status: "declared",
-                        source: "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#supported-models",
+                        status: "observed",
+                        source: "copilot models.list",
+                        observedAt: FIXTURE_TIMESTAMP,
+                        lastAttemptAt: FIXTURE_TIMESTAMP,
                         models: [
                             {
                                 id: "gpt-5.3-codex",
