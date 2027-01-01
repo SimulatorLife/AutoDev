@@ -35,6 +35,7 @@ import {
     type ManagedTurnLease,
     NO_EXCLUDED_CANDIDATES,
     providerAllocationLimitReason,
+    providerModelKey,
     type RoutingPolicy
 } from "@simulatorlife/autodev-runtime/router/routing";
 import { ROUTING_POLICY } from "@simulatorlife/autodev-runtime/router/routing-state";
@@ -297,6 +298,16 @@ function reportedTurnUsage(response: object): XacpxTurnUsage | null {
             ? { input: null, output: output === 0 ? null : output, cacheRead: null, cacheWrite: null }
             : { input, output, cacheRead, cacheWrite };
     return reported.input === null && reported.output === null && reported.cacheRead === null && reported.cacheWrite === null ? null : reported;
+}
+
+/**
+Report only typed admission denials; an unconfirmed reservation is not a denial or a launch.
+*/
+function describeProviderAdmissionFailure(candidate: string, error: unknown): { isDenied: boolean; summary: string } {
+    if (error instanceof ManagedTurnAdmissionDenied || error instanceof AllocationAttemptRejected) {
+        return { isDenied: true, summary: `Provider admission denied: ${candidate} (${error.reason})` };
+    }
+    return { isDenied: false, summary: `Provider admission unconfirmed: ${candidate}` };
 }
 
 /**
@@ -612,9 +623,9 @@ export class XacpxSessionManager {
             recordLaunch("rejected");
             throw error;
         }
-        // Every provider attempt is named in the task's timeline: which
-        // provider served the turn, and which one refused it and why.
-        this.reportTurnProgress(request.sessionId, `Provider attempt: ${plan.session.provider}/${plan.session.model}`);
+        // Candidate selection is not provider dispatch: only the shared authority can admit it.
+        const candidate = providerModelKey(plan.session.provider, plan.session.model);
+        this.reportTurnProgress(request.sessionId, `Checking provider admission: ${candidate}`);
         let lease: ManagedTurnLease;
         const markAdmitted = () => this.activeTurns.get(request.sessionId)?.onAdmission?.();
         try {
@@ -629,12 +640,14 @@ export class XacpxSessionManager {
         } catch (error) {
             // The capacity owner's own refusal reserved nothing. Any other
             // failure, such as a lost reply, may have left a reservation.
-            if (!(error instanceof ManagedTurnAdmissionDenied) && !(error instanceof AllocationAttemptRejected)) markAdmitted();
+            const failure = describeProviderAdmissionFailure(candidate, error);
+            if (!failure.isDenied) markAdmitted();
             if (isProvisional) this.clearPinnedSession(request.sessionId);
             recordLaunch("rejected", plan.session);
             // The turn never reached the site, so no conversation can present
             // the challenge this plan issued.
             withdrawUnpresentedRoleBinding(plan, environment);
+            this.reportTurnProgress(request.sessionId, failure.summary);
             throw managedTurnAllocationFailure(plan.session, error, isProvisional);
         }
         let isSettled = true;
@@ -971,7 +984,10 @@ export class XacpxSessionManager {
         lease: ManagedTurnLease
     ): Promise<SessionTurnResult> {
         recordLaunch("admitted", plan.session);
-        this.reportTurnProgress(request.sessionId, "Turn admitted; preparing executor");
+        this.reportTurnProgress(
+            request.sessionId,
+            `Turn admitted: ${providerModelKey(plan.session.provider, plan.session.model)}; preparing executor`
+        );
         const clientSurface = this.resolveClientSurface(plan.session.sessionId, plan.session.parentSessionId, request.clientSurface ?? null);
         const clientVersion = this.resolveClientVersion(plan.session.sessionId, plan.session.parentSessionId, request, clientSurface);
         const turn: TurnEventMetadata = {

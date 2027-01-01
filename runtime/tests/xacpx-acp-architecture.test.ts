@@ -4245,6 +4245,7 @@ test("a turn is admitted once an attempt holds or may hold capacity, never when 
             acpTransportFactory: () => Promise.reject(new Error("an unbound executor must never launch"))
         });
         let admissions = 0;
+        const progress: string[] = [];
         await assert.rejects(
             manager.executeTurn(
                 {
@@ -4256,7 +4257,9 @@ test("a turn is admitted once an attempt holds or may hold capacity, never when 
                 },
                 undefined,
                 undefined,
-                undefined,
+                ({ summary }) => {
+                    progress.push(summary);
+                },
                 () => {
                     admissions += 1;
                 }
@@ -4265,6 +4268,27 @@ test("a turn is admitted once an attempt holds or may hold capacity, never when 
         );
         assert.equal(remaining.length, 0, `${label}: every reply was used`);
         assert.equal(admissions, expected, label);
+        assert.equal(progress.filter((summary) => summary.startsWith("Checking provider admission:")).length, replies.length, label);
+        assert.equal(
+            progress.filter((summary) => summary.startsWith("Provider admission denied:") && summary.endsWith("(agent_limit_across_sessions)"))
+                .length,
+            replies.filter((reply) => reply === denied).length,
+            label
+        );
+        assert.equal(
+            progress.filter((summary) => summary.startsWith("Provider admission unconfirmed:")).length,
+            replies.filter((reply) => reply === lostReply).length,
+            label
+        );
+        assert.equal(
+            progress.filter((summary) => summary.startsWith("Turn admitted:")).length,
+            replies.filter((reply) => reply === granted).length,
+            label
+        );
+        assert.ok(
+            progress.every((summary) => !summary.includes("reserve_managed_turn")),
+            "raw infrastructure error text must not be published"
+        );
         await manager.closeAllSessions();
     }
 });
