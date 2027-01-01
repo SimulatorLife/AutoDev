@@ -301,8 +301,10 @@ function normalizeHostedCommandEntry(entry: z.infer<typeof persistedHostedComman
         throw new Error("Hosted command result expiry changed across persisted formats.");
     }
     const resultExpiresAt = entry.nativeResultExpiresAt ?? entry.resultExpiresAt;
-    const isResultUncertain = entry.settledResult !== undefined && isUncertainCommandResult(entry.toolName, entry.settledResult);
-    const isResultNotAdmitted = entry.settledResult !== undefined && isNoAdmissionResult(entry.settledResult, entry.toolName);
+    const hasResult = entry.settledResult !== undefined;
+    const isBoundResult = hasResult && terminalHostedResult(entry.settledResult, entry.toolName, entry.taskId) !== undefined;
+    const isResultUncertain = hasResult && (!isBoundResult || isUncertainCommandResult(entry.toolName, entry.settledResult));
+    const isResultNotAdmitted = isBoundResult && isNoAdmissionResult(entry.settledResult, entry.toolName);
     if (!isResultUncertain && entry.settledResult !== undefined && entry.uncertain === true) {
         throw new Error("Hosted command settlement uncertainty changed.");
     }
@@ -321,19 +323,28 @@ function normalizeHostedCommandEntry(entry: z.infer<typeof persistedHostedComman
     });
 }
 
-function cachedSettledResult(entry: DurableHostedCommandEntry): JsonRecord | undefined {
-    const envelope = CallToolResultSchema.safeParse(entry.settledResult);
+/**
+Only a terminal Commands payload belonging to this exact native execution can
+be retained, delivered or credited. Older native results omit executionId;
+when supplied, it is independently authoritative and must match the binding.
+*/
+function terminalHostedResult(value: unknown, toolName: string, taskId: string): JsonRecord | undefined {
+    const envelope = CallToolResultSchema.safeParse(value);
     const command = commandResultSchema.safeParse(envelope.success ? envelope.data.structuredContent : undefined);
-    return entry.settledResult !== undefined &&
-        (entry.nativeResultExpiresAt === undefined || entry.nativeResultExpiresAt > Date.now()) &&
-        envelope.success &&
+    return envelope.success &&
         command.success &&
-        command.data.commandId === entry.toolName &&
+        command.data.commandId === toolName &&
         command.data.status !== "running" &&
         command.data.status !== "settled" &&
-        (command.data.executionId === undefined || command.data.executionId === entry.taskId)
+        (command.data.executionId === undefined || command.data.executionId === taskId)
         ? (envelope.data as JsonRecord)
         : undefined;
+}
+
+function cachedSettledResult(entry: DurableHostedCommandEntry): JsonRecord | undefined {
+    return entry.nativeResultExpiresAt !== undefined && entry.nativeResultExpiresAt <= Date.now()
+        ? undefined
+        : terminalHostedResult(entry.settledResult, entry.toolName, entry.taskId);
 }
 
 function persistedHostedCommandEntry(entry: DurableHostedCommandEntry, now: number): z.infer<typeof persistedHostedCommandEntrySchema> {
@@ -561,14 +572,7 @@ export class HostedCommandIndex {
         }
         const current = this.read().get(entry.key);
         if (!current || !isSameSubmission(current, entry)) return { status: "unavailable" };
-        if (current.status === "settled") {
-            return {
-                status: "settled",
-                entry: current,
-                ...(native?.task && { task: native.task }),
-                ...(native?.result && { result: native.result })
-            };
-        }
+        if (current.status === "settled") return this.reconcileSettled(current, recovery);
         // Expired native evidence cannot prove that admission never happened.
         if (current.status !== "preparing" || native?.expired) return { status: "unavailable" };
         if (native?.notAdmitted !== true && isRecordedProcessAlive(preparationOwner.pid, preparationOwner.start)) {
@@ -576,6 +580,12 @@ export class HostedCommandIndex {
         }
         if (native && (!native.notAdmitted || !isTerminal(native.task.status) || !isNoAdmissionResult(native.result, entry.toolName))) {
             throw new Error("Unexpected admitted native task in hosted preparation phase.");
+        }
+        if (
+            native &&
+            (native.task.taskId !== submissionId.replaceAll("-", "") || !terminalHostedResult(native.result, entry.toolName, native.task.taskId))
+        ) {
+            return { status: "unavailable" };
         }
         const result = native?.result ?? commandNotAdmittedResult(entry.toolName, new Date().toISOString());
         const settled = this.settlePreparation(
@@ -619,21 +629,12 @@ export class HostedCommandIndex {
             return this.expiredResultOutcome(entry, deadline, native.task) ?? this.settledWithoutResult(entry);
         }
         if (native.admissionPending) return this.settledWithoutResult(entry);
-        const nativeResult = CallToolResultSchema.safeParse(native.result);
-        if (!nativeResult.success) return this.expiredResultOutcome(entry) ?? this.settledWithoutResult(entry);
-        const commandResult = commandResultSchema.safeParse(nativeResult.data.structuredContent);
-        if (
-            !commandResult.success ||
-            commandResult.data.commandId !== entry.toolName ||
-            commandResult.data.status === "running" ||
-            commandResult.data.status === "settled"
-        ) {
-            return this.expiredResultOutcome(entry) ?? this.settledWithoutResult(entry);
-        }
+        const nativeResult = terminalHostedResult(native.result, entry.toolName, entry.taskId);
+        if (nativeResult === undefined) return this.expiredResultOutcome(entry) ?? this.settledWithoutResult(entry);
         const settled = this.settle(entry, {
             ...(entry.uncertain && { uncertain: true }),
             ...(entry.notAdmitted && { notAdmitted: true }),
-            result: nativeResult.data,
+            result: nativeResult,
             ...(native.expiresAt !== undefined && { resultExpiresAt: native.expiresAt })
         });
         await this.acknowledgeSettlement(settled, recovery);
@@ -641,7 +642,7 @@ export class HostedCommandIndex {
             status: "settled",
             entry: settled,
             task: native.task,
-            result: nativeResult.data
+            result: nativeResult
         };
     }
 
@@ -665,13 +666,8 @@ export class HostedCommandIndex {
             });
             return { status: "expired", entry: settled, task, expiresAt };
         }
-        const nativeResult = CallToolResultSchema.safeParse(native.result);
-        if (!nativeResult.success) return { status: "unavailable" };
-        const result = nativeResult.data;
-        const command = commandResultSchema.safeParse(result.structuredContent);
-        if (!command.success || command.data.commandId !== entry.toolName || command.data.status === "running" || command.data.status === "settled") {
-            return { status: "unavailable" };
-        }
+        const result = terminalHostedResult(native.result, entry.toolName, entry.taskId);
+        if (result === undefined) return { status: "unavailable" };
         const settled = this.settle(entry, {
             uncertain: isUncertainCommandResult(entry.toolName, result),
             ...(native.notAdmitted && { notAdmitted: true }),
@@ -787,7 +783,11 @@ export class HostedCommandIndex {
     ): DurableHostedCommandEntry {
         const submissionId = entry.submissionId;
         if (!submissionId || entry.status !== "preparing") throw new Error("Invalid hosted preparation settlement.");
-        if (flags.result !== undefined && !isNoAdmissionResult(flags.result, entry.toolName)) {
+        if (
+            flags.result !== undefined &&
+            (!isNoAdmissionResult(flags.result, entry.toolName) ||
+                !terminalHostedResult(flags.result, entry.toolName, submissionId.replaceAll("-", "")))
+        ) {
             throw new Error("Invalid hosted preparation settlement result.");
         }
         const now = Date.now();
@@ -879,6 +879,9 @@ export class HostedCommandIndex {
         return this.reconcileRegisteredTask(current, task, native, recovery);
     }
     settle(expected: DurableHostedCommandEntry, flags: HostedSettlementFlags = {}): DurableHostedCommandEntry {
+        if (flags.result !== undefined && terminalHostedResult(flags.result, expected.toolName, expected.taskId) === undefined) {
+            throw new Error("Hosted terminal result does not match the native execution.");
+        }
         const isUncertaintyRequested = flags.uncertain === true;
         const isNotAdmissionRequested = flags.notAdmitted === true;
         let settled: DurableHostedCommandEntry | undefined;
