@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 
-import { syncModelCatalogue } from "@simulatorlife/autodev-data/openlit";
+import { getAutoDevelopmentModels, syncModelCatalogue } from "@simulatorlife/autodev-data/openlit";
 
 const connection = {
     clickhouseUrl: "http://clickhouse.test:8123",
@@ -15,6 +15,7 @@ interface RecordedRequest {
     readonly query: string;
     readonly contentType: string | undefined;
     readonly body: string | undefined;
+    readonly parameters: Readonly<Record<string, string>>;
 }
 
 interface StubResponse {
@@ -41,7 +42,8 @@ function stubClickHouse(responses: Readonly<Record<string, StubResponse>>) {
             method: init?.method ?? "GET",
             query,
             contentType: headers["Content-Type"],
-            body: typeof init?.body === "string" ? init.body : undefined
+            body: typeof init?.body === "string" ? init.body : undefined,
+            parameters: Object.fromEntries(url.searchParams)
         });
 
         const match = Object.keys(responses).find((candidate) => query.includes(candidate));
@@ -96,7 +98,7 @@ test("the catalog adapter reads, then writes, the two ClickHouse tables it owns"
                 ["POST", "SELECT provider_id FROM openlit.openlit_provider_metadata FORMAT JSONEachRow"],
                 [
                     "POST",
-                    "SELECT provider, model_id, context_window, input_price_per_m_token, output_price_per_m_token FROM openlit.openlit_provider_models FORMAT JSONEachRow"
+                    "SELECT provider, model_id, context_window, input_price_per_m_token, output_price_per_m_token, cache_read_price_per_m_token, cache_creation_price_per_m_token FROM openlit.openlit_provider_models FORMAT JSONEachRow"
                 ],
                 ["POST", "INSERT INTO openlit.openlit_provider_metadata FORMAT JSONEachRow"],
                 ["POST", "INSERT INTO openlit.openlit_provider_models FORMAT JSONEachRow"]
@@ -142,6 +144,64 @@ test("a catalog table that already holds the row is not rewritten", async () => 
         assert.ok(
             ndjsonBody(insert.body).every((row) => row.provider_id !== "claude"),
             "the row ClickHouse already holds is not written a second time"
+        );
+    } finally {
+        clickhouse.restore();
+    }
+});
+
+/**
+The row ClickHouse would return for a model, as the catalogue prices it now.
+*/
+function storedRow(provider: string, modelId: string, overrides: Record<string, number> = {}): string {
+    const model = getAutoDevelopmentModels().find((entry) => entry.provider === provider && entry.modelId === modelId);
+    assert.ok(model, `${provider} | ${modelId} is in the catalogue`);
+    return JSON.stringify({
+        provider,
+        model_id: modelId,
+        context_window: model.contextWindow,
+        input_price_per_m_token: model.prices?.input ?? 0,
+        output_price_per_m_token: model.prices?.output ?? 0,
+        cache_read_price_per_m_token: model.prices?.cacheRead ?? 0,
+        cache_creation_price_per_m_token: model.prices?.cacheWrite ?? 0,
+        ...overrides
+    });
+}
+
+test("the sync leaves one current row per priced model and none for an unpriced one", async () => {
+    const clickhouse = stubClickHouse({
+        "FROM openlit.openlit_provider_models FORMAT": {
+            text: [
+                storedRow("codex", "gpt-6-sol"),
+                storedRow("codex", "gpt-6-luna", { cache_read_price_per_m_token: 0.5 }),
+                storedRow("lattice", "lattice-auto"),
+                storedRow("lattice", "lattice-auto"),
+                storedRow("copilot", "auto")
+            ].join("\n")
+        }
+    });
+    try {
+        const result = await syncModelCatalogue(connection);
+
+        assert.ok(result.modelsUnchanged.includes("codex::gpt-6-sol"));
+        assert.deepEqual(result.modelsUpdated, ["codex::gpt-6-luna", "lattice::lattice-auto"]);
+        assert.deepEqual(result.modelsUnpriced, ["copilot::auto"]);
+
+        const insertAt = clickhouse.recorded.findIndex((request) => request.query.startsWith("INSERT INTO openlit.openlit_provider_models"));
+        const inserted = ndjsonBody(clickhouse.requestAt(insertAt).body);
+        assert.ok(
+            inserted.every((row) => row.provider !== "copilot" && row.input_price_per_m_token !== 0),
+            "no model is stored as free"
+        );
+
+        const deletion = clickhouse.requestAt(clickhouse.recorded.length - 1);
+        assert.match(deletion.query, /^DELETE FROM openlit\.openlit_provider_models WHERE /u);
+        assert.ok(clickhouse.recorded.length - 1 > insertAt, "the new rows are written before the old ones go");
+        assert.equal(deletion.parameters.param_keys, "['codex::gpt-6-luna','lattice::lattice-auto','copilot::auto']");
+        assert.deepEqual(
+            new Set(deletion.parameters.param_keptIds?.slice(2, -2).split("','")),
+            new Set(inserted.map((row) => String(row.id))),
+            "the rows just written are kept"
         );
     } finally {
         clickhouse.restore();

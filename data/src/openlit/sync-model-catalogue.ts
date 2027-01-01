@@ -15,16 +15,29 @@ export interface ProviderCatalogEntry {
     readonly isDefault: boolean;
 }
 
+/**
+What a provider publishes for a million tokens, in USD. `cacheWrite` is 0 where
+the provider bills a cache write as ordinary input.
+*/
+export interface TokenPrices {
+    readonly input: number;
+    readonly output: number;
+    readonly cacheRead: number;
+    readonly cacheWrite: number;
+}
+
+/**
+A model AutoDev routes to. `prices` is null where no per-token price is known:
+the sync stores no row for it, so its cost stays unknown. A row priced at zero
+would say its attempts were free.
+*/
 export interface ModelCatalogEntry {
     readonly provider: string;
     readonly modelId: string;
     readonly displayName: string;
     readonly modelType: "chat" | "completion" | "embedding";
     readonly contextWindow: number;
-    readonly inputPricePerMToken: number;
-    readonly outputPricePerMToken: number;
-    readonly cacheReadPricePerMToken: number;
-    readonly cacheCreationPricePerMToken: number;
+    readonly prices: TokenPrices | null;
     readonly capabilities: readonly string[];
     readonly isDefault: boolean;
 }
@@ -38,6 +51,10 @@ export interface SyncModelsResult {
     readonly providersUnchanged: readonly string[];
     readonly modelsInserted: readonly string[];
     readonly modelsUpdated: readonly string[];
+    /**
+    The models whose stored rows were removed because no price is known.
+    */
+    readonly modelsUnpriced: readonly string[];
     readonly modelsUnchanged: readonly string[];
 }
 
@@ -179,670 +196,166 @@ export function getAutoDevelopmentProviders(): ProviderCatalogEntry[] {
 }
 
 /**
-Canonical AutoDev models and pricing to register into OpenLIT.
+List prices, each from the provider's own price page (read 2027-01-01):
+Claude   https://platform.claude.com/docs/en/about-claude/pricing (5-minute cache writes)
+OpenAI   https://developers.openai.com/api/docs/pricing (30-minute cache writes)
+Google   https://aistudio.google.com/docs/pricing
+MiniMax  https://platform.minimax.io/docs/guides/pricing-paygo
+
+A turn's recorded tokens are the sum of its requests, so the size of any one
+prompt is not known. Where a provider charges more for a long prompt, the
+standard rate is used.
+*/
+const CLAUDE_OPUS: TokenPrices = { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 };
+const CLAUDE_SONNET: TokenPrices = { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 };
+const CLAUDE_HAIKU_5_5: TokenPrices = { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 };
+const CLAUDE_HAIKU_4_5: TokenPrices = { input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25 };
+const CLAUDE_FABLE_5: TokenPrices = { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 };
+const CLAUDE_FABLE_5_1: TokenPrices = { input: 10, output: 50, cacheRead: 0.25, cacheWrite: 12.5 };
+const CLAUDE_FABLE_5_2: TokenPrices = { input: 8, output: 40, cacheRead: 0.2, cacheWrite: 10 };
+const MINIMAX_M3: TokenPrices = { input: 0.3, output: 1.2, cacheRead: 0.06, cacheWrite: 0 };
+const MINIMAX_M3_1_FLASH: TokenPrices = { input: 0.15, output: 0.6, cacheRead: 0.015, cacheWrite: 0 };
+// Lattice's published allowance rates are the same numeric token rates its
+// cash rate card uses, so every model named here is priced at them.
+const LATTICE: TokenPrices = { input: 0.15, output: 0.5, cacheRead: 0.03, cacheWrite: 0 };
+
+/**
+The models the Claude CLI serves: the aliases it accepts, then the ids it
+reports for what it served.
+*/
+const CLAUDE_MODELS = [
+    { modelId: "sonnet", displayName: "Claude Sonnet", contextWindow: 1_000_000, prices: CLAUDE_SONNET, isDefault: true },
+    { modelId: "opus", displayName: "Claude Opus", contextWindow: 1_000_000, prices: CLAUDE_OPUS },
+    { modelId: "haiku", displayName: "Claude Haiku", contextWindow: 1_000_000, prices: CLAUDE_HAIKU_5_5 },
+    { modelId: "claude-opus-5-6", displayName: "Claude Opus 5.6", contextWindow: 1_000_000, prices: CLAUDE_OPUS },
+    { modelId: "claude-opus-5-5", displayName: "Claude Opus 5.5", contextWindow: 1_000_000, prices: CLAUDE_OPUS },
+    { modelId: "claude-sonnet-5-6", displayName: "Claude Sonnet 5.6", contextWindow: 1_000_000, prices: CLAUDE_SONNET },
+    { modelId: "claude-sonnet-5-5", displayName: "Claude Sonnet 5.5", contextWindow: 1_000_000, prices: CLAUDE_SONNET },
+    { modelId: "claude-haiku-5-5", displayName: "Claude Haiku 5.5", contextWindow: 1_000_000, prices: CLAUDE_HAIKU_5_5 },
+    { modelId: "claude-haiku-4-5-20251001", displayName: "Claude Haiku 4.5", contextWindow: 200_000, prices: CLAUDE_HAIKU_4_5 },
+    { modelId: "claude-fable-5-2", displayName: "Claude Fable 5.2", contextWindow: 1_000_000, prices: CLAUDE_FABLE_5_2 },
+    { modelId: "claude-fable-5-1", displayName: "Claude Fable 5.1", contextWindow: 1_000_000, prices: CLAUDE_FABLE_5_1 },
+    { modelId: "claude-fable-5", displayName: "Claude Fable 5", contextWindow: 1_000_000, prices: CLAUDE_FABLE_5 }
+] as const;
+
+const OPENAI_MODELS = [
+    {
+        modelId: "gpt-6-luna",
+        displayName: "GPT-6 Luna",
+        prices: { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
+        isDefault: true
+    },
+    { modelId: "gpt-5.6-terra", displayName: "GPT-5.6 Terra", prices: { input: 2, output: 12, cacheRead: 0.2, cacheWrite: 2.5 } },
+    { modelId: "gpt-6-sol", displayName: "GPT-6 Sol", prices: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 } }
+] as const;
+
+/**
+The families agy serves. It encodes reasoning depth in the model id, so every
+effort of a family is its own model at the family's prices.
+*/
+const GEMINI_FAMILIES = [
+    { id: "gemini-4-neon", name: "Gemini 4 Neon", prices: { input: 3, output: 15, cacheRead: 0.15, cacheWrite: 0 } },
+    { id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen", prices: { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 0 } },
+    { id: "gemini-3.8-flash", name: "Gemini 3.8 Flash", prices: { input: 1.5, output: 7.5, cacheRead: 0.15, cacheWrite: 0 } }
+] as const;
+const AGY_CLAUDE_FAMILIES = [
+    { id: "claude-opus-5-5", name: "Claude Opus 5.5", prices: CLAUDE_OPUS },
+    { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", prices: CLAUDE_SONNET }
+] as const;
+const EFFORTS = [
+    { id: "low", name: "Low" },
+    { id: "medium", name: "Medium" },
+    { id: "high", name: "High" }
+] as const;
+
+/**
+The signed-in web chats. They are subscriptions that report no tokens and
+publish no per-token price.
+*/
+const OPENCLI_MODELS = [
+    { provider: OPENCLI_CHATGPT, modelId: "opencli-chatgpt-fast", displayName: "ChatGPT Fast (opencli)" },
+    { provider: OPENCLI_CHATGPT, modelId: "opencli-chatgpt-balanced", displayName: "ChatGPT Balanced (opencli)" },
+    { provider: OPENCLI_CHATGPT, modelId: "opencli-chatgpt-advanced", displayName: "ChatGPT Advanced (opencli)" },
+    { provider: OPENCLI_CHATGPT, modelId: "opencli-chatgpt-xhigh", displayName: "ChatGPT Very High (opencli)" },
+    { provider: OPENCLI_CHATGPT, modelId: "opencli-chatgpt-pro", displayName: "ChatGPT Pro (opencli)" },
+    { provider: OPENCLI_CHATGPT, modelId: "opencli-chatgpt-gpt-5.6-pro", displayName: "ChatGPT GPT-5.6 Pro (opencli)" },
+    { provider: OPENCLI_GEMINI, modelId: "opencli-gemini-3.5-flash-lite", displayName: "Gemini 3.5 Flash Lite (opencli)" },
+    { provider: OPENCLI_GEMINI, modelId: "opencli-gemini-4-hydrogen", displayName: "Gemini 4 Hydrogen (opencli)" },
+    { provider: OPENCLI_GEMINI, modelId: "opencli-gemini-3.1-pro", displayName: "Gemini 3.1 Pro (opencli)" },
+    { provider: OPENCLI_GEMINI, modelId: "opencli-gemini-4-argon", displayName: "Gemini 4 Argon (opencli)" },
+    { provider: OPENCLI_GEMINI, modelId: "opencli-gemini-4-carbon", displayName: "Gemini 4 Carbon (opencli)" }
+] as const;
+
+type ModelDetails = Pick<ModelCatalogEntry, "modelId" | "displayName" | "contextWindow" | "prices"> &
+    Partial<Pick<ModelCatalogEntry, "capabilities" | "isDefault">>;
+
+function chatModel(provider: string, details: ModelDetails): ModelCatalogEntry {
+    return { provider, modelType: "chat", capabilities: ["chat", "tools", "reasoning"], isDefault: false, ...details };
+}
+
+function effortModels(
+    provider: string,
+    family: { readonly id: string; readonly name: string; readonly prices: TokenPrices | null },
+    contextWindow: number
+): ModelCatalogEntry[] {
+    return EFFORTS.map((effort) =>
+        chatModel(provider, {
+            modelId: `${family.id}-${effort.id}`,
+            displayName: `${family.name} (${effort.name})`,
+            contextWindow,
+            prices: family.prices
+        })
+    );
+}
+
+/**
+Canonical AutoDev models and their list prices, registered into OpenLIT.
+
+A trace can name the model's maker instead of the AutoDev provider that served
+it, so the OpenAI, Google and Anthropic models are registered under both.
 */
 export function getAutoDevelopmentModels(): ModelCatalogEntry[] {
     return [
-        // Claude (Anthropic)
-        {
-            provider: "claude",
-            modelId: "sonnet",
-            displayName: "Claude Sonnet",
-            modelType: "chat",
-            contextWindow: 200_000,
-            inputPricePerMToken: 3,
-            outputPricePerMToken: 15,
-            cacheReadPricePerMToken: 0.3,
-            cacheCreationPricePerMToken: 3.75,
-            capabilities: ["chat", "tools", "reasoning"],
-            isDefault: true
-        },
-        {
-            provider: "claude",
-            modelId: "opus",
-            displayName: "Claude Opus",
-            modelType: "chat",
-            contextWindow: 200_000,
-            inputPricePerMToken: 15,
-            outputPricePerMToken: 75,
-            cacheReadPricePerMToken: 1.5,
-            cacheCreationPricePerMToken: 18.75,
-            capabilities: ["chat", "tools"],
-            isDefault: false
-        },
-        {
-            provider: "claude",
-            modelId: "haiku",
-            displayName: "Claude Haiku",
-            modelType: "chat",
-            contextWindow: 200_000,
-            inputPricePerMToken: 0.8,
-            outputPricePerMToken: 4,
-            cacheReadPricePerMToken: 0.08,
-            cacheCreationPricePerMToken: 1,
-            capabilities: ["chat", "tools"],
-            isDefault: false
-        },
-        // The models the Claude CLI names when it serves them. The reasoning
-        // effort is not part of the name the CLI reports, so these carry the same
-        // prices their effort-suffixed siblings do.
-        {
-            provider: "claude",
-            modelId: "claude-opus-5-5",
-            displayName: "Claude Opus 5.5",
-            modelType: "chat",
-            contextWindow: 200_000,
-            inputPricePerMToken: 15,
-            outputPricePerMToken: 75,
-            cacheReadPricePerMToken: 1.5,
-            cacheCreationPricePerMToken: 18.75,
-            capabilities: ["chat", "tools", "reasoning"],
-            isDefault: false
-        },
-        {
-            provider: "claude",
-            modelId: "claude-sonnet-5-5",
-            displayName: "Claude Sonnet 5.5",
-            modelType: "chat",
-            contextWindow: 200_000,
-            inputPricePerMToken: 3,
-            outputPricePerMToken: 15,
-            cacheReadPricePerMToken: 0.3,
-            cacheCreationPricePerMToken: 3.75,
-            capabilities: ["chat", "tools", "reasoning"],
-            isDefault: false
-        },
-
-        // Antigravity (Google)
-        //
-        // agy encodes reasoning depth in the model id, so each effort is its own
-        // model and carries the family's prices. The family is generated rather
-        // than written out one effort at a time: a variant written by hand is a
-        // variant that can be left out, and a model the provider serves with no
-        // price row is a model whose attempts the pricing cron skips, so its
-        // traffic reads as though it cost nothing.
-        ...(
-            [
-                {
-                    family: "gemini-3.8-flash",
-                    name: "Gemini 3.8 Flash",
-                    input: 0.5,
-                    output: 3,
-                    cacheRead: 0.05
-                }
-            ] as const
-        ).flatMap((entry) =>
-            (["low", "medium", "high"] as const).map((effort) => ({
-                provider: ANTIGRAVITY_GEMINI,
-                modelId: `${entry.family}-${effort}`,
-                displayName: `${entry.name} ${effort[0]!.toUpperCase()}${effort.slice(1)}`,
-                modelType: "chat" as const,
-                contextWindow: 1_000_000,
-                inputPricePerMToken: entry.input,
-                outputPricePerMToken: entry.output,
-                cacheReadPricePerMToken: entry.cacheRead,
-                cacheCreationPricePerMToken: 0,
-                capabilities: ["chat", "tools", "reasoning"],
-                isDefault: effort === "medium"
-            }))
+        ...CLAUDE_MODELS.map((model) => chatModel("claude", model)),
+        chatModel("anthropic", CLAUDE_MODELS[0]),
+        ...["codex", "openai"].flatMap((provider) => OPENAI_MODELS.map((model) => chatModel(provider, { contextWindow: 1_000_000, ...model }))),
+        ...[ANTIGRAVITY_GEMINI, "google"].flatMap((provider) => GEMINI_FAMILIES.flatMap((family) => effortModels(provider, family, 1_000_000))),
+        ...[ANTIGRAVITY_CLAUDE_GPT, "anthropic"].flatMap((provider) =>
+            AGY_CLAUDE_FAMILIES.flatMap((family) => effortModels(provider, family, 1_000_000))
         ),
-        {
-            provider: ANTIGRAVITY_GEMINI,
-            modelId: "gemini-2.5-pro",
-            displayName: "Gemini 2.5 Pro",
-            modelType: "chat",
-            contextWindow: 1_000_000,
-            inputPricePerMToken: 1.25,
-            outputPricePerMToken: 10,
-            cacheReadPricePerMToken: 0.125,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools", "reasoning"],
-            isDefault: false
-        },
-        {
-            provider: ANTIGRAVITY_GEMINI,
-            modelId: "gemini-2.5-flash",
-            displayName: "Gemini 2.5 Flash",
-            modelType: "chat",
-            contextWindow: 1_000_000,
-            inputPricePerMToken: 0.3,
-            outputPricePerMToken: 2.5,
-            cacheReadPricePerMToken: 0.03,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools"],
-            isDefault: false
-        },
-
-        // Claude families and GPT-OSS share one Antigravity quota. agy encodes
-        // reasoning depth in the model id, so each effort is its own model.
-        ...(["opus", "sonnet"] as const).flatMap((family) =>
-            (["low", "medium", "high"] as const).map((effort) => ({
-                provider: ANTIGRAVITY_CLAUDE_GPT,
-                modelId: `claude-${family}-5-5-${effort}`,
-                displayName: `Claude ${family === "opus" ? "Opus" : "Sonnet"} 5.5 (${effort[0]!.toUpperCase()}${effort.slice(1)})`,
-                modelType: "chat" as const,
-                contextWindow: 200_000,
-                inputPricePerMToken: family === "opus" ? 15 : 3,
-                outputPricePerMToken: family === "opus" ? 75 : 15,
-                cacheReadPricePerMToken: family === "opus" ? 1.5 : 0.3,
-                cacheCreationPricePerMToken: family === "opus" ? 18.75 : 3.75,
-                capabilities: ["chat", "tools", "reasoning"],
-                isDefault: false
-            }))
-        ),
-        // GPT-OSS is open-weight with no Google API price for it through
-        // Antigravity, so it is priced at zero rather than at a guessed rate.
-        ...(["low", "medium", "high"] as const).map((effort) => ({
-            provider: ANTIGRAVITY_CLAUDE_GPT,
-            modelId: `gpt-oss-120b-${effort}`,
-            displayName: `GPT-OSS 120B (${effort[0]!.toUpperCase()}${effort.slice(1)})`,
-            modelType: "chat" as const,
-            contextWindow: 131_072,
-            inputPricePerMToken: 0,
-            outputPricePerMToken: 0,
-            cacheReadPricePerMToken: 0,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools", "reasoning"],
-            isDefault: false
-        })),
-
-        // MiniMax
-        {
-            provider: "minimax",
-            modelId: "MiniMax-M3",
-            displayName: "MiniMax-M3",
-            modelType: "chat",
-            contextWindow: 1_000_000,
-            inputPricePerMToken: 0.3,
-            outputPricePerMToken: 1.2,
-            cacheReadPricePerMToken: 0,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools", "reasoning"],
-            isDefault: true
-        },
-        {
-            provider: "minimax",
+        // Open-weight, with no Google price for serving it through Antigravity.
+        ...effortModels(ANTIGRAVITY_CLAUDE_GPT, { id: "gpt-oss-120b", name: "GPT-OSS 120B", prices: null }, 131_072),
+        chatModel("minimax", { modelId: "MiniMax-M3", displayName: "MiniMax-M3", contextWindow: 1_000_000, prices: MINIMAX_M3, isDefault: true }),
+        chatModel("minimax", {
             modelId: "MiniMax-M3.1-Flash-Preview",
             displayName: "MiniMax-M3.1-Flash-Preview",
-            modelType: "chat",
             contextWindow: 1_000_000,
-            inputPricePerMToken: 0.3,
-            outputPricePerMToken: 1.2,
-            cacheReadPricePerMToken: 0,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools", "reasoning"],
-            isDefault: false
-        },
-        {
-            provider: "minimax",
+            prices: null
+        }),
+        chatModel("minimax", {
             modelId: "MiniMax-M3.1-Flash",
             displayName: "MiniMax-M3.1-Flash",
-            modelType: "chat",
             contextWindow: 1_000_000,
-            inputPricePerMToken: 0.3,
-            outputPricePerMToken: 1.2,
-            cacheReadPricePerMToken: 0,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools", "reasoning"],
-            isDefault: false
-        },
-        {
-            provider: "minimax",
-            modelId: "MiniMax-M2.7",
-            displayName: "MiniMax-M2.7",
-            modelType: "chat",
-            contextWindow: 1_000_000,
-            inputPricePerMToken: 0.3,
-            outputPricePerMToken: 1.2,
-            cacheReadPricePerMToken: 0,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools"],
-            isDefault: false
-        },
-
-        // Lattice: its published allowance rates are the same numeric token
-        // rates its cash rate card uses, so every Lattice model is priced at
-        // them. Lattice publishes no per-model context window; its models
-        // fail above a ~16K-token prompt, the budget its routing entry
-        // (`config/providers.jsonc`) declares.
-        ...LATTICE_MODELS.map((model) => ({
-            provider: "lattice",
-            modelId: model.id,
-            displayName: model.displayName,
-            modelType: "chat" as const,
-            contextWindow: 16_384,
-            inputPricePerMToken: 0.15,
-            outputPricePerMToken: 0.5,
-            cacheReadPricePerMToken: 0.03,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools"],
-            isDefault: model.isDefault
-        })),
-
-        // Copilot
-        {
-            provider: "copilot",
+            prices: MINIMAX_M3_1_FLASH
+        }),
+        chatModel("minimax", { modelId: "MiniMax-M2.7", displayName: "MiniMax-M2.7", contextWindow: 1_000_000, prices: null }),
+        // Lattice publishes no per-model context window; its models fail above
+        // a ~16K-token prompt, the budget `config/providers.jsonc` declares.
+        ...LATTICE_MODELS.map(({ id, ...model }) =>
+            chatModel("lattice", { modelId: id, contextWindow: 16_384, prices: LATTICE, capabilities: ["chat", "tools"], ...model })
+        ),
+        // Copilot picks the model behind `auto` and bills it in its own units.
+        chatModel("copilot", {
             modelId: "auto",
             displayName: "GitHub Copilot",
-            modelType: "chat",
             contextWindow: 128_000,
-            inputPricePerMToken: 0,
-            outputPricePerMToken: 0,
-            cacheReadPricePerMToken: 0,
-            cacheCreationPricePerMToken: 0,
+            prices: null,
             capabilities: ["chat", "tools"],
             isDefault: true
-        },
-
-        // opencli web chat sites: the user's own signed-in subscription, which
-        // reports no tokens and bills nothing per token.
-        {
-            provider: OPENCLI_CHATGPT,
-            modelId: "opencli-chatgpt-fast",
-            displayName: "ChatGPT Fast (opencli)",
-            modelType: "chat",
-            contextWindow: 128_000,
-            inputPricePerMToken: 0,
-            outputPricePerMToken: 0,
-            cacheReadPricePerMToken: 0,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools"],
-            isDefault: false
-        },
-        {
-            provider: OPENCLI_CHATGPT,
-            modelId: "opencli-chatgpt-balanced",
-            displayName: "ChatGPT Balanced (opencli)",
-            modelType: "chat",
-            contextWindow: 128_000,
-            inputPricePerMToken: 0,
-            outputPricePerMToken: 0,
-            cacheReadPricePerMToken: 0,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools"],
-            isDefault: false
-        },
-        {
-            provider: OPENCLI_CHATGPT,
-            modelId: "opencli-chatgpt-advanced",
-            displayName: "ChatGPT Advanced (opencli)",
-            modelType: "chat",
-            contextWindow: 128_000,
-            inputPricePerMToken: 0,
-            outputPricePerMToken: 0,
-            cacheReadPricePerMToken: 0,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools"],
-            isDefault: false
-        },
-        {
-            provider: OPENCLI_CHATGPT,
-            modelId: "opencli-chatgpt-xhigh",
-            displayName: "ChatGPT Very High (opencli)",
-            modelType: "chat",
-            contextWindow: 128_000,
-            inputPricePerMToken: 0,
-            outputPricePerMToken: 0,
-            cacheReadPricePerMToken: 0,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools"],
-            isDefault: false
-        },
-        {
-            provider: OPENCLI_CHATGPT,
-            modelId: "opencli-chatgpt-pro",
-            displayName: "ChatGPT Pro (opencli)",
-            modelType: "chat",
-            contextWindow: 128_000,
-            inputPricePerMToken: 0,
-            outputPricePerMToken: 0,
-            cacheReadPricePerMToken: 0,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools"],
-            isDefault: false
-        },
-        {
-            provider: OPENCLI_CHATGPT,
-            modelId: "opencli-chatgpt-gpt-5.6-pro",
-            displayName: "ChatGPT GPT-5.6 Pro (opencli)",
-            modelType: "chat",
-            contextWindow: 128_000,
-            inputPricePerMToken: 0,
-            outputPricePerMToken: 0,
-            cacheReadPricePerMToken: 0,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools"],
-            isDefault: false
-        },
-        {
-            provider: OPENCLI_GEMINI,
-            modelId: "opencli-gemini-3.5-flash-lite",
-            displayName: "Gemini 3.5 Flash Lite (opencli)",
-            modelType: "chat",
-            contextWindow: 128_000,
-            inputPricePerMToken: 0,
-            outputPricePerMToken: 0,
-            cacheReadPricePerMToken: 0,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools"],
-            isDefault: false
-        },
-        {
-            provider: OPENCLI_GEMINI,
-            modelId: "opencli-gemini-4-hydrogen",
-            displayName: "Gemini 4 Hydrogen (opencli)",
-            modelType: "chat",
-            contextWindow: 128_000,
-            inputPricePerMToken: 0,
-            outputPricePerMToken: 0,
-            cacheReadPricePerMToken: 0,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools"],
-            isDefault: false
-        },
-        {
-            provider: OPENCLI_GEMINI,
-            modelId: "opencli-gemini-3.1-pro",
-            displayName: "Gemini 3.1 Pro (opencli)",
-            modelType: "chat",
-            contextWindow: 128_000,
-            inputPricePerMToken: 0,
-            outputPricePerMToken: 0,
-            cacheReadPricePerMToken: 0,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools"],
-            isDefault: false
-        },
-        {
-            provider: OPENCLI_GEMINI,
-            modelId: "opencli-gemini-4-argon",
-            displayName: "Gemini 4 Argon (opencli)",
-            modelType: "chat",
-            contextWindow: 128_000,
-            inputPricePerMToken: 0,
-            outputPricePerMToken: 0,
-            cacheReadPricePerMToken: 0,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools"],
-            isDefault: false
-        },
-        {
-            provider: OPENCLI_GEMINI,
-            modelId: "opencli-gemini-4-carbon",
-            displayName: "Gemini 4 Carbon (opencli)",
-            modelType: "chat",
-            contextWindow: 128_000,
-            inputPricePerMToken: 0,
-            outputPricePerMToken: 0,
-            cacheReadPricePerMToken: 0,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools"],
-            isDefault: false
-        },
-
-        // Codex (OpenAI)
-        {
-            provider: "codex",
-            modelId: "gpt-6-luna",
-            displayName: "GPT-6 Luna",
-            modelType: "chat",
-            contextWindow: 1_000_000,
-            inputPricePerMToken: 5,
-            outputPricePerMToken: 20,
-            cacheReadPricePerMToken: 0.5,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools", "reasoning"],
-            isDefault: true
-        },
-        {
-            provider: "codex",
-            modelId: "gpt-5.6-terra",
-            displayName: "GPT-5.6 Terra",
-            modelType: "chat",
-            contextWindow: 1_000_000,
-            inputPricePerMToken: 2.5,
-            outputPricePerMToken: 10,
-            cacheReadPricePerMToken: 0.25,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools", "reasoning"],
-            isDefault: false
-        },
-        {
-            provider: "codex",
-            modelId: "gpt-6-sol",
-            displayName: "GPT-6 Sol",
-            modelType: "chat",
-            contextWindow: 1_000_000,
-            inputPricePerMToken: 1,
-            outputPricePerMToken: 5,
-            cacheReadPricePerMToken: 0.1,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools", "reasoning"],
-            isDefault: false
-        },
-
-        // AutoDev Virtual Roles
-        {
-            provider: "autodev",
-            modelId: "autodev/default",
-            displayName: "AutoDev Default Role",
-            modelType: "chat",
-            contextWindow: 200_000,
-            inputPricePerMToken: 0,
-            outputPricePerMToken: 0,
-            cacheReadPricePerMToken: 0,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools"],
-            isDefault: true
-        },
-        {
-            provider: "autodev",
-            modelId: "autodev/worker",
-            displayName: "AutoDev Worker Role",
-            modelType: "chat",
-            contextWindow: 200_000,
-            inputPricePerMToken: 0,
-            outputPricePerMToken: 0,
-            cacheReadPricePerMToken: 0,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools"],
-            isDefault: false
-        },
-        {
-            provider: "autodev",
-            modelId: "autodev/orchestrator",
-            displayName: "AutoDev Orchestrator Role",
-            modelType: "chat",
-            contextWindow: 1_000_000,
-            inputPricePerMToken: 0,
-            outputPricePerMToken: 0,
-            cacheReadPricePerMToken: 0,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools", "reasoning"],
-            isDefault: false
-        },
-        {
-            provider: "autodev",
-            modelId: "autodev/explorer",
-            displayName: "AutoDev Explorer Role",
-            modelType: "chat",
-            contextWindow: 1_000_000,
-            inputPricePerMToken: 0,
-            outputPricePerMToken: 0,
-            cacheReadPricePerMToken: 0,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools"],
-            isDefault: false
-        },
-        {
-            provider: "autodev",
-            modelId: "autodev/smart",
-            displayName: "AutoDev Smart Role",
-            modelType: "chat",
-            contextWindow: 200_000,
-            inputPricePerMToken: 0,
-            outputPricePerMToken: 0,
-            cacheReadPricePerMToken: 0,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools", "reasoning"],
-            isDefault: false
-        },
-        {
-            provider: "autodev",
-            modelId: "autodev/validator",
-            displayName: "AutoDev Validator Role",
-            modelType: "chat",
-            contextWindow: 200_000,
-            inputPricePerMToken: 0,
-            outputPricePerMToken: 0,
-            cacheReadPricePerMToken: 0,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools"],
-            isDefault: false
-        },
-        {
-            provider: "autodev",
-            modelId: "autodev/docs-researcher",
-            displayName: "AutoDev Docs Researcher Role",
-            modelType: "chat",
-            contextWindow: 200_000,
-            inputPricePerMToken: 0,
-            outputPricePerMToken: 0,
-            cacheReadPricePerMToken: 0,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools"],
-            isDefault: false
-        },
-        {
-            provider: "autodev",
-            modelId: "autodev/browser-tester",
-            displayName: "AutoDev Browser Tester Role",
-            modelType: "chat",
-            contextWindow: 200_000,
-            inputPricePerMToken: 0,
-            outputPricePerMToken: 0,
-            cacheReadPricePerMToken: 0,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools"],
-            isDefault: false
-        },
-        {
-            provider: "autodev",
-            modelId: "autodev/playtester",
-            displayName: "AutoDev Playtester Role",
-            modelType: "chat",
-            contextWindow: 200_000,
-            inputPricePerMToken: 0,
-            outputPricePerMToken: 0,
-            cacheReadPricePerMToken: 0,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools"],
-            isDefault: false
-        },
-        {
-            provider: "autodev",
-            modelId: "autodev/playtest-analyst",
-            displayName: "AutoDev Playtest Analyst Role",
-            modelType: "chat",
-            contextWindow: 200_000,
-            inputPricePerMToken: 0,
-            outputPricePerMToken: 0,
-            cacheReadPricePerMToken: 0,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools", "reasoning"],
-            isDefault: false
-        },
-
-        // Aliases under canonical provider names for trace attribution
-        {
-            provider: "anthropic",
-            modelId: "sonnet",
-            displayName: "Claude Sonnet (AutoDev)",
-            modelType: "chat",
-            contextWindow: 200_000,
-            inputPricePerMToken: 3,
-            outputPricePerMToken: 15,
-            cacheReadPricePerMToken: 0.3,
-            cacheCreationPricePerMToken: 3.75,
-            capabilities: ["chat", "tools", "reasoning"],
-            isDefault: false
-        },
-        // The alias a trace attributed to Google carries, so a Gemini turn
-        // recorded under Google's name is still priced. It is the same family as
-        // the antigravity rows above and carries the same prices, and it names
-        // every effort of it: an alias that covers one effort prices one effort
-        // and leaves the rest of the family unpriced, which reads as though that
-        // traffic cost nothing.
-        ...(["low", "medium", "high"] as const).map((effort) => ({
-            provider: "google",
-            modelId: `gemini-3.8-flash-${effort}`,
-            displayName: `Gemini 3.8 Flash ${effort[0]!.toUpperCase() + effort.slice(1)} (AutoDev)`,
-            modelType: "chat" as const,
-            contextWindow: 1_000_000,
-            inputPricePerMToken: 0.5,
-            outputPricePerMToken: 3,
-            cacheReadPricePerMToken: 0.05,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools", "reasoning"],
-            isDefault: false
-        })),
-        // The agy bridge serves Claude under the `antigravity-claude-gpt` provider, so the
-        // Anthropic-side aliases are what let trace attribution still price those
-        // turns as Claude rather than leaving them unattributed.
-        ...(["opus", "sonnet"] as const).flatMap((family) =>
-            (["low", "medium", "high"] as const).map((effort) => ({
-                provider: "anthropic",
-                modelId: `claude-${family}-5-5-${effort}`,
-                displayName: `Claude ${family === "opus" ? "Opus" : "Sonnet"} 5.5 ${effort} (AutoDev Antigravity)`,
-                modelType: "chat" as const,
-                contextWindow: 200_000,
-                inputPricePerMToken: family === "opus" ? 15 : 3,
-                outputPricePerMToken: family === "opus" ? 75 : 15,
-                cacheReadPricePerMToken: family === "opus" ? 1.5 : 0.3,
-                cacheCreationPricePerMToken: family === "opus" ? 18.75 : 3.75,
-                capabilities: ["chat", "tools", "reasoning"],
-                isDefault: false
-            }))
-        ),
-        {
-            provider: "openai",
-            modelId: "gpt-6-luna",
-            displayName: "GPT-6 Luna (AutoDev)",
-            modelType: "chat",
-            contextWindow: 1_000_000,
-            inputPricePerMToken: 5,
-            outputPricePerMToken: 20,
-            cacheReadPricePerMToken: 0.5,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools", "reasoning"],
-            isDefault: false
-        },
-        {
-            provider: "openai",
-            modelId: "gpt-5.6-terra",
-            displayName: "GPT-5.6 Terra (AutoDev)",
-            modelType: "chat",
-            contextWindow: 1_000_000,
-            inputPricePerMToken: 2.5,
-            outputPricePerMToken: 10,
-            cacheReadPricePerMToken: 0.25,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools", "reasoning"],
-            isDefault: false
-        },
-        {
-            provider: "openai",
-            modelId: "gpt-6-sol",
-            displayName: "GPT-6 Sol (AutoDev)",
-            modelType: "chat",
-            contextWindow: 1_000_000,
-            inputPricePerMToken: 1,
-            outputPricePerMToken: 5,
-            cacheReadPricePerMToken: 0.1,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools", "reasoning"],
-            isDefault: false
-        }
+        }),
+        ...OPENCLI_MODELS.map(({ provider, ...model }) =>
+            chatModel(provider, { contextWindow: 128_000, prices: null, capabilities: ["chat", "tools"], ...model })
+        )
     ];
 }
 
@@ -856,6 +369,28 @@ interface ExistingModelRow {
     readonly context_window: number;
     readonly input_price_per_m_token: number;
     readonly output_price_per_m_token: number;
+    readonly cache_read_price_per_m_token: number;
+    readonly cache_creation_price_per_m_token: number;
+}
+
+type PricedModel = ModelCatalogEntry & { readonly prices: TokenPrices };
+
+function isPriced(model: ModelCatalogEntry): model is PricedModel {
+    return model.prices !== null;
+}
+
+function modelKey(provider: string, modelId: string): string {
+    return `${provider}::${modelId}`;
+}
+
+function isCurrentRow(row: ExistingModelRow, model: PricedModel): boolean {
+    return (
+        row.context_window === model.contextWindow &&
+        row.input_price_per_m_token === model.prices.input &&
+        row.output_price_per_m_token === model.prices.output &&
+        row.cache_read_price_per_m_token === model.prices.cacheRead &&
+        row.cache_creation_price_per_m_token === model.prices.cacheWrite
+    );
 }
 
 /**
@@ -885,18 +420,19 @@ async function fetchExistingProviders(endpoint: string): Promise<Set<string>> {
     return set;
 }
 
-async function fetchExistingModels(endpoint: string): Promise<Map<string, ExistingModelRow>> {
+async function fetchExistingModels(endpoint: string): Promise<Map<string, ExistingModelRow[]>> {
     const text = await runParameterizedClickHouseStatement(
         endpoint,
-        `SELECT provider, model_id, context_window, input_price_per_m_token, output_price_per_m_token FROM ${PROVIDER_MODELS_TABLE} FORMAT JSONEachRow`
+        `SELECT provider, model_id, context_window, input_price_per_m_token, output_price_per_m_token, cache_read_price_per_m_token, cache_creation_price_per_m_token FROM ${PROVIDER_MODELS_TABLE} FORMAT JSONEachRow`
     );
-    const map = new Map<string, ExistingModelRow>();
+    const map = new Map<string, ExistingModelRow[]>();
     for (const line of text.trim().split("\n")) {
         if (!line) continue;
         try {
             const parsed = JSON.parse(line) as ExistingModelRow;
             if (parsed.provider && parsed.model_id) {
-                map.set(`${parsed.provider}::${parsed.model_id}`, parsed);
+                const key = modelKey(parsed.provider, parsed.model_id);
+                map.set(key, [...(map.get(key) ?? []), parsed]);
             }
         } catch {
             // ignore malformed lines
@@ -929,21 +465,21 @@ async function insertProviders(endpoint: string, rows: readonly ProviderCatalogE
     );
 }
 
-async function insertModels(endpoint: string, rows: readonly ModelCatalogEntry[]): Promise<void> {
-    if (rows.length === 0) return;
+async function insertModels(endpoint: string, rows: ReadonlyMap<string, PricedModel>): Promise<void> {
+    if (rows.size === 0) return;
     const now = new Date().toISOString().slice(0, 19).replace("T", " ");
-    const jsonLines = rows.map((r) =>
+    const jsonLines = Array.from(rows, ([id, r]) =>
         JSON.stringify({
-            id: randomUUID(),
+            id,
             provider: r.provider,
             model_id: r.modelId,
             display_name: r.displayName,
             model_type: r.modelType,
             context_window: r.contextWindow,
-            input_price_per_m_token: r.inputPricePerMToken,
-            output_price_per_m_token: r.outputPricePerMToken,
-            cache_read_price_per_m_token: r.cacheReadPricePerMToken,
-            cache_creation_price_per_m_token: r.cacheCreationPricePerMToken,
+            input_price_per_m_token: r.prices.input,
+            output_price_per_m_token: r.prices.output,
+            cache_read_price_per_m_token: r.prices.cacheRead,
+            cache_creation_price_per_m_token: r.prices.cacheWrite,
             capabilities: r.capabilities,
             is_default: r.isDefault ? 1 : 0,
             created_by_user_id: "",
@@ -957,6 +493,19 @@ async function insertModels(endpoint: string, rows: readonly ModelCatalogEntry[]
         `INSERT INTO ${PROVIDER_MODELS_TABLE} FORMAT JSONEachRow`,
         {},
         { body: jsonLines.join("\n"), contentType: NDJSON_CONTENT_TYPE }
+    );
+}
+
+/**
+Remove every row of the named models except the ones just written. It runs after
+the insert, so a model that keeps a price is never without one.
+*/
+async function deleteSupersededModels(endpoint: string, keys: readonly string[], keptIds: readonly string[]): Promise<void> {
+    if (keys.length === 0) return;
+    await runParameterizedClickHouseStatement(
+        endpoint,
+        `DELETE FROM ${PROVIDER_MODELS_TABLE} WHERE has({keys:Array(String)}, concat(provider, '::', model_id)) AND NOT has({keptIds:Array(String)}, toString(id))`,
+        { keys, keptIds }
     );
 }
 
@@ -981,34 +530,27 @@ export async function syncModelCatalogue(options: SyncModelsOptions = {}): Promi
         }
     }
 
-    const modelsToInsert: ModelCatalogEntry[] = [];
+    const modelsToInsert = new Map<string, PricedModel>();
     const modelsInserted: string[] = [];
     const modelsUpdated: string[] = [];
+    const modelsUnpriced: string[] = [];
     const modelsUnchanged: string[] = [];
 
-    for (const m of models) {
-        const key = `${m.provider}::${m.modelId}`;
-        const existing = existingModels.get(key);
-        if (!existing) {
-            modelsToInsert.push(m);
-            modelsInserted.push(key);
-        } else if (
-            existing.input_price_per_m_token === m.inputPricePerMToken &&
-            existing.output_price_per_m_token === m.outputPricePerMToken &&
-            existing.context_window === m.contextWindow
-        ) {
+    for (const model of models) {
+        const key = modelKey(model.provider, model.modelId);
+        const existing = existingModels.get(key) ?? [];
+        if (!isPriced(model)) {
+            (existing.length === 0 ? modelsUnchanged : modelsUnpriced).push(key);
+        } else if (existing.length === 1 && isCurrentRow(existing[0]!, model)) {
             modelsUnchanged.push(key);
         } else {
-            // ClickHouse ReplacingMergeTree or re-insert with latest pricing
-            modelsToInsert.push(m);
-            modelsUpdated.push(key);
+            modelsToInsert.set(randomUUID(), model);
+            (existing.length === 0 ? modelsInserted : modelsUpdated).push(key);
         }
     }
 
-    await Promise.all([
-        providersToInsert.length > 0 ? insertProviders(endpoint, providersToInsert) : Promise.resolve(),
-        modelsToInsert.length > 0 ? insertModels(endpoint, modelsToInsert) : Promise.resolve()
-    ]);
+    await Promise.all([insertProviders(endpoint, providersToInsert), insertModels(endpoint, modelsToInsert)]);
+    await deleteSupersededModels(endpoint, [...modelsUpdated, ...modelsUnpriced], modelsToInsert.keys().toArray());
 
     return {
         totalProviders: providers.length,
@@ -1017,6 +559,7 @@ export async function syncModelCatalogue(options: SyncModelsOptions = {}): Promi
         providersUnchanged,
         modelsInserted,
         modelsUpdated,
+        modelsUnpriced,
         modelsUnchanged
     };
 }
@@ -1041,6 +584,7 @@ async function runModelCatalogueCli(): Promise<void> {
                 `  Providers Unchanged: ${result.providersUnchanged.length}`,
                 `  Models Inserted:     ${result.modelsInserted.length}`,
                 `  Models Updated:      ${result.modelsUpdated.length}`,
+                `  Models Unpriced:     ${result.modelsUnpriced.length}`,
                 `  Models Unchanged:    ${result.modelsUnchanged.length}`
             ].join("\n") + "\n"
         );

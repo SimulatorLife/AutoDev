@@ -114,10 +114,13 @@ the query string. That is the one path "no user values in SQL text" can be
 verified against; a second ad hoc interpolation site would reopen the gap
 this helper exists to close.
 */
-export type ClickHouseParameterValue = string | number | boolean;
+export type ClickHouseParameterValue = string | number | boolean | readonly string[];
 
 function clickHouseParameterLiteral(value: ClickHouseParameterValue): string {
     if (typeof value === "boolean") return value ? "1" : "0";
+    if (typeof value === "object") {
+        return `[${value.map((item) => `'${item.replaceAll("\\", String.raw`\\`).replaceAll("'", String.raw`\'`)}'`).join(",")}]`;
+    }
     return String(value);
 }
 

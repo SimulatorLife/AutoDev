@@ -23,7 +23,7 @@ test("getAutoDevelopmentProviders returns all canonical AutoDev providers", () =
     }
 });
 
-test("getAutoDevelopmentModels returns valid catalog models with non-negative pricing and positive context windows", () => {
+test("getAutoDevelopmentModels returns valid catalog models with real or unknown prices and positive context windows", () => {
     const models = getAutoDevelopmentModels();
     assert.ok(models.length > 0);
 
@@ -38,10 +38,10 @@ test("getAutoDevelopmentModels returns valid catalog models with non-negative pr
         assert.equal(model.modelType, "chat");
         // A served window, not a frontier-model floor: Lattice serves 16k-token models.
         assert.ok(Number.isSafeInteger(model.contextWindow) && model.contextWindow > 0, `${key} context window`);
-        assert.ok(model.inputPricePerMToken >= 0);
-        assert.ok(model.outputPricePerMToken >= 0);
-        assert.ok(model.cacheReadPricePerMToken >= 0);
-        assert.ok(model.cacheCreationPricePerMToken >= 0);
+        if (model.prices) {
+            assert.ok(model.prices.input > 0 && model.prices.output > 0, `${key} is stored as free; an unknown price is null`);
+            assert.ok(model.prices.cacheRead >= 0 && model.prices.cacheWrite >= 0, `${key} cache prices`);
+        }
         assert.ok(Array.isArray(model.capabilities));
         assert.ok(model.capabilities.includes("chat"));
     }

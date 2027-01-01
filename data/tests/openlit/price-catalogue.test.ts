@@ -31,6 +31,15 @@ cost anything at all.
 */
 const SERVED_MODEL_IDS: ReadonlyArray<readonly [string, string]> = [
     ["claude", "claude-sonnet-5-5"],
+    ["claude", "claude-sonnet-5-6"],
+    ["claude", "claude-opus-5-6"],
+    ["claude", "claude-haiku-4-5-20251001"],
+    ["claude", "claude-haiku-5-5"],
+    ["claude", "claude-fable-5"],
+    ["claude", "claude-fable-5-1"],
+    ["claude", "claude-fable-5-2"],
+    ["antigravity-gemini", "gemini-4-hydrogen-medium"],
+    ["antigravity-gemini", "gemini-4-neon-medium"],
     ["minimax", "MiniMax-M3.1-Flash"],
     // agy serves the third effort of this family too, and the Console offers
     // every model the provider serves, so it has to carry a price.
@@ -40,18 +49,35 @@ const SERVED_MODEL_IDS: ReadonlyArray<readonly [string, string]> = [
 function pricedModelIds(provider: string): Set<string> {
     return new Set(
         getAutoDevelopmentModels()
-            .filter((model) => model.provider === provider)
+            .filter((model) => model.provider === provider && model.prices !== null)
             .map((model) => model.modelId)
     );
 }
 
+/**
+The providers that publish no per-token price for what they serve here. Their
+models are declared without one, so their cost reads as unknown, not as free.
+*/
+const UNPRICED = new Set(["copilot", "opencli-chatgpt", "opencli-gemini"]);
+
+test("a provider with no published token price declares its models without one", () => {
+    for (const provider of UNPRICED) {
+        const models = getAutoDevelopmentModels().filter((model) => model.provider === provider);
+        assert.ok(models.length > 0, `${provider} declares its models`);
+        assert.deepEqual([...pricedModelIds(provider)], [], `${provider} has no price row`);
+    }
+});
+
 test("every model a provider's catalogue names has a price row", () => {
     for (const [provider, cataloguePath] of Object.entries(PROVIDER_CATALOGUES)) {
+        if (UNPRICED.has(provider)) continue;
         const priced = pricedModelIds(provider);
         const catalogue = JSON.parse(readFileSync(join(REPO_ROOT, cataloguePath), "utf8")) as { models?: Array<{ slug?: string }> };
         const models = catalogue.models ?? [];
         for (const model of models) {
             const slug = String(model.slug ?? "");
+            // Open-weight: Google publishes no price for serving it through Antigravity.
+            if (slug.startsWith("gpt-oss-")) continue;
             assert.ok(priced.has(slug), `${provider} | ${slug} has no price row, so its attempts are never priced`);
         }
     }

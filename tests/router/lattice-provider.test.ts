@@ -77,7 +77,7 @@ test("the execution contract declares what Lattice's transport can deliver", () 
 test("every Lattice model the catalogue names is priced", () => {
     const priced = new Set(
         getAutoDevelopmentModels()
-            .filter((model) => model.provider === "lattice")
+            .filter((model) => model.provider === "lattice" && model.prices !== null)
             .map((model) => model.modelId)
     );
     assert.ok(priced.size > 0, "Lattice has price rows");
