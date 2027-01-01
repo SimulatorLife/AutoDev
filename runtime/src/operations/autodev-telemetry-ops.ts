@@ -299,6 +299,7 @@ export function registerTelemetryAndStatusOperations(operations: Cli.Cli, contex
             run: ({ error }) =>
                 execute({ error }, () => {
                     resolveAutoDevelopmentMcpScope(environment);
+                    requireHostRecordAccess(context.fullDiagnosticsAccess);
                     try {
                         return controlApiQualificationResponseSchema.parse(
                             qualificationView(resolveAutoDevelopmentCodexHome(environment), environment)

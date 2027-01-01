@@ -9,7 +9,6 @@ import { CONTROL_API_QUALIFICATION_SCHEMA_ID } from "@simulatorlife/autodev-core
 
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { writeQualificationRun } from "../src/qualification/store.ts";
-import { autodevStateHome } from "../src/shared/autodev-home.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const NAME_COLLATOR = new Intl.Collator("en");
@@ -19,7 +18,8 @@ function scopedEnvironment(root: string): NodeJS.ProcessEnv {
         ...process.env,
         HOME: root,
         CODEX_HOME: path.join(root, ".codex"),
-        AUTODEV_HOME: path.join(root, ".autodev"),
+        // The Router runs with only the provider home set; a shell sets neither.
+        AUTODEV_HOME: undefined,
         AUTODEV_AGENT_ROLE: "orchestrator",
         AUTODEV_MCP_WORKSPACE: REPO_ROOT,
         AUTODEV_INTERNAL_REPO_ROOT: REPO_ROOT,
@@ -93,7 +93,7 @@ test("qualification status has the same CLI, MCP and HTTP result", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-qualification-operation-"));
     try {
         const environment = scopedEnvironment(root);
-        const cli = createAutoDevelopmentCli({ environment });
+        const cli = createAutoDevelopmentCli({ environment, fullDiagnosticsAccess: true });
         const absent = await readThroughAllSurfaces(cli);
         assert.equal(absent.schema, CONTROL_API_QUALIFICATION_SCHEMA_ID);
         assert.equal(absent.readOnly, true);
@@ -122,7 +122,7 @@ test("qualification status has the same CLI, MCP and HTTP result", async () => {
                 }
             ]
         };
-        writeQualificationRun(autodevStateHome(environment), run);
+        writeQualificationRun(path.join(root, ".autodev"), run);
         const recorded = await readThroughAllSurfaces(cli);
         assert.equal(recorded.stale, true);
         assert.deepEqual(recorded.run, run);
@@ -217,11 +217,11 @@ test("an unreadable qualification journal keeps its sanitized Incur operation er
     const root = mkdtempSync(path.join(tmpdir(), "autodev-qualification-unavailable-"));
     try {
         const environment = scopedEnvironment(root);
-        const file = path.join(autodevStateHome(environment), "qualification", "last-run.json");
+        const file = path.join(root, ".autodev", "qualification", "last-run.json");
         mkdirSync(path.dirname(file), { recursive: true });
         writeFileSync(file, "{ invalid", "utf8");
 
-        const cli = createAutoDevelopmentCli({ environment });
+        const cli = createAutoDevelopmentCli({ environment, fullDiagnosticsAccess: true });
         const response = await cli.fetch(new Request("http://autodev.test/get-qualification-status"));
         const envelope = (await response.json()) as {
             readonly error?: { readonly code?: string; readonly message?: string };

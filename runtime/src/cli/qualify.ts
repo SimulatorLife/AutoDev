@@ -9,7 +9,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import { type QualificationArea, type QualificationRun } from "@simulatorlife/autodev-core";
-import { autodevStateHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
+import { autodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
 import { gatewayScopeChecks, type ToolScopeSelection } from "../qualification/checks/gateway-tools.ts";
@@ -44,7 +44,7 @@ export const defaultQualifyBackend: QualifyCommandBackend = {
         return runQualification({
             ...source,
             codexHome: runtimeHome(environment),
-            stateHome: autodevStateHome(environment, home),
+            stateHome: autodevHome(environment, home),
             ...(options.toolScopes && { checks: [...defaultQualificationChecks(), ...gatewayScopeChecks(options.toolScopes, source)] }),
             ...(options.areas && { areas: options.areas }),
             ...(options.resume !== undefined && { resume: options.resume })

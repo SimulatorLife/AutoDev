@@ -1270,6 +1270,7 @@ test("repository-scoped but non-operator MCP cannot read unrestricted session di
         ["get-session-investigation-comparison", { beforeSessionId: "unrelated-before", afterSessionId: "unrelated-after" }],
         ["get-recovery-diagnostics", {}],
         ["get-runtime-status", {}],
+        ["get-qualification-status", {}],
         ["get-mcp-runtime", {}],
         ["get-change-attribution", { limit: 1 }],
         ["search", { query: "unrelated" }],

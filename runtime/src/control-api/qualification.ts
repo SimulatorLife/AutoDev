@@ -14,7 +14,7 @@ import { CONTROL_API_QUALIFICATION_SCHEMA_ID, type ControlApiQualificationRespon
 
 import { qualificationGeneration } from "../qualification/generation.ts";
 import { readQualificationRun } from "../qualification/store.ts";
-import { autodevStateHome } from "../shared/autodev-home.ts";
+import { autodevHome } from "../shared/autodev-home.ts";
 
 /**
 The recorded run could not be read.
@@ -33,7 +33,7 @@ export class QualificationRunUnavailableError extends Error {
 The last recorded qualification run.
 */
 export function qualificationView(codexHome: string, environment: NodeJS.ProcessEnv = process.env): ControlApiQualificationResponse {
-    const read = readQualificationRun(autodevStateHome(environment));
+    const read = readQualificationRun(autodevHome(environment));
     if (read.status === "unreadable") {
         throw new QualificationRunUnavailableError(read.reason);
     }
