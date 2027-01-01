@@ -1359,10 +1359,15 @@ export interface ChatgptGoalStore {
     readonly continuationPermits: ChatgptGoalContinuationPermitStore;
     assertUnboundRegistration(conversationKey: string, expectedRevision: number): void;
     /**
-    Offline generation rollback projection. The caller must first quiesce all
-    current-generation goal writers and prevent them from writing more history.
+    Generation rollback projection. Activated-format writers are fenced under
+    the same store lease. The caller must exclude any older ungated writers
+    and any concurrent installer before permitting a prior reader to start.
     */
     compactMutationHistoryForLegacyReaders(): { readonly records: number; readonly fences: number };
+    /**
+    Activate the richer wire format only after all installed readers and writers are compatible.
+    */
+    activateMutationHistory(): void;
     get(binding: ChatgptGoalScope): {
         readonly status: "set" | "empty";
         readonly revision: number;
@@ -1773,8 +1778,14 @@ Merge independently delivered mutation fences without keeping an unbounded
 event history. A tie between different proofs (or a broad mutation) is
 conservative. The earlier fence still applies to late-arriving checks.
 */
-function mergeMutationFences(left: WorkspaceMutationFence | null | undefined, right: WorkspaceMutationFence): WorkspaceMutationFence {
-    if (!left) return right;
+function mergeMutationFences(
+    left: WorkspaceMutationFence | null | undefined,
+    right: WorkspaceMutationFence,
+    canRetainHistory = true
+): WorkspaceMutationFence {
+    const compatible = (fence: WorkspaceMutationFence): WorkspaceMutationFence =>
+        canRetainHistory || typeof fence === "string" || fence.pathHistory === undefined ? fence : broadenMutationFence(fence);
+    if (!left) return compatible(right);
     const leftAt = mutationFenceAt(left);
     const rightAt = mutationFenceAt(right);
     const newest = Date.parse(leftAt) > Date.parse(rightAt) ? left : right;
@@ -1787,14 +1798,16 @@ function mergeMutationFences(left: WorkspaceMutationFence | null | undefined, ri
     const priorMutationAt = key === undefined ? null : laterMutationAt(mutationFenceForProof(left, key), mutationFenceForProof(right, key));
     const preservedInput =
         key && (priorMutationAt === null || Date.parse(priorMutationAt) < Date.parse(at)) ? { proofKey: key, priorMutationAt } : undefined;
-    return affectedPaths || preservedInput || history.paths.length > 0
-        ? {
-              at,
-              ...(affectedPaths && { affectedPaths }),
-              ...(preservedInput && { preservedInput }),
-              ...(hasPriorPathHistory && { pathHistory: history })
-          }
-        : at;
+    return compatible(
+        affectedPaths || preservedInput || history.paths.length > 0
+            ? {
+                  at,
+                  ...(affectedPaths && { affectedPaths }),
+                  ...(preservedInput && { preservedInput }),
+                  ...(hasPriorPathHistory && { pathHistory: history })
+              }
+            : at
+    );
 }
 
 /**
@@ -1885,9 +1898,9 @@ function invalidateObservedCheck(check: ChatgptGoalObservedCheck, invalidatedAt:
     };
 }
 
-function applyMutationFence(goal: ChatgptGoal, mutation: WorkspaceMutationFence): ChatgptGoal {
+function applyMutationFence(goal: ChatgptGoal, mutation: WorkspaceMutationFence, canRetainHistory = true): ChatgptGoal {
     const previous = goalMutationFence(goal);
-    const fence = mergeMutationFences(previous, mutation);
+    const fence = mergeMutationFences(previous, mutation, canRetainHistory);
     if (isDeepStrictEqual(previous, fence)) return goal;
     return {
         ...goal,
@@ -3113,12 +3126,31 @@ export function createChatgptGoalStore(
     storeOptions: {
         readonly verifyOperatorWorkSettlement?: (scopeDigest: string | null, action: "clear" | "resume") => readonly PendingCommandMutation[];
         readonly listBindings?: () => readonly ChatgptGoalScope[];
+        readonly requireMutationHistoryActivation?: boolean;
     } = {}
 ): ChatgptGoalStore {
     const root = path.resolve(directory);
     const workspaceInvalidationsFile = path.join(root, "workspace-invalidations.json");
     const commandMutationsFile = path.join(root, "pending-workspace-commands.json");
     const continuationPermitLedgerFile = path.join(root, "continuation-permits.json");
+    const mutationFormatFile = path.join(root, "mutation-format.json");
+
+    function canRetainMutationHistory(): boolean {
+        if (!storeOptions.requireMutationHistoryActivation) return true;
+        const raw = privateRead(mutationFormatFile, 128);
+        if (raw === "" && !lstatSync(mutationFormatFile, { throwIfNoEntry: false })) return false;
+        if (raw === '"legacy"') return false;
+        if (raw === '"path-history-v1"') return true;
+        throw new Error("The goal mutation format marker is invalid.");
+    }
+
+    function activateMutationHistory(): void {
+        withWriteLock(() => {
+            if (storeOptions.requireMutationHistoryActivation && !canRetainMutationHistory()) {
+                privateWrite(mutationFormatFile, '"path-history-v1"');
+            }
+        });
+    }
 
     function readCommandMutations(): PendingCommandMutation[] {
         const raw = privateRead(commandMutationsFile);
@@ -3161,7 +3193,8 @@ export function createChatgptGoalStore(
     function readRecordFile(
         expectedKey: string,
         invalidations = readWorkspaceInvalidations(),
-        isLegacyOnly = false
+        isLegacyOnly = false,
+        canRetainHistory = canRetainMutationHistory()
     ): StoredGoalV1 | StoredGoalV2 | null {
         const file = recordPath(expectedKey);
         try {
@@ -3195,7 +3228,7 @@ export function createChatgptGoalStore(
         const goal = parsed.goal;
         const invalidatedAt = goal ? invalidations[goal.id] : undefined;
         if (goal && invalidatedAt && goal.status !== "completed" && goal.status !== "cancelled") {
-            parsed.goal = applyMutationFence(goal, invalidatedAt);
+            parsed.goal = applyMutationFence(goal, invalidatedAt, canRetainHistory);
             if (
                 parsed.goal !== goal &&
                 (parsed.goal.lastWorkspaceMutationPaths || parsed.goal.workspaceMutationPathHistory) &&
@@ -3204,7 +3237,7 @@ export function createChatgptGoalStore(
                 parsed = compactGoalMutationRecord(parsed);
             }
         }
-        return parsed;
+        return canRetainHistory ? parsed : legacyMutationRecord(parsed, undefined);
     }
 
     function listRecords(
@@ -3212,6 +3245,7 @@ export function createChatgptGoalStore(
             readonly invalidations?: WorkspaceInvalidations;
             readonly keys?: ReadonlySet<string>;
             readonly includeLegacy?: boolean;
+            readonly canRetainHistory?: boolean;
         } = {}
     ): Array<{
         readonly key: string;
@@ -3230,12 +3264,12 @@ export function createChatgptGoalStore(
             readonly record: StoredGoalV1 | StoredGoalV2;
         }> = [];
         const currentInvalidations = options.invalidations ?? readWorkspaceInvalidations();
-        const { keys, includeLegacy } = options;
+        const { keys, includeLegacy, canRetainHistory = canRetainMutationHistory() } = options;
         const filenames = keys && !includeLegacy ? Array.from(keys, (key) => `${key}.json`) : readdirSync(root).sort(compareStrings);
         for (const entry of filenames) {
             if (!GOAL_RECORD_NAME.test(entry)) continue;
             const key = entry.slice(0, -5);
-            const record = readRecordFile(key, currentInvalidations, keys?.has(key) === false);
+            const record = readRecordFile(key, currentInvalidations, keys?.has(key) === false, canRetainHistory);
             if (record) entries.push({ key, record });
         }
         return entries;
@@ -3292,9 +3326,10 @@ export function createChatgptGoalStore(
                       }
                     : candidate
             );
-        let serialized = serialize(record);
+        const compatible = canRetainMutationHistory() ? record : legacyMutationRecord(record, undefined);
+        let serialized = serialize(compatible);
         if (options.compactMutationHistory && Buffer.byteLength(serialized, "utf8") > MAX_RECORD_BYTES) {
-            serialized = serialize(compactGoalMutationRecord(record));
+            serialized = serialize(compactGoalMutationRecord(compatible));
         }
         if (Buffer.byteLength(serialized, "utf8") > MAX_RECORD_BYTES) throw new Error("The goal record exceeds its size limit.");
         if (record.version !== 2) {
@@ -3576,6 +3611,7 @@ export function createChatgptGoalStore(
         const invalidations = readWorkspaceInvalidations();
         const next = { ...invalidations };
         const records = listRecords({ invalidations, keys });
+        const canRetainHistory = canRetainMutationHistory();
         for (const { record } of records) {
             const goal = record.goal;
             if (!goal || goal.status === "completed" || goal.status === "cancelled") continue;
@@ -3587,7 +3623,7 @@ export function createChatgptGoalStore(
                 isExactRoot ? unchangedInputProofKey : undefined,
                 isExactRoot ? mutationAffectedPaths(affectedPaths) : undefined
             );
-            next[goal.id] = mergeMutationFences(invalidations[goal.id], mutation);
+            next[goal.id] = mergeMutationFences(invalidations[goal.id], mutation, canRetainHistory);
         }
 
         // The shared ledger must remain readable even when many goals have
@@ -3619,7 +3655,7 @@ export function createChatgptGoalStore(
                 fences += 1;
             }
             const writes = [];
-            const records = listRecords({ invalidations: {} });
+            const records = listRecords({ invalidations: {}, canRetainHistory: true });
             for (const { key, record } of records) {
                 // If interrupted the current reader still sees richer shared history or the broadened record.
                 const fence = record.goal === null ? undefined : invalidations[record.goal.id];
@@ -3629,6 +3665,10 @@ export function createChatgptGoalStore(
                 if (Buffer.byteLength(encoded, "utf8") > MAX_RECORD_BYTES) throw new Error("The goal record exceeds its size limit.");
                 writes.push({ file: recordPath(key), encoded });
             }
+            // Fence later current-generation writers before the first projected file.
+            // A crash can leave rich records for this generation to read, but retrying
+            // the projection cannot resurrect history while the prior reader is restored.
+            if (storeOptions.requireMutationHistoryActivation) privateWrite(mutationFormatFile, '"legacy"');
             for (const { file, encoded } of writes) privateWrite(file, encoded);
             if (fences > 0) privateWrite(workspaceInvalidationsFile, JSON.stringify(compacted));
             return { records: writes.length, fences };
@@ -3729,6 +3769,7 @@ export function createChatgptGoalStore(
     return {
         probeReceipts,
         compactMutationHistoryForLegacyReaders,
+        activateMutationHistory,
         continuationPermits: {
             hasCapacity(binding, now = Date.now()) {
                 const { conversation, scope } = goalBindingDigests(binding);
@@ -4134,7 +4175,8 @@ export function createChatgptGoalStore(
                 if (signature !== null && operations.includes(signature)) return false;
                 const mutated = applyMutationFence(
                     v2.goal,
-                    workspaceMutationFence(timestamp, unchangedInputProofKey, mutationAffectedPaths(affectedPaths))
+                    workspaceMutationFence(timestamp, unchangedInputProofKey, mutationAffectedPaths(affectedPaths)),
+                    canRetainMutationHistory()
                 );
                 const isNewOperation = signature !== null && operations.length < MAX_WORKSPACE_PROGRESS_OPERATIONS;
                 if (!isNewOperation && mutated === v2.goal) return true;

@@ -1,5 +1,3 @@
-import path from "node:path";
-
 import {
     CONTROL_API_SEARCH_SCHEMA_ID,
     type ControlApiSearchResponse,
@@ -25,11 +23,10 @@ import { readControlApiModelCatalog } from "../control-api/model-catalog.ts";
 import { readPromptsCatalog } from "../control-api/prompt-catalog.ts";
 import { readSkillsCatalog } from "../control-api/skill-catalog.ts";
 import { resolveChatgptConversationAlias } from "../mcp/chatgpt-conversation-aliases.ts";
-import { createChatgptGoalStore } from "../mcp/chatgpt-goals.ts";
 import { readExternalWorkspaceState } from "../mcp/external-workspace-state.ts";
+import { createGatewayGoalStore } from "../mcp/gateway-goal-store.ts";
 import { ROUTING_POLICY } from "../router/routing-state.ts";
 import { coordinatorJournalDirectory, searchRetainedTaskEvidence } from "../router/xacpx-journal.ts";
-import { mcpGatewayDirectory } from "../shared/local-admission.ts";
 import { tryMcpToolName } from "../shared/tool-names.ts";
 import { diagnosticsRouterLog, lookupAutoDevelopmentTaskEvidence, resolveAutoDevelopmentCodexHome } from "./autodev-diagnostics.ts";
 import { readToolsCatalog } from "./tools-catalog.ts";
@@ -70,7 +67,7 @@ function searchGoals(
     unavailableSources: ControlApiSearchSource[]
 ): readonly ControlApiSearchResult[] {
     try {
-        const store = createChatgptGoalStore(path.join(mcpGatewayDirectory(codexHome), "goals"));
+        const store = createGatewayGoalStore(codexHome);
         const goals = store.listOperatorGoals(readGoalBindings(codexHome));
         const matchedGoalId = exactGoalId(trimmed);
         const results: ControlApiSearchResult[] = [];

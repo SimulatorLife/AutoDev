@@ -257,6 +257,14 @@ export async function activateMaterializedInstallation(paths: InstallationPaths)
     runNodeModule(resolveRuntimeSourcePath(repositoryRoot, "cli/service-restart.ts"), [], environment);
     await requireGatewayXacpxReady(codexHome, home);
     await reportChatgptBrowserBridgeReadiness(home);
+    // The previous gateway and Commands generations can share the goal files
+    // throughout reconciliation. Only after both committed services qualify
+    // may the installed generation publish the richer private goal wire format.
+    runNodeModule(
+        installedServiceRunner(paths, "cli/mcp-gateway-service.ts"),
+        ["activate-goal-history", repositoryRoot, home, codexHome],
+        environment
+    );
 }
 
 /**

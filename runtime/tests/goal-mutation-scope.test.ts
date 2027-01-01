@@ -327,6 +327,73 @@ for (const mode of ["direct", "shared"] as const) {
     });
 }
 
+test("first-generation writers remain legacy-readable until the shared format is activated", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-mutation-activation-"));
+    const options = { listBindings: () => [BINDING], requireMutationHistoryActivation: true };
+    const gateway = createChatgptGoalStore(root.path, options);
+    const commands = createChatgptGoalStore(root.path, options);
+    const { at } = goalWithTwoChecks(gateway);
+    const assertLegacyWire = () => {
+        for (const file of readdirSync(root.path)) {
+            if (!file.endsWith(".json")) continue;
+            const raw = readFileSync(path.join(root.path, file), "utf8");
+            assert.ok(!raw.includes('"workspaceMutationPathHistory"') && !raw.includes('"pathHistory"'), file);
+        }
+    };
+    gateway.recordWorkspaceMutation(BINDING, { observedAt: at(10), affectedPaths: ["src/input.ts"] });
+    gateway.recordWorkspaceMutation(BINDING, { observedAt: at(20), affectedPaths: ["tmp/scratch.txt"] });
+    commands.recordSharedWorkspaceMutation(BINDING.workspace, ["src/shared.ts"]);
+    commands.recordSharedWorkspaceMutation(BINDING.workspace, ["tmp/extra.txt"]);
+    const before = gateway.get(BINDING);
+    gateway.update(BINDING, { expectedRevision: before.revision, idempotencyKey: "activation-mixed-progress", progressSummary: "Mixed generation" });
+    assertLegacyWire();
+    assert.ok(gateway.get(BINDING).goal!.observedChecks.every(({ stale }) => stale));
+
+    // Both independently constructed services must see the activation without restarting.
+    gateway.activateMutationHistory();
+    const later = Date.now() + 100;
+    commands.recordWorkspaceMutation(BINDING, { observedAt: new Date(later).toISOString(), affectedPaths: ["src/new.ts"] });
+    gateway.recordWorkspaceMutation(BINDING, { observedAt: new Date(later + 10).toISOString(), affectedPaths: ["tmp/new.txt"] });
+    assert.ok(createChatgptGoalStore(root.path, options).get(BINDING).goal!.workspaceMutationPathHistory);
+
+    // A failed downgrade must not silently deactivate the writer format.
+    const settle = commands.beginWorkspaceCommand(BINDING.workspace);
+    assert.throws(() => gateway.compactMutationHistoryForLegacyReaders(), /workspace commands are unsettled/u);
+    assert.ok(commands.get(BINDING).goal!.workspaceMutationPathHistory);
+    settle({ mayHaveChanged: false, cleanupVerified: true });
+    gateway.compactMutationHistoryForLegacyReaders();
+    assertLegacyWire();
+    commands.recordWorkspaceMutation(BINDING, { observedAt: new Date(later + 20).toISOString(), affectedPaths: ["src/after.ts"] });
+    gateway.recordWorkspaceMutation(BINDING, { observedAt: new Date(later + 30).toISOString(), affectedPaths: ["tmp/after.txt"] });
+    assertLegacyWire();
+});
+
+test("interrupted deactivation conservatively reads and completes the still-rich on-disk projection", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-mutation-format-interrupted-"));
+    const options = { listBindings: () => [BINDING], requireMutationHistoryActivation: true };
+    const store = createChatgptGoalStore(root.path, options);
+    const { at } = goalWithTwoChecks(store);
+    store.activateMutationHistory();
+    store.recordWorkspaceMutation(BINDING, { observedAt: at(10), affectedPaths: ["src/one.ts"] });
+    store.recordWorkspaceMutation(BINDING, { observedAt: at(20), affectedPaths: ["tmp/two.txt"] });
+    const filename = readdirSync(root.path).find((name) => /^[0-9a-f]{64}\.json$/u.test(name))!;
+    const record = path.join(root.path, filename);
+    const marker = path.join(root.path, "mutation-format.json");
+    assert.ok(readFileSync(record, "utf8").includes('"workspaceMutationPathHistory"'));
+    // A process died after fencing new writers but before projecting its first record.
+    writeFileSync(marker, '"legacy"', { mode: 0o600 });
+    const restarted = createChatgptGoalStore(root.path, options);
+    assert.equal(restarted.get(BINDING).goal?.workspaceMutationPathHistory, undefined);
+    assert.ok(restarted.get(BINDING).goal?.observedChecks.every(({ stale }) => stale));
+    assert.ok(readFileSync(record, "utf8").includes('"workspaceMutationPathHistory"'));
+    assert.equal(restarted.compactMutationHistoryForLegacyReaders().records, 1);
+    assert.ok(!readFileSync(record, "utf8").includes('"workspaceMutationPathHistory"'));
+    assert.deepEqual(restarted.compactMutationHistoryForLegacyReaders(), { records: 0, fences: 0 });
+    writeFileSync(marker, '"unrecognized-format"', { mode: 0o600 });
+    assert.throws(() => restarted.activateMutationHistory(), /format marker is invalid/u);
+    assert.throws(() => restarted.recordWorkspaceMutation(BINDING), /format marker is invalid/u);
+});
+
 test("legacy rollback projection conservatively retains both direct and shared mutation evidence", () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-mutation-legacy-projection-"));
     const sibling = { ...BINDING, conversationKey: "234567890abcdef123456789", session: "session-beta" };

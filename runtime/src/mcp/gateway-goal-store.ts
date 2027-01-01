@@ -17,6 +17,7 @@ export function createGatewayGoalStore(
     if (!path.isAbsolute(codexHome)) throw new Error("Gateway goal accounting requires an absolute trusted Codex home.");
     return createChatgptGoalStore(path.join(mcpGatewayDirectory(codexHome), "goals"), {
         listBindings: () => readExternalWorkspaceState(codexHome).bindings,
+        requireMutationHistoryActivation: true,
         ...(verifyOperatorWorkSettlement && { verifyOperatorWorkSettlement })
     });
 }
