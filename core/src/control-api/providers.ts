@@ -372,11 +372,19 @@ export const controlApiProviderRoutingUpdateResponseSchema = z
     .union([controlApiProviderRolePatchResponseSchema, controlApiProviderAgentModelPatchResponseSchema, controlApiProviderEnabledPatchResponseSchema])
     .readonly();
 
-export const controlApiProviderLimitsUpdateOptionsSchema = z.strictObject({
-    provider: providerOperationIdSchema,
-    perSession: positiveSafeIntSchema.nullable(),
-    acrossSessions: positiveSafeIntSchema.nullable()
-});
+/**
+Set either agent limit or both. Null means Unlimited, and an omitted limit
+keeps its current value.
+*/
+export const controlApiProviderLimitsUpdateOptionsSchema = z
+    .strictObject({
+        provider: providerOperationIdSchema,
+        perSession: positiveSafeIntSchema.nullable().optional(),
+        acrossSessions: positiveSafeIntSchema.nullable().optional()
+    })
+    .refine((update) => update.perSession !== undefined || update.acrossSessions !== undefined, {
+        message: "Provide at least one limit to update."
+    });
 
 export const controlApiProviderLimitsPatchResponseSchema = z
     .object({

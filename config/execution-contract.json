@@ -158,7 +158,7 @@
             "skills": ["orchestration", "ccc", "lsp-mcp-server", "autodev-router-mcp"],
             "mcpTools": {
                 "code-graph": ["graph_status", "find_symbols", "find_callers", "find_callees", "file_dependencies"],
-                "autodev": ["list-model-providers", "update-provider-routing"],
+                "autodev": ["list-model-providers", "update-provider-routing", "update-provider-limits"],
                 "commands": [
                     "install_dependencies",
                     "typecheck",

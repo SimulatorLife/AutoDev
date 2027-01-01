@@ -62,14 +62,13 @@ import {
     providerControlOperationAuditResource,
     resetProviderSettings,
     runProviderCheck,
-    updateProviderHost,
-    updateProviderLimits
+    updateProviderHost
 } from "../control-api/provider-routing-mutations.ts";
 import type { ChatgptBrowserTabDriver } from "../mcp/chatgpt-browser-turns.ts";
 import type { discoverMcpServerTools } from "../mcp/tool-inventory.ts";
 import { createAutoDevelopmentPlaytestingOperations } from "../playtesting/mcp-main.ts";
 import { PROVIDER_CONTROL_CATALOG_RPC_METHOD, providerControlCatalogRpcResponseSchema } from "../shared/provider-catalog-rpc.ts";
-import { ProviderRoutingMutationError, providerRoutingUpdateSchema } from "../shared/provider-routing-contract.ts";
+import { PROVIDER_LIMITS_UPDATE_RPC_METHOD, ProviderRoutingMutationError, providerRoutingUpdateSchema } from "../shared/provider-routing-contract.ts";
 import { PROVIDER_ROUTING_VIEW_RPC_METHOD, RUNTIME_STATUS_RPC_METHOD } from "../shared/router-view-rpc.ts";
 import type { ScopedCoordinatorTaskLookup } from "../shared/scoped-task-evidence.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
@@ -415,6 +414,27 @@ export function createAutoDevelopmentCli({
     };
 
     /**
+    Change provider settings on the running Router, which alone holds and saves
+    them. The change fails when the Router does not answer.
+    */
+    const callProviderMutation = async (method: string, parameters: Record<string, unknown>): Promise<unknown> => {
+        const scope = resolveAutoDevelopmentMcpScope(environment);
+        const actor = operatorActor?.trim();
+        try {
+            return await callRouter(scope, method, {
+                coordinatorSession: scope.coordinatorSession,
+                ...(actor && { operatorActor: actor }),
+                ...parameters
+            });
+        } catch (error) {
+            if (error instanceof XacpxOrchestrationError && error.code.startsWith("autodev_control_api_")) {
+                throw new ProviderRoutingMutationError(error.code, error.message);
+            }
+            throw error;
+        }
+    };
+
+    /**
     Read a view only the Router holds: directly inside the Router, and over its
     socket from any other process, which reports the view unavailable when the
     Router does not answer.
@@ -724,7 +744,10 @@ export function createAutoDevelopmentCli({
                 )
         })
         .command(CONTROL_API_PROVIDER_LIMITS_UPDATE_OPERATION_NAME, {
-            description: "Set or clear the per-session and across-session agent limits for a provider. Null means Unlimited. Requires an operator.",
+            description: [
+                "Change how many agents the Router lets a provider run at once, per session and across all sessions. Null means Unlimited, and an omitted limit",
+                "keeps its value. The change is shared and lasts until it is changed again; list-model-providers reports the current limits."
+            ].join(" "),
             options: registerAutoDevelopmentOperationPolicy(controlApiProviderLimitsUpdateOptionsSchema, {
                 requiredRole: "operator",
                 audit: {
@@ -740,16 +763,14 @@ export function createAutoDevelopmentCli({
                 httpErrorStatuses: PROVIDER_CONTROL_ERROR_STATUSES
             }),
             output: controlApiProviderLimitsPatchResponseSchema,
-            mcp: operatorActor
-                ? {
-                      title: "Update provider limits",
-                      annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
-                  }
-                : false,
+            mcp: {
+                title: "Update provider limits",
+                annotations: ROUTING_UPDATE_MCP_ANNOTATIONS
+            },
             run: ({ options, error }) =>
-                execute({ error }, () =>
-                    runProviderControlOperation(environment, operatorActor, "Changing provider agent limits requires an operator.", (actor) =>
-                        updateProviderLimits(options, actor)
+                execute({ error }, async () =>
+                    controlApiProviderLimitsPatchResponseSchema.parse(
+                        await callProviderMutation(PROVIDER_LIMITS_UPDATE_RPC_METHOD, { limits: options })
                     )
                 )
         })
@@ -850,8 +871,6 @@ export function createAutoDevelopmentCli({
             },
             run: ({ options, error }) =>
                 execute({ error }, async () => {
-                    const scope = resolveAutoDevelopmentMcpScope(environment);
-                    await ensureCoordinator(scope);
                     const routingUpdate = {
                         provider: options.provider.trim(),
                         ...(options.enabled !== undefined && {
@@ -871,22 +890,7 @@ export function createAutoDevelopmentCli({
                             reasoningEffort: options.reasoningEffort === null ? null : options.reasoningEffort.trim()
                         })
                     };
-                    try {
-                        return providerRoutingUpdateOutputSchema.parse(
-                            await callRouter(scope, "provider.update", {
-                                coordinatorSession: scope.coordinatorSession,
-                                ...(operatorActor?.trim() && {
-                                    operatorActor: operatorActor.trim()
-                                }),
-                                ...routingUpdate
-                            })
-                        );
-                    } catch (routingError) {
-                        if (routingError instanceof XacpxOrchestrationError && routingError.code.startsWith("autodev_control_api_")) {
-                            throw new ProviderRoutingMutationError(routingError.code, routingError.message);
-                        }
-                        throw routingError;
-                    }
+                    return providerRoutingUpdateOutputSchema.parse(await callProviderMutation("provider.update", routingUpdate));
                 })
         });
 

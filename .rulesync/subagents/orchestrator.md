@@ -36,6 +36,7 @@ autodev:
       tools:
         - list-model-providers
         - update-provider-routing
+        - update-provider-limits
     commands:
       approval: approve
       tools:

@@ -227,7 +227,7 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-        Set or clear the per-session and across-session agent limits for a provider. Null means Unlimited. Requires an operator.
+        Change how many agents the Router lets a provider run at once, per session and across all sessions. Null means Unlimited, and an omitted limit keeps its value. The change is shared and lasts until it is changed again; list-model-providers reports the current limits.
         */
         patch: operations["patchUpdateProviderLimits"];
         trace?: never;
@@ -5668,8 +5668,8 @@ export interface operations {
             content: {
                 "application/json": {
                     provider: string;
-                    perSession: number | null;
-                    acrossSessions: number | null;
+                    perSession?: number | null;
+                    acrossSessions?: number | null;
                 };
             };
         };

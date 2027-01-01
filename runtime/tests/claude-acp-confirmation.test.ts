@@ -5,8 +5,12 @@ import { AGENT_METHODS, AgentApp, PROTOCOL_VERSION, RequestError, type SessionCo
 
 import { buildAcpProviderLaunchSpec } from "../src/acp/provider-profiles.ts";
 import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
+import { COOLDOWNS } from "../src/router/cooldown/index.ts";
+import { RoutingPolicy } from "../src/router/routing.ts";
+import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { AcpTurnFailure } from "../src/xacpx/acp-errors.ts";
 import { closeLiveAcpSession, connectLiveAcpSession } from "../src/xacpx/acp-session-connect.ts";
+import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { temporaryDirectory } from "./support/temporary-directory.ts";
 
 ensureLocalAdmission(process.env.CODEX_HOME!);
@@ -163,7 +167,8 @@ for (const [name, refusal, failureClass] of [
         "authentication"
     ],
     ["credentials refused", new Error("Unable to validate model: Authentication failed. Please check your API credentials."), "authentication"],
-    ["check rate limited", new Error("Unable to validate model: rate limit exceeded"), "throttled"],
+    ["check rate limited", new Error("Unable to validate model: rate limit exceeded"), "model_unavailable"],
+    ["usage credits required", new Error("Unable to validate model: usage credits are required for this model"), "model_unavailable"],
     ["check unreachable", new Error("Unable to validate model: Network error. Please check your internet connection"), "unavailable"]
 ] as const) {
     test(`Claude ACP model selection failure: ${name}`, async (t) => {
@@ -197,3 +202,68 @@ for (const [name, refusal, failureClass] of [
         });
     });
 }
+
+test("a Claude model whose check meets a usage limit gives way to the next Claude model in the same task", async (t) => {
+    const [limited, serving] = ["claude-fable-5", "claude-haiku-5-5"] as const;
+    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
+    policy.setDiscoveredProviderModels(
+        "claude",
+        [limited, serving].map((id) => ({ id, displayName: id, routeability: { status: "supported" as const } })),
+        { status: "observed" }
+    );
+    for (const provider of policy.providerIds())
+        policy.setProviderAssignment(provider, "subagent", { priority: provider === "claude" ? 1 : "disabled", model: null });
+    COOLDOWNS.clear("claude");
+    const requested: string[] = [];
+    const progress: string[] = [];
+    const manager = new XacpxSessionManager({
+        policy,
+        acpTransportFactory: () => ({
+            target: new AgentApp({ name: "limited-model-fixture" })
+                .onRequest(AGENT_METHODS.initialize, async () => ({ protocolVersion: PROTOCOL_VERSION }))
+                .onRequest(AGENT_METHODS.session_new, async () => ({ sessionId: "limited-model", configOptions: [modelOption("default")] }))
+                .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => {
+                    const model = String(params.value);
+                    requested.push(model);
+                    if (model === limited) throw new Error("Unable to validate model: rate limit exceeded");
+                    return {
+                        configOptions: [{ ...modelOption(model), _meta: { autodev: { source: "cli_get_settings", appliedModel: model } } }]
+                    };
+                })
+                .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
+                    await client.notify("session/update", {
+                        sessionId: params.sessionId,
+                        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "PONG" } }
+                    });
+                    return { stopReason: "end_turn" as const };
+                })
+                .onRequest(AGENT_METHODS.session_close, async () => ({})),
+            close: async () => {}
+        })
+    });
+    try {
+        const result = await manager.executeTurn(
+            {
+                sessionId: "limited-model",
+                role: "explorer",
+                cwd: temporaryDirectory(t, "autodev-claude-limited-model-"),
+                systemPrompt: "Read-only test role.",
+                promptOrTask: "PONG"
+            },
+            { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: "fixture-only" },
+            undefined,
+            (sample) => {
+                progress.push(sample.summary);
+            }
+        );
+        assert.equal(result.outputText, "PONG");
+        assert.equal(result.session.model, serving);
+        assert.deepEqual(requested, [limited, serving]);
+        assert.ok(progress.some((summary) => summary.includes("model_usage_limited")));
+        assert.equal(COOLDOWNS.isCooling("claude", Date.now(), limited), true);
+        assert.equal(COOLDOWNS.isCooling("claude", Date.now(), serving), false);
+    } finally {
+        await manager.closeAllSessions();
+        COOLDOWNS.clear("claude");
+    }
+});

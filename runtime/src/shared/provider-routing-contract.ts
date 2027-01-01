@@ -1,4 +1,4 @@
-import { type ProviderRole, type ProviderRolePriority, providerRolePrioritySchema, providerRoleSchema } from "@simulatorlife/autodev-core";
+import { controlApiProviderLimitsUpdateOptionsSchema, type ProviderRole, type ProviderRolePriority, providerRolePrioritySchema, providerRoleSchema } from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
 const providerRoutingUpdateShape = {
@@ -62,6 +62,14 @@ export const providerRoutingUpdateRpcSchema = z
     })
     .strict()
     .superRefine(validateProviderRoutingUpdate);
+
+export const PROVIDER_LIMITS_UPDATE_RPC_METHOD = "provider.limits.update";
+
+export const providerLimitsUpdateRpcSchema = z.strictObject({
+    coordinatorSession: z.string().trim().min(1),
+    operatorActor: z.string().trim().min(1).optional(),
+    limits: controlApiProviderLimitsUpdateOptionsSchema
+});
 
 export class ProviderRoutingMutationError extends Error {
     readonly code: string;

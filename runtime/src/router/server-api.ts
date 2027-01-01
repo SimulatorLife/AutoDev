@@ -17,7 +17,7 @@ import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 
 import { readControlApiModelCatalog } from "../control-api/model-catalog.ts";
 import { readControlApiProviderCatalogSnapshot } from "../control-api/provider-catalog.ts";
-import { createProviderRoutingRpcHandler } from "../control-api/provider-routing-mutations.ts";
+import { createProviderRoutingRpcHandler, updateProviderLimits } from "../control-api/provider-routing-mutations.ts";
 import { didHandleControlApiRequest, warmupDefaultPlaytestingRepository } from "../control-api/request-handler.ts";
 import { readControlApiRoutingView } from "../control-api/routing-view.ts";
 import { readRouterRuntimeStatus } from "../control-api/runtime-status.ts";
@@ -450,6 +450,7 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
                             readRoutingView: () => readControlApiRoutingView(Date.now()),
                             readRuntimeStatus: () => readRouterRuntimeStatus(),
                             updateProviderRouting,
+                            updateProviderLimits,
                             ...(workerGenerationId && {
                                 onActiveOperationsChanged: (activeExecutions: number) => {
                                     if (!process.connected || !process.send) return;
@@ -482,7 +483,8 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
                                     readModelCatalog: readControlApiModelCatalog,
                                     readRoutingView: () => readControlApiRoutingView(Date.now()),
                                     readRuntimeStatus: () => readRouterRuntimeStatus(),
-                                    updateProviderRouting
+                                    updateProviderRouting,
+                                    updateProviderLimits
                                 });
                                 if (isCleanedUp || processShutdown) {
                                     await closeRetiredXacpxIpcHandle(ipcHandle);

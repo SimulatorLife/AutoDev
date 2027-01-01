@@ -1395,7 +1395,8 @@ export interface XacpxStartupAttemptEvent {
 
 /**
 Why an ACP adapter's session configuration refused the allocation: the
-setting it does not offer, did not confirm, or changed.
+setting it does not offer, did not confirm, or changed, or a model whose usage
+limit the check met.
 */
 export type AcpConfigRejection =
     | "model_not_offered"
@@ -1403,6 +1404,7 @@ export type AcpConfigRejection =
     | "model_not_confirmed"
     | "effort_not_confirmed"
     | "model_changed"
+    | "model_usage_limited"
     | "model_request_rejected"
     | "effort_request_rejected";
 

@@ -465,7 +465,7 @@ async function applyAcpConfigOption(
         const isRefusal = error instanceof RequestError;
         throw new AcpConfigRejected(
             `${launch.provider} ACP rejected allocated ${label} configuration.`,
-            `${setting}_request_rejected`,
+            diagnostic?.failureClass === "model_unavailable" ? "model_usage_limited" : `${setting}_request_rejected`,
             diagnostic ?? (isRefusal ? undefined : new AcpTurnFailure("ACP configuration request was not answered.", null, "", "unavailable"))
         );
     }

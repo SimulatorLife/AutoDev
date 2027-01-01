@@ -28,6 +28,7 @@ import { createServer, type Server, type Socket } from "node:net";
 import path from "node:path";
 
 import {
+    type ControlApiProviderLimitsUpdateOptions,
     controlApiRoutingResponseSchema,
     controlApiRuntimeResponseSchema,
     type DelegationRecovery,
@@ -53,6 +54,8 @@ import {
     providerControlCatalogRpcResponseSchema
 } from "../shared/provider-catalog-rpc.ts";
 import {
+    PROVIDER_LIMITS_UPDATE_RPC_METHOD,
+    providerLimitsUpdateRpcSchema,
     ProviderRoutingMutationError,
     type ProviderRoutingUpdateRequest,
     providerRoutingUpdateRpcSchema
@@ -162,6 +165,7 @@ export interface XacpxOrchestrationIpcOptions {
     readonly readRoutingView?: () => Promise<unknown>;
     readonly readRuntimeStatus?: () => Promise<unknown>;
     readonly updateProviderRouting?: (request: ProviderRoutingUpdateRequest) => Promise<unknown>;
+    readonly updateProviderLimits?: (request: ControlApiProviderLimitsUpdateOptions, actor: string) => Promise<unknown>;
     /**
   Catalogue startup may register an identity, but cannot launch agents.
   */
@@ -1881,6 +1885,20 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
     }
 
     /**
+    Refuse a Router settings change from any coordinator but the AutoDev
+    repository's own, and return the session that asked.
+    */
+    function requireRepositoryCoordinator(coordinatorSession: string | null, subject: string): string {
+        if (!coordinatorSession) {
+            throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", COORDINATOR_SESSION_REQUIRED_MESSAGE);
+        }
+        if (!isAutoDevelopmentRepositoryCoordinator(coordinatorSession)) {
+            throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", `${subject} require the AutoDev repository coordinator.`);
+        }
+        return coordinatorSession;
+    }
+
+    /**
     Answer one read of a view only this Router holds, for the AutoDev
     repository orchestrator.
     */
@@ -1920,12 +1938,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
     the policy.
     */
     function handleProviderUpdate(method: string, parameters: Record<string, unknown>, coordinatorSession: string | null): unknown {
-        if (!coordinatorSession) {
-            throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", COORDINATOR_SESSION_REQUIRED_MESSAGE);
-        }
-        if (!isAutoDevelopmentRepositoryCoordinator(coordinatorSession)) {
-            throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "Provider routing updates require the AutoDev repository coordinator.");
-        }
+        requireRepositoryCoordinator(coordinatorSession, "Provider routing updates");
         const request = parseProviderRoutingUpdate(parameters);
         if (!request) {
             throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "provider.update settings are invalid or incomplete");
@@ -1936,6 +1949,22 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
             throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "Provider routing mutation is unavailable on this Router.");
         }
         return options.updateProviderRouting(request);
+    }
+
+    /**
+    Change a provider's agent limits on the Router that enforces them. A change
+    no operator made is recorded under the coordinator session that made it.
+    */
+    function handleProviderLimitsUpdate(method: string, parameters: Record<string, unknown>, coordinatorSession: string | null): unknown {
+        const session = requireRepositoryCoordinator(coordinatorSession, "Provider limit updates");
+        const request = providerLimitsUpdateRpcSchema.safeParse(parameters);
+        if (!request.success) {
+            throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", `${method} limits are invalid or incomplete`);
+        }
+        if (!options.updateProviderLimits) {
+            throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "Provider limit changes are unavailable on this Router.");
+        }
+        return options.updateProviderLimits(request.data.limits, request.data.operatorActor ?? session);
     }
 
     /**
@@ -2755,6 +2784,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         [RUNTIME_STATUS_RPC_METHOD, handleRuntimeStatus],
         ["provider.model-catalog", handleProviderModelCatalog],
         ["provider.update", handleProviderUpdate],
+        [PROVIDER_LIMITS_UPDATE_RPC_METHOD, handleProviderLimitsUpdate],
         ["group.new", handleGroupNew],
         ["delegate.request", handleDelegateRequest],
         ["task.get", handleTaskGet],

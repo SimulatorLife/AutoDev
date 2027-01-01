@@ -628,7 +628,8 @@ export function resetProviderSettings(_request: ControlApiProvidersResetRequest,
 }
 
 /**
-Update a provider's concurrency limits and persist the shared Router state.
+Update the agent limits the request names, keep the others, and persist the
+shared Router state.
 */
 export function updateProviderLimits(request: ControlApiProviderLimitsUpdateOptions, actor: string): Promise<ControlApiProviderLimitsPatchResponse> {
     const provider = request.provider.toLowerCase();
@@ -640,7 +641,10 @@ export function updateProviderLimits(request: ControlApiProviderLimitsUpdateOpti
 
     return serializeRouterStateMutation(async () => {
         const previous = ROUTING_POLICY.limitsFor(provider) ?? null;
-        const next = { perSession: request.perSession, acrossSessions: request.acrossSessions };
+        const next = {
+            perSession: request.perSession === undefined ? (previous?.perSession ?? null) : request.perSession,
+            acrossSessions: request.acrossSessions === undefined ? (previous?.acrossSessions ?? null) : request.acrossSessions
+        };
         try {
             ROUTING_POLICY.setProviderLimits(provider, next);
             await persistRoutingPolicy();

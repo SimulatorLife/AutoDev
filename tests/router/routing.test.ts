@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
+import { ManagedTurnReservations } from "@simulatorlife/autodev-core";
 import {
     AllocationAttemptRejected,
     AllocationUnavailableError,
@@ -954,6 +955,26 @@ test("equal-priority peers are all preferred, and the request's record says whic
     exhausted.add("minimax");
     assert.deepEqual(statuses(policy.allocationVerdict("worker")), { claude: "preferred" });
     assert.equal(policy.selectSessionCandidate("worker").provider, "claude");
+});
+
+test("a provider without a free agent slot is not offered with another of its automatic models", () => {
+    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
+    policy.setDiscoveredProviderModels(
+        "claude",
+        ["claude-fable-5", "claude-haiku-5-5"].map((id) => ({ id, displayName: id, routeability: { status: "supported" as const } })),
+        { status: "observed" }
+    );
+    for (const provider of policy.providerIds())
+        policy.setProviderAssignment(provider, "subagent", { priority: provider === "claude" ? 1 : "disabled", model: null });
+    policy.setProviderLimits("claude", { perSession: null, acrossSessions: 1 });
+    const claudeVerdict = (reservations: ManagedTurnReservations) => {
+        const { candidates, capacityAvailable } = policy.inspectLocalRoleEligibility("explorer", "parent", reservations);
+        const claude = candidates.find(({ provider }) => provider === "claude");
+        return { status: claude?.status, reason: claude?.reason, capacityAvailable };
+    };
+    assert.deepEqual(claudeVerdict(new ManagedTurnReservations()), { status: "preferred", reason: null, capacityAvailable: true });
+    const full = new ManagedTurnReservations(() => [{ provider: "claude", subject: "the user's own session" }]);
+    assert.deepEqual(claudeVerdict(full), { status: "excluded", reason: "agent_limit_across_sessions", capacityAvailable: false });
 });
 
 test("an exclusion carries the reason the attempt was refused", async () => {
