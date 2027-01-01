@@ -5,7 +5,6 @@ import {
     type ControlApiLiveAgentCounts,
     type ControlApiProviderCheck,
     type ControlApiProviderCheckResponse,
-    type ControlApiProviderCooldown,
     type ControlApiProviderHealth,
     type ControlApiProviderModelDiscovery,
     type EndpointHost,
@@ -599,7 +598,7 @@ traffic that vanished has nowhere to show up.
 function scopedProviderCooldowns(provider: string, now: number): Record<string, unknown> {
     const models = COOLDOWNS.getModelCooldowns(provider, now);
     const serialize = (entries: Record<string, CooldownEntry>) =>
-        Object.fromEntries(Object.entries(entries).map(([name, entry]) => [name, serializeProviderCooldown(entry, now)]));
+        Object.fromEntries(Object.entries(entries).map(([name, entry]) => [name, COOLDOWNS.describe(entry, now)]));
     return {
         ...(Object.keys(models).length > 0 && { modelCooldowns: serialize(models) })
     };
@@ -639,26 +638,14 @@ function providerCooldownFields(
     };
 }
 
-function serializeProviderCooldown(cooldown: CooldownEntry, now: number): ControlApiProviderCooldown {
-    return {
-        kind: cooldown.kind,
-        failureClass: cooldown.failureClass ?? null,
-        until: new Date(cooldown.until).toISOString(),
-        resetsAt: cooldown.resetsAt ?? null,
-        lastResortEligible: COOLDOWNS.allowsLastResort(cooldown, now),
-        ...(cooldown.model !== undefined && { scope: "model" as const }),
-        ...(cooldown.model !== undefined && { model: cooldown.model })
-    };
-}
-
 function buildProviderHealth(provider: string, now: number): ControlApiProviderHealth {
     const state = providerState(provider);
     const cooldown = COOLDOWNS.get(provider, now);
     const rawModelCooldowns = COOLDOWNS.getModelCooldowns(provider, now);
-    const modelCooldownEntries = Object.entries(rawModelCooldowns).map(([model, entry]) => [model, serializeProviderCooldown(entry, now)]);
+    const modelCooldownEntries = Object.entries(rawModelCooldowns).map(([model, entry]) => [model, COOLDOWNS.describe(entry, now)]);
     const activeLastFailure = state.lastFailure && !isNonProviderHealthFailureClass(state.lastFailure.class) ? state.lastFailure : null;
     return {
-        cooldown: cooldown ? serializeProviderCooldown(cooldown, now) : null,
+        cooldown: cooldown ? COOLDOWNS.describe(cooldown, now) : null,
         ...(modelCooldownEntries.length > 0 && {
             modelCooldowns: Object.fromEntries(modelCooldownEntries)
         }),

@@ -55,6 +55,7 @@ import { type WorkspaceGoalOperationsContext } from "../src/operations/workspace
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import { playtestMcpSessionProvider } from "../src/playtesting/mcp-main.ts";
 import { type PlaytestingRepositoryOps, type PlaytestMcpSession, type PlaytestRunControl } from "../src/playtesting/run-control.ts";
+import { COOLDOWNS } from "../src/router/cooldown/index.ts";
 import { getRouterStatus } from "../src/router/http.ts";
 import { RouterPersistence, setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
@@ -1216,6 +1217,18 @@ async function assertProviderRouting(client: McpTestClient): Promise<void> {
     assert.ok(codex.eligibility);
     assert.ok(codex.discovery);
     assert.doesNotMatch(JSON.stringify(codex), /apiKey|credential|baseUrl|envKey/iu);
+
+    COOLDOWNS.cooldownProvider("codex", { failureClass: "upstream_error" });
+    try {
+        const held = objectResult(await mcpToolCall(client, "list-model-providers", { role: "worker" }));
+        const eligibility = (held.providers as Array<{ id: string; eligibility: { cooldown?: { failureClass: string; scope: string } } }>).find(
+            (provider) => provider.id === "codex"
+        )?.eligibility;
+        assert.equal(eligibility?.cooldown?.failureClass, "upstream_error", "the inventory says why the provider is held");
+        assert.equal(eligibility?.cooldown?.scope, "provider");
+    } finally {
+        COOLDOWNS.clear("codex");
+    }
 
     const missingScope = await mcpToolCall(client, "update-provider-routing", {
         provider: "codex",

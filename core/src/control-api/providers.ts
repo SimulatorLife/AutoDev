@@ -43,6 +43,7 @@ export const controlApiProviderCooldownSchema = z
     .object({
         kind: z.string().min(1),
         failureClass: failureClassSchema,
+        since: canonicalTimestampSchema.exactOptional(),
         until: canonicalTimestampSchema,
         resetsAt: canonicalTimestampSchema.nullable(),
         lastResortEligible: z.boolean(),

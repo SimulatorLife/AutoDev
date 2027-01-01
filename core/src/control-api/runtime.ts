@@ -6,7 +6,7 @@ import { ROUTER_ALLOCATION_VERDICT_STATUSES, type RoutingPolicyState } from "../
 import { observationSignalInventorySchema } from "../usage/observation-signals.ts";
 import { safeAutoDevelopmentSessionId as safeSessionId } from "../usage/session-id.ts";
 import { hostPressureReadingSchema } from "./host-pressure.ts";
-import { controlApiProviderAgentLimitsSchema, providerRoleAssignmentSchema } from "./providers.ts";
+import { controlApiProviderAgentLimitsSchema, controlApiProviderCooldownSchema, providerRoleAssignmentSchema } from "./providers.ts";
 import { reconciliationViewSchema } from "./shared.ts";
 
 /**
@@ -218,7 +218,8 @@ export const controlApiAllocationVerdictSchema = z
         model: z.string().nullable(),
         status: z.enum(ROUTER_ALLOCATION_VERDICT_STATUSES).exclude(["selected"]),
         reason: z.string().nullable(),
-        detail: z.string().nullable()
+        detail: z.string().nullable(),
+        cooldown: controlApiProviderCooldownSchema.exactOptional()
     })
     .readonly();
 

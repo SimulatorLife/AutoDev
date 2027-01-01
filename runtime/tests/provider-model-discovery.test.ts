@@ -1555,7 +1555,16 @@ test("provider-wide hard quota cooldown remains visible when discovery has no mo
         model: null,
         status: "excluded",
         reason: "quota_exhausted",
-        detail: "cooling down; no discovered models available"
+        detail: `cooling down after quota_exhausted until ${new Date(until).toISOString()}; no discovered models available`,
+        cooldown: {
+            kind: "hard",
+            failureClass: "quota_exhausted",
+            since: new Date(now).toISOString(),
+            until: new Date(until).toISOString(),
+            resetsAt: new Date(until).toISOString(),
+            lastResortEligible: false,
+            scope: "provider"
+        }
     });
     assert.equal(policy.selectSessionCandidate("worker").provider, "codex");
     const readiness = await policy.inspectRoleEligibility("worker", "readiness-fixture");
@@ -1584,7 +1593,7 @@ test("provider-wide hard quota cooldown remains visible when discovery has no mo
     policy.setDiscoveredProviderModels(provider, [], { status: "stale" });
     assert.equal(
         policy.allocationRoleVerdict("worker", {}, undefined, now).candidates.find((candidate) => candidate.provider === provider)?.detail,
-        "cooling down; model discovery is stale"
+        `cooling down after quota_exhausted until ${new Date(until).toISOString()}; model discovery is stale`
     );
     const model = "gpt-5.3-codex";
     policy.setDiscoveredProviderModels(provider, [{ id: model, displayName: null, routeability: { status: "supported" } }], {

@@ -1361,7 +1361,12 @@ export class XacpxSessionManager {
                           }
                         : null,
                     eligibility: decision
-                        ? { status: decision.status, reason: decision.reason, detail: decision.detail }
+                        ? {
+                              status: decision.status,
+                              reason: decision.reason,
+                              detail: decision.detail,
+                              ...(decision.cooldown && { cooldown: decision.cooldown })
+                          }
                         : { status: "excluded", reason: "candidate_unavailable", detail: "No Router verdict is available for this role." },
                     discovery: {
                         status: this.policy.providerDiscoveryStatus(provider),

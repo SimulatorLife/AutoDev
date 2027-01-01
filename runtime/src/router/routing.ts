@@ -9,6 +9,7 @@ import {
     type AllocationCandidateVerdict,
     type AllocationRoleVerdict,
     type ControlApiDiscoveredProviderModel,
+    type ControlApiProviderCooldown,
     isHardLimitClass,
     isProviderRolePriority,
     isRecord,
@@ -196,6 +197,7 @@ interface RoleAdmissionBlocker {
 
 interface CandidateAllocationBlocker {
     readonly detail: string;
+    readonly cooldown?: ControlApiProviderCooldown;
     readonly reason: "quota_exhausted" | "rate_limited" | "cooling_down" | "reasoning_effort_unsupported" | "candidate_unavailable";
 }
 
@@ -760,9 +762,14 @@ export class RoutingPolicy {
     private requestCooldownBlocker(provider: string, model: string | null, now: number): CandidateAllocationBlocker | null {
         const cooldown = this.runtime.cooldown ? this.runtime.cooldown(provider, now, model) : COOLDOWNS.get(provider, now, model);
         if (!cooldown) return null;
+        const evidence = COOLDOWNS.describe(cooldown, now);
         return {
-            detail: cooldown.failureClass === "model_unavailable" ? (cooldown.detail ?? "model selection unavailable") : "cooling down",
-            reason: providerAllocationLimitReason(cooldown.failureClass) ?? "cooling_down"
+            detail:
+                cooldown.failureClass === "model_unavailable"
+                    ? (cooldown.detail ?? "model selection unavailable")
+                    : `cooling down after ${evidence.failureClass ?? "an unclassified failure"} until ${evidence.until}`,
+            reason: providerAllocationLimitReason(cooldown.failureClass) ?? "cooling_down",
+            cooldown: evidence
         };
     }
 
@@ -800,6 +807,7 @@ export class RoutingPolicy {
               readonly eligible: boolean;
               readonly blocker: string;
               readonly reason: Exclude<RouterAllocationReason, "selected">;
+              readonly cooldown?: ControlApiProviderCooldown;
           } {
         if (!isIntentMatched)
             return {
@@ -833,7 +841,8 @@ export class RoutingPolicy {
         return {
             eligible: true,
             blocker: blocker.detail,
-            reason: blocker.reason
+            reason: blocker.reason,
+            ...(blocker.cooldown && { cooldown: blocker.cooldown })
         };
     }
 
@@ -996,7 +1005,8 @@ export class RoutingPolicy {
                 model: candidate.model,
                 status: decision.blocker === null ? "available" : "excluded",
                 reason: decision.blocker === null ? null : decision.reason,
-                detail: decision.blocker
+                detail: decision.blocker,
+                ...(decision.blocker !== null && decision.cooldown && { cooldown: decision.cooldown })
             };
             if (!existing || verdict.status === "available") {
                 evaluated.set(candidate.provider, verdict);
@@ -1051,7 +1061,8 @@ export class RoutingPolicy {
                 model: constraints.model ?? model,
                 status: "excluded",
                 reason: disabled || cannotDelegate ? "provider_ineligible" : (hardLimit?.reason ?? "candidate_unavailable"),
-                detail: hardLimit ? `${hardLimit.detail}; ${detail}` : detail
+                detail: hardLimit ? `${hardLimit.detail}; ${detail}` : detail,
+                ...(hardLimit?.cooldown && { cooldown: hardLimit.cooldown })
             };
         });
     }
@@ -2317,7 +2328,8 @@ export class RoutingPolicy {
         return trail.map((candidate, position) =>
             position === index
                 ? {
-                      ...candidate,
+                      provider: candidate.provider,
+                      model: candidate.model,
                       status: "selected" as const,
                       reason: null,
                       detail: null

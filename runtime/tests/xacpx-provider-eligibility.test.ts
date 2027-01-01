@@ -16,6 +16,7 @@ import { chatgptSupergatewayEnvironment } from "../src/config/render-chatgpt-sup
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { resolveMcpCommand } from "../src/mcp/launcher.ts";
+import { COOLDOWNS } from "../src/router/cooldown/index.ts";
 import { roleContract } from "../src/shared/execution-contract.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import { isReadOnlyXacpxRpc, orchestrationCoordinatorSession } from "../src/shared/xacpx-coordinator-session.ts";
@@ -54,6 +55,7 @@ test(
             coordinatorJournalDirectory: path.join(root, "journal")
         });
         const client = new Client({ name: "native-eligibility-test", version: "1.0.0" });
+        COOLDOWNS.cooldownProvider("codex", { failureClass: "upstream_error" });
         const role = "explorer";
         try {
             const request = { coordinatorSession, role };
@@ -99,6 +101,10 @@ test(
                     assert.notEqual(result.isError, true);
                     const content = delegatedRoleEligibilitySchema.parse(result.structuredContent);
                     assert.deepEqual(content.candidates, policy.allocationRoleVerdict(role).candidates);
+                    const held = content.candidates.find((candidate) => candidate.provider === "codex");
+                    assert.equal(held?.reason, "cooling_down");
+                    assert.equal(held?.cooldown?.failureClass, "upstream_error", "the agent reads why the provider is held");
+                    assert.ok(Date.parse(held!.cooldown!.until) > Date.now(), "and when the hold ends");
                     assert.equal(content.role, role);
                     assert.equal(content.recovery, null, "a coordinator with nothing unresolved has no recovery to report");
                     assert.equal(content.tier, "subagent");
@@ -165,6 +171,7 @@ test(
                 }
             });
         } finally {
+            COOLDOWNS.clear("codex");
             await ipc.close();
             await manager.closeAllSessions();
             rmSync(root, { recursive: true, force: true });

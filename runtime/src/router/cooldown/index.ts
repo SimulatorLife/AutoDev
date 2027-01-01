@@ -1,4 +1,4 @@
-import { isRecord, type ProviderRole, SIGN_IN_REQUIRED_FAILURE_CLASS } from "@simulatorlife/autodev-core";
+import { type ControlApiProviderCooldown, isRecord, type ProviderRole, SIGN_IN_REQUIRED_FAILURE_CLASS } from "@simulatorlife/autodev-core";
 import { isHardLimitClass, normalizeResetsAt } from "@simulatorlife/autodev-runtime/shared/provider-limits";
 
 export type CooldownKind = "config" | "probe" | "hard" | "transient";
@@ -594,6 +594,22 @@ export class ProviderCooldowns {
     allowsLastResort(entry: CooldownEntry | null, now = Date.now()): boolean {
         if (!entry) return true;
         return entry.kind !== "config" && !doesHardCooldownBlockAttempt(entry, now);
+    }
+
+    /**
+    A hold as every status, routing and eligibility answer states it.
+    */
+    describe(entry: CooldownEntry, now = Date.now()): ControlApiProviderCooldown {
+        return {
+            kind: entry.kind,
+            failureClass: entry.failureClass ?? null,
+            since: new Date(entry.since).toISOString(),
+            until: new Date(entry.until).toISOString(),
+            resetsAt: entry.resetsAt ?? null,
+            lastResortEligible: this.allowsLastResort(entry, now),
+            scope: entry.model === undefined ? "provider" : "model",
+            ...(entry.model !== undefined && { model: entry.model })
+        };
     }
 
     summary(candidates: readonly { provider: string; model: string }[], now = Date.now(), role: ProviderRole = "subagent"): CooldownSummary[] {

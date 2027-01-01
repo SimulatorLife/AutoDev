@@ -3,6 +3,7 @@ import test from "node:test";
 
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 import { ManagedTurnReservations } from "@simulatorlife/autodev-core";
+import { ProviderCooldowns } from "@simulatorlife/autodev-runtime/router/cooldown";
 import {
     AllocationAttemptRejected,
     AllocationUnavailableError,
@@ -22,7 +23,7 @@ const MINIMAX_TEST_MODEL = "MiniMax-test-model";
 const CLAUDE_DEFAULT_TEST_MODEL = "claude-default-test-model";
 const CLAUDE_SMART_TEST_MODEL = "claude-smart-test-model";
 const GENERIC_COOLDOWN = {
-    until: Number.MAX_SAFE_INTEGER,
+    until: Date.parse("2999-01-01T00:00:00.000Z"),
     kind: "transient" as const,
     failureClass: "timeout",
     resetsAt: null,
@@ -782,7 +783,19 @@ test("the effective allocation verdict names every candidate and why each was re
     const claude = verdict.find((candidate) => candidate.provider === "claude");
     assert.equal(claude?.status, "excluded");
     assert.equal(claude?.reason, "cooling_down");
-    assert.equal(claude?.detail, "cooling down");
+    assert.equal(claude?.detail, "cooling down after timeout until 2999-01-01T00:00:00.000Z");
+    assert.deepEqual(claude?.cooldown, {
+        kind: "transient",
+        failureClass: "timeout",
+        since: "1970-01-01T00:00:00.000Z",
+        until: "2999-01-01T00:00:00.000Z",
+        resetsAt: null,
+        lastResortEligible: true,
+        scope: "provider"
+    });
+    for (const candidate of verdict) {
+        if (candidate.provider !== "claude") assert.equal("cooldown" in candidate, false, `${candidate.provider} has no hold to report`);
+    }
 
     // An exhausted provider is refused for its quota, not for its health.
     const copilot = verdict.find((candidate) => candidate.provider === "copilot");
@@ -803,6 +816,28 @@ test("the effective allocation verdict names every candidate and why each was re
         policy.allocationVerdict("explorer").map((candidate) => candidate.provider),
         verdict.map((candidate) => candidate.provider)
     );
+});
+
+test("a hold on one model says so, and ends at its deadline", () => {
+    const cooldowns = new ProviderCooldowns();
+    const policy = seedDiscoveredModels(
+        new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {
+            environment: process.env,
+            runtime: { cooldown: (id, now, model) => cooldowns.get(id, now, model), quotaExclusion: () => null }
+        })
+    );
+    policy.setProviderAssignment("claude", "subagent", { priority: 1, model: "sonnet" });
+    const now = Date.now();
+    const constraints = { provider: "claude", model: "sonnet" };
+    const claudeAt = (at: number) => policy.allocationVerdict("explorer", constraints, undefined, at).find(({ provider }) => provider === "claude");
+    cooldowns.cooldownProvider("claude", { now, failureClass: "model_unavailable", model: "sonnet", detail: "the control is disabled" });
+    const held = claudeAt(now);
+    assert.equal(held?.detail, "the control is disabled");
+    assert.equal(held?.cooldown?.scope, "model");
+    assert.equal(held?.cooldown?.model, "sonnet");
+    assert.equal(held?.cooldown?.since, new Date(now).toISOString());
+    const recovered = claudeAt(Date.parse(held!.cooldown!.until) + 1);
+    assert.deepEqual([recovered?.status, recovered?.reason, recovered?.cooldown], ["preferred", null, undefined]);
 });
 
 test("a disabled provider is refused by the verdict as ineligible, with its model named", () => {
@@ -901,7 +936,7 @@ test("the allocation trail names every candidate and the one the request used", 
             assert.equal(candidate.reason, "role_mcp_unavailable");
         } else {
             assert.equal(candidate.reason, "cooling_down");
-            assert.equal(candidate.detail, "cooling down");
+            assert.equal(candidate.detail, "cooling down after timeout until 2999-01-01T00:00:00.000Z");
         }
     }
 
@@ -1029,7 +1064,7 @@ test("a refusal with no candidate left names each provider's own reason once", a
     const policy = new RoutingPolicy(structuredClone(ROUTING_POLICY.config), ROUTING_POLICY.configFile, {
         environment: {},
         runtime: {
-            cooldown: (provider) => (provider === "claude" ? { kind: "soft", until: Date.now() + 60_000 } : null) as never,
+            cooldown: (provider) => (provider === "claude" ? GENERIC_COOLDOWN : null),
             quotaExclusion: () => null
         }
     });

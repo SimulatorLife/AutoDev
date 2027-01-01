@@ -4352,6 +4352,7 @@ export interface operations {
                                     cooldown: {
                                         kind: string;
                                         failureClass: string | null;
+                                        since?: string;
                                         until: string;
                                         resetsAt: string | null;
                                         lastResortEligible: boolean;
@@ -4365,6 +4366,7 @@ export interface operations {
                                         [key: string]: {
                                             kind: string;
                                             failureClass: string | null;
+                                            since?: string;
                                             until: string;
                                             resetsAt: string | null;
                                             lastResortEligible: boolean;
@@ -5020,6 +5022,19 @@ export interface operations {
                                     status: "preferred" | "available" | "excluded";
                                     reason: string | null;
                                     detail: string | null;
+                                    readonly cooldown?: {
+                                        kind: string;
+                                        failureClass: string | null;
+                                        since?: string;
+                                        until: string;
+                                        resetsAt: string | null;
+                                        lastResortEligible: boolean;
+                                        /**
+                                        @enum {string}
+                                        */
+                                        scope?: "provider" | "model";
+                                        model?: string | null;
+                                    };
                                 }[];
                             }[];
                         };
@@ -5143,6 +5158,19 @@ export interface operations {
                                     status: string;
                                     reason: string | null;
                                     detail: string | null;
+                                    readonly cooldown?: {
+                                        kind: string;
+                                        failureClass: string | null;
+                                        since?: string;
+                                        until: string;
+                                        resetsAt: string | null;
+                                        lastResortEligible: boolean;
+                                        /**
+                                        @enum {string}
+                                        */
+                                        scope?: "provider" | "model";
+                                        model?: string | null;
+                                    };
                                 };
                                 discovery: {
                                     status: string;
@@ -5360,6 +5388,7 @@ export interface operations {
                                 cooldown: {
                                     kind: string;
                                     failureClass: string | null;
+                                    since?: string;
                                     until: string;
                                     resetsAt: string | null;
                                     lastResortEligible: boolean;
@@ -5373,6 +5402,7 @@ export interface operations {
                                     [key: string]: {
                                         kind: string;
                                         failureClass: string | null;
+                                        since?: string;
                                         until: string;
                                         resetsAt: string | null;
                                         lastResortEligible: boolean;
@@ -6143,6 +6173,19 @@ export interface operations {
                                           status: string;
                                           reason: string | null;
                                           detail: string | null;
+                                          readonly cooldown?: {
+                                              kind: string;
+                                              failureClass: string | null;
+                                              since?: string;
+                                              until: string;
+                                              resetsAt: string | null;
+                                              lastResortEligible: boolean;
+                                              /**
+                                        @enum {string}
+                                        */
+                                              scope?: "provider" | "model";
+                                              model?: string | null;
+                                          };
                                       };
                                       discovery: {
                                           status: string;

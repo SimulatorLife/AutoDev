@@ -1,6 +1,11 @@
 import { z } from "zod";
 
-import { type providerRoleAssignmentSchema, providerRolePrioritySchema, providerRoleSchema } from "../control-api/providers.ts";
+import {
+    type ControlApiProviderCooldown,
+    type providerRoleAssignmentSchema,
+    providerRolePrioritySchema,
+    providerRoleSchema
+} from "../control-api/providers.ts";
 
 /**
 Request-scoped exact provider, optionally one exact model.
@@ -184,6 +189,12 @@ export interface AllocationCandidateVerdict<Status extends AllocationVerdictStat
     readonly status: Status;
     readonly reason: Exclude<RouterAllocationReason, "selected"> | null;
     readonly detail: string | null;
+    /**
+  The Router's own hold behind the refusal: what failed, whether it covers the
+  model or the whole provider, and when it ends. Absent when no hold refused
+  the candidate.
+  */
+    readonly cooldown?: ControlApiProviderCooldown;
 }
 
 /**

@@ -23,6 +23,7 @@ import {
     controlApiModelsResponseSchema,
     controlApiProviderCheckOptionsSchema,
     controlApiProviderCheckResponseSchema,
+    controlApiProviderCooldownSchema,
     controlApiProviderHostPatchResponseSchema,
     controlApiProviderHostUpdateOptionsSchema,
     controlApiProviderLimitsPatchResponseSchema,
@@ -196,7 +197,8 @@ const providerEligibilitySchema = z
     .object({
         status: z.string(),
         reason: z.string().nullable(),
-        detail: z.string().nullable()
+        detail: z.string().nullable(),
+        cooldown: controlApiProviderCooldownSchema.exactOptional()
     })
     .strict();
 const providerModelRecordSchema = z.record(z.string(), z.unknown());

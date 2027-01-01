@@ -13,20 +13,7 @@ import { declaredDelegatedRoleNames } from "../shared/execution-contract.ts";
 
 function allocationVerdicts(now: number): ControlApiAllocation[] {
     const roles = ["orchestrator", ...declaredDelegatedRoleNames()];
-    return roles.map((role) => {
-        const verdict = ROUTING_POLICY.allocationRoleVerdict(role, {}, NO_EXCLUDED_CANDIDATES, now);
-        return {
-            role: verdict.role,
-            tier: verdict.tier,
-            candidates: verdict.candidates.map((candidate) => ({
-                provider: candidate.provider,
-                model: candidate.model,
-                status: candidate.status,
-                reason: candidate.reason,
-                detail: candidate.detail
-            }))
-        };
-    });
+    return roles.map((role) => ROUTING_POLICY.allocationRoleVerdict(role, {}, NO_EXCLUDED_CANDIDATES, now));
 }
 
 /**
