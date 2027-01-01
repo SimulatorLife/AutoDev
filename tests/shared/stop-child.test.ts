@@ -14,12 +14,20 @@ class ErrorOnSignalChild extends ChildProcess {
         this.doesExitOnKill = doesExitOnKill;
     }
 
+    simulateExit(code: number | null, signal: NodeJS.Signals | null): void {
+        // Node owns these readonly observations; the fixture supplies the same exit state before emitting the event.
+        Object.defineProperties(this, {
+            exitCode: { value: code, configurable: true },
+            signalCode: { value: signal, configurable: true }
+        });
+        this.emit("exit", code, signal);
+    }
+
     override kill(signal: NodeJS.Signals | number = "SIGTERM"): boolean {
         assert.ok(typeof signal === "string");
         this.signals.push(signal);
         if (signal === "SIGKILL" && this.doesExitOnKill) {
-            this.signalCode = signal;
-            this.emit("exit", null, signal);
+            this.simulateExit(null, signal);
             return true;
         }
         this.emit("error", new Error("signal could not be delivered"));
@@ -44,8 +52,7 @@ test("a graceful exit during the passive wait needs no signal", async () => {
     const child = new ErrorOnSignalChild(false);
     const gracefulExit = async (): Promise<void> => {
         await delay(5);
-        child.exitCode = 0;
-        child.emit("exit", 0, null);
+        child.simulateExit(0, null);
     };
     const [stopped] = await Promise.all([didStopChild(child, { gracefulExitMs: 50, termGraceMs: 5, killGraceMs: 5 }), gracefulExit()]);
     assert.equal(stopped, true);
