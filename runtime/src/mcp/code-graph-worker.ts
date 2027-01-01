@@ -1,8 +1,8 @@
 /**
-The code-graph engine thread. It owns every `@lzehrung/codegraph-core`
-session of the process, so index builds -- seconds to minutes of CPU on a
-large checkout -- never block the gateway's event loop, and the heap the
-indexes use is bounded by the worker's resource limits.
+The code-graph engine process. It owns every `@lzehrung/codegraph-core`
+session of its service, so index builds -- seconds to minutes of CPU on a
+large checkout -- never block the gateway's event loop, its heap limit and
+crashes are its own, and all its memory returns to the host when it ends.
 
 Each workspace has one live session and one published snapshot. Queries read
 the published snapshot; a query that finds the working tree changed starts a
@@ -12,7 +12,6 @@ existence of a cache directory.
 */
 import { rmSync } from "node:fs";
 import path from "node:path";
-import { parentPort } from "node:worker_threads";
 
 import {
     type AgentFreshnessResult,
@@ -311,7 +310,7 @@ function evictBeyond(maximum: number, keep: WorkspaceGraph): void {
 }
 
 function post(message: CodeGraphResponse): void {
-    parentPort?.postMessage(message);
+    process.send?.(message);
 }
 
 async function answer(request: Extract<CodeGraphRequest, { type: "call" }>): Promise<void> {
@@ -327,7 +326,10 @@ async function answer(request: Extract<CodeGraphRequest, { type: "call" }>): Pro
     }
 }
 
-parentPort?.on("message", (request: CodeGraphRequest) => {
+// The engine never outlives the service that started it.
+process.once("disconnect", () => process.exit());
+
+process.on("message", (request: CodeGraphRequest) => {
     if (request.type === "status") {
         post({ type: "status", id: request.id, status: graphs.get(request.root)?.status() ?? null });
         return;

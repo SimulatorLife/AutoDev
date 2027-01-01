@@ -412,8 +412,9 @@ workspace built by the pinned `@lzehrung/codegraph-core` library. There is no
 separate install step, database or bootstrap: the library and its prebuilt
 native parser come with the Runtime's pnpm dependencies, and the graph is built
 on the first query or `graph_status` call and refreshed from the working tree
-on later queries. The gateway runs the engine in one worker thread for all
-roles; a standalone client starts `runtime/src/mcp/code-graph-main.ts` through
+on later queries. The gateway runs the engine in one child process for all
+roles and stops it after ten minutes without a call, which returns its memory;
+the next call reloads the graph from its cache; a standalone client starts `runtime/src/mcp/code-graph-main.ts` through
 `run-autodev-mcp.sh code-graph`.
 
 The index lives in `<AutoDev state>/code-graph/<sha256 of the workspace path>/`

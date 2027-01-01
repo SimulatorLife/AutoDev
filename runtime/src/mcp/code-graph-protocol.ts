@@ -1,5 +1,5 @@
 /**
-Messages between the code-graph service and its engine thread.
+Messages between the code-graph service and its engine process.
 */
 import type { AnalysisSummary } from "@lzehrung/codegraph-core";
 

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { type ChildProcess, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -14,6 +14,7 @@ import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { startCodeGraphServer } from "../src/mcp/code-graph-server.ts";
 import { codeGraphCacheRoot, CodeGraphCallError, CodeGraphService } from "../src/mcp/code-graph-service.ts";
+import { isRecordedProcessAlive } from "../src/mcp/command-process-tree.ts";
 import { compareStrings } from "../src/shared/sorting.ts";
 
 /**
@@ -61,6 +62,24 @@ async function settledCallers(service: CodeGraphService, root: string, symbol: s
         await delay(250);
     }
     throw new Error("the code graph did not settle on a fresh snapshot");
+}
+
+/**
+The service's running engine process, or undefined when it has none. With a
+signal, the engine is sent it first.
+*/
+function enginePid(service: CodeGraphService, signal?: NodeJS.Signals): number | undefined {
+    const { worker } = service as unknown as { readonly worker: ChildProcess | undefined };
+    if (signal) worker?.kill(signal);
+    return worker?.pid;
+}
+
+async function waitUntil(isDone: () => boolean): Promise<void> {
+    for (let attempt = 0; attempt < 200; attempt += 1) {
+        if (isDone()) return;
+        await delay(50);
+    }
+    throw new Error("the expected state was not reached");
 }
 
 test("structural queries answer transitive callers, symbols and import blast radius", async (t) => {
@@ -194,12 +213,51 @@ test("a stopped engine fails its waiting calls and the next call restarts it fro
     t.after(() => service.close());
     assert.deepEqual(await settledCallers(service, root, "src/util.ts::normalize"), ["start"]);
 
-    const engine = (service as unknown as { readonly worker: { terminate(): Promise<number> } }).worker;
     const waiting = service.call(root, "find_symbols", { query: "main" });
-    await engine.terminate();
+    enginePid(service, "SIGKILL");
     await assert.rejects(waiting, /The code graph engine stopped/u);
-    assert.match(service.workerFailure() ?? "", /exit code/u);
+    assert.match(service.workerFailure() ?? "", /signal SIGKILL/u);
 
+    assert.deepEqual(await settledCallers(service, root, "src/util.ts::normalize"), ["start"]);
+});
+
+test("an engine nobody uses ends its process, and the next call reloads the graph", async (t) => {
+    const { root, environment } = fixtureWorkspace(t);
+    const service = new CodeGraphService({ environment, callDeadlineMs: 60_000, idleReleaseMs: 200 });
+    t.after(() => service.close());
+    await service.call(root, "find_symbols", { query: "start" });
+    const pid = enginePid(service);
+    assert.ok(pid);
+    assert.notEqual(pid, process.pid);
+
+    await waitUntil(() => !isRecordedProcessAlive(pid));
+    assert.equal(service.workerFailure(), undefined, "stopping an idle engine is not a failure");
+
+    assert.deepEqual(await settledCallers(service, root, "src/util.ts::normalize"), ["start"]);
+    assert.notEqual(enginePid(service), pid);
+});
+
+test("an engine that is still building is not idle", async (t) => {
+    const { root, environment } = fixtureWorkspace(t);
+    const service = new CodeGraphService({ environment, callDeadlineMs: 60_000, idleReleaseMs: 50 });
+    t.after(() => service.close());
+    let statusReads = 0;
+    t.mock.method(service, "status", () => {
+        statusReads += 1;
+        return Promise.resolve({ root, state: statusReads < 4 ? "refreshing" : "ready" });
+    });
+    await service.call(root, "find_symbols", { query: "start" });
+    const pid = enginePid(service);
+    await waitUntil(() => statusReads === 3);
+    assert.equal(enginePid(service), pid);
+    await waitUntil(() => enginePid(service) === undefined);
+});
+
+test("the engine process does not inherit its service's environment", async (t) => {
+    const { root, environment } = fixtureWorkspace(t);
+    // An engine that inherited this would fail to start.
+    const service = new CodeGraphService({ environment: { ...environment, NODE_OPTIONS: "--require=./absent.cjs" }, callDeadlineMs: 60_000 });
+    t.after(() => service.close());
     assert.deepEqual(await settledCallers(service, root, "src/util.ts::normalize"), ["start"]);
 });
 

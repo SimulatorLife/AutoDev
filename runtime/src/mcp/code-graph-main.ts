@@ -17,7 +17,7 @@ async function runCodeGraphMain(): Promise<void> {
     try {
         const server = await startCodeGraphServer(process.cwd(), service, new StdioServerTransport());
         // The SDK's stdio transport does not close on stdin EOF by itself, and
-        // the engine worker keeps the process alive: stop both when the client
+        // the engine process keeps the process alive: stop both when the client
         // goes away, which also releases the workspace cache lease.
         let isShuttingDown = false;
         const shutdown = (): void => {

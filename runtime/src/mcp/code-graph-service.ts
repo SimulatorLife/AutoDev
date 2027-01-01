@@ -3,19 +3,23 @@ The one Runtime owner of structural code intelligence in a process.
 
 The gateway creates one service and every role's `code-graph` backend calls
 it, so a workspace is indexed once however many roles and clients query it.
-The engine runs in a worker thread (see code-graph-worker.ts); this side owns
-admission of the workspace, the persistent cache location, the cross-process
-lease on that cache, deadlines and recovery when the engine stops.
+The engine runs in a child process (see code-graph-worker.ts), because the
+parser's native memory goes back to the host only when its process ends. This
+side owns admission of the workspace, the persistent cache location, the
+cross-process lease on that cache, deadlines, recovery when the engine stops
+and stopping an engine nobody uses.
 */
+import { type ChildProcess, fork } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { Worker } from "node:worker_threads";
+import { fileURLToPath } from "node:url";
 
 import { isPathWithin, resolveExistingPhysicalDirectory, tryAcquireDirectoryLease } from "@simulatorlife/autodev-data/files";
 
 import { autodevStateHome } from "../shared/autodev-home.ts";
+import { didStopChild } from "../shared/bounded-wait.ts";
 import type { CodeGraphRequest, CodeGraphResponse, CodeGraphStatus, CodeGraphTool } from "./code-graph-protocol.ts";
 
 /**
@@ -26,12 +30,20 @@ const DEFAULT_CALL_DEADLINE_MS = 30_000;
 const STATUS_DEADLINE_MS = 3000;
 const DEFAULT_MAX_WORKSPACES = 2;
 const DEFAULT_HEAP_LIMIT_MB = 4096;
+/**
+How long the engine stays loaded after its last call. A graph of this
+repository holds about a gigabyte and reloads from its disk cache in one to
+two seconds.
+*/
+const DEFAULT_IDLE_RELEASE_MS = 10 * 60_000;
+const ENGINE_STOP_GRACE = { termGraceMs: 2000, killGraceMs: 2000 };
 
 export interface CodeGraphServiceOptions {
     readonly environment?: NodeJS.ProcessEnv;
     readonly callDeadlineMs?: number;
     readonly maxWorkspaces?: number;
     readonly heapLimitMb?: number;
+    readonly idleReleaseMs?: number;
 }
 
 export class CodeGraphCallError extends Error {
@@ -76,7 +88,10 @@ function describeIndexing(status: CodeGraphStatus | null): string {
 }
 
 export class CodeGraphService {
-    private worker: Worker | undefined;
+    private worker: ChildProcess | undefined;
+    private stopping: Promise<void> | undefined;
+    private idleTimer: NodeJS.Timeout | undefined;
+    private activeCalls = 0;
     private nextId = 1;
     private readonly pending = new Map<number, Pending>();
     private readonly leases = new Map<string, number>();
@@ -84,6 +99,7 @@ export class CodeGraphService {
     private readonly callDeadlineMs: number;
     private readonly maxWorkspaces: number;
     private readonly heapLimitMb: number;
+    private readonly idleReleaseMs: number;
     private lastWorkerFailure: string | undefined;
 
     constructor(options: CodeGraphServiceOptions = {}) {
@@ -91,20 +107,26 @@ export class CodeGraphService {
         this.callDeadlineMs = options.callDeadlineMs ?? DEFAULT_CALL_DEADLINE_MS;
         this.maxWorkspaces = options.maxWorkspaces ?? DEFAULT_MAX_WORKSPACES;
         this.heapLimitMb = options.heapLimitMb ?? DEFAULT_HEAP_LIMIT_MB;
+        this.idleReleaseMs = options.idleReleaseMs ?? DEFAULT_IDLE_RELEASE_MS;
     }
 
-    private ensureWorker(): Worker {
+    /**
+    The child gets what Node and `git` need and none of the gateway's
+    credentials. Its stdout goes to stderr, because a stdio MCP server's
+    stdout is its protocol channel.
+    */
+    private ensureWorker(): ChildProcess {
         if (this.worker) return this.worker;
-        const worker = new Worker(new URL("code-graph-worker.ts", import.meta.url), {
-            resourceLimits: { maxOldGenerationSizeMb: this.heapLimitMb },
-            // stdout is a stdio MCP server's protocol channel: engine output
-            // goes to stderr only.
-            stdout: true
+        const { PATH, HOME, TMPDIR, SystemRoot } = this.environment;
+        const worker = fork(fileURLToPath(new URL("code-graph-worker.ts", import.meta.url)), [], {
+            execArgv: [`--max-old-space-size=${this.heapLimitMb}`],
+            env: { PATH, HOME, TMPDIR, SystemRoot },
+            serialization: "advanced",
+            stdio: ["ignore", 2, 2, "ipc"]
         });
-        worker.stdout.pipe(process.stderr);
         worker.on("message", (message: CodeGraphResponse) => this.onMessage(message));
         worker.on("error", (error: Error) => this.onWorkerStopped(worker, error.message));
-        worker.on("exit", (code) => this.onWorkerStopped(worker, `exit code ${code}`));
+        worker.on("exit", (code, signal) => this.onWorkerStopped(worker, signal ? `signal ${signal}` : `exit code ${code}`));
         this.worker = worker;
         return worker;
     }
@@ -125,22 +147,66 @@ export class CodeGraphService {
     cause and releases every lease; the next call starts a new engine, which
     reloads from the disk caches.
     */
-    private onWorkerStopped(worker: Worker, reason: string): void {
+    private onWorkerStopped(worker: ChildProcess, reason: string): void {
         if (this.worker !== worker) return;
         this.worker = undefined;
         this.lastWorkerFailure = reason;
+        this.failPending(reason);
+        for (const root of this.leases.keys()) this.releaseLease(root);
+    }
+
+    private failPending(reason: string): void {
         for (const [id, entry] of this.pending) {
             this.pending.delete(id);
             entry.reject(new CodeGraphCallError(`The code graph engine stopped (${reason}); the next call restarts it.`));
         }
-        for (const root of this.leases.keys()) this.releaseLease(root);
+    }
+
+    /**
+    Stop the engine, then release the caches it could write. A call that
+    arrives meanwhile waits for this and starts a new engine.
+    */
+    private stopEngine(): Promise<void> {
+        clearTimeout(this.idleTimer);
+        const worker = this.worker;
+        if (!worker) return this.stopping ?? Promise.resolve();
+        this.worker = undefined;
+        this.stopping = (async () => {
+            await didStopChild(worker, ENGINE_STOP_GRACE);
+            this.failPending("it was closed");
+            for (const root of this.leases.keys()) this.releaseLease(root);
+            this.stopping = undefined;
+        })();
+        return this.stopping;
+    }
+
+    private armIdleRelease(): void {
+        clearTimeout(this.idleTimer);
+        this.idleTimer = setTimeout(() => void this.releaseIfIdle(), this.idleReleaseMs);
+        this.idleTimer.unref();
+    }
+
+    /**
+    Stop the engine unless a call is waiting or a build is still running: a
+    build outlives the call that started it.
+    */
+    private async releaseIfIdle(): Promise<void> {
+        const timer = this.idleTimer;
+        const statuses = await Promise.allSettled(Array.from(this.leases.keys(), (root) => this.boundedStatus(root)));
+        // A call that came in meanwhile armed its own timer when it ended.
+        if (this.activeCalls > 0 || this.idleTimer !== timer) return;
+        const isBusy = statuses.some(
+            (status) => status.status === "fulfilled" && (!status.value || status.value.state === "indexing" || status.value.state === "refreshing")
+        );
+        if (isBusy) this.armIdleRelease();
+        else await this.stopEngine();
     }
 
     private request(message: CodeGraphRequest): Promise<CodeGraphResponse> {
         const worker = this.ensureWorker();
         return new Promise<CodeGraphResponse>((resolve, reject) => {
             this.pending.set(message.id, { resolve, reject });
-            worker.postMessage(message);
+            worker.send(message);
         });
     }
 
@@ -200,13 +266,7 @@ export class CodeGraphService {
         }
     }
 
-    /**
-    Run one structural query for an admitted workspace. Resolves with the
-    engine's JSON result, or rejects with an actionable error: arguments,
-    indexing still in progress, a failed build or a stopped engine.
-    */
-    async call(workspace: string, tool: CodeGraphTool, arguments_: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
-        const root = this.admittedRoot(workspace);
+    private async query(root: string, tool: CodeGraphTool, arguments_: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
         const cacheDirectory = codeGraphCacheDirectory(root, this.environment);
         this.acquireLease(root, cacheDirectory);
         const id = this.nextId++;
@@ -236,6 +296,23 @@ export class CodeGraphService {
     }
 
     /**
+    Run one structural query for an admitted workspace. Resolves with the
+    engine's JSON result, or rejects with an actionable error: arguments,
+    indexing still in progress, a failed build or a stopped engine.
+    */
+    async call(workspace: string, tool: CodeGraphTool, arguments_: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+        const root = this.admittedRoot(workspace);
+        this.activeCalls += 1;
+        try {
+            await this.stopping;
+            return await this.query(root, tool, arguments_, signal);
+        } finally {
+            this.activeCalls -= 1;
+            if (this.worker) this.armIdleRelease();
+        }
+    }
+
+    /**
     The engine's view of one workspace, or null when it has not loaded it.
     */
     async status(workspace: string): Promise<CodeGraphStatus | null> {
@@ -257,10 +334,7 @@ export class CodeGraphService {
         return this.lastWorkerFailure;
     }
 
-    async close(): Promise<void> {
-        const worker = this.worker;
-        this.worker = undefined;
-        for (const root of this.leases.keys()) this.releaseLease(root);
-        if (worker) await worker.terminate();
+    close(): Promise<void> {
+        return this.stopEngine();
     }
 }
