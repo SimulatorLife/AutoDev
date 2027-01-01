@@ -17,13 +17,14 @@ import { closeSync, lstatSync, readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 
 import { isTerminal } from "@modelcontextprotocol/sdk/experimental/tasks/interfaces.js";
-import { CallToolResultSchema, type Task } from "@modelcontextprotocol/sdk/types.js";
+import { CallToolResultSchema, RELATED_TASK_META_KEY, type Task } from "@modelcontextprotocol/sdk/types.js";
 import { tryAcquireDirectoryLease } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
 import { autodevRunDirectory } from "../shared/autodev-home.ts";
 import { assertPrivateDirectory, ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
 import { isRecordedProcessAlive } from "./command-process-tree.ts";
+import { readBoundCommandResult } from "./command-result-identity.ts";
 import { commandNotAdmittedResult, type HostedRecovery } from "./command-task-store.ts";
 import { COMMAND_NO_PROCESS_LAUNCH_META, commandResultSchema } from "./commands-catalogue.ts";
 
@@ -330,13 +331,10 @@ when supplied, it is independently authoritative and must match the binding.
 */
 function terminalHostedResult(value: unknown, toolName: string, taskId: string): JsonRecord | undefined {
     const envelope = CallToolResultSchema.safeParse(value);
-    const command = commandResultSchema.safeParse(envelope.success ? envelope.data.structuredContent : undefined);
-    return envelope.success &&
-        command.success &&
-        command.data.commandId === toolName &&
-        command.data.status !== "running" &&
-        command.data.status !== "settled" &&
-        (command.data.executionId === undefined || command.data.executionId === taskId)
+    const related = envelope.success ? envelope.data._meta?.[RELATED_TASK_META_KEY] : undefined;
+    const command = readBoundCommandResult(envelope.success ? envelope.data.structuredContent : undefined, toolName, taskId);
+    const hasMatchingRelatedTask = related === undefined || related.taskId === taskId;
+    return hasMatchingRelatedTask && command !== null && envelope.success && command.status !== "running" && command.status !== "settled"
         ? (envelope.data as JsonRecord)
         : undefined;
 }

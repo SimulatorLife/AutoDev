@@ -145,6 +145,7 @@ import { GOAL_CONTINUE_BRIDGE_TOOL, GOAL_UI_HTML, GOAL_UI_MIME, GOAL_UI_URI, has
 import { chatgptGoalMutationOutputSchema, type ChatgptGoalScope, goalBindingDigests } from "./chatgpt-goals.ts";
 import type { ChatgptSessionObserver } from "./chatgpt-session-observation.ts";
 import type { CodeGraphService } from "./code-graph-service.ts";
+import { readBoundCommandResult } from "./command-result-identity.ts";
 import type { CommandScheduler } from "./command-scheduler.ts";
 import { hostedNativeRequestId } from "./command-task-store.ts";
 import { commandResultSchema, HOSTED_COMMAND_SUBMISSION_KEY, hostedCommandSubmissionKeySchema, isGoalEvidenceCommand } from "./commands-catalogue.ts";
@@ -823,7 +824,7 @@ interface TaskPin {
     changeCapture?: PendingChangeAttribution;
     changeCaptureSettlement?: Promise<void>;
     bgSettle?: Promise<void>;
-    hostedRetention?: Promise<boolean>;
+    hostedRetention?: Promise<{ readonly result?: JsonRecord } | null>;
     readonly ttl: number | null;
     readonly createdAt: number;
     status: Task["status"] | "terminal_unknown";
@@ -1520,7 +1521,12 @@ class PooledBackendController {
             return this.unavailableTaskReply(pending);
         }
         const related = parsed.data._meta?.[RELATED_TASK_META_KEY];
-        if (related !== undefined && related.taskId !== taskId) {
+        const command = parsed.data.structuredContent;
+        const hasForeignCommand =
+            pin.invocation.server === MCP_SERVER_COMMANDS &&
+            command !== undefined &&
+            readBoundCommandResult(command, pin.invocation.tool, taskId) === null;
+        if (hasForeignCommand || (related !== undefined && related.taskId !== taskId)) {
             const detail = "commands__" + pin.invocation.tool + ": task result identity did not match; outcome=unknown.";
             this.noteGoalTaskResultUnavailable(pending, "unknown", detail);
             return this.unavailableTaskReply(pending);
@@ -1528,11 +1534,16 @@ class PooledBackendController {
         // Persist the native outcome at the task-result boundary, before
         // resolving any individual waiter or performing ancillary attribution.
         const isHosted = pin.hostedSubmissionId !== undefined;
-        if (isHosted && !(await this.retainHostedTask(pending.backend, taskId, pin.owner, parsed.data))) return this.unavailableTaskReply(pending);
+        const retained = isHosted ? await this.retainHostedTask(pending.backend, taskId, pin.owner) : null;
+        if (isHosted && retained?.result === undefined) return this.unavailableTaskReply(pending);
         if (this.ownedTaskPin(pending, taskId) !== pin) return errorResponse(pending.clientId, TASK_NOT_FOUND_MESSAGE, JSON_RPC_INVALID_PARAMS);
-        const envelope = this.taskResultEnvelope(pending, parsed.data);
         if (!isHosted) this.observeTaskResult(pin, taskId, parsed.data);
-        return envelope;
+        const resultForDelivery = retained?.result ?? parsed.data;
+        const meta = isRecord(resultForDelivery._meta) ? resultForDelivery._meta : {};
+        return this.taskResultEnvelope(
+            pending,
+            related ? { ...resultForDelivery, _meta: { ...meta, [RELATED_TASK_META_KEY]: related } } : resultForDelivery
+        );
     }
 
     private observeTaskResult(pin: TaskPin, taskId: string, toolResult: JsonRecord): void {
@@ -2084,9 +2095,9 @@ class PooledBackendController {
   the owner. Terminal result retrieval uses the native task lifecycle, and
   cancellation is explicit.
   */
-    private retainHostedTask(backend: LiveBackend, taskId: string, owner: string, observedResult?: JsonRecord): Promise<boolean> {
+    private retainHostedTask(backend: LiveBackend, taskId: string, owner: string): Promise<{ readonly result?: JsonRecord } | null> {
         const pin = this.taskPins.get(taskId);
-        if (pin?.backend !== backend || pin.owner !== owner) return Promise.resolve(false);
+        if (pin?.backend !== backend || pin.owner !== owner) return Promise.resolve(null);
         if (pin.hostedRetention) return pin.hostedRetention;
         const flight = (async () => {
             try {
@@ -2099,17 +2110,17 @@ class PooledBackendController {
                         (entry) =>
                             entry.submissionId === pin.hostedSubmissionId && entry.owner === owner && (entry.taskId === "" || entry.taskId === taskId)
                     );
-                if (!index || !recovery || !record || !pin.hostedSubmissionId) return false;
+                if (!index || !recovery || !record || !pin.hostedSubmissionId) return null;
                 // Record settlement and its bounded previous-release cache; the native
                 // task store remains authoritative while it retains the terminal result.
                 const outcome = await index.reconcileNative(record, recovery);
-                if (outcome.status !== "settled") return false;
-                const result = outcome.result ?? observedResult;
+                if (outcome.status !== "settled") return null;
+                const result = outcome.result;
                 if (result && this.taskPins.get(taskId) === pin) this.observeTaskResult(pin, taskId, result);
-                return true;
+                return result === undefined ? {} : { result };
             } catch {
                 // Native storage retains the authoritative result; no second launch.
-                return false;
+                return null;
             }
         })();
         pin.hostedRetention = flight;

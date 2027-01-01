@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { RELATED_TASK_META_KEY } from "@modelcontextprotocol/sdk/types.js";
+
 import {
     commandNotAdmittedResult,
     createLocalHostedRecovery,
@@ -158,4 +160,18 @@ test("a prior mismatched persisted result remains uncertain, never proven settle
     assert.equal(isVerifiedHostedCommandSettlement(observed), false);
     assert.equal(readFileSync(file, "utf8"), before, "read-only audit preserves original invalid evidence");
     assert.throws(() => index.upsert(intent()), /already has a durable recovery record/u);
+});
+
+test("a foreign related-task envelope cannot substitute a matching structured command identity", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-hosted-related-task-identity-"));
+    const index = new HostedCommandIndex(path.join(root.path, "index.json"));
+    const original = intent();
+    index.upsert(original);
+    const taskId = original.submissionId!.replaceAll("-", "");
+    const working = index.upsert({ ...original, taskId, status: "working" });
+    const foreign = { ...result(taskId), _meta: { [RELATED_TASK_META_KEY]: { taskId: foreignExecution } } };
+    assert.throws(() => index.settle(working, { result: foreign }), /does not match the native execution/u);
+    assert.equal(index.read().get(original.key)?.status, "working");
+    const matching = { ...result(taskId), _meta: { [RELATED_TASK_META_KEY]: { taskId } } };
+    assert.deepEqual(index.settle(working, { result: matching }).settledResult, matching);
 });

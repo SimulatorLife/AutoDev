@@ -33,6 +33,7 @@ import { observeGoalFilesystemPaths } from "./chatgpt-filesystem-sandbox.ts";
 import { appendGoalMutationReceipt } from "./chatgpt-goal-progress.ts";
 import { GOAL_CONTINUE_BRIDGE_TOOL } from "./chatgpt-goal-ui.ts";
 import { type ChatgptGoalProviderBlocker, type ChatgptGoalScope, formatCheckScope, requestContinuationOutputSchema } from "./chatgpt-goals.ts";
+import { readBoundCommandResult } from "./command-result-identity.ts";
 import {
     type CommandInputCoverage,
     type CommandResult,
@@ -412,8 +413,7 @@ export function recordGoalCommandResult(
     result: JsonRecord | null,
     hasToolError: boolean
 ): CommandResult | null {
-    const parsed = commandResultSchema.safeParse(result);
-    const command = parsed.success && parsed.data.commandId === tool ? parsed.data : null;
+    const command = readBoundCommandResult(result, tool, observation.attempt.executionId);
     if (command?.workspaceMayHaveChanged === true) {
         const proofKey = observation.isGoalWorkspaceRoot ? unchangedCommandInputProofKey(command, command.cleanupVerified === true) : undefined;
         goals.recordWorkspaceMutation(observation.scope, {
