@@ -94,17 +94,19 @@ test("waiting runs from the prompt or the last outcome to the model's next outpu
         t.mock.timers.setTime(time);
         step();
     };
+    const text = (kind: "identified" | "unidentified") => () => turn.observeOutput(kind);
     const start = (toolCallId: string) => () => turn.observe({ sessionUpdate: "tool_call", toolCallId, title: "private", status: "pending" });
     const end = (toolCallId: string) => () => turn.observe({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
-    at(3000, turn.observeOutput); // 3000 waiting, then the model writes
-    at(3500, turn.observeOutput);
+    at(1000, text("unidentified")); // a notice from the CLI ends no wait
+    at(3000, text("identified")); // 3000 waiting, then the model writes
+    at(3500, text("identified"));
     at(4000, start("a"));
-    at(4500, turn.observeOutput); // text during a call ends no wait
+    at(4500, text("identified")); // text during a call ends no wait
     at(6000, end("a"));
     at(6700, start("b")); // 700 waiting
     at(7000, end("b"));
-    at(7200, turn.observeOutput); // 200 waiting
-    at(9000, turn.observeOutput);
+    at(7200, text("identified")); // 200 waiting
+    at(9000, text("identified"));
     assert.deepEqual([turn.evidence(true)?.runningMs, turn.evidence(true)?.waitingMs], [2300, 3900]);
     assert.equal(turn.evidence(false)?.waitingMs, null, "a turn that did not finish");
 });
@@ -127,18 +129,31 @@ test("tool observation capacity is bounded without counting overflow as zero or 
 test("the first output is timed once from the prompt, whichever kind it is", (t) => {
     t.mock.timers.enable({ apis: ["Date"], now: 1000 });
     const collector = new AcpToolActivityCollector();
-    const firstOutputs: number[] = [];
-    const turn = collector.startTurn((elapsedMs) => void firstOutputs.push(elapsedMs));
+    const turn = collector.startTurn();
     // An update for a call this turn did not start is not the model's output.
     turn.observe({ sessionUpdate: "tool_call_update", toolCallId: "earlier", status: "completed" });
+    assert.equal(turn.firstOutputMs(), null);
     t.mock.timers.tick(1850);
     turn.observe({ sessionUpdate: "tool_call", toolCallId: "read", title: "Read" });
     t.mock.timers.tick(500);
-    turn.observeOutput();
-    assert.deepEqual(firstOutputs, [1850]);
+    turn.observeOutput("identified");
+    assert.equal(turn.firstOutputMs(), 1850);
 
-    const reasoning = collector.startTurn((elapsedMs) => void firstOutputs.push(elapsedMs));
+    const reasoning = collector.startTurn();
     t.mock.timers.tick(20);
-    reasoning.observeOutput();
-    assert.deepEqual(firstOutputs, [1850, 20]);
+    reasoning.observeOutput("reasoning");
+    assert.equal(reasoning.firstOutputMs(), 20);
+});
+
+test("text without a message id is the first output only of an agent that identifies none", (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: 0 });
+    const turn = new AcpToolActivityCollector().startTurn();
+    t.mock.timers.tick(100);
+    turn.observeOutput("unidentified");
+    t.mock.timers.tick(900);
+    turn.observe({ sessionUpdate: "tool_call", toolCallId: "read", title: "Read" });
+    assert.equal(turn.firstOutputMs(), 100);
+    t.mock.timers.tick(500);
+    turn.observeOutput("identified");
+    assert.equal(turn.firstOutputMs(), 1000);
 });

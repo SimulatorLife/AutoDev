@@ -45,14 +45,95 @@ export interface TurnToolProgress {
     readonly openToolCalls: number;
 }
 
+/**
+Reasoning, or text that carries a message id or does not.
+*/
+type ModelOutputKind = "reasoning" | "identified" | "unidentified";
+
+/**
+When the model first sent something, and how long it kept the turn waiting.
+*/
+class ModelOutputClock {
+    private readonly startedMs: number;
+    // Since when no call has run and the model has sent nothing.
+    private waitingSinceMs: number | null;
+    waitingMs = 0;
+    firstOutputMs: number | null = null;
+
+    constructor(startedMs: number) {
+        this.startedMs = startedMs;
+        this.waitingSinceMs = startedMs;
+    }
+
+    output(nowMs: number): void {
+        this.firstOutputMs ??= Math.max(0, nowMs - this.startedMs);
+    }
+
+    wait(nowMs: number): void {
+        this.waitingSinceMs = nowMs;
+    }
+
+    endWaiting(nowMs: number): void {
+        if (this.waitingSinceMs !== null) this.waitingMs += Math.max(0, nowMs - this.waitingSinceMs);
+        this.waitingSinceMs = null;
+    }
+}
+
+/**
+The turn's output timed under both readings of text without a message id. It is
+a notice only if the agent identifies its messages, which a later update may be
+the first to show.
+*/
+class TurnOutputTiming {
+    private readonly withUnidentified: ModelOutputClock;
+    private readonly identifiedOnly: ModelOutputClock;
+    private hasIdentifiedMessage = false;
+
+    constructor(startedMs: number) {
+        this.withUnidentified = new ModelOutputClock(startedMs);
+        this.identifiedOnly = new ModelOutputClock(startedMs);
+    }
+
+    private get clocks(): readonly ModelOutputClock[] {
+        return [this.withUnidentified, this.identifiedOnly];
+    }
+
+    /**
+    The reading that fits what the agent has sent so far.
+    */
+    get model(): Pick<ModelOutputClock, "firstOutputMs" | "waitingMs"> {
+        return this.hasIdentifiedMessage ? this.identifiedOnly : this.withUnidentified;
+    }
+
+    text(nowMs: number, kind: ModelOutputKind, isCallOpen: boolean): void {
+        if (kind === "identified") this.hasIdentifiedMessage = true;
+        const clocks = kind === "unidentified" ? [this.withUnidentified] : this.clocks;
+        for (const clock of clocks) {
+            clock.output(nowMs);
+            if (!isCallOpen) clock.endWaiting(nowMs);
+        }
+    }
+
+    call(nowMs: number): void {
+        for (const clock of this.clocks) clock.output(nowMs);
+    }
+
+    callsStarted(nowMs: number): void {
+        for (const clock of this.clocks) clock.endWaiting(nowMs);
+    }
+
+    callsEnded(nowMs: number): void {
+        for (const clock of this.clocks) clock.wait(nowMs);
+    }
+}
+
 export class AcpToolActivityCollector {
     private readonly seen = new Set<string>();
 
     /**
-    Start one turn, as its prompt is submitted. `onFirstOutput` is called once,
-    with how long the model took to send its first text, reasoning or call.
+    Start one turn, as its prompt is submitted.
     */
-    startTurn(onFirstOutput: (elapsedMs: number) => void = () => {}) {
+    startTurn() {
         type ToolUpdate = Extract<SessionUpdate, { sessionUpdate: "tool_call" | "tool_call_update" }>;
         const calls = new Map<string, ToolObservation>();
         let isObserved = false;
@@ -60,30 +141,21 @@ export class AcpToolActivityCollector {
         let progress: TurnToolProgress | null = null;
         let openSinceMs = 0;
         let runningMs = 0;
-        // Since when no call has run and the model has sent nothing.
-        let waitingSinceMs: number | null = Date.now();
-        let waitingMs = 0;
-        const startedMs = Date.now();
-        let hasOutput = false;
-        const markOutput = (): void => {
-            if (hasOutput) return;
-            hasOutput = true;
-            onFirstOutput(Math.max(0, Date.now() - startedMs));
-        };
-        const endWaiting = (nowMs: number): void => {
-            if (waitingSinceMs !== null) waitingMs += Math.max(0, nowMs - waitingSinceMs);
-            waitingSinceMs = null;
-        };
+        const timing = new TurnOutputTiming(Date.now());
         // A call first reported with its outcome says nothing about its length.
         let hasUntimedCall = false;
         return {
             /**
-            The model sent text or reasoning.
+            The agent sent text or reasoning.
             */
-            observeOutput: (): void => {
-                markOutput();
-                if ((progress?.openToolCalls ?? 0) === 0) endWaiting(Date.now());
+            observeOutput: (kind: ModelOutputKind): void => {
+                timing.text(Date.now(), kind, (progress?.openToolCalls ?? 0) > 0);
             },
+            /**
+            How long the model took to send its first text, reasoning or call,
+            read once the turn has ended. Null when it sent none.
+            */
+            firstOutputMs: (): number | null => timing.model.firstOutputMs,
             observe: (update: ToolUpdate): void => {
                 isObserved = true;
                 const id = update.toolCallId;
@@ -103,23 +175,23 @@ export class AcpToolActivityCollector {
                     calls.set(id, entry);
                 }
                 const isNewCall = update.sessionUpdate === "tool_call" && !entry.created;
+                const nowMs = Date.now();
                 if (isNewCall) {
                     entry.created = true;
-                    markOutput();
+                    timing.call(nowMs);
                 }
                 const terminal = terminalStatus(update.status);
                 const wasOpen = !isNewCall && entry.created && entry.terminal === null;
                 const isOpen = entry.created && entry.terminal === null && terminal === null;
-                const nowMs = Date.now();
                 const openBefore = progress?.openToolCalls ?? 0;
                 const openToolCalls = openBefore + Number(isOpen) - Number(wasOpen);
                 if (openBefore === 0 && openToolCalls > 0) {
                     openSinceMs = nowMs;
-                    endWaiting(nowMs);
+                    timing.callsStarted(nowMs);
                 }
                 if (openToolCalls === 0 && openBefore > 0) {
                     runningMs += Math.max(0, nowMs - openSinceMs);
-                    waitingSinceMs = nowMs;
+                    timing.callsEnded(nowMs);
                 }
                 if (isNewCall && !isOpen) hasUntimedCall = true;
                 progress = {
@@ -167,7 +239,7 @@ export class AcpToolActivityCollector {
                     unknownOutcomes: observedCalls - completedCalls - failedCalls - cancelledCalls,
                     unmatchedCalls,
                     runningMs: isTimed ? runningMs : null,
-                    waitingMs: isTimed ? waitingMs : null
+                    waitingMs: isTimed ? timing.model.waitingMs : null
                 };
             }
         };

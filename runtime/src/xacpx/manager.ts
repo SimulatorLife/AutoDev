@@ -203,13 +203,14 @@ function observeAcpTurnUpdate(
     const update = message.update;
     switch (update.sessionUpdate) {
         case "agent_message_chunk": {
-            tools.observeOutput();
+            const isIdentified = Boolean(update.messageId);
+            tools.observeOutput(isIdentified ? "identified" : "unidentified");
             observe("Provider producing response");
-            if (update.content.type === "text") turnText.add(update.content.text, Boolean(update.messageId));
+            if (update.content.type === "text") turnText.add(update.content.text, isIdentified);
             return;
         }
         case "agent_thought_chunk": {
-            tools.observeOutput();
+            tools.observeOutput("reasoning");
             observe("Provider reasoning");
             return;
         }
@@ -791,9 +792,7 @@ export class XacpxSessionManager {
                 ? `<system_instructions>\n${handle.systemPrompt.trim()}\n</system_instructions>\n\n${request.promptOrTask}`
                 : request.promptOrTask;
         handle.promptSent = true;
-        const toolActivity = handle.toolActivity.startTurn((elapsedMs) => {
-            this.eventSink?.emit({ ...turn, type: "turn_first_output", elapsedMs });
-        });
+        const toolActivity = handle.toolActivity.startTurn();
         const activeTurn = this.activeTurns.get(request.sessionId);
         if (activeTurn) activeTurn.toolProgress = toolActivity.progress;
         let isToolObservationComplete = false;
@@ -829,6 +828,8 @@ export class XacpxSessionManager {
         } finally {
             clearTimeout(cancelDeadline);
             signal?.removeEventListener("abort", onAbort);
+            const firstOutputMs = toolActivity.firstOutputMs();
+            if (firstOutputMs !== null) this.eventSink?.emit({ ...turn, type: "turn_first_output", elapsedMs: firstOutputMs });
             const activity = toolActivity.evidence(isToolObservationComplete);
             if (activity) this.eventSink?.emit({ ...turn, type: "turn_tool_activity", activity });
         }

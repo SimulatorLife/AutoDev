@@ -141,7 +141,8 @@ export type XacpxTurnEvent = {
       }
     | {
           /**
-    The model's first text, reasoning or tool call, timed from the prompt.
+    The model's first text, reasoning or tool call, timed from the prompt
+    and reported as the prompt ends.
     */
           readonly type: "turn_first_output";
           readonly elapsedMs: number;
