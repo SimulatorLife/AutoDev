@@ -254,7 +254,7 @@ patchedDependencies:
   '@agentclientprotocol/claude-agent-acp@0.118.1': 3f1fc6ee68066dcc4d6b514c4455b711224d5e5904e3516d3caeae73613f257e
   '@agentclientprotocol/codex-acp@2.16.1': d77a74c074c634a9c47d8b276355e545ed7e44543802c454f51c47f8c35c69dd
   '@ganglion/xacpx@0.24.10': e109815a8e8ae37d0ebf39e6d97b47040fc9fcb3bcf518bdb0fb65eeda7defb6
-  '@jackwener/opencli@2.2.0': f6abe4a715c90113674ac2f9833f66955c3f350b8f05653d6a05129ab4c5f227
+  '@jackwener/opencli@2.2.0': 7155a07fce4d56e76a45c71ca0c076cc2016193b8dba89a013e7d349890afb04
   incur@0.12.1: 851da2ac6c44751c85ba17386827d991f7de6468b430ce7107477961bb096e30
   lsp-mcp-server@1.1.28: 85b23321fc20d8553032436e65467dd4b310134bc73b2391016879611d725f61
   quota-axi@0.1.74: dc3f33cd9a62efd1c0f02900932efdba90f16c5009f39cf938bb9c52b93eeb14
@@ -533,7 +533,7 @@ importers:
         version: 1.0.129
       '@jackwener/opencli':
         specifier: 2.2.0
-        version: 2.2.0(patch_hash=f6abe4a715c90113674ac2f9833f66955c3f350b8f05653d6a05129ab4c5f227)
+        version: 2.2.0(patch_hash=7155a07fce4d56e76a45c71ca0c076cc2016193b8dba89a013e7d349890afb04)
       '@letta-ai/trajectory':
         specifier: 0.5.0
         version: 0.5.0
@@ -7141,7 +7141,7 @@ snapshots:
 
   '@isaacs/nonrecursive-glob-match@1.1.9': {}
 
-  '@jackwener/opencli@2.2.0(patch_hash=f6abe4a715c90113674ac2f9833f66955c3f350b8f05653d6a05129ab4c5f227)':
+  '@jackwener/opencli@2.2.0(patch_hash=7155a07fce4d56e76a45c71ca0c076cc2016193b8dba89a013e7d349890afb04)':
     dependencies:
       '@mozilla/readability': 0.6.0
       acorn: 8.19.2

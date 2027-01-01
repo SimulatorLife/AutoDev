@@ -1938,7 +1938,7 @@ index f8abd84cad9a849fe9b63007a485c17ebb592c4b..8faf5c187fe042a878ae18b1d4c3543b
        const target = candidates[0];
        if (!target) return '';
 diff --git a/clis/gemini/utils.js b/clis/gemini/utils.js
-index 62f0f27830a23f96f1d0b48c809eef4094b47457..fe608d0872c52ec4bc2f1bb0afb1cfb5a82dca08 100644
+index 62f0f27830a23f96f1d0b48c809eef4094b47457..1cceabeb3c10376e4f2d50b63ab289756c95a7c1 100644
 --- a/clis/gemini/utils.js
 +++ b/clis/gemini/utils.js
 @@ -1,12 +1,30 @@
@@ -1953,7 +1953,7 @@ index 62f0f27830a23f96f1d0b48c809eef4094b47457..fe608d0872c52ec4bc2f1bb0afb1cfb5
  } from './model-picker.js';
 -import { CommandExecutionError, TimeoutError } from '@jackwener/opencli/errors';
 +export { geminiModelIdentityLogic };
-+import { AuthRequiredError, CommandExecutionError, TimeoutError } from '@jackwener/opencli/errors';
++import { AuthRequiredError, CommandExecutionError, EmptyResultError, TimeoutError } from '@jackwener/opencli/errors';
 +import { GOOGLE_ACCOUNT_PROBE } from '../_shared/google-account.js';
  export const GEMINI_DOMAIN = 'gemini.google.com';
  export const GEMINI_APP_URL = 'https://gemini.google.com/app';
@@ -2446,9 +2446,10 @@ index 62f0f27830a23f96f1d0b48c809eef4094b47457..fe608d0872c52ec4bc2f1bb0afb1cfb5
 +    }
 +}
 diff --git a/dist/src/browser/daemon-client.d.ts b/dist/src/browser/daemon-client.d.ts
+index 59ca3d33e7a8c520f5ece5e76d8d8e15569f0ab0..5c2678479db7c11e68018c0759fc5fdf74310ed7 100644
 --- a/dist/src/browser/daemon-client.d.ts
 +++ b/dist/src/browser/daemon-client.d.ts
-@@ -86,7 +86,7 @@
+@@ -86,7 +86,7 @@ export interface PageMeta {
  }
  export interface DaemonCommand extends Partial<SlotPolicy> {
      id: string;
@@ -2457,8 +2458,7 @@ diff --git a/dist/src/browser/daemon-client.d.ts b/dist/src/browser/daemon-clien
      retainIncomplete?: boolean;
      /** slot-acquire: pooled site and queue wait budget (policy fields via SlotPolicy). */
      site?: string;
-@@ -101,7 +101,9 @@
-     session?: string;
+@@ -102,6 +102,8 @@ export interface DaemonCommand extends Partial<SlotPolicy> {
      surface?: 'browser' | 'adapter';
      /** Adapter site session lifecycle. Persistent site sessions do not idle-expire. */
      siteSession?: 'ephemeral' | 'persistent';
