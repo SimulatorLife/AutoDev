@@ -132,18 +132,19 @@ export class CodeGraphService {
             serialization: "advanced",
             stdio: ["ignore", 2, 2, "ipc"]
         });
-        worker.on("message", (message: CodeGraphResponse) => this.onMessage(message));
+        worker.on("message", (message: CodeGraphResponse) => this.onMessage(worker, message));
         worker.on("error", (error: Error) => {
             // A failed signal is reported here too, while the engine still
             // runs. Only an engine that never started ends without an exit.
-            if (worker.pid === undefined) this.onWorkerStopped(error.message);
+            if (worker.pid === undefined) this.onWorkerStopped(worker, error.message);
         });
-        worker.on("exit", (code, signal) => this.onWorkerStopped(signal ? `signal ${signal}` : `exit code ${code}`));
+        worker.on("exit", (code, signal) => this.onWorkerStopped(worker, signal ? `signal ${signal}` : `exit code ${code}`));
         this.worker = worker;
         return worker;
     }
 
-    private onMessage(message: CodeGraphResponse): void {
+    private onMessage(worker: ChildProcess, message: CodeGraphResponse): void {
+        if (this.worker !== worker) return;
         if (message.type === "evicted") {
             this.releaseLease(message.root);
             return;
@@ -159,7 +160,8 @@ export class CodeGraphService {
     every waiting call with its cause and release every cache lease. The next
     call starts a new engine, which reloads from the disk caches.
     */
-    private onWorkerStopped(reason: string): void {
+    private onWorkerStopped(worker: ChildProcess, reason: string): void {
+        if (this.worker !== worker) return;
         if (!this.isRetiring) this.lastWorkerFailure = reason;
         this.worker = undefined;
         this.isRetiring = false;
@@ -200,12 +202,15 @@ export class CodeGraphService {
     build outlives the call that started it.
     */
     private async releaseIfIdle(): Promise<void> {
+        const worker = this.worker;
+        if (!worker || this.isRetiring) return;
         const timer = this.idleTimer;
         const statuses = await Promise.allSettled(Array.from(this.leases.keys(), (root) => this.status(root)));
         // A call that came in meanwhile armed its own timer when it ended.
-        if (this.activeCalls > 0 || this.idleTimer !== timer) return;
+        if (this.activeCalls > 0 || this.idleTimer !== timer || this.worker !== worker || this.isRetiring) return;
+        // Missing or rejected status is not proof that the engine finished writing its cache.
         const isBusy = statuses.some(
-            (status) => status.status === "fulfilled" && (!status.value || status.value.state === "indexing" || status.value.state === "refreshing")
+            (status) => status.status === "rejected" || !status.value || status.value.state === "indexing" || status.value.state === "refreshing"
         );
         if (isBusy) this.armIdleRelease();
         else await this.stopEngine();

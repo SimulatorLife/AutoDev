@@ -211,6 +211,25 @@ test("one process owns a workspace's graph cache; another is pointed at the shar
     await other.call(root, "graph_status", {});
 });
 
+test("a retired engine's late eviction cannot release the next engine's cache lease", async (t) => {
+    const { root, environment } = fixtureWorkspace(t);
+    const owner = new CodeGraphService({ environment, callDeadlineMs: 60_000 });
+    const other = new CodeGraphService({ environment, callDeadlineMs: 60_000 });
+    t.after(() => Promise.all([owner.close(), other.close()]));
+
+    await owner.call(root, "graph_status", {});
+    const retired = engineProcess(owner);
+    assert.ok(retired);
+    await owner.close();
+    await owner.call(root, "graph_status", {});
+    const current = engineProcess(owner);
+    assert.ok(current && current !== retired);
+    // IPC delivery can trail process exit; the old generation cannot affect its replacement.
+    retired.emit("message", { type: "evicted", root });
+    await assert.rejects(other.call(root, "graph_status", {}), /Another AutoDev process owns this workspace's code graph/u);
+    assert.equal(engineProcess(owner), current);
+});
+
 test("a stopped engine fails its waiting calls and the next call restarts it from the disk cache", async (t) => {
     const { root, environment } = fixtureWorkspace(t);
     const service = new CodeGraphService({ environment, callDeadlineMs: 60_000 });
@@ -241,18 +260,20 @@ test("an engine nobody uses ends its process, and the next call reloads the grap
     assert.notEqual(enginePid(service), pid);
 });
 
-test("an engine that is still building is not idle", async (t) => {
+test("an engine that is still building or cannot report its status is not proven idle", async (t) => {
     const { root, environment } = fixtureWorkspace(t);
     const service = new CodeGraphService({ environment, callDeadlineMs: 60_000, idleReleaseMs: 50 });
     t.after(() => service.close());
     let statusReads = 0;
     t.mock.method(service, "status", () => {
         statusReads += 1;
+        if (statusReads === 1) return Promise.reject(new Error("temporary status transport failure"));
         return Promise.resolve({ root, state: statusReads < 4 ? "refreshing" : "ready" });
     });
     await service.call(root, "find_symbols", { query: "start" });
     const pid = enginePid(service);
-    await waitUntil(() => statusReads === 3);
+    await waitUntil(() => statusReads >= 3 || enginePid(service) === undefined);
+    assert.ok(statusReads >= 3, "an unavailable status must not retire a potentially active engine");
     assert.equal(enginePid(service), pid);
     await waitUntil(() => enginePid(service) === undefined);
 });
