@@ -60,7 +60,11 @@ export interface ServiceDrainLease {
     readonly release: () => Promise<void>;
 }
 
-export type ServiceDrainOutcome = { readonly lease: ServiceDrainLease } | { readonly refusal: string };
+/**
+`isUnanswered` marks a refusal where the service never gave a usable answer, as
+opposed to one it gave because it has work to finish.
+*/
+export type ServiceDrainOutcome = { readonly lease: ServiceDrainLease } | { readonly refusal: string; readonly isUnanswered?: true };
 
 function describeBlockers(blockers: readonly IngressMaintenanceBlocker[]): string {
     return blockers.map(({ kind, count, detail }) => `${count} ${kind}${detail ? ` (${detail})` : ""}`).join(", ");

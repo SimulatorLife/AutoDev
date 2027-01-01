@@ -8,6 +8,11 @@ import { z } from "zod";
 import { readBoundedJsonResponse } from "./bounded-response.ts";
 import { remainingMaintenanceLeaseMs } from "./maintenance-challenge.ts";
 
+/**
+The launchd job that supervises the browser service.
+*/
+export const LABEL_OPENCLI_PROXY = "com.codex.opencli-proxy";
+
 export const OPENCLI_MAINTENANCE_PREFIX = "/internal/maintenance/";
 export const OPENCLI_MAINTENANCE_STATUS_PATH = `${OPENCLI_MAINTENANCE_PREFIX}status`;
 export const OPENCLI_MAINTENANCE_PROTOCOL_VERSION = 2;

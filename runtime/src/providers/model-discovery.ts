@@ -25,6 +25,7 @@ import { reconcileMcodeModelApiModels } from "@simulatorlife/autodev-runtime/pla
 import { findAcpExecutor, MCODE_MANAGED_REGION, mcodeManagedProfileDirectory } from "@simulatorlife/autodev-runtime/shared/acp-executors";
 import { autodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { resolveAgyBinary } from "@simulatorlife/autodev-runtime/shared/executables";
+import { managedToolchainPath } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
 import { parseMcodeModelValue } from "@simulatorlife/autodev-runtime/shared/mcode-model-value";
 import { modelApiHostsFor } from "@simulatorlife/autodev-runtime/shared/model-api-providers";
 import { providerSignInRequiredMessage } from "@simulatorlife/autodev-runtime/shared/provider-http";
@@ -466,7 +467,7 @@ export function parseMcodeAdvertisedModels(configOptions: readonly SessionConfig
     return models;
 }
 
-function mcodeDiscoveryEnvironment(environment: NodeJS.ProcessEnv, program: string): NodeJS.ProcessEnv {
+function mcodeDiscoveryEnvironment(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     const home = environment.HOME?.trim() || homedir();
     const autodevHomeDirectory = autodevHome(environment, home);
     const sanitized: NodeJS.ProcessEnv = {};
@@ -474,9 +475,9 @@ function mcodeDiscoveryEnvironment(environment: NodeJS.ProcessEnv, program: stri
         const value = environment[key];
         if (typeof value === "string" && value.length > 0) sanitized[key] = value;
     }
-    const programDirectory = path.dirname(program);
-    const existingPath = environment.PATH?.trim();
-    sanitized.PATH = existingPath ? `${programDirectory}${path.delimiter}${existingPath}` : programDirectory;
+    // The managed `mcode` entry point starts through `env node`, and a
+    // supervised Runtime's own PATH names no Node.
+    sanitized.PATH = managedToolchainPath(environment);
     sanitized.AUTODEV_HOME = autodevHomeDirectory;
     sanitized.MINIMAX_DATA_DIR = mcodeManagedProfileDirectory(autodevHomeDirectory);
     sanitized.MAVIS_REGION = MCODE_MANAGED_REGION.native;
@@ -553,7 +554,7 @@ export async function discoverMiniMaxModels(
         throw new Error("MiniMax Code (mcode) is not installed for model discovery.");
     }
     const probeCwd = mkdtempSync(path.join(tmpdir(), "autodev-mcode-discovery-"));
-    const probeEnvironment = mcodeDiscoveryEnvironment(environment, executor.program);
+    const probeEnvironment = mcodeDiscoveryEnvironment(environment);
     const child = spawn(executor.program, [...executor.programArgs, "acp"], {
         cwd: probeCwd,
         env: probeEnvironment,
@@ -1064,6 +1065,13 @@ export class ProviderModelDiscoveryService {
         this.onSnapshotChanged = options.onSnapshotChanged;
         this.onSignIn = options.onSignIn;
         this.refreshLoop = new ProviderRefreshLoop(() => this.refresh(), this.refreshIntervalMs);
+        this.restoreStates();
+    }
+
+    /**
+  Begin from each provider's declaration or last saved listing.
+  */
+    private restoreStates(): void {
         for (const provider of this.providerIds()) {
             if (provider === "copilot") {
                 const models = Array.from(COPILOT_DECLARED_MODEL_IDS, (id) => ({
@@ -1297,7 +1305,14 @@ export class ProviderModelDiscoveryService {
         };
     }
 
+    /**
+  Begin refreshing. A worker builds this service before the ingress hands it
+  the saved listings, so they are read again here: a first listing that fails
+  then leaves a provider's last models stale instead of leaving it none.
+  */
     start(): void {
+        if (this.refreshLoop.isStopped) return;
+        this.restoreStates();
         this.refreshLoop.start();
     }
 

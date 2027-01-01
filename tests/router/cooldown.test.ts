@@ -173,6 +173,33 @@ test("typed cooldown persistence restores only future hard entries and keeps the
     assert.equal(restored.get("claude", NOW + 1)?.until, persisted.find((entry) => entry.provider === "claude")?.until);
 });
 
+test("malformed historical cooldown start times do not conceal a valid provider hold", () => {
+    const until = NOW + 60_000;
+    const resetsAt = new Date(until).toISOString();
+    const oldEntry = { provider: "claude", kind: "hard" as const, failureClass: "quota_exhausted", since: 1e20, until, resetsAt };
+    const restored = new ProviderCooldowns();
+    restored.restorePersistedEntries([oldEntry], NOW);
+    const hold = restored.get("claude", NOW);
+    assert.ok(hold);
+    const described = restored.describe(hold, NOW);
+    assert.equal(described.until, resetsAt);
+    assert.equal(described.resetsAt, resetsAt);
+    assert.equal(described.failureClass, "quota_exhausted");
+    assert.equal(described.since, undefined);
+    assert.equal(described.lastResortEligible, false);
+    assert.equal(restored.isCooling("claude", NOW), true);
+    const synced = new ProviderCooldowns();
+    synced.restoreSyncState(restored.snapshotSyncState());
+    const syncedHold = synced.get("claude", NOW);
+    assert.ok(syncedHold);
+    assert.deepEqual(synced.describe(syncedHold, NOW), described);
+    const normal = new ProviderCooldowns();
+    normal.restorePersistedEntries([{ ...oldEntry, since: NOW - 1000 }], NOW);
+    const normalHold = normal.get("claude", NOW);
+    assert.ok(normalHold);
+    assert.equal(normal.describe(normalHold, NOW).since, new Date(NOW - 1000).toISOString());
+});
+
 test("a hard cooldown with a reset days out stays blocking past the hard ceiling", () => {
     // A weekly quota that resets in three days is a fact the provider reported,
     // not a router-chosen window: the route stays ineligible until that reset,

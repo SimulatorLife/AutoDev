@@ -159,6 +159,10 @@ test("agy model parsing rejects malformed IDs and duplicates", () => {
     assert.throws(() => parseAntigravityModelList("gemini-3.8-flash-low\tLow\ngemini-3.8-flash-low\tDuplicate"), /invalid or duplicate model ID/u);
 });
 
+/**
+A stand-in for the packaged `mcode`: a script that starts through `env node`,
+run with a PATH that names no Node, as the supervised Runtime's does.
+*/
 function fakeMcode(buildScript: (directory: string) => string): {
     readonly env: NodeJS.ProcessEnv;
     readonly directory: string;
@@ -166,16 +170,14 @@ function fakeMcode(buildScript: (directory: string) => string): {
 } {
     const directory = mkdtempSync(join(tmpdir(), "autodev-mcode-discovery-test-"));
     const scriptPath = join(directory, "fake-mcode.mjs");
-    const wrapperPath = join(directory, "mcode");
-    writeFileSync(scriptPath, buildScript(directory), "utf8");
-    writeFileSync(wrapperPath, `#!/bin/sh\nexec "${process.execPath}" "${scriptPath}" "$@"\n`, { mode: 0o755 });
+    writeFileSync(scriptPath, `#!/usr/bin/env node\n${buildScript(directory)}`, { mode: 0o755 });
     return {
         directory,
         env: {
             HOME: directory,
             AUTODEV_HOME: join(directory, ".autodev"),
-            MCODE_BIN: wrapperPath,
-            PATH: process.env.PATH ?? "",
+            MCODE_BIN: scriptPath,
+            PATH: "/usr/bin:/bin",
             OPENAI_API_KEY: "secret-must-not-leak",
             AUTODEV_CONTROL_API_TOKEN: "token-must-not-leak"
         },
@@ -889,6 +891,42 @@ test("restoring persisted listings drops providers that are no longer configured
         ["antigravity-gemini"]
     );
     didRestoreProviderModelDiscoveryPersistence(null);
+});
+
+test("listings restored after the service was built survive a failed first refresh", async () => {
+    didRestoreProviderModelDiscoveryPersistence(null);
+    const attempted = Promise.withResolvers<undefined>();
+    const service = new ProviderModelDiscoveryService({
+        providerIds: () => ["antigravity-gemini"],
+        adapters: {
+            "antigravity-gemini": {
+                source: "fixture provider list",
+                discover: async () => {
+                    attempted.resolve(undefined);
+                    throw new Error("fixture timeout");
+                }
+            }
+        },
+        retryBaseMs: 60_000
+    });
+    try {
+        // A worker receives the saved state only after it built the service.
+        const saved = persistedSnapshot([persistedProviderEntry()]);
+        assert.equal(didRestoreProviderModelDiscoveryPersistence(saved), true);
+        service.start();
+        await attempted.promise;
+        await service.refresh();
+        const discovery = service.snapshot().providers[0]?.discovery;
+        if (discovery?.status !== "stale") assert.fail(`expected the saved listing, got ${discovery?.status}`);
+        assert.match(discovery.reason, /fixture timeout/u);
+        assert.deepEqual(
+            discovery.models.map(({ id }) => id),
+            ["gemini-3.8-flash-high"]
+        );
+    } finally {
+        service.stop();
+        didRestoreProviderModelDiscoveryPersistence(null);
+    }
 });
 
 /**

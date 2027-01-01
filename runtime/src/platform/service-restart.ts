@@ -30,7 +30,7 @@ import {
 } from "@simulatorlife/autodev-runtime/shared/router-ingress-client";
 import { SERVICE_TEMPORARY_FAILURE_EXIT_CODE } from "@simulatorlife/autodev-runtime/shared/service-lifecycle";
 
-import { queryOpencliMaintenance, requestOpencliMaintenance } from "../shared/opencli-maintenance.ts";
+import { LABEL_OPENCLI_PROXY, queryOpencliMaintenance, requestOpencliMaintenance } from "../shared/opencli-maintenance.ts";
 import {
     type Observation,
     observeProcessCommandLine,
@@ -66,7 +66,6 @@ const JOB_LAST_EXIT_PATTERN = /^\tlast exit code = (\d+)/mu;
 const JOB_STDERR_PATTERN = /^\tstderr path = (.+)$/mu;
 
 export const LABEL_MODEL_ROUTER = "com.codex.model-router";
-export const LABEL_OPENCLI_PROXY = "com.codex.opencli-proxy";
 export const MANAGED_SERVICE_LABELS = [LABEL_MODEL_ROUTER, LABEL_OPENCLI_PROXY, CONSOLE_SERVICE_LABEL] as const;
 export type ManagedServiceLabel = (typeof MANAGED_SERVICE_LABELS)[number];
 export type KillSignal = "SIGTERM" | "SIGKILL";
@@ -380,7 +379,7 @@ export function createDefaultServiceRestartDependencies(
         },
         drainOpencliProxy: (restartOptions) => {
             const token = readEnvironmentFileValue(path.join(restartOptions.codexHome, ".env"), BRIDGE_ROUTER_AUTH_VARIABLES.opencli);
-            if (!token) return Promise.resolve({ refusal: "the OpenCLI service credential is unavailable" });
+            if (!token) return Promise.resolve({ refusal: "the OpenCLI service credential is unavailable", isUnanswered: true });
             const baseUrl = `http://127.0.0.1:${SERVICE_PORTS[LABEL_OPENCLI_PROXY]}`;
             return drainOpencliProxy({
                 query: () => queryOpencliMaintenance(baseUrl, token),
@@ -867,9 +866,15 @@ function confirmOwner(dependencies: ServiceRestartDependencies, spec: ServiceSpe
 A freshly bootstrapped job has never exited, so any recorded exit code means
 it is crash-looping under KeepAlive: report that as soon as it is seen
 instead of waiting out the readiness budget on a process that will never
-answer.
+answer. A process that was already running before this restart is not such a
+job: its recorded exit belongs to a predecessor and says nothing about it.
 */
-function checkService(dependencies: ServiceRestartDependencies, options: ServiceRestartOptions, spec: ServiceSpec): Promise<ServiceCheck> {
+function checkService(
+    dependencies: ServiceRestartDependencies,
+    options: ServiceRestartOptions,
+    spec: ServiceSpec,
+    priorPids: PriorPids
+): Promise<ServiceCheck> {
     // Each attempt observes the same job, so the attempts are sequential.
     let controlApiFailure: string | null = null;
     const checkAttempt = async (currentAttempt: number): Promise<ServiceCheck> => {
@@ -895,7 +900,8 @@ function checkService(dependencies: ServiceRestartDependencies, options: Service
         const isLastAttempt = currentAttempt + 1 >= options.readyAttempts;
         if (isLastAttempt || currentAttempt % JOB_STATE_EVERY_ATTEMPTS === 0) {
             const job = parseJobState(readLaunchdJobDump(dependencies, spec.label));
-            const crashed = crashLoop(job);
+            const isPriorProcess = job.pid !== null && job.pid === priorPids.get(spec.label);
+            const crashed = isPriorProcess ? null : crashLoop(job);
             if (crashed) return crashed;
             if (isLastAttempt)
                 return {
@@ -931,10 +937,11 @@ Confirm every supervised service is up and owned by its launchd job.
 async function verifySupervisedServices(
     dependencies: ServiceRestartDependencies,
     options: ServiceRestartOptions,
-    logOffsets: ReadonlyMap<ManagedServiceLabel, number> = new Map()
+    priorPids: PriorPids,
+    logOffsets: ReadonlyMap<ManagedServiceLabel, number>
 ): Promise<number> {
     const specs = serviceSpecs(options);
-    const checks = await Promise.all(specs.map((spec) => checkService(dependencies, options, spec)));
+    const checks = await Promise.all(specs.map((spec) => checkService(dependencies, options, spec, priorPids)));
     let status = 0;
     for (const [index, check] of checks.entries()) {
         const spec = specs[index];
@@ -967,7 +974,7 @@ function readLaunchdJobDump(dependencies: ServiceRestartDependencies, label: Man
 
 const ACTIVATION_FAILED = "activation-failed";
 
-type ReloadResult = "ok" | "preserved" | "no-plist" | "failed" | typeof ACTIVATION_FAILED | "blocked" | "build-failed";
+type ReloadResult = "ok" | "preserved" | "outdated" | "no-plist" | "failed" | typeof ACTIVATION_FAILED | "blocked" | "build-failed";
 
 function foreignLabels(dependencies: ServiceRestartDependencies, options: ServiceRestartOptions): ManagedServiceLabel[] {
     return MANAGED_SERVICE_LABELS.filter(
@@ -1078,6 +1085,20 @@ function observedJobPid(dependencies: ServiceRestartDependencies, label: Managed
     return dump.trim() === "" ? "unobserved" : parseJobState(dump).pid;
 }
 
+type PriorPids = ReadonlyMap<ManagedServiceLabel, number>;
+
+/**
+The processes launchd already runs before a restart touches any of them.
+*/
+function observePriorPids(dependencies: ServiceRestartDependencies): PriorPids {
+    const pids = new Map<ManagedServiceLabel, number>();
+    for (const label of MANAGED_SERVICE_LABELS) {
+        const pid = observedJobPid(dependencies, label);
+        if (typeof pid === "number") pids.set(label, pid);
+    }
+    return pids;
+}
+
 /**
 Unload a job only while its process holds a drain it confirms again right
 before the unload, and only when launchd's job is that same process. Anything
@@ -1174,17 +1195,29 @@ function didUnloadJob(dependencies: ServiceRestartDependencies, label: ManagedSe
 /**
 Clear the way for a new OpenCLI browser service. A process that may hold
 browser turns, launchd's or a detached fallback, is stopped only while it
-holds its own drain; otherwise it goes on serving and the install continues.
+holds its own drain; otherwise it goes on serving. launchd's own service
+replaces itself once idle, so a busy one is merely `preserved`; one that gave
+no usable answer may never do so and is `outdated`.
 */
-async function didClearOpencliProxy(dependencies: ServiceRestartDependencies, options: ServiceRestartOptions): Promise<boolean> {
+async function clearOpencliProxy(
+    dependencies: ServiceRestartDependencies,
+    options: ServiceRestartOptions
+): Promise<"clear" | "preserved" | "outdated"> {
     const label = LABEL_OPENCLI_PROXY;
     // The job is read last: one that started meanwhile may not listen yet.
     const isPortFree = observedListeners(dependencies, servicePort(options, label))?.length === 0;
     const jobPid = observedJobPid(dependencies, label);
-    if (isPortFree && jobPid === null) return didUnloadJob(dependencies, label);
+    if (isPortFree && jobPid === null) return didUnloadJob(dependencies, label) ? "clear" : "preserved";
     const outcome = await dependencies.drainOpencliProxy(options);
-    if (jobPid !== null || "refusal" in outcome) return didRetireDrainedJob(dependencies, label, outcome);
-    return didRetireDrainedListener(dependencies, options, label, outcome.lease);
+    const isRetired =
+        jobPid !== null || "refusal" in outcome
+            ? await didRetireDrainedJob(dependencies, label, outcome)
+            : await didRetireDrainedListener(dependencies, options, label, outcome.lease);
+    if (isRetired) return "clear";
+    if (jobPid === null) return "preserved";
+    if ("refusal" in outcome && outcome.isUnanswered) return "outdated";
+    writeErrorLine(`${label} still runs the code it started with; it restarts on the installed release once it is idle.`);
+    return "preserved";
 }
 
 /**
@@ -1240,7 +1273,8 @@ async function reloadOneLabel(
         const outcome = await prepareRouterReload(dependencies, options);
         if (outcome !== null) return outcome;
     } else if (label === LABEL_OPENCLI_PROXY) {
-        if (!(await didClearOpencliProxy(dependencies, options))) return "preserved";
+        const outcome = await clearOpencliProxy(dependencies, options);
+        if (outcome !== "clear") return outcome;
     } else {
         if (!didUnloadJob(dependencies, label) || !(await didReapUnmanaged(options, label, dependencies))) return "failed";
     }
@@ -1275,13 +1309,14 @@ async function awaitDependency(
     dependencies: ServiceRestartDependencies,
     options: ServiceRestartOptions,
     label: ManagedServiceLabel,
+    priorPids: PriorPids,
     usageStackPromise?: Promise<boolean>
 ): Promise<ServiceCheck> {
     const dependency = SERVICE_DEPENDENCIES[label];
     const spec = dependency === undefined ? undefined : serviceSpecs(options).find((candidate) => candidate.label === dependency);
     const [usageReady, dependencyCheck] = await Promise.all([
         label === CONSOLE_SERVICE_LABEL ? (usageStackPromise ?? dependencies.ensureUsageStack()) : Promise.resolve(true),
-        spec === undefined ? Promise.resolve<ServiceCheck>({ ready: true }) : checkService(dependencies, options, spec)
+        spec === undefined ? Promise.resolve<ServiceCheck>({ ready: true }) : checkService(dependencies, options, spec, priorPids)
     ]);
     if (!usageReady) {
         return {
@@ -1318,6 +1353,7 @@ function didEnsureConsoleBuildBeforeLaunch(dependencies: ServiceRestartDependenc
 function reloadLabels(
     dependencies: ServiceRestartDependencies,
     options: ServiceRestartOptions,
+    priorPids: PriorPids,
     index = 0,
     results: ReloadResult[] = [],
     logOffsets?: Map<ManagedServiceLabel, number>,
@@ -1337,7 +1373,7 @@ function reloadLabels(
         // and OpenCLI proxy so it is ready by the time the Console needs it.
         const activeUsageStackPromise =
             currentUsageStackPromise ?? (MANAGED_SERVICE_LABELS.includes(CONSOLE_SERVICE_LABEL) ? dependencies.ensureUsageStack() : undefined);
-        const dependency = await awaitDependency(dependencies, options, label, activeUsageStackPromise);
+        const dependency = await awaitDependency(dependencies, options, label, priorPids, activeUsageStackPromise);
         if (!dependency.ready) {
             writeErrorLine(`${label} was not reloaded: ${dependency.reason}.`);
             currentResults.push("blocked");
@@ -1404,7 +1440,8 @@ export async function restartServices(options: ServiceRestartOptions, dependenci
     const usageStackPromise = MANAGED_SERVICE_LABELS.includes(CONSOLE_SERVICE_LABEL) ? dependencies.ensureUsageStack() : undefined;
     if (!(await didBuildConsoleArtifact(dependencies, usageStackPromise))) return 1;
     const logOffsets = new Map<ManagedServiceLabel, number>();
-    const results = await reloadLabels(dependencies, options, 0, [], logOffsets, usageStackPromise);
+    const priorPids = observePriorPids(dependencies);
+    const results = await reloadLabels(dependencies, options, priorPids, 0, [], logOffsets, usageStackPromise);
     if (results.includes("build-failed") || results.includes(ACTIVATION_FAILED)) return 1;
     const blockedLabels = MANAGED_SERVICE_LABELS.filter((_label, index) => results[index] === "blocked");
     if (blockedLabels.length > 0) {
@@ -1422,7 +1459,14 @@ export async function restartServices(options: ServiceRestartOptions, dependenci
         return status;
     }
     writeErrorLine("Runtime services supervised by launchd (KeepAlive; survive restart/crash/sleep).");
-    return verifySupervisedServices(dependencies, options, logOffsets);
+    const status = await verifySupervisedServices(dependencies, options, priorPids, logOffsets);
+    const outdatedLabels = MANAGED_SERVICE_LABELS.filter((_label, index) => results[index] === "outdated");
+    for (const label of outdatedLabels) {
+        writeErrorLine(
+            `${label} still runs the code it started with and did not say whether it has work, so this installation is not complete. Restart it, which ends any browser turn it is running: launchctl kickstart -k gui/$(id -u)/${label}`
+        );
+    }
+    return outdatedLabels.length > 0 ? 1 : status;
 }
 
 export const __serviceRestartTesting = {

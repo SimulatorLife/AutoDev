@@ -21,20 +21,32 @@ export interface OpencliMaintenanceControl {
     ) => ReturnType<typeof requestOpencliMaintenance>;
 }
 
+const QUERY_ATTEMPTS = 3;
+
 /**
-Close the browser service to new turns if it is idle, or say why it was left
-serving. A busy service is never fenced: its turns can run for hours, and the
-Router routes to it until it is replaced.
+Ask for the service's state, again when a loaded machine made it miss the
+reply deadline. Asking changes nothing, so it is safe to repeat.
 */
-export async function drainOpencliProxy(control: OpencliMaintenanceControl): Promise<ServiceDrainOutcome> {
+async function observeService(control: OpencliMaintenanceControl, attemptsLeft = QUERY_ATTEMPTS): Promise<OpencliMaintenanceStatus | null> {
     let observed: OpencliMaintenanceStatus | null;
     try {
         observed = await control.query();
     } catch {
         observed = null;
     }
-    if (!observed || observed.protocolVersion !== OPENCLI_MAINTENANCE_PROTOCOL_VERSION || !observed.challenge)
-        return { refusal: "the running service offers no verifiable maintenance drain" };
+    return observed === null && attemptsLeft > 1 ? observeService(control, attemptsLeft - 1) : observed;
+}
+
+const UNANSWERED = { refusal: "the running service offers no verifiable maintenance drain", isUnanswered: true } as const;
+
+/**
+Close the browser service to new turns if it is idle, or say why it was left
+serving. A busy service is never fenced: its turns can run for hours, and the
+Router routes to it until it is replaced.
+*/
+export async function drainOpencliProxy(control: OpencliMaintenanceControl): Promise<ServiceDrainOutcome> {
+    const observed = await observeService(control);
+    if (!observed || observed.protocolVersion !== OPENCLI_MAINTENANCE_PROTOCOL_VERSION || !observed.challenge) return UNANSWERED;
     if (observed.state !== "open") return { refusal: "another maintenance drain is in progress" };
     if (observed.activeWork > 0) return { refusal: `${observed.activeWork} browser operation(s) are running` };
 
@@ -69,7 +81,7 @@ export async function drainOpencliProxy(control: OpencliMaintenanceControl): Pro
         // it has not yet arrived. A competing owner cannot be reopened by it.
         await release();
         if (status?.state === "open" && status.activeWork > 0) return { refusal: `${status.activeWork} browser operation(s) are running` };
-        return { refusal: "the running service offers no verifiable maintenance drain" };
+        return UNANSWERED;
     }
     return {
         lease: {

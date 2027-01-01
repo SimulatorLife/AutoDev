@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
 
 import { MaintenanceChallenge } from "../shared/maintenance-challenge.ts";
 import {
@@ -132,8 +133,52 @@ export class OpencliMaintenanceOwner {
         return this.status();
     }
 
+    /**
+  Close admission for good if nothing runs and nobody holds a drain. The
+  observation and the close are one synchronous step, so no turn is admitted
+  between them.
+  */
+    didStopIdle(): boolean {
+        const observed = this.status();
+        if (observed?.state !== "open" || observed.activeWork > 0) return false;
+        this.stop();
+        return true;
+    }
+
     stop(): void {
         this.isStopped = true;
         clearTimeout(this.held?.expiry);
     }
+}
+
+const INSTALLED_RELEASE_CHECK_MS = 10_000;
+
+/**
+Whether an install has put another release behind `entryPath`, the path this
+process was started from, than the file it is running. An entry that cannot be
+resolved, such as one being replaced, is not evidence of another release.
+*/
+export function isReleaseSuperseded(entryPath: string, runningFile: string): boolean {
+    try {
+        return realpathSync(entryPath) !== realpathSync(runningFile);
+    } catch {
+        return false;
+    }
+}
+
+/**
+End the service once another release is installed and it is idle, so that
+launchd starts the installed one. An install that finds the service busy
+leaves it running; this is what makes that install take effect.
+*/
+export function retireWhenSuperseded(
+    service: { readonly isSuperseded: () => boolean; readonly didStopIdle: () => boolean; readonly exit: () => void },
+    intervalMs = INSTALLED_RELEASE_CHECK_MS
+): NodeJS.Timeout {
+    const timer = setInterval(() => {
+        if (!service.isSuperseded() || !service.didStopIdle()) return;
+        clearInterval(timer);
+        service.exit();
+    }, intervalMs).unref();
+    return timer;
 }

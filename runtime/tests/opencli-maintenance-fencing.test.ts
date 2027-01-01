@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test, { type TestContext } from "node:test";
 
 import { drainOpencliProxy } from "../src/platform/opencli-maintenance.ts";
 import { createOpencliHealthServer } from "../src/providers/opencli.ts";
-import { OpencliMaintenanceOwner } from "../src/providers/opencli-maintenance-owner.ts";
+import { isReleaseSuperseded, OpencliMaintenanceOwner, retireWhenSuperseded } from "../src/providers/opencli-maintenance-owner.ts";
 import {
     OPENCLI_MAINTENANCE_LEASE_MS,
     OPENCLI_MAINTENANCE_PROTOCOL_VERSION,
@@ -177,4 +180,75 @@ test("OpenCLI clients refuse legacy, stale, and wrong-owner proof without stoppi
     assert.equal(await control.request("release", claim), null, "a still-drained reply does not certify reopening");
     reply = { ...open, challenge: randomUUID() };
     assert.equal((await control.request("release", claim))?.state, "open");
+});
+
+test("a service whose release was replaced ends once idle, and never while it works or is drained", async () => {
+    let activeWork = 1;
+    let isSuperseded = false;
+    let exits = 0;
+    const owner = new OpencliMaintenanceOwner(() => activeWork);
+    const exited = Promise.withResolvers<void>();
+    const timer = retireWhenSuperseded(
+        {
+            isSuperseded: () => isSuperseded,
+            didStopIdle: () => owner.didStopIdle(),
+            exit: () => {
+                exits += 1;
+                exited.resolve();
+            }
+        },
+        1
+    );
+    timer.ref();
+    const ticks = () => new Promise((resolve) => setTimeout(resolve, 25));
+
+    activeWork = 0;
+    await ticks();
+    assert.deepEqual([exits, owner.isAdmissionClosed()], [0, false], "the installed release is the running one");
+    activeWork = 1;
+    isSuperseded = true;
+    await ticks();
+    assert.deepEqual([exits, owner.isAdmissionClosed()], [0, false], "running work is left to finish");
+    const claim = claimFrom(owner.status());
+    activeWork = 0;
+    assert.equal(owner.drain(claim)?.state, "drained");
+    await ticks();
+    assert.equal(exits, 0, "an installer that holds the drain decides");
+    owner.release(claim);
+    await exited.promise;
+    assert.equal(owner.isAdmissionClosed(), true, "no turn is admitted on the way out");
+    await ticks();
+    assert.equal(exits, 1);
+});
+
+test("a release is superseded only when its entry resolves to another file", (t) => {
+    const home = mkdtempSync(path.join(tmpdir(), "opencli-release-"));
+    t.after(() => rmSync(home, { recursive: true, force: true }));
+    for (const release of ["a", "b"]) {
+        mkdirSync(path.join(home, release));
+        writeFileSync(path.join(home, release, "opencli.ts"), "");
+    }
+    const link = path.join(home, "src");
+    const entry = path.join(link, "opencli.ts");
+    const running = path.join(home, "a", "opencli.ts");
+    symlinkSync("a", link);
+    assert.equal(isReleaseSuperseded(entry, running), false);
+    unlinkSync(link);
+    assert.equal(isReleaseSuperseded(entry, running), false, "a missing entry is not another release");
+    symlinkSync("b", link);
+    assert.equal(isReleaseSuperseded(entry, running), true);
+});
+
+test("a slow service is asked again before an install calls it unanswerable", async () => {
+    const owner = new OpencliMaintenanceOwner(() => 1);
+    let queries = 0;
+    const control = (answersAt: number) => ({
+        query: async () => (++queries >= answersAt ? owner.status() : null),
+        request: async (_action: "drain" | "release", claim: OpencliMaintenanceClaim) => owner.drain(claim)
+    });
+    assert.deepEqual(await drainOpencliProxy(control(3)), { refusal: "1 browser operation(s) are running" });
+    queries = 0;
+    const silent = await drainOpencliProxy(control(Infinity));
+    assert.equal("refusal" in silent && silent.isUnanswered, true);
+    assert.equal(queries, 3);
 });

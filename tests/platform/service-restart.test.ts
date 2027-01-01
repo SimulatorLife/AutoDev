@@ -16,7 +16,6 @@ import {
     doesIngressReleaseNeedReplacement,
     type KillSignal,
     LABEL_MODEL_ROUTER,
-    LABEL_OPENCLI_PROXY,
     MANAGED_SERVICE_LABELS,
     type ManagedServiceLabel,
     resolveServiceRestartOptions,
@@ -25,6 +24,7 @@ import {
     type ServiceRestartDependencies,
     type ServiceRestartOptions
 } from "@simulatorlife/autodev-runtime/platform/service-restart";
+import { LABEL_OPENCLI_PROXY } from "@simulatorlife/autodev-runtime/shared/opencli-maintenance";
 import {
     ROUTER_INGRESS_CONTRACT_VERSION,
     SHARED_ROUTER_STATE_CONTRACT_VERSION,
@@ -1065,6 +1065,31 @@ test("an OpenCLI service that is busy, foreign or unverifiable keeps serving thr
         assert.deepEqual(fake.runs, [], name);
         assert.match(stderr, /preserving/u, name);
     }
+});
+
+test("an install that leaves a browser service on old code says which, and fails when it cannot learn why", async () => {
+    const notServing = async (url: string): Promise<boolean> => !url.includes(":4004/");
+    const restart = (drain: ServiceDrainOutcome) =>
+        captureStderr(() =>
+            restartServices(
+                options(),
+                dependencies(
+                    { drainOpencliProxy: async () => drain, probe: notServing },
+                    // The exit belongs to the process before the one now running.
+                    { loaded: new Set([LABEL_OPENCLI_PROXY]), jobLines: { [LABEL_OPENCLI_PROXY]: "\tlast exit code = 0" } }
+                )
+            )
+        );
+
+    const [busyStatus, busy] = await restart({ refusal: "1 browser operation(s) are running" });
+    assert.equal(busyStatus, 0, "a busy service replaces itself once idle");
+    assert.match(busy, /opencli-proxy still runs the code it started with; it restarts on the installed release once it is idle/u);
+    assert.doesNotMatch(busy, /exited immediately/u);
+
+    const [unansweredStatus, unanswered] = await restart({ refusal: "no answer", isUnanswered: true });
+    assert.equal(unansweredStatus, 1);
+    assert.match(unanswered, /this installation is not complete\. Restart it, .*launchctl kickstart -k gui\/\$\(id -u\)\/com\.codex\.opencli-proxy/u);
+    assert.doesNotMatch(unanswered, /exited immediately/u);
 });
 
 test("a Router-only refresh touches no other service and reports a Router it could not replace", async () => {

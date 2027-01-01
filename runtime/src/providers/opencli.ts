@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import type { Readable } from "node:stream";
+import { fileURLToPath } from "node:url";
 
 import { waitForBridgeReady } from "@jackwener/opencli/browser/bridge-readiness";
 import * as daemonClient from "@jackwener/opencli/browser/daemon-client";
@@ -49,7 +50,12 @@ import {
     createOpencliBridgeReadiness,
     type OpencliBrowserBridgeReadiness
 } from "../shared/opencli-bridge-readiness.ts";
-import { OPENCLI_MAINTENANCE_PREFIX, OPENCLI_MAINTENANCE_STATUS_PATH, opencliMaintenanceRequestSchema } from "../shared/opencli-maintenance.ts";
+import {
+    LABEL_OPENCLI_PROXY,
+    OPENCLI_MAINTENANCE_PREFIX,
+    OPENCLI_MAINTENANCE_STATUS_PATH,
+    opencliMaintenanceRequestSchema
+} from "../shared/opencli-maintenance.ts";
 import {
     OPENCLI_SETTLEMENT_REASONS,
     type OpencliExecutionRecord,
@@ -58,7 +64,7 @@ import {
     type OpencliSettlementReason,
     sanitizeOpencliDiagnostic
 } from "./opencli-executions.ts";
-import { OpencliMaintenanceOwner } from "./opencli-maintenance-owner.ts";
+import { isReleaseSuperseded, OpencliMaintenanceOwner, retireWhenSuperseded } from "./opencli-maintenance-owner.ts";
 import { classifyOpencliFailure } from "./opencli-readiness.ts";
 import {
     executeOpencliRoleTurn,
@@ -537,6 +543,10 @@ const DRAINING_MESSAGE = "The OpenCLI browser service is being replaced and acce
 
 export function createOpencliHealthServer(options: OpencliHealthServerOptions): {
     handle(request: IncomingMessage, response: ServerResponse): Promise<void>;
+    /**
+  Stop accepting work if none is running; false leaves the service open.
+  */
+    didStopIdle(): boolean;
     close(): Promise<void>;
 } {
     const isOwnsStore = !options.executionStore;
@@ -1194,7 +1204,7 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
         if (isOwnsStore) executionStore.close();
     }
 
-    return { handle, close };
+    return { handle, didStopIdle: () => maintenance.didStopIdle(), close };
 }
 
 export function resolveOpencliProxyListener(environment: NodeJS.ProcessEnv = process.env): {
@@ -1232,20 +1242,34 @@ if (IS_MAIN) {
         void healthServer.handle(request, response);
     });
     let isShuttingDown = false;
+    const shutDown = (): void => {
+        if (isShuttingDown) return;
+        isShuttingDown = true;
+        if (server.listening) server.close();
+        void healthServer
+            .close()
+            .catch(() => {})
+            .finally(() => {
+                executionStore.close();
+                runner.close();
+                process.exit(0);
+            });
+    };
     for (const signal of ["SIGTERM", "SIGINT"] as const) {
         // Kept until the process ends, for the reason `shared/stop-signal.ts` gives.
-        process.on(signal, () => {
-            if (isShuttingDown) return;
-            isShuttingDown = true;
-            if (server.listening) server.close();
-            void healthServer
-                .close()
-                .catch(() => {})
-                .finally(() => {
-                    executionStore.close();
-                    runner.close();
-                    process.exit(0);
-                });
+        process.on(signal, shutDown);
+    }
+    // Only launchd starts a successor; a service started any other way would
+    // end here with nothing to replace it.
+    if (process.env.XPC_SERVICE_NAME === LABEL_OPENCLI_PROXY) {
+        const runningFile = fileURLToPath(import.meta.url);
+        retireWhenSuperseded({
+            isSuperseded: () => isReleaseSuperseded(process.argv[1] ?? runningFile, runningFile),
+            didStopIdle: () => healthServer.didStopIdle(),
+            exit: () => {
+                writeErrorLine("opencli service is idle and another release is installed; exiting so launchd starts it");
+                shutDown();
+            }
         });
     }
     // The operator owns Chrome and its extension. Starting the service never

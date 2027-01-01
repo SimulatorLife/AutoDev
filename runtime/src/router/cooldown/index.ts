@@ -600,10 +600,12 @@ export class ProviderCooldowns {
     A hold as every status, routing and eligibility answer states it.
     */
     describe(entry: CooldownEntry, now = Date.now()): ControlApiProviderCooldown {
+        const since = new Date(entry.since);
         return {
             kind: entry.kind,
             failureClass: entry.failureClass ?? null,
-            since: new Date(entry.since).toISOString(),
+            // Historical observation metadata may be malformed; do not hide a valid hold or invent its start.
+            ...(Number.isFinite(since.getTime()) && { since: since.toISOString() }),
             until: new Date(entry.until).toISOString(),
             resetsAt: entry.resetsAt ?? null,
             lastResortEligible: this.allowsLastResort(entry, now),
