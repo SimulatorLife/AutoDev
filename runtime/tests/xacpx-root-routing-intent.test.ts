@@ -197,6 +197,10 @@ test(
                 const capacity = await post<{ error: string }>("capacity", constrained, owner);
                 assert.equal(capacity.status, 400);
                 assert.match(capacity.body.error, /agent_limit_across_sessions/u);
+                const full = (await manager.providerInventory("orchestrator")).providers.find(({ id }) => id === EXACT.provider);
+                assert.equal(full?.eligibility.status, "excluded", "the provider list agrees with admission");
+                assert.equal(full.eligibility.reason, "agent_limit_across_sessions");
+                assert.equal(full.effective, null);
             } finally {
                 await held.release(true);
             }

@@ -1798,7 +1798,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         if (!hasRoleContract(requestedRole)) {
             throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "Unknown agent role.");
         }
-        return manager.providerInventory(requestedRole);
+        return manager.providerInventory(requestedRole, coordinatorSession);
     }
 
     function assertAuthorityReady(): void {

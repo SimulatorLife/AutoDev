@@ -1340,13 +1340,17 @@ export class XacpxSessionManager {
         return this.policy.inspectRoleEligibility(validateDelegatedRole(role), coordinatorSession);
     }
 
-    async providerInventory(role: string) {
+    /**
+    Every provider as the Router would treat it for a new turn of this role. A
+    full provider is refused here as admission refuses it. The session decides
+    the per-session limits; a reader without one is a session of its own.
+    */
+    async providerInventory(role: string, sessionId: string = randomUUID()) {
         const normalizedRole = role.trim().toLowerCase();
         if (!hasRoleContract(normalizedRole)) throw new Error(`Unknown agent role '${role}'.`);
         const scope = this.policy.scopeForRole(normalizedRole);
         if (!scope) throw new Error(`Unknown agent role '${role}'.`);
-        await this.policy.refreshManagedTransportReadiness();
-        const allocation = this.policy.allocationRoleVerdict(normalizedRole);
+        const allocation = await this.policy.inspectRoleEligibility(normalizedRole, sessionId);
         const candidates =
             scope === "orchestrator" ? this.policy.orchestratorCandidates(() => 0) : this.policy.roleCandidates(normalizedRole, () => 0);
         const candidateFor = (provider: string, model: string | null) =>
