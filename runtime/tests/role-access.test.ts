@@ -76,10 +76,18 @@ test("an agent is told which skills its role holds where it works, and where to 
     install(directory, "orchestration");
 
     const elsewhere = describeRoleAccess("explorer", null);
-    assert.deepEqual(elsewhere.skills, [{ name: "ccc", scope: "user", instructions: user }, { name: "lsp-mcp-server" }]);
+    assert.deepEqual(elsewhere.skills, [
+        { name: "architecture-documentation" },
+        { name: "ccc", scope: "user", instructions: user },
+        { name: "lsp-mcp-server" }
+    ]);
     assert.equal(elsewhere.repositorySkills, undefined);
     const access = describeRoleAccess("explorer", workspace);
-    assert.deepEqual(access.skills, [{ name: "ccc", scope: "repo", instructions: local }, { name: "lsp-mcp-server" }]);
+    assert.deepEqual(access.skills, [
+        { name: "architecture-documentation" },
+        { name: "ccc", scope: "repo", instructions: local },
+        { name: "lsp-mcp-server" }
+    ]);
     assert.deepEqual(access.repositorySkills, { directory, names: ["house-style"] });
 
     // A managed agent reads the same facts in its prompt; a skill it cannot read is not named.
