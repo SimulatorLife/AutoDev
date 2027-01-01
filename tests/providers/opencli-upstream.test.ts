@@ -9,6 +9,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { opencliPatchFileName, opencliPatchKey, pinnedOpencliVersion } from "@simulatorlife/autodev-runtime/cli/opencli-version";
 import { geminiModelLimit, OpencliCommandError } from "@simulatorlife/autodev-runtime/providers/opencli-turn";
+import { Linter } from "eslint";
+import globals from "globals";
 import { type Browser, chromium } from "playwright-core";
 
 import { temporaryDirectory } from "../../runtime/tests/support/temporary-directory.ts";
@@ -1500,6 +1502,28 @@ test("the stored reply must belong to the submitted prompt", async () => {
         utilities.waitForChatGPTResponse(chat.page, CHATGPT_PROMPT, 0.1),
         /different prompt or turn \(stored prompt text differs \(stored_length=\d+, submitted_length=\d+, stored_offset=\d+, submitted_offset=\d+\)\)/u
     );
+});
+
+test("every name a patched OpenCLI module uses is defined", () => {
+    // The 2.2.0 patch used CHATGPT_STABLE_SECONDS and EmptyResultError without
+    // defining or importing them. Both modules still loaded; only the calls
+    // that reached those lines failed.
+    const repositoryFile = (file: string) => readFileSync(fileURLToPath(new URL(`../../${file}`, import.meta.url)), "utf8");
+    const version = pinnedOpencliVersion(repositoryFile("runtime/package.json"));
+    assert.ok(version, "the Runtime pins an exact OpenCLI version");
+    const modules = Array.from(repositoryFile(opencliPatchFileName(version)).matchAll(/^\+\+\+ b\/(.+\.js)$/gmu), (match) => match[1]!);
+    assert.ok(modules.length > 0);
+    const linter = new Linter();
+    const undefinedNames = modules.flatMap((file) =>
+        linter
+            .verify(
+                repositoryFile(`runtime/node_modules/@jackwener/opencli/${file}`),
+                { languageOptions: { globals: { ...globals.browser, ...globals.node, ...globals.webextensions } }, rules: { "no-undef": "error" } },
+                { filename: file, allowInlineConfig: false }
+            )
+            .map(({ line, message }) => `${file}:${line} ${message}`)
+    );
+    assert.deepEqual(undefinedNames, []);
 });
 
 test("the pnpm lock references the exact OpenCLI patch SHA256 in all three locations", () => {
