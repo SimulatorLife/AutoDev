@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { isPathWithin, resolveExistingPhysicalDirectory, tryAcquireDirectoryLease } from "@simulatorlife/autodev-data/files";
 
 import { autodevStateHome } from "../shared/autodev-home.ts";
-import { didStopChild } from "../shared/bounded-wait.ts";
+import { didStopChild, type StopChildOptions } from "../shared/bounded-wait.ts";
 import type { CodeGraphRequest, CodeGraphResponse, CodeGraphStatus, CodeGraphTool } from "./code-graph-protocol.ts";
 
 /**
@@ -28,6 +28,7 @@ progress instead. The build keeps running; a later call reads its result.
 */
 const DEFAULT_CALL_DEADLINE_MS = 30_000;
 const STATUS_DEADLINE_MS = 3000;
+const CANCELLED_CALL = "The code graph call was cancelled.";
 const DEFAULT_MAX_WORKSPACES = 2;
 const DEFAULT_HEAP_LIMIT_MB = 4096;
 /**
@@ -36,7 +37,7 @@ repository holds about a gigabyte and reloads from its disk cache in one to
 two seconds.
 */
 const DEFAULT_IDLE_RELEASE_MS = 10 * 60_000;
-const ENGINE_STOP_GRACE = { termGraceMs: 2000, killGraceMs: 2000 };
+const DEFAULT_STOP_GRACE: StopChildOptions = { termGraceMs: 2000, killGraceMs: 2000 };
 
 export interface CodeGraphServiceOptions {
     readonly environment?: NodeJS.ProcessEnv;
@@ -44,6 +45,7 @@ export interface CodeGraphServiceOptions {
     readonly maxWorkspaces?: number;
     readonly heapLimitMb?: number;
     readonly idleReleaseMs?: number;
+    readonly stopGrace?: StopChildOptions;
 }
 
 export class CodeGraphCallError extends Error {
@@ -88,7 +90,11 @@ function describeIndexing(status: CodeGraphStatus | null): string {
 }
 
 export class CodeGraphService {
+    /**
+    The one engine process; it stays here until its exit is observed.
+    */
     private worker: ChildProcess | undefined;
+    private isRetiring = false;
     private stopping: Promise<void> | undefined;
     private idleTimer: NodeJS.Timeout | undefined;
     private activeCalls = 0;
@@ -100,6 +106,7 @@ export class CodeGraphService {
     private readonly maxWorkspaces: number;
     private readonly heapLimitMb: number;
     private readonly idleReleaseMs: number;
+    private readonly stopGrace: StopChildOptions;
     private lastWorkerFailure: string | undefined;
 
     constructor(options: CodeGraphServiceOptions = {}) {
@@ -108,6 +115,7 @@ export class CodeGraphService {
         this.maxWorkspaces = options.maxWorkspaces ?? DEFAULT_MAX_WORKSPACES;
         this.heapLimitMb = options.heapLimitMb ?? DEFAULT_HEAP_LIMIT_MB;
         this.idleReleaseMs = options.idleReleaseMs ?? DEFAULT_IDLE_RELEASE_MS;
+        this.stopGrace = options.stopGrace ?? DEFAULT_STOP_GRACE;
     }
 
     /**
@@ -125,8 +133,12 @@ export class CodeGraphService {
             stdio: ["ignore", 2, 2, "ipc"]
         });
         worker.on("message", (message: CodeGraphResponse) => this.onMessage(message));
-        worker.on("error", (error: Error) => this.onWorkerStopped(worker, error.message));
-        worker.on("exit", (code, signal) => this.onWorkerStopped(worker, signal ? `signal ${signal}` : `exit code ${code}`));
+        worker.on("error", (error: Error) => {
+            // A failed signal is reported here too, while the engine still
+            // runs. Only an engine that never started ends without an exit.
+            if (worker.pid === undefined) this.onWorkerStopped(error.message);
+        });
+        worker.on("exit", (code, signal) => this.onWorkerStopped(signal ? `signal ${signal}` : `exit code ${code}`));
         this.worker = worker;
         return worker;
     }
@@ -143,39 +155,36 @@ export class CodeGraphService {
     }
 
     /**
-    A stopped engine (memory limit, crash) fails every waiting call with its
-    cause and releases every lease; the next call starts a new engine, which
-    reloads from the disk caches.
+    The engine's process has ended (idle, closed, memory limit, crash): fail
+    every waiting call with its cause and release every cache lease. The next
+    call starts a new engine, which reloads from the disk caches.
     */
-    private onWorkerStopped(worker: ChildProcess, reason: string): void {
-        if (this.worker !== worker) return;
+    private onWorkerStopped(reason: string): void {
+        if (!this.isRetiring) this.lastWorkerFailure = reason;
         this.worker = undefined;
-        this.lastWorkerFailure = reason;
-        this.failPending(reason);
-        for (const root of this.leases.keys()) this.releaseLease(root);
-    }
-
-    private failPending(reason: string): void {
+        this.isRetiring = false;
         for (const [id, entry] of this.pending) {
             this.pending.delete(id);
             entry.reject(new CodeGraphCallError(`The code graph engine stopped (${reason}); the next call restarts it.`));
         }
+        for (const root of this.leases.keys()) this.releaseLease(root);
     }
 
     /**
-    Stop the engine, then release the caches it could write. A call that
-    arrives meanwhile waits for this and starts a new engine.
+    Ask the engine to end. Its exit, not this request, releases the caches it
+    can write, so an engine that does not end keeps them from a second writer.
     */
     private stopEngine(): Promise<void> {
         clearTimeout(this.idleTimer);
         const worker = this.worker;
-        if (!worker) return this.stopping ?? Promise.resolve();
-        this.worker = undefined;
-        this.stopping = (async () => {
-            await didStopChild(worker, ENGINE_STOP_GRACE);
-            this.failPending("it was closed");
-            for (const root of this.leases.keys()) this.releaseLease(root);
-            this.stopping = undefined;
+        if (!worker) return Promise.resolve();
+        this.isRetiring = true;
+        this.stopping ??= (async () => {
+            try {
+                await didStopChild(worker, this.stopGrace);
+            } finally {
+                this.stopping = undefined;
+            }
         })();
         return this.stopping;
     }
@@ -192,7 +201,7 @@ export class CodeGraphService {
     */
     private async releaseIfIdle(): Promise<void> {
         const timer = this.idleTimer;
-        const statuses = await Promise.allSettled(Array.from(this.leases.keys(), (root) => this.boundedStatus(root)));
+        const statuses = await Promise.allSettled(Array.from(this.leases.keys(), (root) => this.status(root)));
         // A call that came in meanwhile armed its own timer when it ended.
         if (this.activeCalls > 0 || this.idleTimer !== timer) return;
         const isBusy = statuses.some(
@@ -206,7 +215,11 @@ export class CodeGraphService {
         const worker = this.ensureWorker();
         return new Promise<CodeGraphResponse>((resolve, reject) => {
             this.pending.set(message.id, { resolve, reject });
-            worker.send(message);
+            worker.send(message, (error) => {
+                if (!error) return;
+                this.pending.delete(message.id);
+                reject(new CodeGraphCallError(`The code graph engine could not be reached (${error.message}); retry shortly.`));
+            });
         });
     }
 
@@ -250,22 +263,6 @@ export class CodeGraphService {
         return root;
     }
 
-    /**
-    The status, or null when the engine thread is too busy to answer
-    within a few seconds (it is then inside a synchronous build step).
-    */
-    private async boundedStatus(root: string): Promise<CodeGraphStatus | null> {
-        let timer: NodeJS.Timeout | undefined;
-        const busy = new Promise<null>((resolve) => {
-            timer = setTimeout(() => resolve(null), STATUS_DEADLINE_MS);
-        });
-        try {
-            return await Promise.race([this.status(root), busy]);
-        } finally {
-            clearTimeout(timer);
-        }
-    }
-
     private async query(root: string, tool: CodeGraphTool, arguments_: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
         const cacheDirectory = codeGraphCacheDirectory(root, this.environment);
         this.acquireLease(root, cacheDirectory);
@@ -280,17 +277,17 @@ export class CodeGraphService {
         });
         try {
             const outcome = await Promise.race([response, interrupted]);
-            if (outcome === "aborted") throw new CodeGraphCallError("The code graph call was cancelled.");
+            if (outcome === "aborted") throw new CodeGraphCallError(CANCELLED_CALL);
             if (outcome === "deadline") {
                 // The engine keeps building; this call reports how far it got.
-                this.pending.delete(id);
-                throw new CodeGraphCallError(describeIndexing(await this.boundedStatus(root)));
+                throw new CodeGraphCallError(describeIndexing(await this.status(root)));
             }
             if (outcome.type === "error") throw new CodeGraphCallError(outcome.message, outcome.isInvalidArguments);
             if (outcome.type !== "result") throw new CodeGraphCallError("The code graph engine returned an unexpected reply.");
             return outcome.result;
         } finally {
             clearTimeout(timer);
+            this.pending.delete(id);
             if (onAbort) signal?.removeEventListener("abort", onAbort);
         }
     }
@@ -304,16 +301,19 @@ export class CodeGraphService {
         const root = this.admittedRoot(workspace);
         this.activeCalls += 1;
         try {
-            await this.stopping;
+            if (this.isRetiring) await this.stopEngine();
+            if (this.isRetiring) throw new CodeGraphCallError("The previous code graph engine has not ended yet; retry shortly.");
+            if (signal?.aborted) throw new CodeGraphCallError(CANCELLED_CALL);
             return await this.query(root, tool, arguments_, signal);
         } finally {
             this.activeCalls -= 1;
-            if (this.worker) this.armIdleRelease();
+            if (this.worker && !this.isRetiring) this.armIdleRelease();
         }
     }
 
     /**
-    The engine's view of one workspace, or null when it has not loaded it.
+    The engine's view of one workspace. Null when it has not loaded it, or is
+    too busy to answer within a few seconds (inside a synchronous build step).
     */
     async status(workspace: string): Promise<CodeGraphStatus | null> {
         if (!this.worker) return null;
@@ -323,8 +323,18 @@ export class CodeGraphService {
         } catch {
             return null;
         }
-        const reply = await this.request({ type: "status", id: this.nextId++, root });
-        return reply.type === "status" ? reply.status : null;
+        const id = this.nextId++;
+        let timer: NodeJS.Timeout | undefined;
+        const busy = new Promise<null>((resolve) => {
+            timer = setTimeout(() => resolve(null), STATUS_DEADLINE_MS);
+        });
+        try {
+            const reply = await Promise.race([this.request({ type: "status", id, root }), busy]);
+            return reply?.type === "status" ? reply.status : null;
+        } finally {
+            clearTimeout(timer);
+            this.pending.delete(id);
+        }
     }
 
     /**

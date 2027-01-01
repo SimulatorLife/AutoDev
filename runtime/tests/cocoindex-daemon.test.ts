@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { type ChildProcess, type spawn, spawn as spawnChild } from "node:child_process";
+import { ChildProcess, type spawn, spawn as spawnChild } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
@@ -31,33 +31,19 @@ const liveInstallationEnvironment = { ...process.env, AUTODEV_HOME: path.join(ho
 const repository = realpathSync(path.resolve(import.meta.dirname, "../.."));
 
 /**
-A stand-in for a Node child process. A real ChildProcess reports its lifecycle
-through emitter events, so the fixture models the same notifications with the
-standard EventTarget and adapts the emitter calls the supervisor makes.
+A Node child process that runs nothing, so its events are the real ones.
 */
-class FakeChildProcess extends EventTarget {
-    exitCode: number | null;
-    signalCode: NodeJS.Signals | null = null;
-    readonly pid = 999_999;
+class FakeChildProcess extends ChildProcess {
+    override exitCode: number | null;
+    override signalCode: NodeJS.Signals | null = null;
+    override readonly pid = 999_999;
 
     constructor(exitCode: number | null = null) {
         super();
         this.exitCode = exitCode;
     }
 
-    once(event: string, listener: (...arguments_: unknown[]) => void): this {
-        const handler = (dispatched: Event): void => {
-            listener(...((dispatched as CustomEvent<unknown[]>).detail ?? []));
-        };
-        this.addEventListener(event, handler, { once: true });
-        return this;
-    }
-
-    emit(event: string, ...arguments_: unknown[]): boolean {
-        return this.dispatchEvent(new CustomEvent(event, { detail: arguments_ }));
-    }
-
-    kill(): boolean {
+    override kill(): boolean {
         this.exitCode = 0;
         this.emit("exit", 0, null);
         return true;
@@ -73,7 +59,7 @@ function isCocoIndexDaemonCompatible(pid: number, expectedBinary: string): boole
 }
 
 function fakeChild(exitCode: number | null = null): ChildProcess {
-    return new FakeChildProcess(exitCode) as unknown as ChildProcess;
+    return new FakeChildProcess(exitCode);
 }
 
 test("cocoIndexRuntimeDirectory and cocoIndexDaemonSocketPath match upstream path rules", () => {
@@ -456,7 +442,7 @@ test("createCocoIndexDaemonSupervisor replaces its own live child when the resol
                     setTimeout(() => {
                         isListening = true;
                     }, 20);
-                    return child as unknown as ChildProcess;
+                    return child;
                 }) as unknown as typeof spawn
             }
         );

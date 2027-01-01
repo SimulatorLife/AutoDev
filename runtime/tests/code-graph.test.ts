@@ -69,9 +69,13 @@ The service's running engine process, or undefined when it has none. With a
 signal, the engine is sent it first.
 */
 function enginePid(service: CodeGraphService, signal?: NodeJS.Signals): number | undefined {
-    const { worker } = service as unknown as { readonly worker: ChildProcess | undefined };
-    if (signal) worker?.kill(signal);
-    return worker?.pid;
+    const engine = engineProcess(service);
+    if (signal) engine?.kill(signal);
+    return engine?.pid;
+}
+
+function engineProcess(service: CodeGraphService): ChildProcess | undefined {
+    return (service as unknown as { readonly worker: ChildProcess | undefined }).worker;
 }
 
 async function waitUntil(isDone: () => boolean): Promise<void> {
@@ -251,6 +255,49 @@ test("an engine that is still building is not idle", async (t) => {
     await waitUntil(() => statusReads === 3);
     assert.equal(enginePid(service), pid);
     await waitUntil(() => enginePid(service) === undefined);
+});
+
+test("an engine that does not end keeps its caches from a second writer until it does", async (t) => {
+    const { root, environment } = fixtureWorkspace(t);
+    const service = new CodeGraphService({ environment, callDeadlineMs: 60_000, stopGrace: { termGraceMs: 100, killGraceMs: 100 } });
+    const other = new CodeGraphService({ environment, callDeadlineMs: 60_000 });
+    t.after(() => Promise.all([service.close(), other.close()]));
+    await service.call(root, "find_symbols", { query: "start" });
+    const engine = engineProcess(service);
+    assert.ok(engine?.pid);
+    const signals = t.mock.method(engine, "kill", () => false);
+
+    await service.close();
+    assert.deepEqual(
+        signals.mock.calls.map((call) => call.arguments[0]),
+        ["SIGTERM", "SIGKILL"]
+    );
+    await assert.rejects(service.call(root, "graph_status", {}), /has not ended yet/u);
+    await assert.rejects(other.call(root, "graph_status", {}), /Another AutoDev process owns/u);
+
+    signals.mock.restore();
+    engine.kill("SIGKILL");
+    await waitUntil(() => enginePid(service) === undefined);
+    await other.call(root, "graph_status", {});
+});
+
+test("an error from a running engine does not count as its end", async (t) => {
+    const { root, environment } = fixtureWorkspace(t);
+    const service = new CodeGraphService({ environment, callDeadlineMs: 60_000 });
+    t.after(() => service.close());
+    await service.call(root, "find_symbols", { query: "start" });
+    const pid = enginePid(service);
+    engineProcess(service)?.emit("error", new Error("kill EPERM"));
+    assert.deepEqual(await settledCallers(service, root, "src/util.ts::normalize"), ["start"]);
+    assert.equal(enginePid(service), pid);
+});
+
+test("a call cancelled before it is sent starts no engine", async (t) => {
+    const { root, environment } = fixtureWorkspace(t);
+    const service = new CodeGraphService({ environment });
+    t.after(() => service.close());
+    await assert.rejects(service.call(root, "graph_status", {}, AbortSignal.abort()), /was cancelled/u);
+    assert.equal(enginePid(service), undefined);
 });
 
 test("the engine process does not inherit its service's environment", async (t) => {
