@@ -7,6 +7,7 @@ every command pays; it imports Node and the entry-point check, nothing else.
 */
 import { fstatSync } from "node:fs";
 import { Socket } from "node:net";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -50,6 +51,16 @@ function setBlockingOutput(stream: NodeJS.WriteStream, fd: number): void {
 }
 
 /**
+Let the services outrank the work they start. A test suite uses every core it
+finds; at equal priority it starves the Router and gateway that supervise it.
+An idle machine still gives the work everything, and the program and all its
+children inherit the setting.
+*/
+function yieldToServices(): void {
+    os.setPriority(Math.max(os.getPriority(), os.constants.priority.PRIORITY_BELOW_NORMAL));
+}
+
+/**
 The trusted gate has no shell, no alternate execution policy, and no child
 processes. EOF without one complete launch record cannot execute anything.
 POSIX execve preserves the observed root PID and process group.
@@ -84,6 +95,7 @@ async function runExecutorGate(): Promise<void> {
         // the supervisor remains responsible for the bounded output limit.
         setBlockingOutput(process.stdout, 1);
         setBlockingOutput(process.stderr, 2);
+        yieldToServices();
         process.execve(launch.program, [launch.program, ...launch.args], launch.env);
     } finally {
         channel.destroy();

@@ -1199,11 +1199,14 @@ disturb the sandbox the roles run in.
 
 - Inspect launch-agent plists before loading them with `launchctl`. The model
   router plist keeps `KeepAlive` and `RunAtLoad`, separates stdout/stderr
-  under `$CODEX_HOME/run/`, uses `ProcessType=Standard` (Background would
-  throttle it into the lowest CPU and disk I/O tier), and sets an
+  under `$CODEX_HOME/run/`, uses `ProcessType=Interactive` (launchd throttles
+  the CPU and disk I/O of every other type, `Standard` included), and sets an
   `ExitTimeOut` large enough for the router's drain timeout before launchd
   SIGKILLs it. Inspect the other provider plists independently; they may have
   different lifecycle and log-path contracts.
+- Commands and agents that AutoDev starts run at a lower CPU priority than its
+  services (`nice` 10), so a test suite that fills every core does not stall
+  the router or gateway. On an idle machine they run at full speed.
 - Every service LaunchAgent sets `AUTODEV_NODE_BIN` to the installer's
   chosen native Node. A direct launch or hook under launchd's minimal `PATH`
   resolves `${PNPM_HOME:-$HOME/Library/pnpm}/bin/node` instead. There is no

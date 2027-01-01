@@ -97,6 +97,11 @@ test("model router LaunchAgent resolves canonical configuration from the checkou
     assert.match(template, /<key>AUTODEV_REPO_ROOT<\/key>\s*<string>__AUTODEV_REPO_ROOT__<\/string>/u);
 });
 
+test("launchd does not throttle the router while a command or agent is busy", () => {
+    const template = readFileSync(new URL("../../config/launchagents/com.codex.model-router.plist", import.meta.url), "utf8");
+    assert.match(template, /<key>ProcessType<\/key>\s*<string>Interactive<\/string>/u);
+});
+
 test("the model router LaunchAgent pins the Codex CLI its role dispatch runs on", () => {
     const template = readFileSync(new URL("../../config/launchagents/com.codex.model-router.plist", import.meta.url), "utf8");
     assert.match(

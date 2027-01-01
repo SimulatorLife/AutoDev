@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import os, { tmpdir } from "node:os";
 import path from "node:path";
+import type { Writable } from "node:stream";
 import test from "node:test";
 
 import { CLEANUP_BUDGET_MS, CommandProcessLedger } from "../src/mcp/command-process-ledger.ts";
@@ -238,6 +239,34 @@ test("pre-release observation retries are bounded and cancellation prevents laun
     await observeExecutorGate(cancelled.tree, () => false);
     assert.equal(cancelled.snapshots(), 0);
 });
+
+test(
+    "a launched program and its children run below the services' priority",
+    { timeout: 10_000, skip: typeof process.execve !== "function" },
+    async () => {
+        const gate = observedExecutorGate();
+        const child = spawn(gate.program, gate.args, { env: gate.env, stdio: ["ignore", "pipe", "inherit", "pipe"] });
+        let stdout = "";
+        child.stdout!.setEncoding("utf8").on("data", (chunk: string) => {
+            stdout += chunk;
+        });
+        const closed = once(child, "close");
+        const report = "process.stdout.write(require('node:os').getPriority() + ' ')";
+        (child.stdio[3] as Writable).end(
+            encodeExecutorLaunch({
+                program: process.execPath,
+                args: [
+                    "-e",
+                    `${report}; require('node:child_process').spawnSync(process.execPath, ['-e', ${JSON.stringify(report)}], { stdio: 'inherit' })`
+                ],
+                env: {}
+            })
+        );
+        await closed;
+        const expected = Math.max(os.getPriority(), os.constants.priority.PRIORITY_BELOW_NORMAL);
+        assert.deepEqual(stdout.trim().split(" ").map(Number), [expected, expected]);
+    }
+);
 
 test(
     "[host] real private launch gate preserves observed PID, exact argv and environment",
