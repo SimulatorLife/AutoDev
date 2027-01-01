@@ -42,7 +42,10 @@ export async function runWithDependencyState(
     const isFullInstall = selection === null;
     if (!wasIncomplete) mkdirSync(incompleteMarker(stateRoot), { mode: 0o700 });
     const result = await run(wasIncomplete && isFullInstall);
-    if (result.status === "succeeded" && result.exitCode === 0 && (!wasIncomplete || isFullInstall)) {
+    if (
+        (result.status === "succeeded" && result.exitCode === 0 && (!wasIncomplete || isFullInstall)) ||
+        (!wasIncomplete && result.status === "startup_failure")
+    ) {
         rmdirSync(incompleteMarker(stateRoot));
     }
     return result;

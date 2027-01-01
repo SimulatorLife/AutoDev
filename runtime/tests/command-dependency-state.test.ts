@@ -119,3 +119,21 @@ test("an interrupted installation leaves durable recovery state without blocking
         assert.ok(existsSync(marker));
     }
 });
+
+test("a prelaunch refusal does not mark a fresh install incomplete or erase an older interruption", async (t) => {
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-dependency-state-"));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const marker = path.join(root, "incomplete");
+    const refused: CommandResult = { ...result("failed"), status: "startup_failure", exitCode: null };
+    assert.deepEqual(await runWithDependencyState(root, install, null, async () => refused), refused);
+    assert.equal(existsSync(marker), false);
+    await assert.rejects(
+        runWithDependencyState(root, install, null, async () => {
+            throw new Error("interrupted");
+        }),
+        /interrupted/u
+    );
+    assert.equal(existsSync(marker), true);
+    await runWithDependencyState(root, install, null, async () => refused);
+    assert.equal(existsSync(marker), true);
+});

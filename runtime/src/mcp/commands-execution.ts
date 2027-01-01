@@ -12,16 +12,16 @@ code and `pnpm install` runs package lifecycle scripts, so every descendant
 is constrained independently of the command's own text.
 */
 import { createHash } from "node:crypto";
-import { accessSync, constants, existsSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 
 import { hasModeBits } from "@simulatorlife/autodev-core";
 import { arePathsOverlapping, isPathWithin, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
 import { runCheckedCommandSync } from "@simulatorlife/autodev-data/subprocess";
 import { findExecutable } from "@simulatorlife/autodev-runtime/shared/executables";
-import { findPnpmGlobalBinary, managedNode, pnpmHome } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
+import { findPnpmGlobalBinary, managedNode, pinnedPnpmVersion, pnpmHome } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
 
-import { workspaceExecutables } from "./command-pnpm-version.ts";
+import { isPnpmAdmissionCurrent, type PnpmExecutableObservation, type PnpmManifestObservation, workspaceExecutables } from "./command-pnpm-version.ts";
 import type { SupervisedCommandProgress } from "./command-supervisor.ts";
 import { type CommandDefinition, commandExecutableNameSchema, type CommandResult, isPackageRegistryRequired } from "./commands-catalogue.ts";
 import { type GitHubOperation, type GitHubTransport, isSafeGitBranchName, parseGitHubRepositoryIdentity } from "./commands-github-policy.ts";
@@ -95,6 +95,8 @@ export interface CommandExecutionScope {
   The pnpm an install was admitted with, kept until it has run.
   */
     readonly admittedPnpm?: string;
+    readonly admittedPnpmInput?: PnpmManifestObservation;
+    readonly admittedPnpmExecutable?: PnpmExecutableObservation;
     /**
   The loopback registry proxy endpoint dependency installation is pointed
   at. Absent means dependency installation is not available at all.
@@ -638,8 +640,8 @@ no exit status, and the caller reports a startup failure rather than an
 infrastructure fault or a command that ran and failed.
 */
 class CommandExecutableUnavailableError extends Error {
-    constructor() {
-        super("The command's trusted executable is unavailable.");
+    constructor(message = "The command's trusted executable is unavailable.") {
+        super(message);
         this.name = "CommandExecutableUnavailableError";
     }
 }
@@ -912,6 +914,10 @@ export function prepareCommand(
     executionScratch: string
 ): PreparedCommand {
     assertCommandSandboxAvailable();
+    if (!isPnpmAdmissionCurrent(scope))
+        throw new CommandExecutableUnavailableError(
+            "The workspace or its package.json changed after pnpm admission, or the checked executable changed; retry the install."
+        );
     const workspace = directory(scope.workspace);
     assertIsolatedPathsDoNotRedirect(workspace, definition.isolatedPaths ?? []);
     const scratchRoot = directory(scope.scratch);
@@ -1206,4 +1212,51 @@ export async function runConfinedCommand(
     if (isCleanupVerified) removeExecutionScratch();
     else onCleanupUncertain?.();
     return result;
+}
+
+/**
+Ask the exact selected launcher in a fresh confined scope with no workspace or registry authority.
+*/
+export async function probePnpmVersion(executable: string, scope: CommandExecutionScope, signal: AbortSignal): Promise<string | null> {
+    const scratch = directory(scope.scratch);
+    assertPrivateCommandRoot(scratch);
+    const root = mkdtempSync(path.join(scratch, "pnpm-version-"));
+    const child = (name: string): string => {
+        const target = path.join(root, name);
+        mkdirSync(target, { mode: 0o700 });
+        return target;
+    };
+    let isCleanupVerified = false;
+    try {
+        const probeScope: CommandExecutionScope = {
+            workspace: child("workspace"),
+            scratch: child("scratch"),
+            cache: child("cache"),
+            toolchainRoots: scope.toolchainRoots,
+            executables: { pnpm: executable, ...(scope.executables.node && { node: scope.executables.node }) },
+            admittedPnpm: executable
+        };
+        const arguments_ = ["--version"];
+        const definition: CommandDefinition = {
+            description: "Observe admitted pnpm version",
+            executable: "pnpm",
+            args: arguments_,
+            parameters: {},
+            timeoutMs: 10_000,
+            executionClass: "validation",
+            concurrency: "read_only",
+            cacheScope: "execution"
+        };
+        let isUncertain = false;
+        const result = await runConfinedCommand("pnpm_version", definition, arguments_, probeScope, signal, undefined, () => {
+            isUncertain = true;
+        });
+        isCleanupVerified = !isUncertain;
+        const version = result.stdout.trim();
+        return isCleanupVerified && result.status === "succeeded" && !result.outputTruncated && pinnedPnpmVersion(`pnpm@${version}`) === version
+            ? version
+            : null;
+    } finally {
+        if (isCleanupVerified) rmSync(root, { recursive: true, force: true });
+    }
 }

@@ -57,7 +57,7 @@ import {
     requiresGoalInputObservation,
     resolveProfileCommands
 } from "./commands-catalogue.ts";
-import { type CommandExecutionScope, prepareCommand, requestedGitHubBranch, runConfinedCommand } from "./commands-execution.ts";
+import { type CommandExecutionScope, prepareCommand, probePnpmVersion, requestedGitHubBranch, runConfinedCommand } from "./commands-execution.ts";
 import {
     type GitHubRepositoryIdentity,
     hasCanonicalGitHubOrigin,
@@ -744,9 +744,9 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                                 recordCommandExecutionSpan(
                                     commandId,
                                     definition.executionClass,
-                                    () => {
-                                        const admission = admitPnpm(commandId, definition, grant.scope);
-                                        if ("refusal" in admission) return Promise.resolve(admission.refusal);
+                                    async () => {
+                                        const admission = await admitPnpm(commandId, definition, grant.scope, runSignal, probePnpmVersion);
+                                        if ("refusal" in admission) return admission.refusal;
                                         return runWithDependencyState(
                                             grant.scope.dependencyStateRoot,
                                             definition,

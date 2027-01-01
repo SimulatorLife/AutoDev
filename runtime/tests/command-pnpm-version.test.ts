@@ -1,6 +1,18 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+    chmodSync,
+    existsSync,
+    linkSync,
+    mkdirSync,
+    readdirSync,
+    readFileSync,
+    realpathSync,
+    renameSync,
+    rmSync,
+    symlinkSync,
+    writeFileSync
+} from "node:fs";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 
@@ -9,7 +21,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
 import { admitPnpm, workspaceExecutables } from "../src/mcp/command-pnpm-version.ts";
 import { type CommandDefinition, parseCommandCatalogue } from "../src/mcp/commands-catalogue.ts";
-import { type CommandExecutionScope, prepareCommand, resolveTrustedExecutables, SANDBOX } from "../src/mcp/commands-execution.ts";
+import { type CommandExecutionScope, prepareCommand, probePnpmVersion, resolveTrustedExecutables, SANDBOX } from "../src/mcp/commands-execution.ts";
 import { createCommandsMcpServer } from "../src/mcp/commands-server.ts";
 import { pinnedPnpmVersion } from "../src/shared/managed-toolchain.ts";
 import { temporaryDirectory } from "./support/temporary-directory.ts";
@@ -65,8 +77,16 @@ function fixture(t: TestContext): { home: string; scope: CommandExecutionScope; 
     return { home, scope, hold };
 }
 
-function refusal(scope: CommandExecutionScope, definition: CommandDefinition = install): string | null {
-    const admission = admitPnpm("install_dependencies", definition, scope);
+const versionProbe = sandboxOptions.skip
+    ? async (executable: string, scope: CommandExecutionScope): Promise<string | null> => {
+          // Decision tests also run where the macOS-only command sandbox is unavailable.
+          const result = spawnSync(executable, ["--version"], { cwd: scope.scratch, encoding: "utf8", timeout: 10_000 });
+          return result.status === 0 ? result.stdout.trim() : null;
+      }
+    : probePnpmVersion;
+
+async function refusal(scope: CommandExecutionScope, definition: CommandDefinition = install): Promise<string | null> {
+    const admission = await admitPnpm("install_dependencies", definition, scope, new AbortController().signal, versionProbe);
     if (!("refusal" in admission)) return null;
     assert.equal(admission.refusal.status, "startup_failure");
     return admission.refusal.stderr;
@@ -85,46 +105,49 @@ test("only an exact pnpm version counts as named", () => {
     }
 });
 
-test("a workspace runs the copy pnpm holds of the version it names", hostOptions, (t) => {
+test("a workspace runs the copy pnpm holds of the version it names", hostOptions, async (t) => {
     const { scope, hold } = fixture(t);
     const host = scope.executables.pnpm!;
     const held = hold(PINNED_VERSION);
 
     nameVersion(scope, `pnpm@${PINNED_VERSION}+sha512.abc`);
     assert.equal(workspaceExecutables(scope).pnpm, held);
-    assert.equal(refusal(scope), null);
+    assert.equal(await refusal(scope), null);
 
     // The choice follows the manifest, without a new scope.
     nameVersion(scope, `pnpm@${HOST_VERSION}`);
     assert.equal(workspaceExecutables(scope).pnpm, host);
-    assert.equal(refusal(scope), null);
+    assert.equal(await refusal(scope), null);
     for (const unnamed of [undefined, "pnpm@12", "yarn@4.0.0"]) {
         nameVersion(scope, unnamed);
         assert.equal(workspaceExecutables(scope).pnpm, host);
-        assert.equal(refusal(scope), null);
+        assert.equal(await refusal(scope), null);
     }
     for (const content of ["not json", "null"]) {
         writeFileSync(path.join(scope.workspace, "package.json"), content);
-        assert.equal(refusal(scope), null, "pnpm reports a manifest it cannot read");
+        assert.equal(await refusal(scope), null, "pnpm reports a manifest it cannot read");
     }
     rmSync(path.join(scope.workspace, "package.json"));
-    assert.equal(refusal(scope), null);
+    assert.equal(await refusal(scope), null);
 });
 
-test("an install without the named version is refused, and other commands are not", hostOptions, (t) => {
+test("an install without the named version is refused, and other commands are not", hostOptions, async (t) => {
     const { scope, hold } = fixture(t);
     nameVersion(scope, `pnpm@${PINNED_VERSION}`);
     // A copy that reports another version is not the named one.
     hold(PINNED_VERSION, "12.0.0");
-    assert.match(refusal(scope)!, /needs pnpm 12\.30\.1, and this computer has only pnpm 12\.21\.0\. Run `pnpm --version` in this workspace/u);
-    assert.equal(refusal(scope, { ...install, executionClass: "validation" }), null);
+    assert.match(
+        (await refusal(scope))!,
+        /needs pnpm 12\.30\.1, and this computer has only pnpm 12\.21\.0\. Run `pnpm --version` in this workspace/u
+    );
+    assert.equal(await refusal(scope, { ...install, executionClass: "validation" }), null);
     assert.equal(workspaceExecutables(scope).pnpm, scope.executables.pnpm);
 
     writeFileSync(scope.executables.pnpm!, "#!/bin/sh\nexit 1\n");
-    assert.match(refusal(scope)!, /has no usable pnpm/u);
+    assert.match((await refusal(scope))!, /has no usable pnpm/u);
 });
 
-test("a manifest that leads outside the workspace never chooses a version", hostOptions, (t) => {
+test("a manifest that leads outside the workspace never chooses a version", hostOptions, async (t) => {
     const { home, scope, hold } = fixture(t);
     hold(PINNED_VERSION);
     const outside = path.join(home, "outside.json");
@@ -133,33 +156,83 @@ test("a manifest that leads outside the workspace never chooses a version", host
     for (const redirect of [symlinkSync, linkSync]) {
         redirect(outside, manifest);
         assert.equal(workspaceExecutables(scope).pnpm, scope.executables.pnpm);
-        assert.match(refusal(scope)!, /not a plain file/u);
+        assert.match((await refusal(scope))!, /not a plain file/u);
         rmSync(manifest);
     }
 });
 
-test("a held copy must report the version it is held as", hostOptions, (t) => {
+test("a held copy must report the version it is held as", hostOptions, async (t) => {
     const { scope, hold } = fixture(t);
     nameVersion(scope, `pnpm@${PINNED_VERSION}`);
     writePnpm(hold(PINNED_VERSION), HOST_VERSION);
-    assert.match(refusal(scope)!, /needs pnpm 12\.30\.1/u);
+    assert.match((await refusal(scope))!, /needs pnpm 12\.30\.1/u);
     assert.deepEqual(readdirSync(scope.scratch), [], "asking for a version leaves nothing behind");
 });
 
-test("an admitted install keeps its pnpm when the manifest changes before it starts", sandboxOptions, (t) => {
+test("an admitted install refuses a manifest changed before it starts, rather than launching an obsolete version", sandboxOptions, async (t) => {
     const { scope, hold } = fixture(t);
     nameVersion(scope, `pnpm@${PINNED_VERSION}`);
     const held = hold(PINNED_VERSION);
-    const admission = admitPnpm("install_dependencies", install, scope);
+    const admission = await admitPnpm("install_dependencies", install, scope, new AbortController().signal, versionProbe);
     assert.ok("scope" in admission);
-    nameVersion(scope, "pnpm@12.99.1");
     const prepared = prepareCommand(admission.scope, install, install.args, scope.scratch);
     assert.ok(prepared.args.includes(held));
     assert.equal(prepared.env.PATH?.split(path.delimiter)[0], path.dirname(held));
-    assert.match(refusal(scope)!, /needs pnpm 12\.99\.1/u);
+    nameVersion(scope, "pnpm@12.99.1");
+    assert.throws(() => prepareCommand(admission.scope, install, install.args, scope.scratch), /package.json changed after pnpm admission/u);
+    assert.match((await refusal(scope))!, /needs pnpm 12\.99\.1/u);
 });
 
-test("a workspace replaced by a link never chooses a version", hostOptions, (t) => {
+test("an admitted install refuses a replaced physical workspace even with identical manifest contents", sandboxOptions, async (t) => {
+    const { home, scope, hold } = fixture(t);
+    nameVersion(scope, `pnpm@${PINNED_VERSION}`);
+    hold(PINNED_VERSION);
+    const admission = await admitPnpm("install_dependencies", install, scope, new AbortController().signal, versionProbe);
+    assert.ok("scope" in admission);
+    renameSync(scope.workspace, path.join(home, "old-workspace"));
+    mkdirSync(scope.workspace, { mode: 0o700 });
+    nameVersion(scope, `pnpm@${PINNED_VERSION}`);
+    assert.throws(() => prepareCommand(admission.scope, install, install.args, scope.scratch), /package.json changed after pnpm admission/u);
+});
+
+test("a checked pnpm replaced after admission cannot run under the old version receipt", sandboxOptions, async (t) => {
+    const { scope, hold } = fixture(t);
+    nameVersion(scope, `pnpm@${PINNED_VERSION}`);
+    const held = hold(PINNED_VERSION);
+    const admission = await admitPnpm("install_dependencies", install, scope, new AbortController().signal, versionProbe);
+    assert.ok("scope" in admission);
+    writePnpm(held, HOST_VERSION);
+    assert.throws(() => prepareCommand(admission.scope, install, install.args, scope.scratch), /checked executable changed/u);
+});
+
+test("a manifest changed during the version probe is refused under the lease", hostOptions, async (t) => {
+    const { scope, hold } = fixture(t);
+    nameVersion(scope, `pnpm@${PINNED_VERSION}`);
+    hold(PINNED_VERSION);
+    const admission = await admitPnpm("install_dependencies", install, scope, new AbortController().signal, async () => {
+        nameVersion(scope, "pnpm@12.99.1");
+        return PINNED_VERSION;
+    });
+    assert.ok("refusal" in admission);
+    assert.match(admission.refusal.stderr, /package.json changed during pnpm admission/u);
+    assert.deepEqual(readdirSync(scope.dependencyStateRoot!), []);
+});
+
+test("the version probe cannot access or mutate the granted workspace or its parent", sandboxOptions, async (t) => {
+    const { home, scope, hold } = fixture(t);
+    nameVersion(scope, `pnpm@${PINNED_VERSION}`);
+    const held = hold(PINNED_VERSION);
+    const manifest = path.join(scope.workspace, "package.json");
+    const forbidden = path.join(home, "outside-probe");
+    writeFileSync(held, `#!/bin/sh\nprintf 'bad' > '${manifest}' 2>/dev/null; printf 'bad' > '${forbidden}' 2>/dev/null; echo ${PINNED_VERSION}\n`);
+    const admission = await admitPnpm("install_dependencies", install, scope, new AbortController().signal, probePnpmVersion);
+    assert.ok("scope" in admission, JSON.stringify(admission));
+    assert.match(readFileSync(manifest, "utf8"), /pnpm@12\.30\.1/u);
+    assert.equal(existsSync(forbidden), false);
+    assert.deepEqual(readdirSync(scope.scratch), []);
+});
+
+test("a workspace replaced by a link never chooses a version", hostOptions, async (t) => {
     const { home, scope, hold } = fixture(t);
     hold(PINNED_VERSION);
     const other = path.join(home, "other");
@@ -168,7 +241,7 @@ test("a workspace replaced by a link never chooses a version", hostOptions, (t) 
     rmSync(scope.workspace, { recursive: true });
     symlinkSync(other, scope.workspace);
     assert.equal(workspaceExecutables(scope).pnpm, scope.executables.pnpm);
-    assert.match(refusal(scope)!, /not a plain file/u);
+    assert.match((await refusal(scope))!, /not a plain file/u);
 });
 
 test("a version store or copy that leads out of the pnpm home is not used", hostOptions, (t) => {
