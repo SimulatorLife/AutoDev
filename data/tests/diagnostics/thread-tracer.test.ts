@@ -522,7 +522,7 @@ test("windowed investigation tokens use the earlier cumulative baseline and stop
         const trace = traceThread(file, { items: false, window });
         assert.equal(trace.investigation.firstEditAt, at(5));
         assert.equal(trace.investigation.filesRead, 1);
-        assert.equal(trace.efficiency.tokens.totalTokens, 100, "the full window includes tokens after the first edit");
+        assert.equal(trace.efficiency!.tokens.totalTokens, 100, "the full window includes tokens after the first edit");
         assert.equal(trace.investigation.tokens, 50, "the earlier worker task's 100 tokens do not count");
         writeFileSync(file, [rows[0], ...rows.slice(2)].join("\n"));
         assert.equal(traceThread(file, { items: false, window }).investigation.tokens, null, "no retained baseline is not a measured zero");
@@ -554,27 +554,27 @@ test("task-window token efficiency never assumes an older worker had zero prior 
         };
 
         for (const headerRow of [header(0, 0), header(3, 0)]) {
-            const unknown = trace([headerRow, ...inside, later]).efficiency.tokens;
+            const unknown = trace([headerRow, ...inside, later]).efficiency!.tokens;
             assert.equal(unknown.observed, false);
             assert.equal(unknown.samples, 2, "positive samples existed, but their baseline was not known");
             assert.equal(unknown.totalTokens, 0, "unavailable numeric placeholder, not a lifetime total");
             assert.equal(unknown.cacheHitPct, null);
         }
         const fresh = trace([header(3, 2), ...inside, later]);
-        assert.equal(fresh.efficiency.tokens.observed, true);
-        assert.equal(fresh.efficiency.tokens.totalTokens, 200);
+        assert.equal(fresh.efficiency!.tokens.observed, true);
+        assert.equal(fresh.efficiency!.tokens.totalTokens, 200);
         assert.equal(fresh.investigation.tokens, 200, "the same zero baseline feeds the first-edit fold");
-        assert.equal(fresh.efficiency.tokens.peakInputTokens, 40000, "later task peak is not ours");
+        assert.equal(fresh.efficiency!.tokens.peakInputTokens, 40000, "later task peak is not ours");
 
         const reused = trace([header(0, 0), usage(1, 100, 80000, 80000), ...inside, later]);
-        assert.equal(reused.efficiency.tokens.observed, true);
-        assert.equal(reused.efficiency.tokens.totalTokens, 100);
-        assert.equal(reused.efficiency.tokens.peakInputTokens, 40000);
-        assert.equal(reused.efficiency.tokens.cacheDrops, 1, "only consecutive samples inside the task count");
-        assert.equal(trace([header(0, 0), usage(1, 100, 80000, 80000), "{truncated", ...inside, later]).efficiency.tokens.observed, false);
+        assert.equal(reused.efficiency!.tokens.observed, true);
+        assert.equal(reused.efficiency!.tokens.totalTokens, 100);
+        assert.equal(reused.efficiency!.tokens.peakInputTokens, 40000);
+        assert.equal(reused.efficiency!.tokens.cacheDrops, 1, "only consecutive samples inside the task count");
+        assert.equal(trace([header(0, 0), usage(1, 100, 80000, 80000), "{truncated", ...inside, later]).efficiency!.tokens.observed, false);
         const malformed = rolloutLine(at(3), "event_msg", { type: "token_count", info: { total_token_usage: { total_tokens: "unknown" } } });
-        assert.equal(trace([header(0, 0), usage(1, 100, 80000, 80000), malformed, ...inside, later]).efficiency.tokens.observed, false);
-        const unchanged = trace([header(0, 0), usage(1, 100, 80000, 80000), usage(4, 100, 80000, 80000)]).efficiency.tokens;
+        assert.equal(trace([header(0, 0), usage(1, 100, 80000, 80000), malformed, ...inside, later]).efficiency!.tokens.observed, false);
+        const unchanged = trace([header(0, 0), usage(1, 100, 80000, 80000), usage(4, 100, 80000, 80000)]).efficiency!.tokens;
         assert.equal(unchanged.observed, true, "a qualified unchanged snapshot is measured zero");
         assert.equal(unchanged.totalTokens, 0);
 
