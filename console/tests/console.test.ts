@@ -10416,6 +10416,7 @@ const PROVIDERS_FIXTURE: ControlApiProvidersResponse = {
                 cooldown: {
                     kind: "transient",
                     failureClass: "session_limit",
+                    since: "2026-10-05T15:30:00.000Z",
                     until: "2026-10-05T16:00:00.000Z",
                     resetsAt: null,
                     lastResortEligible: true
@@ -12717,6 +12718,7 @@ test("ProviderDetailView keeps the provider's role and model toggles on its page
     assert.ok(modelForms.some((form) => form.includes('action="/api/models/claude/sonnet"')));
 
     assert.match(markup, /data-section="provider-health"/);
+    assert.match(markup, /data-cooldown-since="true"[^>]*>Since [\s\S]{0,200}2026-10-05T15:30:00\.000Z/u);
     assert.match(markup, /2026-10-05T16:00:00.000Z/);
     assert.match(markup, /session_limit · HTTP 429/);
     assert.match(markup, /Last check/);

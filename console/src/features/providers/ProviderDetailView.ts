@@ -40,6 +40,8 @@ import { ProviderModelDiscoveryBadge, ProviderModelSourceBadge } from "./Provide
 import { ProviderRoleControls } from "./ProviderRoleControls.ts";
 import { modelActiveAgentsColumn, modelAvailabilityColumn, modelEnabledColumn } from "./ProviderTableColumns.ts";
 
+const STACKED_VALUE_CLASS = "flex flex-col gap-0.5";
+
 export interface ProviderDetailViewProperties {
     readonly provider: ControlApiProviderRecord;
     readonly tiers: ControlApiProvidersResponse["tiers"];
@@ -180,7 +182,7 @@ function ModelsPanel({
             cell: ({ row: { original: model } }) => {
                 return React.createElement(
                     "div",
-                    { className: "flex flex-col gap-0.5" },
+                    { className: STACKED_VALUE_CLASS },
                     model.enablement === null
                         ? React.createElement(
                               "span",
@@ -424,7 +426,22 @@ function HealthPanel({ provider }: { readonly provider: ControlApiProviderRecord
     }
     const cooldown = health.cooldown;
     const quotaExplanation = quotaCooldownStatus(provider)?.title;
-    const cooldownValue = cooldown === null ? "None" : React.createElement(InstantDisplay, { value: cooldown.until, label: "Cooldown until" });
+    const cooldownValue =
+        cooldown === null
+            ? "None"
+            : React.createElement(
+                  "span",
+                  { className: STACKED_VALUE_CLASS },
+                  React.createElement(InstantDisplay, { value: cooldown.until, label: "Cooldown until" }),
+                  cooldown.since === undefined
+                      ? null
+                      : React.createElement(
+                            "span",
+                            { className: MUTED_META_CLASS, "data-cooldown-since": true },
+                            "Since ",
+                            React.createElement(InstantDisplay, { value: cooldown.since, label: "Cooldown began" })
+                        )
+              );
     const lastSuccessValue = React.createElement(InstantDisplay, {
         value: health.lastSuccessAt,
         label: "Last success"
@@ -434,7 +451,7 @@ function HealthPanel({ provider }: { readonly provider: ControlApiProviderRecord
             ? "None recorded"
             : React.createElement(
                   "span",
-                  { className: "flex flex-col gap-0.5" },
+                  { className: STACKED_VALUE_CLASS },
                   React.createElement(InstantDisplay, {
                       value: health.lastFailure.at,
                       label: "Last failure"
@@ -473,7 +490,7 @@ function LastCheckValue({ check }: { readonly check: ControlApiProviderHealth["l
     const summary = [check.ok ? "Passed" : (check.failureClass ?? "Failed"), check.detail].filter(Boolean).join(" · ");
     return React.createElement(
         "span",
-        { className: "flex flex-col gap-0.5" },
+        { className: STACKED_VALUE_CLASS },
         React.createElement(InstantDisplay, {
             value: check.at,
             label: "Last check"
