@@ -24,8 +24,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { admitPnpm } from "../src/mcp/command-pnpm-version.ts";
 import type { CommandDefinition } from "../src/mcp/commands-catalogue.ts";
-import { resolveTrustedExecutables, runConfinedCommand } from "../src/mcp/commands-execution.ts";
+import { probePnpmVersion, resolveTrustedExecutables, runConfinedCommand } from "../src/mcp/commands-execution.ts";
 import { startRegistryProxy } from "../src/mcp/commands-registry-proxy.ts";
 import { findPnpmGlobalBinary } from "../src/shared/managed-toolchain.ts";
 import { temporaryDirectory } from "./support/temporary-directory.ts";
@@ -224,5 +225,82 @@ test(
         );
         assert.equal(result.status, "succeeded", result.stdout + result.stderr);
         assert.match(result.stdout, /script-ran/u);
+    }
+);
+
+test(
+    "a real admitted pinned pnpm installs without downloading another launcher and can run scripts afterward",
+    { skip: process.platform !== "darwin" || !existsSync(SANDBOX) || !findPnpmGlobalBinary("pnpm") },
+    async (t) => {
+        const root = realpathSync(temporaryDirectory(t, "autodev-pinned-pnpm-"));
+        const trusted = resolveTrustedExecutables(["pnpm", "node"]);
+        const [workspace, scratch, cache] = ["workspace", "scratch", "cache"].map((name) => path.join(root, name)) as [string, string, string];
+        for (const directory of [workspace, scratch, cache]) mkdirSync(directory, { mode: 0o700 });
+        const initial = { workspace, scratch, cache, ...trusted };
+        const version = await probePnpmVersion(trusted.executables.pnpm!, initial, AbortSignal.timeout(15_000));
+        assert.ok(version, "the actual trusted launcher reports an exact version in confinement");
+        const requests: string[] = [];
+        const registry = createServer((request, response) => {
+            const url = request.url ?? "";
+            requests.push(url);
+            if (url !== "/pnpm") {
+                // No package-manager tarball is served. Installing from this registry
+                // must only need metadata, if the pinned version records it.
+                response.writeHead(404).end();
+                return;
+            }
+            response.writeHead(200, { "content-type": "application/json" });
+            response.end(
+                JSON.stringify({
+                    name: "pnpm",
+                    "dist-tags": { latest: version },
+                    versions: {
+                        [version]: {
+                            name: "pnpm",
+                            version,
+                            dist: {
+                                tarball: `${origin}/pnpm/-/pnpm-${version}.tgz`,
+                                integrity: `sha512-${createHash("sha512").update("fixture-only").digest("base64")}`
+                            }
+                        }
+                    }
+                })
+            );
+        });
+        let origin = "";
+        registry.listen(0, "127.0.0.1");
+        await new Promise<void>((resolve) => registry.once("listening", resolve));
+        origin = `http://127.0.0.1:${(registry.address() as AddressInfo).port}`;
+        t.after(() => {
+            registry.closeAllConnections();
+            registry.close();
+        });
+        const proxy = await startRegistryProxy({ registry: origin });
+        t.after(() => proxy.close());
+        const scope = { ...initial, registryEndpoint: proxy.endpoint };
+        writeFileSync(
+            path.join(workspace, "package.json"),
+            JSON.stringify({
+                name: "pinned-install-fixture",
+                version: "1.0.0",
+                packageManager: `pnpm@${version}`,
+                scripts: { hello: "echo exact-pnpm-ran" }
+            })
+        );
+        const signal = AbortSignal.timeout(30_000);
+        const admitted = await admitPnpm("install_dependencies", install, scope, signal, probePnpmVersion);
+        assert.ok("scope" in admitted, "the matching real package manager must be admitted");
+        assert.deepEqual(readdirSync(scratch), [], "the private version probes were cleaned up");
+        const result = await runConfinedCommand("install_dependencies", install, install.args, admitted.scope, signal);
+        assert.equal(result.status, "succeeded", result.stdout + result.stderr);
+        assert.ok(existsSync(path.join(workspace, "pnpm-lock.yaml")));
+        const definition = { ...install, args: ["run", "hello"], executionClass: "validation", concurrency: "read_only" } satisfies CommandDefinition;
+        const run = await runConfinedCommand("hello", definition, definition.args, initial, signal);
+        assert.equal(run.status, "succeeded", run.stdout + run.stderr);
+        assert.match(run.stdout, /exact-pnpm-ran/u);
+        assert.ok(
+            requests.every((url) => url === "/pnpm"),
+            JSON.stringify(requests)
+        );
     }
 );
