@@ -23,7 +23,7 @@ import { admitPnpm, workspaceExecutables } from "../src/mcp/command-pnpm-version
 import { type CommandDefinition, parseCommandCatalogue } from "../src/mcp/commands-catalogue.ts";
 import { type CommandExecutionScope, prepareCommand, probePnpmVersion, resolveTrustedExecutables, SANDBOX } from "../src/mcp/commands-execution.ts";
 import { createCommandsMcpServer } from "../src/mcp/commands-server.ts";
-import { pinnedPnpmVersion } from "../src/shared/managed-toolchain.ts";
+import { pinnedPnpmVersion, requiredPnpmRange } from "../src/shared/managed-toolchain.ts";
 import { temporaryDirectory } from "./support/temporary-directory.ts";
 
 const HOST_VERSION = "12.21.0";
@@ -103,6 +103,40 @@ test("only an exact pnpm version counts as named", () => {
     for (const value of ["pnpm@12", "pnpm@^12.0.0", "pnpm@../../x", "pnpm@", "yarn@4.0.0", 12, null, undefined]) {
         assert.equal(pinnedPnpmVersion(value), null, String(value));
     }
+});
+
+test("devEngines decides the required pnpm the way pnpm reads it", () => {
+    const required = (engines: unknown, packageManager?: string) => requiredPnpmRange({ packageManager, devEngines: { packageManager: engines } });
+    const pnpm = { name: "pnpm", version: "12.30.1" };
+    for (const onFail of [undefined, "download", "error"]) assert.equal(required({ ...pnpm, onFail }), "12.30.1");
+    for (const onFail of ["warn", "ignore"]) assert.equal(required({ ...pnpm, onFail }, "pnpm@12.21.0"), null, onFail);
+    assert.equal(required([{ name: "npm", version: "11.0.0" }, pnpm]), "12.30.1");
+    assert.equal(required(pnpm, "pnpm@12.21.0"), "12.30.1", "devEngines comes before packageManager");
+    assert.equal(required({ name: "npm", version: "11.0.0" }, "pnpm@12.21.0"), null);
+    assert.equal(required({ name: "pnpm", version: ">=12.30.1 <13" }), ">=12.30.1 <13");
+    assert.equal(required(undefined, "pnpm@12.21.0"), "12.21.0");
+    for (const unusable of [{ name: "pnpm" }, { name: "pnpm", version: "../../x" }, [null], "pnpm", 12]) {
+        assert.equal(required(unusable), null, JSON.stringify(unusable));
+    }
+    for (const manifest of [null, "text", { devEngines: null }]) assert.equal(requiredPnpmRange(manifest), null);
+});
+
+test("an install follows the version or range devEngines names", hostOptions, async (t) => {
+    const { scope, hold } = fixture(t);
+    const host = scope.executables.pnpm!;
+    const held = hold(PINNED_VERSION);
+    const engines = (version: string): void => {
+        const developmentEngines = { packageManager: { name: "pnpm", version } };
+        writeFileSync(path.join(scope.workspace, "package.json"), JSON.stringify({ name: "fixture", devEngines: developmentEngines }));
+    };
+    engines(PINNED_VERSION);
+    assert.equal(workspaceExecutables(scope).pnpm, held);
+    assert.equal(await refusal(scope), null);
+    engines(">=12.0.0");
+    assert.equal(workspaceExecutables(scope).pnpm, host);
+    assert.equal(await refusal(scope), null);
+    engines(">=12.30.0");
+    assert.match((await refusal(scope))!, /needs pnpm >=12\.30\.0, and this computer has only pnpm 12\.21\.0\. Update this computer's pnpm/u);
 });
 
 test("a workspace runs the copy pnpm holds of the version it names", hostOptions, async (t) => {

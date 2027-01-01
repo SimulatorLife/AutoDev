@@ -21,7 +21,7 @@ import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, realpathS
 import { homedir } from "node:os";
 import path from "node:path";
 
-import { valid } from "semver";
+import { valid, validRange } from "semver";
 
 import { autodevRunDirectory } from "./autodev-home.ts";
 import { isExecutable } from "./executable-path.ts";
@@ -73,6 +73,23 @@ export function pinnedPnpmVersion(packageManager: unknown): string | null {
     // A hash may follow the version.
     const [version = ""] = packageManager.slice("pnpm@".length).split("+", 1);
     return valid(version) === version ? version : null;
+}
+
+/**
+The pnpm versions a manifest requires: an exact version, a range, or null when
+it leaves the choice open.
+
+As pnpm does, `devEngines.packageManager` decides alone when it is present, and
+an entry that only warns about another version, or ignores it, requires none.
+*/
+export function requiredPnpmRange(manifest: unknown): string | null {
+    const { packageManager, devEngines } = (manifest ?? {}) as { packageManager?: unknown; devEngines?: { packageManager?: unknown } | null };
+    const engines = devEngines?.packageManager;
+    if (engines === undefined || engines === null) return pinnedPnpmVersion(packageManager);
+    const entries = (Array.isArray(engines) ? engines : [engines]) as readonly ({ name?: unknown; version?: unknown; onFail?: unknown } | null)[];
+    const pnpm = entries.find((entry) => entry?.name === "pnpm");
+    if (typeof pnpm?.version !== "string" || pnpm.onFail === "warn" || pnpm.onFail === "ignore") return null;
+    return validRange(pnpm.version) === null ? null : pnpm.version;
 }
 
 /**

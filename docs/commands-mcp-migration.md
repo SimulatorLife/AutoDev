@@ -1892,7 +1892,10 @@ state the named one refuses, so an install whose exact version is neither held
 nor the operator's own pnpm returns `startup_failure` before it changes
 anything or is recorded as incomplete; running `pnpm --version` in the
 workspace from a terminal makes pnpm fetch it. Other commands then use the
-operator's pnpm. A command without the registry also sets pnpm's `pmOnFail` to
+operator's pnpm. As in pnpm, `devEngines.packageManager` decides instead of
+`packageManager` when it is present, and its `warn` and `ignore` modes require
+no version. A range there names no copy to run, so the operator's pnpm is used
+and an install is refused when it is outside the range. A command without the registry also sets pnpm's `pmOnFail` to
 `ignore`: pnpm otherwise looks up the version it runs to record it in the
 lockfile, and would wait for a registry it cannot reach.
 

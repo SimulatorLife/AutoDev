@@ -1,6 +1,6 @@
 /**
-The pnpm a workspace's commands run: the exact version its `packageManager`
-field names.
+The pnpm a workspace's commands run: the exact version its package.json names,
+in `packageManager` or `devEngines.packageManager`.
 
 A terminal's pnpm switches to that version by itself. A confined command may
 not: the workspace would then choose what is downloaded and run. So the
@@ -8,7 +8,8 @@ version is taken only from the copies pnpm already holds in the operator's own
 pnpm home, which no workspace can write. An install with any other version
 leaves dependency state that the named version refuses, and every later
 `pnpm run` fails; without the named version an install is therefore refused
-before it changes anything.
+before it changes anything. A version range names no copy to run: the
+operator's own pnpm is used, and has to satisfy the range for an install.
 */
 import { createHash } from "node:crypto";
 import { accessSync, constants, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
@@ -16,8 +17,9 @@ import path from "node:path";
 
 import { compareStrings } from "@simulatorlife/autodev-core";
 import { isPathWithin } from "@simulatorlife/autodev-data/files";
+import { satisfies, valid } from "semver";
 
-import { pinnedPnpmVersion } from "../shared/managed-toolchain.ts";
+import { requiredPnpmRange } from "../shared/managed-toolchain.ts";
 import { observeWorkspacePath, resolveWorkspaceRoot, type WorkspaceRoot } from "../shared/workspace-observation.ts";
 import type { CommandDefinition, CommandResult } from "./commands-catalogue.ts";
 import type { CommandExecutionScope } from "./commands-execution.ts";
@@ -32,7 +34,7 @@ The exact physical manifest observed before a dependency install may mutate the 
 export interface PnpmManifestObservation {
     readonly root: WorkspaceRoot;
     readonly digest: string | null;
-    readonly version: string | null;
+    readonly range: string | null;
 }
 
 export interface PnpmExecutableObservation {
@@ -55,22 +57,20 @@ function observePnpmManifest(workspace: string): PnpmManifestObservation | null 
     const root = resolveWorkspaceRoot(workspace);
     if (root?.path !== workspace) return null;
     const manifest = observeWorkspacePath(root, "package.json");
-    if (manifest?.kind === "missing") return { root, digest: null, version: null };
+    if (manifest?.kind === "missing") return { root, digest: null, range: null };
     if (manifest?.kind !== "file" || manifest.content === null) return null;
     const digest = createHash("sha256").update(manifest.content).digest("hex");
-    let version: string | null = null;
+    let range: string | null = null;
     try {
-        const value = JSON.parse(manifest.content.toString("utf8")) as { packageManager?: unknown } | null;
-        version = pinnedPnpmVersion(value?.packageManager);
+        range = requiredPnpmRange(JSON.parse(manifest.content.toString("utf8")));
     } catch {
         // pnpm itself reports a manifest it cannot parse.
     }
-    return { root, digest, version };
+    return { root, digest, range };
 }
 
 function workspacePnpmVersion(workspace: string): string | null {
-    const observation = observePnpmManifest(workspace);
-    return observation === null ? "unreadable" : observation.version;
+    return valid(observePnpmManifest(workspace)?.range);
 }
 
 /**
@@ -190,17 +190,22 @@ export async function admitPnpm(
             ? { scope: admitted }
             : refused("The workspace or its package.json changed during pnpm admission, or the checked executable changed; retry the install.");
     };
-    const version = input.version;
+    const { range } = input;
     const configuredInput = observePnpmExecutable(configured);
-    if (version === null) return configuredInput ? settle(configuredInput) : refused("The trusted pnpm executable is unavailable.");
-    const held = scope.pnpmVersionStore ? storedPnpm(scope.pnpmVersionStore, version) : null;
+    if (range === null) return configuredInput ? settle(configuredInput) : refused("The trusted pnpm executable is unavailable.");
+    const version = valid(range);
+    const held = version !== null && scope.pnpmVersionStore ? storedPnpm(scope.pnpmVersionStore, version) : null;
     const heldInput = held ? observePnpmExecutable(held) : null;
     if (heldInput && (await probe(heldInput.path, scope, signal)) === version) return settle(heldInput);
     if (signal.aborted) return refused("Dependency installation was cancelled.", "cancelled");
     const actual = configuredInput ? await probe(configuredInput.path, scope, signal) : null;
     if (signal.aborted) return refused("Dependency installation was cancelled.", "cancelled");
-    if (actual === version && configuredInput) return settle(configuredInput);
+    if (configuredInput && actual !== null && satisfies(actual, range)) return settle(configuredInput);
+    const remedy =
+        version === null
+            ? "Update this computer's pnpm to a version in that range, or name one exact version in package.json, then install again."
+            : "Run `pnpm --version` in this workspace from a terminal, which makes pnpm fetch that version, then install again.";
     return refused(
-        `This workspace needs pnpm ${version}, and this computer has ${actual === null ? "no usable pnpm" : `only pnpm ${actual}`}. Run \`pnpm --version\` in this workspace from a terminal, which makes pnpm fetch that version, then install again.`
+        `This workspace needs pnpm ${range}, and this computer has ${actual === null ? "no usable pnpm" : `only pnpm ${actual}`}. ${remedy}`
     );
 }
