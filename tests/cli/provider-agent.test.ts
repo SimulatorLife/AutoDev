@@ -23,6 +23,7 @@ import { PLAYER_PROCESS_ENVIRONMENT_VARIABLES, playtestPlayerDispatch } from "..
 import { SharedRouterStateClient, SharedRouterStateServer } from "../../runtime/src/router/shared-state-ipc.ts";
 import { authorizeManagedTurnReceipt, openManagedTurnReceipt, settleManagedTurnReceipt } from "../../runtime/src/shared/managed-turn-receipt.ts";
 import { ingressControlSocketPath, routerSharedStateSocketPath } from "../../runtime/src/shared/router-ingress-client.ts";
+import { seedMatureNativeEvidence } from "../../runtime/tests/support/mature-native-evidence.ts";
 import { createRouterIngressTemporaryDirectory } from "../support/test-helpers.ts";
 
 const parseToml = (source: string): Record<string, unknown> => structuredClone(parseRawToml(source)) as Record<string, unknown>;
@@ -1345,6 +1346,7 @@ test("standalone role launch obtains the authoritative model and shares worker c
             }
         );
     try {
+        await seedMatureNativeEvidence(join(f.root, "router-state.json"));
         await server.listen();
         await worker.connectAndSync();
         await worker.call("patch_routing_policy", {
