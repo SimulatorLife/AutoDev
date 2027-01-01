@@ -837,7 +837,10 @@ its way up, not broken. Any exit with status 0 or another non-zero code in a
 KeepAlive service means the process stopped immediately instead of serving,
 and waiting out the readiness budget on it only delays the report.
 */
-function crashLoop(job: JobState): ServiceCheck | null {
+function crashLoop(job: JobState, priorPid: number | undefined): ServiceCheck | null {
+    // A process that was already running before this restart did not exit: the
+    // recorded exit belongs to its predecessor.
+    if (job.pid !== null && job.pid === priorPid) return null;
     if (job.lastExitCode === null || job.lastExitCode === SERVICE_TEMPORARY_FAILURE_EXIT_CODE) return null;
     return {
         ready: false,
@@ -866,8 +869,7 @@ function confirmOwner(dependencies: ServiceRestartDependencies, spec: ServiceSpe
 A freshly bootstrapped job has never exited, so any recorded exit code means
 it is crash-looping under KeepAlive: report that as soon as it is seen
 instead of waiting out the readiness budget on a process that will never
-answer. A process that was already running before this restart is not such a
-job: its recorded exit belongs to a predecessor and says nothing about it.
+answer.
 */
 function checkService(
     dependencies: ServiceRestartDependencies,
@@ -900,8 +902,7 @@ function checkService(
         const isLastAttempt = currentAttempt + 1 >= options.readyAttempts;
         if (isLastAttempt || currentAttempt % JOB_STATE_EVERY_ATTEMPTS === 0) {
             const job = parseJobState(readLaunchdJobDump(dependencies, spec.label));
-            const isPriorProcess = job.pid !== null && job.pid === priorPids.get(spec.label);
-            const crashed = isPriorProcess ? null : crashLoop(job);
+            const crashed = crashLoop(job, priorPids.get(spec.label));
             if (crashed) return crashed;
             if (isLastAttempt)
                 return {
@@ -1460,13 +1461,21 @@ export async function restartServices(options: ServiceRestartOptions, dependenci
     }
     writeErrorLine("Runtime services supervised by launchd (KeepAlive; survive restart/crash/sleep).");
     const status = await verifySupervisedServices(dependencies, options, priorPids, logOffsets);
+    return Math.max(status, reportOutdatedServices(results));
+}
+
+/**
+Name each service this restart could neither replace nor expect to replace
+itself; any makes the exit status a failure.
+*/
+function reportOutdatedServices(results: readonly ReloadResult[]): number {
     const outdatedLabels = MANAGED_SERVICE_LABELS.filter((_label, index) => results[index] === "outdated");
     for (const label of outdatedLabels) {
         writeErrorLine(
             `${label} still runs the code it started with and did not say whether it has work, so this installation is not complete. Restart it, which ends any browser turn it is running: launchctl kickstart -k gui/$(id -u)/${label}`
         );
     }
-    return outdatedLabels.length > 0 ? 1 : status;
+    return outdatedLabels.length > 0 ? 1 : 0;
 }
 
 export const __serviceRestartTesting = {

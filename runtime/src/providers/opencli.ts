@@ -8,7 +8,6 @@ import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import type { Readable } from "node:stream";
-import { fileURLToPath } from "node:url";
 
 import { waitForBridgeReady } from "@jackwener/opencli/browser/bridge-readiness";
 import * as daemonClient from "@jackwener/opencli/browser/daemon-client";
@@ -1242,33 +1241,32 @@ if (IS_MAIN) {
         void healthServer.handle(request, response);
     });
     let isShuttingDown = false;
-    const shutDown = (): void => {
-        if (isShuttingDown) return;
-        isShuttingDown = true;
-        if (server.listening) server.close();
-        void healthServer
-            .close()
-            .catch(() => {})
-            .finally(() => {
-                executionStore.close();
-                runner.close();
-                process.exit(0);
-            });
-    };
     for (const signal of ["SIGTERM", "SIGINT"] as const) {
         // Kept until the process ends, for the reason `shared/stop-signal.ts` gives.
-        process.on(signal, shutDown);
+        process.on(signal, () => {
+            if (isShuttingDown) return;
+            isShuttingDown = true;
+            if (server.listening) server.close();
+            void healthServer
+                .close()
+                .catch(() => {})
+                .finally(() => {
+                    executionStore.close();
+                    runner.close();
+                    process.exit(0);
+                });
+        });
     }
     // Only launchd starts a successor; a service started any other way would
     // end here with nothing to replace it.
     if (process.env.XPC_SERVICE_NAME === LABEL_OPENCLI_PROXY) {
-        const runningFile = fileURLToPath(import.meta.url);
+        const runningFile = import.meta.filename;
         retireWhenSuperseded({
             isSuperseded: () => isReleaseSuperseded(process.argv[1] ?? runningFile, runningFile),
             didStopIdle: () => healthServer.didStopIdle(),
             exit: () => {
                 writeErrorLine("opencli service is idle and another release is installed; exiting so launchd starts it");
-                shutDown();
+                process.kill(process.pid, "SIGTERM");
             }
         });
     }

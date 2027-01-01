@@ -1068,13 +1068,13 @@ test("an OpenCLI service that is busy, foreign or unverifiable keeps serving thr
 });
 
 test("an install that leaves a browser service on old code says which, and fails when it cannot learn why", async () => {
-    const notServing = async (url: string): Promise<boolean> => !url.includes(":4004/");
+    const isServing = async (url: string): Promise<boolean> => !url.includes(":4004/");
     const restart = (drain: ServiceDrainOutcome) =>
         captureStderr(() =>
             restartServices(
                 options(),
                 dependencies(
-                    { drainOpencliProxy: async () => drain, probe: notServing },
+                    { drainOpencliProxy: async () => drain, probe: isServing },
                     // The exit belongs to the process before the one now running.
                     { loaded: new Set([LABEL_OPENCLI_PROXY]), jobLines: { [LABEL_OPENCLI_PROXY]: "\tlast exit code = 0" } }
                 )
