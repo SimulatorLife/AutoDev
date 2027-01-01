@@ -590,6 +590,7 @@ export function createWorkspaceGoalOperations(context?: WorkspaceGoalOperationsC
                         workspaceProgressOperations: _operations,
                         delegatedProgressDeliverables: _deliverables,
                         validationProgressChecks: _checks,
+                        workspaceMutationPathHistory: _pathHistory,
                         ...visibleGoal
                     } = goal;
                     return {

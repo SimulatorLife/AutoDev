@@ -686,12 +686,22 @@ mutation whose effect could not be confined to resolved paths inside the
 workspace carries none and stays broad.
 */
 const MAX_MUTATION_AFFECTED_PATHS = 64;
+// Latest exact mutation time per known path, plus a conservative watermark
+// for broad or compacted older mutations. Unlike the newest display scope,
+// this summary cannot forget an earlier covered write on a receipt replay.
+const workspacePathMutationEntrySchema = z.strictObject({ path: generatedOutputPathSchema, at: z.iso.datetime() });
+const workspacePathMutationHistorySchema = z.strictObject({
+    broadAt: z.iso.datetime().nullable(),
+    paths: z.array(workspacePathMutationEntrySchema).max(MAX_MUTATION_AFFECTED_PATHS)
+});
+type WorkspacePathMutationHistory = z.infer<typeof workspacePathMutationHistorySchema>;
 const workspaceMutationFenceSchema = z.union([
     z.iso.datetime(),
     z.strictObject({
         at: z.iso.datetime(),
         preservedInput: preservedInputFenceSchema.optional(),
-        affectedPaths: z.array(generatedOutputPathSchema).max(MAX_MUTATION_AFFECTED_PATHS).optional()
+        affectedPaths: z.array(generatedOutputPathSchema).max(MAX_MUTATION_AFFECTED_PATHS).optional(),
+        pathHistory: workspacePathMutationHistorySchema.optional()
     })
 ]);
 type WorkspaceMutationFence = z.infer<typeof workspaceMutationFenceSchema>;
@@ -724,6 +734,7 @@ const goalDataSchema = z.strictObject({
   is broad and invalidates every check it precedes.
   */
     lastWorkspaceMutationPaths: z.array(generatedOutputPathSchema).max(MAX_MUTATION_AFFECTED_PATHS).optional(),
+    workspaceMutationPathHistory: workspacePathMutationHistorySchema.optional(),
     inputRevisionFailure: commandInputObservationFailureSchema.optional(),
     workspaceProgressOperations: z
         .array(z.string().regex(/^[0-9a-f]{64}$/u))
@@ -832,7 +843,8 @@ export const chatgptGoalLookupOutputSchema = z.strictObject({
         .omit({
             workspaceProgressOperations: true,
             delegatedProgressDeliverables: true,
-            validationProgressChecks: true
+            validationProgressChecks: true,
+            workspaceMutationPathHistory: true
         })
         .nullable(),
     evidence: goalEvidenceSummarySchema.optional(),
@@ -1345,6 +1357,11 @@ export interface ChatgptGoalStore {
     readonly probeReceipts: GoalProbeReceiptStore;
     readonly continuationPermits: ChatgptGoalContinuationPermitStore;
     assertUnboundRegistration(conversationKey: string, expectedRevision: number): void;
+    /**
+    Offline generation rollback projection. The caller must first quiesce all
+    current-generation goal writers and prevent them from writing more history.
+    */
+    compactMutationHistoryForLegacyReaders(): { readonly records: number; readonly fences: number };
     get(binding: ChatgptGoalScope): {
         readonly status: "set" | "empty";
         readonly revision: number;
@@ -1597,11 +1614,23 @@ mutation fence they were collected against. The store recomputes this
 under its writer lock, not from an agent-supplied completion report.
 */
 export function goalRevisionObservationSnapshot(
-    goal: Pick<ChatgptGoal, "id" | "lastWorkspaceMutationAt" | "preservedInputFence" | "observedChecks">
+    goal: Pick<
+        ChatgptGoal,
+        "id" | "lastWorkspaceMutationAt" | "preservedInputFence" | "lastWorkspaceMutationPaths" | "workspaceMutationPathHistory" | "observedChecks"
+    >
 ): string {
     const checks = latestGoalChecks(goal.observedChecks);
     const ordered = Array.from(checks.values()).sort(compareGoalChecks);
-    return sha256Hex(canonical([goal.id, goal.lastWorkspaceMutationAt, goal.preservedInputFence ?? null, ordered]));
+    return sha256Hex(
+        canonical([
+            goal.id,
+            goal.lastWorkspaceMutationAt,
+            goal.preservedInputFence ?? null,
+            goal.lastWorkspaceMutationPaths ?? null,
+            goal.workspaceMutationPathHistory ?? null,
+            ordered
+        ])
+    );
 }
 
 function hasVerifiedInputRevision(check: ChatgptGoalObservedCheck): boolean {
@@ -1678,7 +1707,10 @@ function assertRetainedUserRequirements(goal: Pick<ChatgptGoal, "userRequirement
     }
 }
 
-type GoalMutationState = Pick<ChatgptGoal, "lastWorkspaceMutationAt" | "preservedInputFence" | "lastWorkspaceMutationPaths" | "observedChecks">;
+type GoalMutationState = Pick<
+    ChatgptGoal,
+    "lastWorkspaceMutationAt" | "preservedInputFence" | "lastWorkspaceMutationPaths" | "workspaceMutationPathHistory" | "observedChecks"
+>;
 
 function mutationFenceAt(fence: WorkspaceMutationFence): string {
     return typeof fence === "string" ? fence : fence.at;
@@ -1698,6 +1730,44 @@ function laterMutationAt(left: string | null, right: string | null): string | nu
 }
 
 /**
+Project richer scope evidence conservatively into the prior broad-fence wire format.
+*/
+function broadenMutationFence(fence: WorkspaceMutationFence): WorkspaceMutationFence {
+    if (typeof fence === "string") return fence;
+    return fence.preservedInput ? { at: fence.at, preservedInput: fence.preservedInput } : fence.at;
+}
+
+function pathMutationHistory(fence: WorkspaceMutationFence): WorkspacePathMutationHistory {
+    if (typeof fence === "string") return { broadAt: fence, paths: [] };
+    if (fence.pathHistory) return fence.pathHistory;
+    return fence.affectedPaths?.length
+        ? { broadAt: null, paths: fence.affectedPaths.map((entry) => ({ path: entry, at: fence.at })) }
+        : { broadAt: fence.at, paths: [] };
+}
+
+function mergePathMutationHistory(left: WorkspaceMutationFence, right: WorkspaceMutationFence): WorkspacePathMutationHistory {
+    const first = pathMutationHistory(left);
+    const second = pathMutationHistory(right);
+    let broadAt = laterMutationAt(first.broadAt, second.broadAt);
+    const byPath = new Map<string, string>();
+    for (const entry of [...first.paths, ...second.paths]) {
+        byPath.set(entry.path, laterMutationAt(byPath.get(entry.path) ?? null, entry.at)!);
+    }
+    const ordered = Array.from(byPath, ([entry, at]) => ({ path: entry, at })).sort(
+        (a, b) => Date.parse(a.at) - Date.parse(b.at) || compareStrings(a.path, b.path)
+    );
+    // Compact the oldest exact scopes to a broad timestamp rather than
+    // dropping them. This is conservative and keeps storage bounded.
+    if (ordered.length > MAX_MUTATION_AFFECTED_PATHS) {
+        broadAt = laterMutationAt(broadAt, ordered[ordered.length - MAX_MUTATION_AFFECTED_PATHS - 1]!.at);
+    }
+    const paths = ordered
+        .filter((entry) => broadAt === null || Date.parse(entry.at) > Date.parse(broadAt))
+        .sort((a, b) => compareStrings(a.path, b.path));
+    return { broadAt, paths };
+}
+
+/**
 Merge independently delivered mutation fences without keeping an unbounded
 event history. A tie between different proofs (or a broad mutation) is
 conservative. The earlier fence still applies to late-arriving checks.
@@ -1707,21 +1777,23 @@ function mergeMutationFences(left: WorkspaceMutationFence | null | undefined, ri
     const leftAt = mutationFenceAt(left);
     const rightAt = mutationFenceAt(right);
     const newest = Date.parse(leftAt) > Date.parse(rightAt) ? left : right;
-    if (typeof newest === "string") return newest;
-    const at = newest.at;
-    const affectedPaths = newest.affectedPaths;
-    const key = newest.preservedInput?.proofKey;
-    if (key === undefined) {
-        return affectedPaths ? { at, affectedPaths } : at;
-    }
-    const priorMutationAt = laterMutationAt(mutationFenceForProof(left, key), mutationFenceForProof(right, key));
-    return priorMutationAt !== null && Date.parse(priorMutationAt) >= Date.parse(at)
-        ? at
-        : {
+    const at = mutationFenceAt(newest);
+    const history = mergePathMutationHistory(left, right);
+    const latestPaths = history.paths.filter((entry) => entry.at === at).map((entry) => entry.path);
+    const affectedPaths = latestPaths.length > 0 ? latestPaths : undefined;
+    const hasPriorPathHistory = history.paths.length > latestPaths.length || (history.broadAt !== null && history.broadAt !== at);
+    const key = typeof newest === "string" ? undefined : newest.preservedInput?.proofKey;
+    const priorMutationAt = key === undefined ? null : laterMutationAt(mutationFenceForProof(left, key), mutationFenceForProof(right, key));
+    const preservedInput =
+        key && (priorMutationAt === null || Date.parse(priorMutationAt) < Date.parse(at)) ? { proofKey: key, priorMutationAt } : undefined;
+    return affectedPaths || preservedInput || history.paths.length > 0
+        ? {
               at,
-              preservedInput: { proofKey: key, priorMutationAt },
-              ...(affectedPaths && { affectedPaths })
-          };
+              ...(affectedPaths && { affectedPaths }),
+              ...(preservedInput && { preservedInput }),
+              ...(hasPriorPathHistory && { pathHistory: history })
+          }
+        : at;
 }
 
 /**
@@ -1752,20 +1824,17 @@ function mutationAffectedPaths(paths: readonly string[] | undefined): string[] |
 }
 
 function goalMutationFence(
-    goal: Pick<GoalMutationState, "lastWorkspaceMutationAt" | "preservedInputFence" | "lastWorkspaceMutationPaths">
+    goal: Pick<GoalMutationState, "lastWorkspaceMutationAt" | "preservedInputFence" | "lastWorkspaceMutationPaths" | "workspaceMutationPathHistory">
 ): WorkspaceMutationFence | null {
     const at = goal.lastWorkspaceMutationAt;
     if (at === null) return null;
     const paths = goal.lastWorkspaceMutationPaths;
     const affectedPaths = paths && paths.length > 0 ? paths : null;
-    if (goal.preservedInputFence) {
-        return {
-            at,
-            preservedInput: goal.preservedInputFence,
-            ...(affectedPaths && { affectedPaths })
-        };
-    }
-    return affectedPaths ? { at, affectedPaths } : at;
+    const pathHistory = goal.workspaceMutationPathHistory;
+    const preservedInput = goal.preservedInputFence;
+    return affectedPaths || preservedInput || pathHistory
+        ? { at, ...(affectedPaths && { affectedPaths }), ...(preservedInput && { preservedInput }), ...(pathHistory && { pathHistory }) }
+        : at;
 }
 
 /**
@@ -1779,6 +1848,13 @@ function fenceInvalidatesCheck(
     if (!fence) return null;
     if (typeof fence !== "string" && fence.preservedInput && fence.preservedInput.proofKey === checkMutationProofKey(check)) {
         return fence.preservedInput.priorMutationAt;
+    }
+    if (typeof fence !== "string" && fence.pathHistory) {
+        let invalidatedAt = fence.pathHistory.broadAt;
+        for (const entry of fence.pathHistory.paths) {
+            if (canPathReachCoverage(check.inputCoverage, entry.path)) invalidatedAt = laterMutationAt(invalidatedAt, entry.at);
+        }
+        return invalidatedAt;
     }
     if (typeof fence !== "string" && fence.affectedPaths) {
         return fence.affectedPaths.some((affectedPath) => canPathReachCoverage(check.inputCoverage, affectedPath)) ? fence.at : null;
@@ -1802,6 +1878,7 @@ function applyMutationFence(goal: ChatgptGoal, mutation: WorkspaceMutationFence)
         lastWorkspaceMutationAt: mutationFenceAt(fence),
         preservedInputFence: typeof fence === "string" ? undefined : fence.preservedInput,
         lastWorkspaceMutationPaths: typeof fence === "string" ? undefined : fence.affectedPaths,
+        workspaceMutationPathHistory: typeof fence === "string" ? undefined : fence.pathHistory,
         observedChecks: goal.observedChecks.map((check) => {
             if (check.stale) return check;
             const invalidatedAt = fenceInvalidatesCheck(fence, check);
@@ -1821,6 +1898,33 @@ function applyMutationFence(goal: ChatgptGoal, mutation: WorkspaceMutationFence)
             };
         })
     };
+}
+
+/**
+Historical goal receipts must be readable by the previous generation, but must not change their recorded outcome.
+*/
+function legacyMutationGoal(goal: ChatgptGoal, isHistorical = false): ChatgptGoal {
+    if (goal.workspaceMutationPathHistory === undefined) return goal;
+    if (isHistorical || goal.status === "completed" || goal.status === "cancelled") {
+        return { ...goal, lastWorkspaceMutationPaths: undefined, workspaceMutationPathHistory: undefined };
+    }
+    const fence = goalMutationFence(goal);
+    return fence === null ? goal : applyMutationFence(goal, broadenMutationFence(fence));
+}
+
+function legacyMutationRecord(record: StoredGoalV1 | StoredGoalV2, fence: WorkspaceMutationFence | undefined): StoredGoalV1 | StoredGoalV2 {
+    const original = record.goal;
+    const clear = record.lastOperatorClear;
+    const hasSharedHistory = typeof fence !== "string" && fence?.pathHistory !== undefined;
+    if (!hasSharedHistory && original?.workspaceMutationPathHistory === undefined && clear?.goal.workspaceMutationPathHistory === undefined)
+        return record;
+    // Materialize shared history on the record before replacing the ledger.
+    const isActive = original !== null && original.status !== "completed" && original.status !== "cancelled";
+    const observed = isActive && fence !== undefined ? applyMutationFence(original, fence) : original;
+    const goal = observed === null ? null : legacyMutationGoal(observed);
+    const clearedGoal = clear === undefined ? undefined : legacyMutationGoal(clear.goal, true);
+    if (goal === original && clearedGoal === clear?.goal) return record;
+    return { ...record, goal, ...(clear !== undefined && { lastOperatorClear: { ...clear, goal: clearedGoal! } }) };
 }
 
 /**
@@ -3390,6 +3494,25 @@ export function createChatgptGoalStore(
         }
     }
 
+    function compactWorkspaceInvalidations(next: WorkspaceInvalidations, encoded: string): string {
+        let bytes = Buffer.byteLength(encoded, "utf8");
+        if (bytes <= MAX_RECORD_BYTES) return encoded;
+        const candidates: Array<{ id: string; compacted: WorkspaceMutationFence; saved: number }> = [];
+        for (const [id, fence] of Object.entries(next)) {
+            if (typeof fence === "string" || (!fence.affectedPaths && !fence.pathHistory)) continue;
+            const compacted = broadenMutationFence(fence);
+            const saved = Buffer.byteLength(JSON.stringify(fence), "utf8") - Buffer.byteLength(JSON.stringify(compacted), "utf8");
+            candidates.push({ id, compacted, saved });
+        }
+        candidates.sort((a, b) => b.saved - a.saved || compareStrings(a.id, b.id));
+        for (const { id, compacted, saved } of candidates) {
+            if (bytes <= MAX_RECORD_BYTES) break;
+            next[id] = compacted;
+            bytes -= saved;
+        }
+        return JSON.stringify(next);
+    }
+
     // Callers hold the goal-store lock. Save invalidation before dropping any
     // command intent so a restart can replay an interrupted settlement.
     function invalidateWorkspaces(
@@ -3429,10 +3552,49 @@ export function createChatgptGoalStore(
             next[goal.id] = mergeMutationFences(invalidations[goal.id], mutation);
         }
 
-        // At most one goal per record can need an invalidation. Compact only
-        // when history exceeds the maximum number of records the store can hold.
-        if (Object.keys(next).length > MAX_SCOPES) pruneWorkspaceInvalidations(next);
-        privateWrite(workspaceInvalidationsFile, JSON.stringify(next));
+        // The shared ledger must remain readable even when many goals have
+        // exact path histories. Reclaim inactive entries first. Under byte
+        // pressure, degrade large histories to broad fences at the same
+        // timestamp, retaining any exact input-preservation proof.
+        let encoded = JSON.stringify(next);
+        if (Object.keys(next).length > MAX_SCOPES || Buffer.byteLength(encoded, "utf8") > MAX_RECORD_BYTES) {
+            pruneWorkspaceInvalidations(next);
+            encoded = JSON.stringify(next);
+        }
+        encoded = compactWorkspaceInvalidations(next, encoded);
+        if (Buffer.byteLength(encoded, "utf8") > MAX_RECORD_BYTES) throw new Error("The workspace verification history exceeds its size limit.");
+        privateWrite(workspaceInvalidationsFile, encoded);
+    }
+
+    function compactMutationHistoryForLegacyReaders(): { readonly records: number; readonly fences: number } {
+        return withWriteLock(() => {
+            // Validate all state before replacing anything. Native command intents
+            // stay retained until their authoritative owner settles them.
+            if (readCommandMutations().length > 0)
+                throw new Error("Cannot downgrade goal verification history while workspace commands are unsettled.");
+            const invalidations = readWorkspaceInvalidations();
+            const compacted = { ...invalidations };
+            let fences = 0;
+            for (const [id, fence] of Object.entries(invalidations)) {
+                if (typeof fence === "string" || fence.pathHistory === undefined) continue;
+                compacted[id] = broadenMutationFence(fence);
+                fences += 1;
+            }
+            const writes = [];
+            const records = listRecords({ invalidations: {} });
+            for (const { key, record } of records) {
+                // If interrupted the current reader still sees richer shared history or the broadened record.
+                const fence = record.goal === null ? undefined : invalidations[record.goal.id];
+                const next = legacyMutationRecord(record, fence);
+                if (next === record) continue;
+                const encoded = JSON.stringify(next);
+                if (Buffer.byteLength(encoded, "utf8") > MAX_RECORD_BYTES) throw new Error("The goal record exceeds its size limit.");
+                writes.push({ file: recordPath(key), encoded });
+            }
+            for (const { file, encoded } of writes) privateWrite(file, encoded);
+            if (fences > 0) privateWrite(workspaceInvalidationsFile, JSON.stringify(compacted));
+            return { records: writes.length, fences };
+        });
     }
 
     function recoverSettledWorkspaceCommands(commands: readonly PendingCommandMutation[]): void {
@@ -3528,6 +3690,7 @@ export function createChatgptGoalStore(
 
     return {
         probeReceipts,
+        compactMutationHistoryForLegacyReaders,
         continuationPermits: {
             hasCapacity(binding, now = Date.now()) {
                 const { conversation, scope } = goalBindingDigests(binding);

@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempDisposableSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempDisposableSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
 import { type AttributionScopeInput, didObserveGoalToolChange, goalToolAttempt } from "../src/mcp/chatgpt-backend-pool-attribution.ts";
-import { chatgptGoalSetInputSchema, createChatgptGoalStore } from "../src/mcp/chatgpt-goals.ts";
+import { chatgptGoalSetInputSchema, createChatgptGoalStore, goalRevisionObservationSnapshot } from "../src/mcp/chatgpt-goals.ts";
 import type { WorkspaceControl } from "../src/mcp/workspace-control.ts";
 import { MCP_SERVER_FILESYSTEM } from "../src/shared/tool-names.ts";
 
@@ -113,6 +113,147 @@ test("a mutation confined to excluded scratch preserves the checks whose coverag
             ["lint", true]
         ]
     );
+});
+
+test("a late mutation inside covered inputs cannot disappear behind a newer excluded mutation", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-mutation-late-scope-"));
+    const store = createChatgptGoalStore(root.path);
+    const { at } = goalWithTwoChecks(store);
+    store.recordObservedCheck(BINDING, {
+        source: "gateway_command",
+        name: "typecheck",
+        outcome: "passed",
+        inputRevision: "b".repeat(64),
+        inputCoverage: SCRATCH_COVERAGE,
+        startedAt: at(15),
+        observedAt: at(16)
+    });
+    assert.equal(store.recordWorkspaceMutation(BINDING, { observedAt: at(20), affectedPaths: ["tmp/scratch.txt"] }), true);
+    const restarted = createChatgptGoalStore(root.path);
+    assert.equal(restarted.recordWorkspaceMutation(BINDING, { observedAt: at(10), affectedPaths: ["src/index.ts"] }), true);
+    const goal = restarted.get(BINDING).goal!;
+    assert.equal(goal.lastWorkspaceMutationAt, at(20));
+    assert.equal(goal.observedChecks.find(({ name }) => name === "test")?.invalidatedAt, at(10));
+    assert.equal(goal.observedChecks.find(({ name }) => name === "typecheck")?.stale, false, "the later check did not cover the newer scratch write");
+});
+
+test("late path history changes the completion observation fence but exact replay does not", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-mutation-observation-fence-"));
+    const store = createChatgptGoalStore(root.path);
+    const { at } = goalWithTwoChecks(store);
+    store.recordWorkspaceMutation(BINDING, { observedAt: at(20), affectedPaths: ["tmp/scratch.txt"] });
+    const before = store.get(BINDING).goal!;
+    // Both mutations are excluded by the still-fresh check; the other check
+    // is already stale. Only the retained history changes, not the checks.
+    store.recordWorkspaceMutation(BINDING, { observedAt: at(10), affectedPaths: ["tmp/older.txt"] });
+    const after = store.get(BINDING).goal!;
+    assert.deepEqual(after.observedChecks, before.observedChecks);
+    assert.equal(after.lastWorkspaceMutationAt, before.lastWorkspaceMutationAt);
+    assert.notEqual(goalRevisionObservationSnapshot(after), goalRevisionObservationSnapshot(before));
+    const restarted = createChatgptGoalStore(root.path);
+    restarted.recordWorkspaceMutation(BINDING, { observedAt: at(10), affectedPaths: ["tmp/older.txt"] });
+    assert.equal(goalRevisionObservationSnapshot(restarted.get(BINDING).goal!), goalRevisionObservationSnapshot(after));
+});
+
+test("shared invalidation receipts cannot forget a covered write when a later excluded write replaces the current scope", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-mutation-shared-history-"));
+    const options = { listBindings: () => [BINDING] };
+    const store = createChatgptGoalStore(root.path, options);
+    const { at } = goalWithTwoChecks(store);
+    // Shared mutation visibility is an overlay; no goal update saves it yet.
+    store.recordSharedWorkspaceMutation(BINDING.workspace, ["src/index.ts"]);
+    const first = store.get(BINDING).goal!;
+    assert.equal(first.observedChecks.find(({ name }) => name === "test")?.stale, true);
+    store.recordSharedWorkspaceMutation(BINDING.workspace, ["tmp/scratch.txt"]);
+    const restarted = createChatgptGoalStore(root.path, options).get(BINDING).goal!;
+    assert.equal(restarted.observedChecks.find(({ name }) => name === "test")?.stale, true);
+    assert.ok(Date.parse(restarted.lastWorkspaceMutationAt!) >= Date.parse(at(1)));
+});
+
+test("equal-time scopes combine and bounded history compacts without restoring old covered evidence", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-mutation-history-bound-"));
+    const store = createChatgptGoalStore(root.path);
+    const { at } = goalWithTwoChecks(store);
+    store.recordWorkspaceMutation(BINDING, { observedAt: at(10), affectedPaths: ["tmp/scratch.txt"] });
+    store.recordWorkspaceMutation(BINDING, { observedAt: at(10), affectedPaths: ["src/index.ts"] });
+    const tied = store.get(BINDING).goal!;
+    assert.deepEqual(tied.lastWorkspaceMutationPaths, ["src/index.ts", "tmp/scratch.txt"]);
+    assert.equal(tied.observedChecks.find(({ name }) => name === "test")?.stale, true);
+    for (let index = 0; index < 65; index++) {
+        store.recordWorkspaceMutation(BINDING, { observedAt: at(20 + index), affectedPaths: [`tmp/entry-${index}`] });
+    }
+    const restarted = createChatgptGoalStore(root.path).get(BINDING).goal!;
+    assert.ok(restarted.workspaceMutationPathHistory!.paths.length <= 64);
+    assert.ok(Date.parse(restarted.workspaceMutationPathHistory!.broadAt!) >= Date.parse(at(10)));
+    assert.equal(restarted.observedChecks.find(({ name }) => name === "test")?.stale, true);
+});
+
+test("shared invalidation byte pressure compacts large scopes without dropping active goal fences", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-mutation-ledger-budget-"));
+    const bindings = Array.from({ length: 10 }, (_, index) => ({
+        ...BINDING,
+        conversationKey: index.toString(16).padStart(24, "0"),
+        session: `budget-${index}`
+    }));
+    const options = { listBindings: () => bindings };
+    const store = createChatgptGoalStore(root.path, options);
+    for (const binding of bindings) goalWithTwoChecks(store, binding);
+    const paths = Array.from({ length: 64 }, (_, index) => `tmp/${"x".repeat(480)}-${index}`);
+    store.recordSharedWorkspaceMutation(BINDING.workspace, paths);
+    const encoded = readFileSync(path.join(root.path, "workspace-invalidations.json"), "utf8");
+    assert.ok(Buffer.byteLength(encoded, "utf8") <= 256 * 1024);
+    assert.equal(Object.keys(JSON.parse(encoded)).length, bindings.length);
+    const restarted = createChatgptGoalStore(root.path, options);
+    const checks = bindings.map((binding) => restarted.get(binding).goal!.observedChecks);
+    assert.ok(checks.every((entries) => entries.find(({ name }) => name === "lint")?.stale));
+    assert.ok(
+        checks.some((entries) => entries.find(({ name }) => name === "test")?.stale),
+        "pressure safely broadens one or more exact scopes"
+    );
+});
+
+test("legacy rollback projection conservatively retains both direct and shared mutation evidence", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-mutation-legacy-projection-"));
+    const sibling = { ...BINDING, conversationKey: "234567890abcdef123456789", session: "session-beta" };
+    const options = { listBindings: () => [BINDING, sibling] };
+    const store = createChatgptGoalStore(root.path, options);
+    const { at } = goalWithTwoChecks(store);
+    goalWithTwoChecks(store, sibling);
+    store.recordObservedCheck(BINDING, {
+        source: "gateway_command",
+        name: "typecheck",
+        outcome: "passed",
+        inputRevision: "b".repeat(64),
+        inputCoverage: SCRATCH_COVERAGE,
+        startedAt: at(15),
+        observedAt: at(16)
+    });
+    store.recordWorkspaceMutation(BINDING, { observedAt: at(20), affectedPaths: ["tmp/late.txt"] });
+    store.recordWorkspaceMutation(BINDING, { observedAt: at(10), affectedPaths: ["src/index.ts"] });
+    const direct = store.get(BINDING).goal!;
+    assert.ok(direct.workspaceMutationPathHistory);
+    assert.equal(direct.observedChecks.find(({ name }) => name === "typecheck")?.stale, false);
+    store.recordSharedWorkspaceMutation(sibling.workspace, ["src/other.ts"]);
+    assert.ok(store.get(sibling).goal?.observedChecks.every(({ stale }) => stale));
+    store.recordSharedWorkspaceMutation(sibling.workspace, ["tmp/scratch.txt"]);
+    const settle = store.beginWorkspaceCommand(BINDING.workspace);
+    assert.throws(() => store.compactMutationHistoryForLegacyReaders(), /workspace commands are unsettled/u);
+    settle({ mayHaveChanged: false, cleanupVerified: true });
+    const projected = store.compactMutationHistoryForLegacyReaders();
+    assert.ok(projected.records >= 1);
+    assert.equal(projected.fences, 2);
+    const restarted = createChatgptGoalStore(root.path, options);
+    for (const binding of [BINDING, sibling]) {
+        const goal = restarted.get(binding).goal!;
+        assert.equal(goal.workspaceMutationPathHistory, undefined);
+        assert.ok(goal.observedChecks.every(({ stale }) => stale));
+    }
+    for (const file of readdirSync(root.path)) {
+        if (!file.endsWith(".json")) continue;
+        const raw = readFileSync(path.join(root.path, file), "utf8");
+        assert.ok(!raw.includes('"workspaceMutationPathHistory"') && !raw.includes('"pathHistory"'));
+    }
+    assert.deepEqual(restarted.compactMutationHistoryForLegacyReaders(), { records: 0, fences: 0 });
 });
 
 test("a new file outside a narrowed coverage's recorded roots counts unless the coverage omits its place", () => {
