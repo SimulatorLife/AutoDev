@@ -959,7 +959,14 @@ export function prepareCommand(
         ...(hostInstall === null && { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" }),
         // A host fsmonitor daemon is outside the command sandbox. Use Git's
         // ordinary index/worktree scan instead of attempting its IPC or hook.
-        ...gitConfigEnvironment([["core.fsmonitor", "false"], ...(gitHub?.gitConfiguration ?? [])]),
+        // Git's automatic maintenance otherwise detaches and outlives the command
+        // that started it, which no longer owns it then; it runs to its end first.
+        ...gitConfigEnvironment([
+            ["core.fsmonitor", "false"],
+            ["maintenance.autoDetach", "false"],
+            ["gc.autoDetach", "false"],
+            ...(gitHub?.gitConfiguration ?? [])
+        ]),
         // A confined command has no terminal to answer a credential prompt on.
         GIT_TERMINAL_PROMPT: "0",
         // Inspection must not attempt optional index refreshes or other locks.

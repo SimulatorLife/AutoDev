@@ -582,6 +582,11 @@ test(
         ]);
         assert.ok(config.some(([key, value]) => key === "http.extraHeader" && value === `Authorization: Bearer ${nonce}`));
         assert.ok(config.some(([key, value]) => key === "credential.helper" && value === ""));
+        for (const setting of ["maintenance.autoDetach", "gc.autoDetach"])
+            assert.ok(
+                config.some(([key, value]) => key === setting && value === "false"),
+                `${setting}: no Git process outlives its command`
+            );
         assert.ok(config.some(([key, value]) => key === "http.proxy" && value === ""));
         assert.ok(prepared.args[1]?.includes(`localhost:${new URL(transport.endpoint).port}`));
     }

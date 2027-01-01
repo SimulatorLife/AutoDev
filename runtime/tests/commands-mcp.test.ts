@@ -2194,9 +2194,15 @@ test(
             // workspace, and the system file is host configuration.
             assert.equal(prepared.env.GIT_CONFIG_NOSYSTEM, "1");
             assert.equal(prepared.env.GIT_CONFIG_GLOBAL, "/dev/null");
-            assert.equal(prepared.env.GIT_CONFIG_COUNT, "1");
-            assert.equal(prepared.env.GIT_CONFIG_KEY_0, "core.fsmonitor");
-            assert.equal(prepared.env.GIT_CONFIG_VALUE_0, "false");
+            const gitSettings = Array.from({ length: Number(prepared.env.GIT_CONFIG_COUNT) }, (_, index) => [
+                prepared.env[`GIT_CONFIG_KEY_${index}`],
+                prepared.env[`GIT_CONFIG_VALUE_${index}`]
+            ]);
+            assert.deepEqual(gitSettings, [
+                ["core.fsmonitor", "false"],
+                ["maintenance.autoDetach", "false"],
+                ["gc.autoDetach", "false"]
+            ]);
             assert.equal(prepared.env.GIT_TERMINAL_PROMPT, "0");
             // Without an identity of its own, a confined command cannot commit.
             assert.equal(prepared.env.GIT_AUTHOR_NAME, undefined);
