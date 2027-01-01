@@ -29,7 +29,7 @@ import { roleContract } from "../shared/execution-contract.ts";
 import { runWithDependencyState } from "./command-dependency-state.ts";
 import { commandInputObservation } from "./command-input-revision.ts";
 import { type CommandSelection, resolveCommandInvocation } from "./command-invocation.ts";
-import { refuseUnavailablePnpm } from "./command-pnpm-version.ts";
+import { admitPnpm } from "./command-pnpm-version.ts";
 import { commandResultContent } from "./command-result-content.ts";
 import {
     CommandScheduler,
@@ -745,15 +745,15 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                                     commandId,
                                     definition.executionClass,
                                     () => {
-                                        const refusal = refuseUnavailablePnpm(commandId, definition, grant.scope);
-                                        if (refusal) return Promise.resolve(refusal);
+                                        const admission = admitPnpm(commandId, definition, grant.scope);
+                                        if ("refusal" in admission) return Promise.resolve(admission.refusal);
                                         return runWithDependencyState(
                                             grant.scope.dependencyStateRoot,
                                             definition,
                                             invocation.selection,
                                             (isDependencyRepair) => {
                                                 const executionScope = {
-                                                    ...grant.scope,
+                                                    ...admission.scope,
                                                     isDependencyRepair,
                                                     ...(inputObservation?.workspaceReadRoots && {
                                                         workspaceReadRoots: inputObservation.workspaceReadRoots

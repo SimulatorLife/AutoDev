@@ -10,7 +10,7 @@ leaves dependency state that the named version refuses, and every later
 `pnpm run` fails; without the named version an install is therefore refused
 before it changes anything.
 */
-import { accessSync, constants, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 
 import { compareStrings } from "@simulatorlife/autodev-core";
@@ -25,7 +25,7 @@ import type { CommandExecutionScope } from "./commands-execution.ts";
 const STORE_LAYOUT = /^v\d+$/u;
 const VERSION_TIMEOUT_MS = 10_000;
 
-type PnpmScope = Pick<CommandExecutionScope, "workspace" | "executables" | "pnpmVersionStore" | "scratch">;
+type PnpmScope = Pick<CommandExecutionScope, "workspace" | "executables" | "pnpmVersionStore" | "admittedPnpm">;
 
 /**
 The version the workspace names, null when it names no exact one, or
@@ -33,7 +33,9 @@ The version the workspace names, null when it names no exact one, or
 */
 function workspacePnpmVersion(workspace: string): string | null {
     const root = resolveWorkspaceRoot(workspace);
-    const manifest = root && observeWorkspacePath(root, "package.json");
+    // The scope names the physical directory it was granted. A link there now
+    // leads to another workspace.
+    const manifest = root?.path === workspace ? observeWorkspacePath(root, "package.json") : null;
     if (manifest?.kind === "missing") return null;
     if (manifest?.kind !== "file" || manifest.content === null) return "unreadable";
     try {
@@ -82,57 +84,73 @@ function storedPnpm(store: string, version: string): string | null {
 }
 
 /**
-The pnpm every command in this workspace resolves, directly or through PATH.
-Without a held copy of the named version it is the operator's own pnpm.
+The executables a command in this workspace resolves, directly or through PATH:
+the scope's own, with pnpm in the version the workspace names. Without a held
+copy of that version it is the operator's own pnpm. An admitted install keeps
+the one it was admitted with, whatever the manifest says by the time it starts.
 */
-export function workspacePnpm(scope: PnpmScope): string | undefined {
+export function workspaceExecutables(scope: PnpmScope): Readonly<Record<string, string>> {
     const configured = scope.executables.pnpm;
-    if (!configured || !scope.pnpmVersionStore) return configured;
-    const version = workspacePnpmVersion(scope.workspace);
-    return (version === null ? null : storedPnpm(scope.pnpmVersionStore, version)) ?? configured;
+    if (!configured) return scope.executables;
+    if (scope.admittedPnpm) return { ...scope.executables, pnpm: scope.admittedPnpm };
+    const version = scope.pnpmVersionStore ? workspacePnpmVersion(scope.workspace) : null;
+    const held = version === null ? null : storedPnpm(scope.pnpmVersionStore!, version);
+    return held ? { ...scope.executables, pnpm: held } : scope.executables;
 }
 
 /**
-The version the operator's own pnpm is, asked outside the workspace and with
-version switching off.
+The version an executable reports, asked in a fresh private directory, away
+from the workspace, with version switching off.
 */
-function configuredPnpmVersion(executable: string, scratch: string): string | null {
-    const result = runCommandSync(executable, ["--version"], {
-        cwd: scratch,
-        stdio: ["ignore", "pipe", "ignore"],
-        timeoutMs: VERSION_TIMEOUT_MS,
-        env: {
-            HOME: scratch,
-            PATH: [path.dirname(realpathSync(process.execPath)), "/usr/bin", "/bin"].join(path.delimiter),
-            pnpm_config_manage_package_manager_versions: "false"
-        }
-    });
-    return result.status === 0 ? result.stdout.trim() : null;
+function reportedPnpmVersion(executable: string, scratch: string): string | null {
+    const directory = mkdtempSync(path.join(realpathSync(scratch), "pnpm-version-"));
+    try {
+        const result = runCommandSync(executable, ["--version"], {
+            cwd: directory,
+            stdio: ["ignore", "pipe", "ignore"],
+            timeoutMs: VERSION_TIMEOUT_MS,
+            env: {
+                HOME: directory,
+                TMPDIR: directory,
+                PATH: [path.dirname(realpathSync(process.execPath)), "/usr/bin", "/bin"].join(path.delimiter),
+                pnpm_config_manage_package_manager_versions: "false"
+            }
+        });
+        return result.status === 0 ? result.stdout.trim() : null;
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+    }
 }
 
+export type PnpmAdmission = { readonly scope: CommandExecutionScope } | { readonly refusal: CommandResult };
+
 /**
-The result of an install that must not start, or null when it may. Called under
-the workspace's exclusive lease, before any install state is recorded.
+Settle which pnpm an install runs, or refuse it. Called under the workspace's
+exclusive lease, before any install state is recorded. What a copy is called is
+not proof of what it is, so the one chosen has to report the named version.
 */
-export function refuseUnavailablePnpm(commandId: string, definition: CommandDefinition, scope: PnpmScope): CommandResult | null {
-    if (definition.executable !== "pnpm" || definition.executionClass !== "dependency_install") return null;
+export function admitPnpm(commandId: string, definition: CommandDefinition, scope: CommandExecutionScope): PnpmAdmission {
     const configured = scope.executables.pnpm;
-    if (!configured) return null;
+    if (!configured || definition.executable !== "pnpm" || definition.executionClass !== "dependency_install") return { scope };
     const version = workspacePnpmVersion(scope.workspace);
-    if (version === null || (version !== "unreadable" && workspacePnpm(scope) !== configured)) return null;
-    const actual = version === "unreadable" ? null : configuredPnpmVersion(configured, scope.scratch);
-    if (actual === version) return null;
-    const message =
-        version === "unreadable"
-            ? "package.json is not a plain file inside this workspace, so the pnpm version it needs is unknown."
-            : `This workspace needs pnpm ${version}, and this computer has ${actual === null ? "no usable pnpm" : `only pnpm ${actual}`}. Run \`pnpm --version\` in this workspace from a terminal, which makes pnpm fetch that version, then install again.`;
+    if (version === null) return { scope: { ...scope, admittedPnpm: configured } };
+    let message = "package.json is not a plain file inside this workspace, so the pnpm version it needs is unknown.";
+    if (version !== "unreadable") {
+        const held = scope.pnpmVersionStore ? storedPnpm(scope.pnpmVersionStore, version) : null;
+        if (held && reportedPnpmVersion(held, scope.scratch) === version) return { scope: { ...scope, admittedPnpm: held } };
+        const actual = reportedPnpmVersion(configured, scope.scratch);
+        if (actual === version) return { scope: { ...scope, admittedPnpm: configured } };
+        message = `This workspace needs pnpm ${version}, and this computer has ${actual === null ? "no usable pnpm" : `only pnpm ${actual}`}. Run \`pnpm --version\` in this workspace from a terminal, which makes pnpm fetch that version, then install again.`;
+    }
     return {
-        commandId,
-        status: "startup_failure",
-        exitCode: null,
-        durationMs: 0,
-        stdout: "",
-        stderr: `${message} Nothing was installed or changed.`,
-        outputTruncated: false
+        refusal: {
+            commandId,
+            status: "startup_failure",
+            exitCode: null,
+            durationMs: 0,
+            stdout: "",
+            stderr: `${message} Nothing was installed or changed.`,
+            outputTruncated: false
+        }
     };
 }

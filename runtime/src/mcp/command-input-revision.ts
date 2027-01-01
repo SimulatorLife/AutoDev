@@ -16,6 +16,7 @@ import { sha256Hex } from "../shared/secure-digest.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import { commandAwareInputCoverage, type CommandAwareInputCoveragePlan } from "./command-input-coverage.ts";
 import { COMMAND_INPUT_PROBE } from "./command-input-probe.ts";
+import { workspaceExecutables } from "./command-pnpm-version.ts";
 import { type CommandInputObservation } from "./command-scheduler.ts";
 import {
     canonicalCommandInputCoverage,
@@ -434,7 +435,7 @@ The toolchain one run used: the trusted executables and the reviewed
 toolchain roots, outside the workspace.
 */
 function toolchainPaths(scope: CommandExecutionScope): string[] {
-    return [...Object.values(scope.executables), ...scope.toolchainRoots];
+    return [...Object.values(workspaceExecutables(scope)), ...scope.toolchainRoots];
 }
 
 /**
@@ -602,6 +603,7 @@ export function commandInputObservation(
         if (!inputPlan.isCurrent()) return "";
         if (commandId === "duplicates" && hasUncoveredGitExcludeConfig(scope.workspace)) return "";
         const prepared = prepareCommand(executionScope, definition, argv, scope.scratch);
+        const executables = workspaceExecutables(scope);
         return createHash("sha256")
             .update(
                 JSON.stringify([
@@ -615,7 +617,7 @@ export function commandInputObservation(
                     prepared.cwd,
                     Object.entries(prepared.env).sort(compareEntriesByKey),
                     [scope.workspace, scope.scratch, scope.cache].map((root) => realpathSync(root)),
-                    Object.entries(scope.executables)
+                    Object.entries(executables)
                         .sort(compareEntriesByKey)
                         .map(([name, file]) => [name, executionFileIdentity(file)]),
                     executionFileIdentity(process.execPath),

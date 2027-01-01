@@ -21,7 +21,7 @@ import { runCheckedCommandSync } from "@simulatorlife/autodev-data/subprocess";
 import { findExecutable } from "@simulatorlife/autodev-runtime/shared/executables";
 import { findPnpmGlobalBinary, managedNode, pnpmHome } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
 
-import { workspacePnpm } from "./command-pnpm-version.ts";
+import { workspaceExecutables } from "./command-pnpm-version.ts";
 import type { SupervisedCommandProgress } from "./command-supervisor.ts";
 import { type CommandDefinition, commandExecutableNameSchema, type CommandResult, isPackageRegistryRequired } from "./commands-catalogue.ts";
 import { type GitHubOperation, type GitHubTransport, isSafeGitBranchName, parseGitHubRepositoryIdentity } from "./commands-github-policy.ts";
@@ -91,6 +91,10 @@ export interface CommandExecutionScope {
   Where the operator's pnpm keeps the versions it switches between.
   */
     readonly pnpmVersionStore?: string;
+    /**
+  The pnpm an install was admitted with, kept until it has run.
+  */
+    readonly admittedPnpm?: string;
     /**
   The loopback registry proxy endpoint dependency installation is pointed
   at. Absent means dependency installation is not available at all.
@@ -922,8 +926,7 @@ export function prepareCommand(
         throw new Error("Command scope overlaps a protected toolchain or scratch root.");
     }
     const { directory: cache, ...cacheBoundary } = commandCacheBoundary(definition, scratch, persistentCache);
-    const pnpm = workspacePnpm(scope);
-    const executables = pnpm ? { ...scope.executables, pnpm } : scope.executables;
+    const executables = workspaceExecutables(scope);
     const executable = trustedExecutable(executables, definition.executable, roots);
     // PATH holds only trusted executable directories, OS binaries and the
     // workspace's own tool directory. Everything else a child resolves is
@@ -948,7 +951,7 @@ export function prepareCommand(
         PATH: [
             ...new Set([
                 // Ahead of Node's directory, which can hold another pnpm.
-                ...(pnpm && pnpm !== scope.executables.pnpm ? [path.dirname(pnpm)] : []),
+                ...(executables.pnpm && executables.pnpm !== scope.executables.pnpm ? [path.dirname(executables.pnpm)] : []),
                 ...runtimeNode,
                 ...binDirectories,
                 "/usr/bin",
