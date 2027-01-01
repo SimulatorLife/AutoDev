@@ -17,32 +17,32 @@
  * emitted even before a chart series is consumed by a current widget.
  */
 @theme static {
-    /* Background / surface hierarchy */
-    --color-background: #090909;
-    --color-surface: #111111;
-    --color-surface-raised: #181818;
-    --color-input: var(--color-surface-raised);
-    --color-hover: #2a2a2a;
-    --color-selected: #252525;
+  /* Background / surface hierarchy */
+  --color-background: #090909;
+  --color-surface: #111111;
+  --color-surface-raised: #181818;
+  --color-input: var(--color-surface-raised);
+  --color-hover: #2a2a2a;
+  --color-selected: #252525;
 
-    /* Neutral outlines remain distinct from every dark surface below. */
-    --color-border: #7d7d7d;
-    --color-border-strong: #929292;
+  /* Neutral outlines remain distinct from every dark surface below. */
+  --color-border: #7d7d7d;
+  --color-border-strong: #929292;
 
-    /* Text */
-    --color-fg: #f4f4f5;
-    --color-fg-secondary: #d4d4d8;
-    --color-fg-muted: #a1a1aa;
-    --color-fg-inverse: var(--color-background);
+  /* Text */
+  --color-fg: #f4f4f5;
+  --color-fg-secondary: #d4d4d8;
+  --color-fg-muted: #a1a1aa;
+  --color-fg-inverse: var(--color-background);
 
-    /* Accent and status */
-    --color-accent: #22d3ee;
-    --color-success: #34d399;
-    --color-warning: #fde68a;
-    --color-error: #fecdd3;
-    --color-neutral: var(--color-fg-secondary);
+  /* Accent and status */
+  --color-accent: #22d3ee;
+  --color-success: #34d399;
+  --color-warning: #fde68a;
+  --color-error: #fecdd3;
+  --color-neutral: var(--color-fg-secondary);
 
-    /*
+  /*
    * The diff vocabulary: the direction a change carries, read the way a diff is
    * read.
    *
@@ -54,33 +54,35 @@
    * These are the diff's colours, and the sign in the text carries the meaning
    * for anyone who cannot see them.
    */
-    --color-diff-added: #34d399;
-    --color-diff-removed: #f87171;
-    --color-diff-modified: #fbbf24;
-    --color-diff-renamed: #60a5fa;
+  --color-diff-added: #34d399;
+  --color-diff-removed: #f87171;
+  --color-diff-modified: #fbbf24;
+  --color-diff-renamed: #60a5fa;
 
-    /* Chart series (categorical/data-visualization palette) */
-    --color-chart-1: #e4e4e7;
-    --color-chart-2: #2dd4bf;
-    --color-chart-3: #fbbf24;
-    --color-chart-4: #60a5fa;
-    --color-chart-5: #fb7185;
+  /* Chart series (categorical/data-visualization palette) */
+  --color-chart-1: #e4e4e7;
+  --color-chart-2: #2dd4bf;
+  --color-chart-3: #fbbf24;
+  --color-chart-4: #60a5fa;
+  --color-chart-5: #fb7185;
 
-    /*
+  /*
    * The dimming layer behind a modal: the command palette's backdrop and the
    * native `<dialog>` backdrops. One scrim, so every modal dims the page by
    * the same amount instead of at whichever opacity its author picked.
    */
-    --color-scrim: rgb(0 0 0 / 60%);
+  --color-scrim: rgb(0 0 0 / 60%);
 
-    /*
+  /*
    * The Console's one sans-serif stack. Tailwind's preflight gives it to
    * `html`, so every page inherits it, and `font-sans` names the same stack
    * where an element would otherwise take another family.
    */
-    --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
 
-    /*
+  /*
    * Micro type scale.
    *
    * The densest surfaces in the Console — the sidebar's group labels, MCP
@@ -93,17 +95,17 @@
    * These sit deliberately below `text-xs`. They are label sizes for dense
    * surfaces, not body copy, and no paragraph text in the Console uses them.
    */
-    --text-micro: 10px;
-    --text-meta: 11px;
+  --text-micro: 10px;
+  --text-meta: 11px;
 }
 
 html {
-    color-scheme: dark;
+  color-scheme: dark;
 }
 
 html,
 body {
-    height: 100%;
+  height: 100%;
 }
 
 /*
@@ -114,24 +116,24 @@ body {
  * still wins over each of these.
  */
 @layer base {
-    /* A tool list or an id with no space in it wraps instead of pushing the page sideways. */
-    body {
-        overflow-wrap: break-word;
-    }
+  /* A tool list or an id with no space in it wraps instead of pushing the page sideways. */
+  body {
+    overflow-wrap: break-word;
+  }
 
-    p {
-        max-width: 60ch;
-        text-wrap: pretty;
-    }
+  p {
+    max-width: 60ch;
+    text-wrap: pretty;
+  }
 
-    :is(h1, h2, h3, h4) {
-        text-wrap: balance;
-    }
+  :is(h1, h2, h3, h4) {
+    text-wrap: balance;
+  }
 
-    ::placeholder {
-        color: var(--color-fg-muted);
-        opacity: 1;
-    }
+  ::placeholder {
+    color: var(--color-fg-muted);
+    opacity: 1;
+  }
 }
 
 /*
@@ -165,8 +167,8 @@ body {
  */
 :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible,
 :where(input, select, textarea):focus-within {
-    outline: 2px solid var(--color-accent);
-    outline-offset: 2px;
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
 }
 
 /*
@@ -202,23 +204,23 @@ body {
  * own, and what each one says stays on the page, standing still.
  */
 @media (prefers-reduced-motion: reduce) {
-    *,
-    *::before,
-    *::after {
-        animation: none !important;
-        transition: none !important;
-    }
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 
 @layer base {
-    button:not(:disabled):not([aria-disabled="true"]) {
-        cursor: pointer;
-    }
+  button:not(:disabled):not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
 
-    /* Every disclosure is opened by its summary, so each is a 24px target. */
-    summary {
-        min-height: 24px;
-    }
+  /* Every disclosure is opened by its summary, so each is a 24px target. */
+  summary {
+    min-height: 24px;
+  }
 }
 
 /*
@@ -243,8 +245,8 @@ body {
  * different scrollbar can still declare one.
  */
 :where(.overflow-x-auto, .overflow-y-auto, .overflow-auto) {
-    scrollbar-width: thin;
-    scrollbar-color: var(--color-border-strong) transparent;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border-strong) transparent;
 }
 
 /*
@@ -261,28 +263,28 @@ body {
  * other columns pass beneath it.
  */
 [data-table-region] {
-    --table-surface: color-mix(in srgb, var(--color-surface) 50%, var(--color-background));
-    --table-edge: color-mix(in srgb, var(--color-border-strong) 45%, transparent);
-    container: table-region / inline-size;
-    background:
-        linear-gradient(to right, var(--table-surface) 50%, transparent) left / 2.5rem 100% no-repeat local,
-        linear-gradient(to left, var(--table-surface) 50%, transparent) right / 2.5rem 100% no-repeat local,
-        linear-gradient(to right, var(--table-edge), transparent) left / 0.875rem 100% no-repeat scroll,
-        linear-gradient(to left, var(--table-edge), transparent) right / 0.875rem 100% no-repeat scroll,
-        var(--table-surface);
+  --table-surface: color-mix(in srgb, var(--color-surface) 50%, var(--color-background));
+  --table-edge: color-mix(in srgb, var(--color-border-strong) 45%, transparent);
+  container: table-region / inline-size;
+  background:
+    linear-gradient(to right, var(--table-surface) 50%, transparent) left / 2.5rem 100% no-repeat local,
+    linear-gradient(to left, var(--table-surface) 50%, transparent) right / 2.5rem 100% no-repeat local,
+    linear-gradient(to right, var(--table-edge), transparent) left / 0.875rem 100% no-repeat scroll,
+    linear-gradient(to left, var(--table-edge), transparent) right / 0.875rem 100% no-repeat scroll,
+    var(--table-surface);
 }
 
 @container table-region (min-width: 40rem) {
-    [data-table-region="pinned"] > table > * > tr > :first-child {
-        position: sticky;
-        left: 0;
-        z-index: 1;
-        background: var(--table-surface);
-    }
+  [data-table-region="pinned"] > table > * > tr > :first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--table-surface);
+  }
 
-    [data-table-region="pinned"] > table > thead > tr > :first-child {
-        background: color-mix(in srgb, var(--color-background) 50%, var(--table-surface));
-    }
+  [data-table-region="pinned"] > table > thead > tr > :first-child {
+    background: color-mix(in srgb, var(--color-background) 50%, var(--table-surface));
+  }
 }
 
 /*
@@ -308,73 +310,73 @@ body {
  * overlay, and the rail's own class list declares the width and padding.
  */
 @media (max-width: 1279px) {
-    /*
+  /*
    * The rail, in flow. `inset: auto` releases the overlay's own offsets --
    * `inset-y-0` on a relatively positioned element would otherwise shift the
    * navigation down by the viewport's height -- and `z-index` and the shadow
    * are the overlay's, not the rail's.
    */
-    nav[data-nav-preference="auto"] {
-        position: relative;
-        inset: auto;
-        z-index: auto;
-        width: 3.5rem;
-        padding: 0.5rem;
-        box-shadow: none;
-    }
+  nav[data-nav-preference="auto"] {
+    position: relative;
+    inset: auto;
+    z-index: auto;
+    width: 3.5rem;
+    padding: 0.5rem;
+    box-shadow: none;
+  }
 
-    /* The rail shows icons; the labels belong to the expanded navigation. */
-    nav[data-nav-preference="auto"] [data-nav-label] {
-        display: none;
-    }
+  /* The rail shows icons; the labels belong to the expanded navigation. */
+  nav[data-nav-preference="auto"] [data-nav-label] {
+    display: none;
+  }
 
-    /* ...and the brand's short mark belongs to the rail, not to the full name. */
-    nav[data-nav-preference="auto"] [data-nav-rail-only] {
-        display: inline;
-    }
+  /* ...and the brand's short mark belongs to the rail, not to the full name. */
+  nav[data-nav-preference="auto"] [data-nav-rail-only] {
+    display: inline;
+  }
 
-    /*
+  /*
    * With the group labels hidden, the separators are what tells one group of
    * icons from the next. The expanded navigation needs them not at all.
    */
-    nav[data-nav-preference="auto"] [data-nav-group]:not([data-nav-group-first]) {
-        border-top: 1px solid var(--color-border);
-        padding-top: 0.75rem;
-    }
+  nav[data-nav-preference="auto"] [data-nav-group]:not([data-nav-group-first]) {
+    border-top: 1px solid var(--color-border);
+    padding-top: 0.75rem;
+  }
 
-    /* The brand mark is centred in the rail, as the expanded one is left-aligned. */
-    nav[data-nav-preference="auto"] [data-nav-brand-row] {
-        justify-content: center;
-    }
+  /* The brand mark is centred in the rail, as the expanded one is left-aligned. */
+  nav[data-nav-preference="auto"] [data-nav-brand-row] {
+    justify-content: center;
+  }
 
-    nav[data-nav-preference="auto"] [data-nav-search-slot] {
-        display: flex;
-        justify-content: center;
-        padding-inline: 0;
-    }
-
-    nav[data-nav-preference="auto"] [data-command-palette-trigger] {
-        width: 100%;
-        min-width: 0;
-        justify-content: center;
-        padding: 0.5rem;
-    }
-}
-
-/* An explicitly collapsed rail keeps the Search icon but hides its labels. */
-nav[data-nav-collapsed="true"] [data-nav-label] {
-    display: none;
-}
-
-nav[data-nav-collapsed="true"] [data-nav-search-slot] {
+  nav[data-nav-preference="auto"] [data-nav-search-slot] {
     display: flex;
     justify-content: center;
     padding-inline: 0;
-}
+  }
 
-nav[data-nav-collapsed="true"] [data-command-palette-trigger] {
+  nav[data-nav-preference="auto"] [data-command-palette-trigger] {
     width: 100%;
     min-width: 0;
     justify-content: center;
     padding: 0.5rem;
+  }
+}
+
+/* An explicitly collapsed rail keeps the Search icon but hides its labels. */
+nav[data-nav-collapsed="true"] [data-nav-label] {
+  display: none;
+}
+
+nav[data-nav-collapsed="true"] [data-nav-search-slot] {
+  display: flex;
+  justify-content: center;
+  padding-inline: 0;
+}
+
+nav[data-nav-collapsed="true"] [data-command-palette-trigger] {
+  width: 100%;
+  min-width: 0;
+  justify-content: center;
+  padding: 0.5rem;
 }
