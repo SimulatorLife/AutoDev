@@ -62,6 +62,17 @@ test(
                             settlementReason: "rejected_before_start"
                         });
                     }
+                    if (task.prompt.includes("HIDDEN_BROWSER")) {
+                        throw new OpencliRoleTurnRejected(
+                            "Native input requires a visible browser page; input was not dispatched.",
+                            "NATIVE_INPUT_HIDDEN",
+                            null,
+                            {
+                                settled: true,
+                                settlementReason: "rejected_before_start"
+                            }
+                        );
+                    }
                     if (task.prompt.includes("SAFE_REFUSAL")) {
                         throw new OpencliRoleTurnRejected("proved pre-submit refusal", "AUTH_REQUIRED", null, {
                             settled: true,
@@ -191,6 +202,14 @@ test(
             }
             assert.equal(opencliTasks.length, 2);
             assert.equal(acpPrompts.length, 1);
+
+            const hidden = await post("hidden-browser", { ...constrained, promptOrTask: "HIDDEN_BROWSER" }, owner);
+            assert.equal(hidden.status, 400);
+            assert.equal(opencliTasks.pop()?.sessionId, "hidden-browser");
+            assert.equal(acpPrompts.length, 1, "a rejected exact browser request cannot substitute another provider");
+            assert.equal(COOLDOWNS.get(EXACT.provider), null, "local browser visibility is not a provider outage");
+            assert.equal(COOLDOWNS.get(EXACT.provider, Date.now(), EXACT.model), null, "the selected model remains available");
+            assert.match(JSON.stringify(hidden.body), /visible browser page/u);
 
             const safe = await post("safe-refused", { ...constrained, promptOrTask: "SAFE_REFUSAL" }, owner);
             assert.equal(safe.status, 400);

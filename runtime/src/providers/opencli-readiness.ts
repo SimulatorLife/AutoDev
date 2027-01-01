@@ -1,21 +1,22 @@
 /**
 What refused a browser-backed turn.
 
-A turn that runs in the operator's own browser can fail for five different
+A turn that runs in the operator's own browser can fail for different
 reasons, and every one of them has its own remedy: the bridge is not
-connected, the site is not signed in, the site's composer or model is not
+connected, the browser page is hidden, the site is not signed in, the site's composer or model is not
 usable, the MCP app is not offered, or the role's tool surface is missing.
 One generic failure message is what made the first failure unreadable, so
 each refusal is named here and carries the action that resolves it.
 */
 import { SIGN_IN_REQUIRED_FAILURE_CLASS } from "@simulatorlife/autodev-core";
 
-import { OPENCLI_MODEL_UNAVAILABLE, OpencliCommandError } from "./opencli-turn.ts";
+import { isOpencliNativeInputHidden, OPENCLI_MODEL_UNAVAILABLE, OPENCLI_NATIVE_INPUT_HIDDEN, OpencliCommandError } from "./opencli-turn.ts";
 
-type OpencliReadinessDimension = "bridge" | "site_auth" | "composer_model" | "mcp_integration" | "role_capability";
+type OpencliReadinessDimension = "bridge" | "browser_visibility" | "site_auth" | "composer_model" | "mcp_integration" | "role_capability";
 
 type OpencliReadinessCode =
     | "BRIDGE_UNAVAILABLE"
+    | typeof OPENCLI_NATIVE_INPUT_HIDDEN
     | "SITE_AUTH_REQUIRED"
     | "COMPOSER_UNAVAILABLE"
     | "MODEL_UNAVAILABLE"
@@ -31,6 +32,7 @@ export interface OpencliReadiness {
 
 const REMEDIES: Readonly<Record<OpencliReadinessDimension, string>> = {
     bridge: "Open Chrome with the OpenCLI Browser Bridge extension enabled, and keep it enabled in exactly one profile.",
+    browser_visibility: "Select the intended provider tab and restore or uncover its browser window before retrying.",
     site_auth: "Sign in to the site in the operator's browser and complete any human verification, then retry.",
     composer_model: "Open the operator's tab for the site and confirm its composer is visible and its model is selectable, then retry.",
     mcp_integration: "Confirm the AutoDev MCP app is connected to the site's surface (the tunnel and the connector registration), then retry.",
@@ -59,6 +61,7 @@ export function classifyOpencliFailure(error: unknown): OpencliReadiness | null 
     if (!(error instanceof OpencliCommandError)) return null;
     const detail = error.message;
     if (error.code === "BROWSER_UNAVAILABLE") return readiness("bridge", "BRIDGE_UNAVAILABLE", detail);
+    if (isOpencliNativeInputHidden(error)) return readiness("browser_visibility", OPENCLI_NATIVE_INPUT_HIDDEN, detail);
     if (error.code === "AUTH_REQUIRED" || SITE_AUTH_REQUIRED.test(detail)) {
         return readiness("site_auth", "SITE_AUTH_REQUIRED", detail);
     }
@@ -84,6 +87,9 @@ never narrowed: the site may have done the work.
 */
 export function opencliRefusalFailureClass(error: unknown): string | null {
     if (!(error instanceof OpencliCommandError) || error.settled !== true || error.settlementReason !== "rejected_before_start") return null;
+    // A locally hidden target is a request-specific readiness refusal, not a
+    // provider outage. A generic message alone cannot authorize that verdict.
+    if (error.code === OPENCLI_NATIVE_INPUT_HIDDEN) return "request_error";
     const code = classifyOpencliFailure(error)?.code;
     if (code === "MODEL_UNAVAILABLE") return "model_unavailable";
     return code === "SITE_AUTH_REQUIRED" ? SIGN_IN_REQUIRED_FAILURE_CLASS : null;

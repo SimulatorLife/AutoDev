@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { classifyOpencliFailure, opencliRefusalFailureClass } from "../src/providers/opencli-readiness.ts";
-import { OpencliCommandError } from "../src/providers/opencli-turn.ts";
+import { OpencliCommandError, parseOpencliOutput } from "../src/providers/opencli-turn.ts";
 
 test("each browser refusal is named by the part of the path that refused it", () => {
     const cases: readonly { readonly error: OpencliCommandError; readonly dimension: string; readonly code: string }[] = [
@@ -90,4 +90,44 @@ test("a proven refusal holds only what it was about", () => {
         "ChatGPT did not open the requested conversation."
     ])
         assert.equal(refused(message), null, message);
+});
+
+test("a browser visibility refusal is actionable but only typed pre-submit evidence changes settlement", () => {
+    const message = "Native input requires a visible browser page; input was not dispatched.";
+    const parse = (code: string, outcome?: string) =>
+        parseOpencliOutput(JSON.stringify({ ok: false, error: { code, message, ...(outcome && { outcome }) } }), 1);
+    assert.throws(
+        () => parse("PRE_SUBMIT_NATIVE_INPUT_HIDDEN"),
+        (error: unknown) =>
+            error instanceof OpencliCommandError &&
+            error.code === "NATIVE_INPUT_HIDDEN" &&
+            error.settled === true &&
+            error.settlementReason === "rejected_before_start" &&
+            classifyOpencliFailure(error)?.code === "NATIVE_INPUT_HIDDEN" &&
+            classifyOpencliFailure(error)?.dimension === "browser_visibility" &&
+            opencliRefusalFailureClass(error) === "request_error"
+    );
+    assert.throws(
+        () => parse("PRE_SUBMIT_NATIVE_INPUT_HIDDEN", "unknown"),
+        (error: unknown) =>
+            error instanceof OpencliCommandError &&
+            error.settled === false &&
+            error.settlementReason === "cleanup_unverified" &&
+            opencliRefusalFailureClass(error) === null
+    );
+    assert.throws(
+        () => parse("COMMAND_EXEC"),
+        (error: unknown) =>
+            error instanceof OpencliCommandError &&
+            error.settlementReason === null &&
+            classifyOpencliFailure(error)?.dimension === "browser_visibility" &&
+            opencliRefusalFailureClass(error) === null
+    );
+    assert.equal(
+        opencliRefusalFailureClass(
+            new OpencliCommandError(message, "PRE_SUBMIT_REJECTED", 1, { settled: true, settlementReason: "rejected_before_start" })
+        ),
+        null,
+        "generic text does not authorize narrowed failure classification"
+    );
 });

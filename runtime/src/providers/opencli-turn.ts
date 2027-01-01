@@ -40,15 +40,29 @@ export function answeredIn(site: string, expected: string | null, reply: Opencli
 }
 
 const SITE_AUTH_REQUIRED = "AUTH_REQUIRED";
-const PRE_SUBMIT_REJECTED = "PRE_SUBMIT_REJECTED";
-const PRE_SUBMIT_AUTH_REQUIRED = "PRE_SUBMIT_AUTH_REQUIRED";
-const PRE_SUBMIT_MODEL_UNAVAILABLE = "PRE_SUBMIT_MODEL_UNAVAILABLE";
 export const OPENCLI_MODEL_UNAVAILABLE = "MODEL_UNAVAILABLE";
+export const OPENCLI_NATIVE_INPUT_HIDDEN = "NATIVE_INPUT_HIDDEN";
+const PRE_SUBMIT_CODES: ReadonlyMap<string, string> = new Map([
+    ["PRE_SUBMIT_REJECTED", "PRE_SUBMIT_REJECTED"],
+    ["PRE_SUBMIT_AUTH_REQUIRED", SITE_AUTH_REQUIRED],
+    ["PRE_SUBMIT_MODEL_UNAVAILABLE", OPENCLI_MODEL_UNAVAILABLE],
+    ["PRE_SUBMIT_NATIVE_INPUT_HIDDEN", OPENCLI_NATIVE_INPUT_HIDDEN]
+]);
 
 const CHATGPT_COMPOSER_REQUIRED =
     /^ChatGPT (?:ask|(?:model|tool|app) selection) requires a logged-in ChatGPT session with a visible composer\.(?:$|\s)/u;
 const SITE_VERIFICATION_REQUIRED =
     /\b(?:human verification required|verify (?:that )?you are human|complete (?:the )?(?:human verification|security challenge|CAPTCHA))\b/iu;
+const NATIVE_INPUT_HIDDEN_MESSAGE = /^Native input requires a visible browser page; input was not dispatched\.(?:$|\s)/u;
+
+/**
+The current OpenCLI guard sometimes arrives with the generic command error.
+Its exact message is actionable, but only a typed pre-submit adapter receipt
+can prove no work was submitted.
+*/
+export function isOpencliNativeInputHidden(error: OpencliCommandError): boolean {
+    return error.code === OPENCLI_NATIVE_INPUT_HIDDEN || NATIVE_INPUT_HIDDEN_MESSAGE.test(error.message);
+}
 
 /**
 An authentication refusal or an explicitly reported verification challenge
@@ -57,6 +71,9 @@ may indicate a login gate, verification page, or inaccessible UI.
 */
 export function opencliOperatorAction(error: unknown): string | null {
     if (!(error instanceof OpencliCommandError)) return null;
+    if (isOpencliNativeInputHidden(error)) {
+        return "Select the intended provider tab and restore or uncover its browser window before retrying.";
+    }
     if (error.code === SITE_AUTH_REQUIRED || SITE_VERIFICATION_REQUIRED.test(error.message)) {
         return "Open the provider's browser and complete any required sign-in or human verification yourself before retrying.";
     }
@@ -209,22 +226,17 @@ export function parseOpencliOutput(stdout: string, exitCode: number | null): Jso
         const message = stringField(error, "message") ?? "opencli command failed";
         const hint = stringField(error, "hint");
         const reportedCode = stringField(error, "code") ?? "COMMAND_EXEC";
-        const isPreSubmitRejection = [PRE_SUBMIT_REJECTED, PRE_SUBMIT_AUTH_REQUIRED, PRE_SUBMIT_MODEL_UNAVAILABLE].includes(reportedCode);
-        const code =
-            reportedCode === PRE_SUBMIT_AUTH_REQUIRED
-                ? SITE_AUTH_REQUIRED
-                : reportedCode === PRE_SUBMIT_MODEL_UNAVAILABLE
-                  ? OPENCLI_MODEL_UNAVAILABLE
-                  : reportedCode;
+        const preSubmitCode = PRE_SUBMIT_CODES.get(reportedCode);
+        const code = preSubmitCode ?? reportedCode;
         const status = typeof error.exitCode === "number" ? error.exitCode : exitCode;
         const action = opencliOperatorAction(new OpencliCommandError(message, code, status));
         const detail = [hint, action].filter(Boolean).join(" ");
         throw new OpencliCommandError(detail ? `${message} (${detail})` : message, code, status, {
             ...(error.outcome === "unknown"
                 ? { settled: false, settlementReason: "cleanup_unverified" }
-                : isPreSubmitRejection
-                  ? { settled: true, settlementReason: "rejected_before_start" }
-                  : {})
+                : preSubmitCode === undefined
+                  ? {}
+                  : { settled: true, settlementReason: "rejected_before_start" })
         });
     }
     const data = Array.isArray(envelope.data) ? envelope.data : [envelope.data];
