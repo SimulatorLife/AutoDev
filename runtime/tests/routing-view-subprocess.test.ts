@@ -57,6 +57,8 @@ test("real CLI and MCP subprocesses read the live Router's routing and status an
         socketPath,
         repositoryRoot: REPOSITORY_ROOT,
         manager,
+        // The Router journals its coordinators, and then serves only registered ones.
+        coordinatorJournalDirectory: path.join(directory, "coordinators"),
         readRoutingView: () => readControlApiRoutingView(Date.now()),
         readRuntimeStatus: () => readRouterRuntimeStatus({ CODEX_HOME: directory })
     });
