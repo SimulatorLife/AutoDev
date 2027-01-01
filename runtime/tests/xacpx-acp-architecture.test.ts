@@ -2862,16 +2862,28 @@ test("MiniMax Code token-plan exhaustion after prompt submission cools future al
     }
 });
 
-test("MiniMax Code BYOK upstream failures are read whether or not the upstream sent a body", async (t) => {
-    // The adapter reports `<status> <body message>`, and `<status> status code
-    // (no body)` only when the upstream sent none.
+test("MiniMax Code BYOK upstream failures are read in every form the adapter reports", async (t) => {
+    // The details are the ones MiniMax Code 0.8.7 reported for a loopback
+    // upstream: `<status> <body>` for an HTTP failure, and the client's own
+    // message for a connection that failed or a stream that was cut off.
     const provider = "lattice";
     const prefix = "MiniMax Code Runtime failed: BYOK provider custom_provider:lattice upstream error:";
     for (const { detail, status, failureClass, cools } of [
         { detail: "503 The inference service could not complete the request", status: 503, failureClass: "unavailable", cools: true },
         { detail: "401 Incorrect API key provided", status: 401, failureClass: "authentication", cools: true },
         { detail: "429 Usage limit reached. Resets in 2h30m.", status: 429, failureClass: "quota_exhausted", cools: true },
-        { detail: "400 messages.0.content must be a string", status: 400, failureClass: "request_error", cools: false }
+        { detail: "400 messages.0.content must be a string", status: 400, failureClass: "request_error", cools: false },
+        { detail: "500 Internal error\ntrace line two", status: 500, failureClass: "upstream_error", cools: true },
+        {
+            detail: "522 <html>\n<head><title>522: Connection timed out</title></head>\n<body>Monthly quota</body>\n</html>",
+            status: 522,
+            failureClass: "timeout",
+            cools: true
+        },
+        { detail: "Connection error.", status: null, failureClass: "unavailable", cools: true },
+        { detail: "terminated", status: null, failureClass: "unavailable", cools: true },
+        { detail: "Stream ended without finish_reason", status: null, failureClass: "unavailable", cools: true },
+        { detail: "upstream exploded", status: null, failureClass: "upstream_error", cools: true }
     ]) {
         await t.test(detail, async () => {
             const policy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
@@ -2905,7 +2917,11 @@ test("MiniMax Code BYOK upstream failures are read whether or not the upstream s
                                 }
                             ]
                         }))
-                        .onRequest(AGENT_METHODS.session_prompt, async () => {
+                        .onRequest(AGENT_METHODS.session_prompt, async ({ client }) => {
+                            await client.notify("session/update", {
+                                sessionId: "mcode-lattice-upstream-body",
+                                update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Edited one file." } }
+                            });
                             throw new Error(`${prefix} ${detail}`);
                         }),
                     close: async () => {}
@@ -2919,7 +2935,10 @@ test("MiniMax Code BYOK upstream failures are read whether or not the upstream s
                         cwd: REPO_ROOT,
                         systemPrompt: "Smart",
                         promptOrTask: "PONG"
-                    })
+                    }),
+                    // The task keeps what the agent said before the failure, and
+                    // the failure is one line without the page's markup.
+                    (error: unknown) => error instanceof AcpTurnFailure && error.partialOutput === "Edited one file." && !/[\n<]/u.test(error.message)
                 );
                 assert.equal(failures.length, 1);
                 assert.equal(failures[0]?.status, status);

@@ -158,6 +158,12 @@ export function isRequestRefusalClass(failureClass: string | null | undefined): 
     return failureClass != null && ["unsupported_request", "invalid_model", "model_unavailable"].includes(failureClass);
 }
 
+/**
+The statuses of an upstream that did not answer: the standard gateway ones, and
+the ones Cloudflare answers with for an origin it could not reach.
+*/
+const UNREACHABLE_UPSTREAM_STATUSES: ReadonlySet<number> = new Set([502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530]);
+
 export function classifyProviderFailure(status: number, body: unknown = ""): ProviderFailureClass {
     const text = String(body ?? "");
     // A route whose tool channel could not carry out the turn is its own case: it
@@ -178,7 +184,7 @@ export function classifyProviderFailure(status: number, body: unknown = ""): Pro
     if (status === 429 || THROTTLED_PATTERN.test(text)) return "throttled";
     if (CAPACITY_PATTERN.test(text)) return "capacity";
     if (status === 408 || TIMEOUT_PATTERN.test(text)) return "timeout";
-    if ([502, 503, 504].includes(status) || UNAVAILABLE_PATTERN.test(text)) return "unavailable";
+    if (UNREACHABLE_UPSTREAM_STATUSES.has(status) || UNAVAILABLE_PATTERN.test(text)) return "unavailable";
     if ([401, 403].includes(status)) return "authentication";
     if (typeof status === "number" && status >= 500) return "upstream_error";
     return "request_error";

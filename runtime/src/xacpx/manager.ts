@@ -15,7 +15,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync } from "node:fs";
 import path from "node:path";
 
-import { type ActiveSession, AGENT_METHODS, RequestError } from "@agentclientprotocol/sdk";
+import { type ActiveSession, AGENT_METHODS } from "@agentclientprotocol/sdk";
 import {
     type ClientSurface,
     clientSurfaceFromCoordinatorSession,
@@ -60,6 +60,7 @@ import {
     ACP_CANCEL_GRACE_MS,
     acpErrorDetail,
     acpPlanExecutor,
+    acpPromptFailure,
     AcpSessionCleanupFailure,
     AcpStartupRejected,
     type AcpTransportFactory,
@@ -217,13 +218,12 @@ async function readAcpTurnText(
     session: ActiveSession,
     observe: (summary: string) => void,
     onCompaction: (update: AcpCompactionUpdate) => void,
-    tools: TurnToolObserver
-): Promise<string> {
-    let output = "";
+    tools: TurnToolObserver,
+    onText: (text: string) => void
+): Promise<void> {
     for await (const message of acpTurnUpdates(session)) {
-        output += observeAcpTurnUpdate(message, observe, onCompaction, tools);
+        onText(observeAcpTurnUpdate(message, observe, onCompaction, tools));
     }
-    return output;
 }
 
 function reportedTokenCount(value: unknown): number | null {
@@ -745,7 +745,7 @@ export class XacpxSessionManager {
         };
         signal?.addEventListener("abort", onAbort, { once: true });
         let promptResponse: Awaited<ReturnType<ActiveSession["prompt"]>>;
-        let outputText: string;
+        let outputText = "";
         const freshNativeOrigin = handle.promptSent ? undefined : handle.nativeCodexOrigin;
         const turnPrompt =
             !handle.promptSent && handle.injectSystemPromptOnFirstTurn && handle.systemPrompt.trim().length > 0
@@ -758,27 +758,35 @@ export class XacpxSessionManager {
         let isToolObservationComplete = false;
         try {
             this.reportTurnProgress(request.sessionId, "ACP prompt submitted; awaiting provider");
-            [promptResponse, outputText] = await Promise.all([
-                handle.activeSession.prompt(turnPrompt),
-                readAcpTurnText(
-                    handle.activeSession,
-                    (summary) => {
-                        if (!signal?.aborted) this.reportTurnProgress(request.sessionId, summary, true);
-                    },
-                    (update) => {
-                        const observation = handle.compactions.observe(update);
-                        if (!observation) return;
-                        this.eventSink?.emit({
-                            ...turn,
-                            type: "turn_compaction",
-                            compaction: observation
-                        });
-                    },
-                    toolActivity
-                )
-            ]);
+            const response = handle.activeSession.prompt(turnPrompt);
+            const reading = readAcpTurnText(
+                handle.activeSession,
+                (summary) => {
+                    if (!signal?.aborted) this.reportTurnProgress(request.sessionId, summary, true);
+                },
+                (update) => {
+                    const observation = handle.compactions.observe(update);
+                    if (!observation) return;
+                    this.eventSink?.emit({
+                        ...turn,
+                        type: "turn_compaction",
+                        compaction: observation
+                    });
+                },
+                toolActivity,
+                (text) => {
+                    outputText += text;
+                }
+            );
+            // The session queues a failed prompt's error behind the updates it
+            // already sent, so reading to the end receives all of them.
+            await Promise.allSettled([response, reading]);
+            promptResponse = await response;
+            await reading;
             isToolObservationComplete = true;
             this.reportTurnProgress(request.sessionId, "ACP response received; settling turn");
+        } catch (error) {
+            throw acpPromptFailure(acpPlanExecutor(plan), error, outputText, plan.session.provider);
         } finally {
             clearTimeout(cancelDeadline);
             signal?.removeEventListener("abort", onAbort);
@@ -953,9 +961,6 @@ export class XacpxSessionManager {
         const isRefusedWithoutWork = !isExecutorStarted && (error instanceof AcpStartupRejected || error instanceof OpencliRoleTurnRejected);
         if (isProvisional && !isCancelled && isRefusedWithoutWork && !this.pins.has(request.sessionId)) {
             throw new AllocationAttemptRejected(plan.session, error, providerAllocationLimitReason(effectiveFailureClass) ?? "safe_rejection");
-        }
-        if (error instanceof RequestError && error.code === -32_603 && detail !== error.message) {
-            throw new Error(detail, { cause: error });
         }
         throw error;
     }

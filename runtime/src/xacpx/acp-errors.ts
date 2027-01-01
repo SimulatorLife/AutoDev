@@ -443,13 +443,18 @@ const MCODE_CREDENTIAL_STORE_FAILURES: ReadonlySet<string> = new Set([
 const MCODE_TOKEN_PLAN_LIMIT =
     /^MiniMax Code Runtime failed: Token Plan usage limit reached: Upgrade your Token Plan or purchase Credits for more usage\. \(2056\)$/u;
 /**
-The upstream HTTP failure of a hosted provider: its status, then the message
-of the response body, or `status code (no body)` when there was none. The
-diagnostic is the whole single line, so an answer that quotes one is not read
-as a failure.
+The upstream failure of a hosted provider. An HTTP failure is its status, then
+the response body, which may be a whole page, or `status code (no body)` when
+there was none. A connection that failed or a response that was cut off has no
+status, only the client's own message.
 */
-const MCODE_BYOK_UPSTREAM_FAILURE =
-    /^MiniMax Code Runtime failed: BYOK provider custom_provider:([^\s]{1,128}) upstream error: ([1-5]\d{2}) ([^\r\n]+)$/u;
+const MCODE_BYOK_UPSTREAM_FAILURE = /^(MiniMax Code Runtime failed: BYOK provider custom_provider:([^\s]{1,128}) upstream error:) /u;
+const HTTP_STATUS = /^([1-5]\d{2}) /u;
+const MCODE_UNANSWERED_REQUEST = /^(?:Connection error\.?|terminated|Stream ended without finish_reason)$/u;
+const HTML_DOCUMENT = /^<(?:!doctype html|html)\b/iu;
+const HTML_TITLE = /<title[^>]*>([^<]+)<\/title>/iu;
+const WHITESPACE_RUN = /\s+/gu;
+const UPSTREAM_MESSAGE_LIMIT = 500;
 
 function isAcpAuthenticationFailure(text: string): boolean {
     return ACP_AUTHENTICATION_REQUIRED.test(text.trim());
@@ -502,7 +507,22 @@ export function classifyAcpError(executor: string, error: unknown, routedProvide
     }
     if (error instanceof RequestError && error.code === RequestError.authRequired().code)
         return new AcpTurnFailure(error.message, null, "", SIGN_IN_REQUIRED_FAILURE_CLASS);
-    return classifyAcpDiagnostic(executor, acpErrorDetail(error), routedProvider);
+    const detail = acpErrorDetail(error);
+    // An error is the diagnostic alone, so its body may span lines. In an
+    // answer's text only a whole single line is one.
+    const upstreamFailure = resolveAcpProviderId(executor) === "mcode" ? classifyMcodeUpstreamFailure(detail.trim(), routedProvider) : null;
+    return upstreamFailure ?? classifyAcpDiagnostic(executor, detail, routedProvider);
+}
+
+/**
+The failure of a prompt the agent accepted, with the text it had produced. The
+agent may have worked by then, so the text is the task's only account of it.
+*/
+export function acpPromptFailure(executor: string, error: unknown, partialOutput: string, routedProvider: string): AcpTurnFailure {
+    const detail = acpErrorDetail(error);
+    const diagnostic =
+        classifyAcpError(executor, error, routedProvider) ?? new AcpTurnFailure(detail, classifyCliLimit(detail), "", "upstream_error");
+    return new AcpTurnFailure(diagnostic.message, diagnostic.limit, partialOutput, diagnostic.failureClass, diagnostic.status);
 }
 
 const CLAUDE_MODEL_CHECK_AUTHENTICATION = /\bauthenticat(?:e|ion)\b|\bOAuth\b/iu;
@@ -545,6 +565,34 @@ function classifyCodexDiagnostic(text: string): AcpTurnFailure | null {
     return new AcpTurnFailure(text, statedLimit(failureClass, envelope.body), "", failureClass);
 }
 
+/**
+What an upstream's response body says: an error page says it in its title.
+*/
+function upstreamMessage(body: string): string {
+    const message = HTML_DOCUMENT.test(body) ? (HTML_TITLE.exec(body)?.[1] ?? "HTML error page") : body;
+    return message.replaceAll(WHITESPACE_RUN, " ").trim().slice(0, UPSTREAM_MESSAGE_LIMIT);
+}
+
+function classifyUpstreamFailure(status: number | null, message: string): string {
+    if (status !== null) return classifyProviderFailure(status, message);
+    if (MCODE_UNANSWERED_REQUEST.test(message)) return "unavailable";
+    const stated = classifyProviderFailure(0, message);
+    // Without a status nothing says the request was at fault.
+    return stated === "request_error" ? "upstream_error" : stated;
+}
+
+function classifyMcodeUpstreamFailure(text: string, routedProvider?: string): AcpTurnFailure | null {
+    const failure = MCODE_BYOK_UPSTREAM_FAILURE.exec(text);
+    if (!failure || failure[2] !== routedProvider) return null;
+    const detail = text.slice(failure[0].length);
+    const statusText = HTTP_STATUS.exec(detail)?.[1];
+    const status = statusText === undefined ? null : Number(statusText);
+    const message = upstreamMessage(statusText === undefined ? detail : detail.slice(statusText.length).trimStart());
+    const failureClass = classifyUpstreamFailure(status, message);
+    const summary = [failure[1], status, message].filter((part) => part !== null).join(" ");
+    return new AcpTurnFailure(summary, statedLimit(failureClass, message), "", failureClass, status);
+}
+
 function classifyMcodeDiagnostic(text: string, routedProvider?: string): AcpTurnFailure | null {
     if (routedProvider === "minimax" && MCODE_TOKEN_PLAN_LIMIT.test(text)) {
         const limit: ProviderLimit = {
@@ -553,15 +601,10 @@ function classifyMcodeDiagnostic(text: string, routedProvider?: string): AcpTurn
             resetsAt: null,
             source: LIMIT_SOURCE_REPORTED
         };
-        return new AcpTurnFailure("MiniMax Code token plan is exhausted (2056).", limit, "", "quota_exhausted");
+        return new AcpTurnFailure(text, limit, "", "quota_exhausted");
     }
-    const upstreamFailure = MCODE_BYOK_UPSTREAM_FAILURE.exec(text);
-    if (upstreamFailure && upstreamFailure[1] === routedProvider) {
-        const status = Number(upstreamFailure[2]);
-        const message = upstreamFailure[3]!;
-        const failureClass = classifyProviderFailure(status, message);
-        return new AcpTurnFailure(text, statedLimit(failureClass, message), "", failureClass, status);
-    }
+    const upstreamFailure = LINE_BREAKS.test(text) ? null : classifyMcodeUpstreamFailure(text, routedProvider);
+    if (upstreamFailure) return upstreamFailure;
     return MCODE_CREDENTIAL_STORE_FAILURES.has(text) ? new AcpTurnFailure(text, null, "", "authentication") : null;
 }
 

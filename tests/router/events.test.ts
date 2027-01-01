@@ -30,6 +30,7 @@ test("classifyProviderFailure accurately classifies status codes and error bodie
     assert.equal(classifyProviderFailure(502, "bad gateway"), "unavailable");
     assert.equal(classifyProviderFailure(503, "temporarily unavailable"), "unavailable");
     assert.equal(classifyProviderFailure(504, "gateway error"), "unavailable");
+    assert.equal(classifyProviderFailure(522, "status code (no body)"), "unavailable");
     assert.equal(classifyProviderFailure(504, "gateway timeout"), "timeout");
     assert.equal(classifyProviderFailure(404, "unknown model gpt-9"), "invalid_model");
     assert.equal(classifyProviderFailure(500, "internal server error"), "upstream_error");
