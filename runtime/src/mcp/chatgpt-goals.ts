@@ -1912,6 +1912,19 @@ function applyMutationFence(goal: ChatgptGoal, mutation: WorkspaceMutationFence)
 }
 
 /**
+When a valid active record cannot hold its exact mutation history, retain a
+conservative fence instead of losing a physically observed write. Never
+change historical outcomes or discard the check's input proof.
+*/
+function compactGoalMutationRecord<T extends StoredGoalV1 | StoredGoalV2>(record: T): T {
+    const goal = record.goal;
+    if (goal === null || goal.status === "completed" || goal.status === "cancelled") return record;
+    const fence = goalMutationFence(goal);
+    if (fence === null || typeof fence === "string" || (!fence.affectedPaths && !fence.pathHistory)) return record;
+    return { ...record, goal: applyMutationFence(goal, broadenMutationFence(fence)) };
+}
+
+/**
 Historical goal receipts must be readable by the previous generation, but must not change their recorded outcome.
 */
 function legacyMutationGoal(goal: ChatgptGoal, isHistorical = false): ChatgptGoal {
@@ -3183,6 +3196,13 @@ export function createChatgptGoalStore(
         const invalidatedAt = goal ? invalidations[goal.id] : undefined;
         if (goal && invalidatedAt && goal.status !== "completed" && goal.status !== "cancelled") {
             parsed.goal = applyMutationFence(goal, invalidatedAt);
+            if (
+                parsed.goal !== goal &&
+                (parsed.goal.lastWorkspaceMutationPaths || parsed.goal.workspaceMutationPathHistory) &&
+                Buffer.byteLength(JSON.stringify(parsed), "utf8") > MAX_RECORD_BYTES
+            ) {
+                parsed = compactGoalMutationRecord(parsed);
+            }
         }
         return parsed;
     }
@@ -3242,7 +3262,7 @@ export function createChatgptGoalStore(
         return { v2, ownV1, hasOtherActiveV1 };
     }
 
-    function write(record: StoredGoalV1 | StoredGoalV2): void {
+    function write(record: StoredGoalV1 | StoredGoalV2, options: { readonly compactMutationHistory?: boolean } = {}): void {
         ensurePrivateDirectory(root);
         const key = record.version === 2 ? record.conversationDigest : record.scopeDigest;
         const file = recordPath(key);
@@ -3260,17 +3280,22 @@ export function createChatgptGoalStore(
             }
         }
         const livePermit = record.version === 2 ? liveContinuationPermit(record) : undefined;
-        const serialized = JSON.stringify(
-            record.version === 2
-                ? {
-                      ...record,
-                      ...(record.goal?.inFlightDispatch?.status !== "claimed" &&
-                          record.goal?.inFlightDispatch?.lateReceiptEligible !== true && { settlementDigest: undefined }),
-                      ...(record.goal === null && { settlementReceipts: undefined }),
-                      ...(livePermit === undefined && { continuationPermit: undefined })
-                  }
-                : record
-        );
+        const serialize = (candidate: StoredGoalV1 | StoredGoalV2): string =>
+            JSON.stringify(
+                candidate.version === 2
+                    ? {
+                          ...candidate,
+                          ...(candidate.goal?.inFlightDispatch?.status !== "claimed" &&
+                              candidate.goal?.inFlightDispatch?.lateReceiptEligible !== true && { settlementDigest: undefined }),
+                          ...(candidate.goal === null && { settlementReceipts: undefined }),
+                          ...(livePermit === undefined && { continuationPermit: undefined })
+                      }
+                    : candidate
+            );
+        let serialized = serialize(record);
+        if (options.compactMutationHistory && Buffer.byteLength(serialized, "utf8") > MAX_RECORD_BYTES) {
+            serialized = serialize(compactGoalMutationRecord(record));
+        }
         if (Buffer.byteLength(serialized, "utf8") > MAX_RECORD_BYTES) throw new Error("The goal record exceeds its size limit.");
         if (record.version !== 2) {
             privateWrite(file, serialized);
@@ -4113,13 +4138,16 @@ export function createChatgptGoalStore(
                 );
                 const isNewOperation = signature !== null && operations.length < MAX_WORKSPACE_PROGRESS_OPERATIONS;
                 if (!isNewOperation && mutated === v2.goal) return true;
-                write({
-                    ...v2,
-                    goal: {
-                        ...mutated,
-                        workspaceProgressOperations: signature && isNewOperation ? [...operations, signature] : operations
-                    }
-                });
+                write(
+                    {
+                        ...v2,
+                        goal: {
+                            ...mutated,
+                            workspaceProgressOperations: signature && isNewOperation ? [...operations, signature] : operations
+                        }
+                    },
+                    { compactMutationHistory: true }
+                );
                 return true;
             });
         },
