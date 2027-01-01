@@ -125,7 +125,24 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         reply({ content: [{ type: "text", text: "wrote " + args.path }] });
         return;
       }
-      reply({ content: [{ type: "text", text: "ok" }] });
+      if (toolName !== "git_commit") {
+        reply({ content: [{ type: "text", text: "ok" }] });
+        return;
+      }
+      const stdout = runGit(process.cwd(), ["commit", "-m", args.message]);
+      reply({
+        content: [{ type: "text", text: stdout }],
+        structuredContent: {
+          commandId: "git_commit",
+          status: "succeeded",
+          exitCode: 0,
+          durationMs: 18,
+          stdout,
+          stderr: "",
+          outputTruncated: false,
+          executionId: "plain-call"
+        }
+      });
       return;
     }
 
@@ -570,15 +587,8 @@ test("a commit made from ChatGPT is recorded under ChatGPT's provider", async ()
         const _meta = { "openai/session": "conversation-1" };
         writeFileSync(path.join(f.workspace, "feature.ts"), "export const value = 1;\n");
         git(f.workspace, "add", "feature.ts");
-        const created = await f.rpc(
-            route,
-            session,
-            "tools/call",
-            { name: "git_commit", arguments: { message: "feat: hosted" }, task: {}, _meta },
-            301
-        );
-        const { taskId } = CreateTaskResultSchema.parse(created.body.result).task;
-        await f.rpc(route, session, "tasks/get", { taskId, _meta }, 302);
+        const reply = await f.rpc(route, session, "tools/call", { name: "git_commit", arguments: { message: "feat: hosted" }, _meta }, 301);
+        assert.ok(reply.body.result, JSON.stringify(reply.body));
 
         const [record] = readLedgerRecords(f.codexHome);
         assert.ok(record?.kind === "git_commit");
