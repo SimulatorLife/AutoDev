@@ -121,18 +121,25 @@ function hasExited(child: ChildProcess): boolean {
 }
 
 /**
-Observe absence of the exited child's independent POSIX group. This is not
-proof that descendants could not have escaped the group. Never signal a group
-after its leader exits; the ID could have been recycled.
+Observe, without signalling it, that no process is in a POSIX group. This is
+not proof that descendants could not have escaped the group.
 */
-export function didObserveExitedPosixGroupAbsent(child: ChildProcess): boolean {
-    if (!hasExited(child) || process.platform === "win32" || typeof child.pid !== "number") return false;
+export function isPosixGroupAbsent(group: number): boolean {
     try {
-        process.kill(-child.pid, 0);
+        process.kill(-group, 0);
         return false;
     } catch (error) {
         return isRecord(error) && error.code === "ESRCH";
     }
+}
+
+/**
+Observe absence of the exited child's independent POSIX group. Never signal a
+group after its leader exits; the ID could have been recycled.
+*/
+export function didObserveExitedPosixGroupAbsent(child: ChildProcess): boolean {
+    if (!hasExited(child) || process.platform === "win32" || typeof child.pid !== "number") return false;
+    return isPosixGroupAbsent(child.pid);
 }
 
 /**

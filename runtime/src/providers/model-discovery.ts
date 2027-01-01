@@ -1,10 +1,7 @@
 /**
 Runtime-owned, off-hot-path discovery of provider model capabilities.
 */
-import { spawn } from "node:child_process";
-import { mkdtempSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import path from "node:path";
+import { homedir } from "node:os";
 import { Readable, Writable } from "node:stream";
 
 import { AGENT_METHODS, ClientApp, ndJsonStream, PROTOCOL_VERSION, RequestError, type SessionConfigOption } from "@agentclientprotocol/sdk";
@@ -46,7 +43,7 @@ import { didSettleWithin } from "../shared/bounded-wait.ts";
 import { readClaudeOAuthToken } from "./claude-credential.ts";
 import { loadCodexAuth } from "./codex-auth.ts";
 import { discoverCopilotModels } from "./copilot-models.ts";
-import { cleanupListingProbe, listingProbeEnvironment } from "./listing-probe.ts";
+import { listingProbeEnvironment, startListingProbe } from "./listing-probe.ts";
 import { resolveOpencliServiceEndpoint } from "./opencli-role.ts";
 import { ProviderRefreshLoop } from "./provider-refresh-loop.ts";
 
@@ -489,16 +486,8 @@ export async function discoverMiniMaxModels(
     if (!executor) {
         throw new Error("MiniMax Code (mcode) is not installed for model discovery.");
     }
-    const probeCwd = mkdtempSync(path.join(tmpdir(), "autodev-mcode-discovery-"));
-    const probeEnvironment = mcodeDiscoveryEnvironment(environment);
-    const child = spawn(executor.program, [...executor.programArgs, "acp"], {
-        cwd: probeCwd,
-        env: probeEnvironment,
-        stdio: ["pipe", "pipe", "pipe"],
-        detached: process.platform !== "win32"
-    });
-    // Drain stderr so the child cannot block on a full pipe; never surface raw stderr.
-    child.stderr?.resume();
+    const probe = startListingProbe("MiniMax Code ACP", executor, ["acp"], mcodeDiscoveryEnvironment(environment));
+    const { child } = probe;
 
     const processAbort = new AbortController();
     let didSpawnFail = false;
@@ -524,9 +513,6 @@ export async function discoverMiniMaxModels(
     // Named in the failure, because the provider's own text is never published.
     let stage: "initialize" | "session/new" = "initialize";
     try {
-        if (!child.stdin || !child.stdout) {
-            throw new Error("MiniMax Code ACP did not open stdio pipes.");
-        }
         const client = new ClientApp({ name: "autodev-minimax-model-discovery" });
         const connection = client.connect(
             ndJsonStream(Writable.toWeb(child.stdin) as WritableStream<Uint8Array>, Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>)
@@ -544,7 +530,7 @@ export async function discoverMiniMaxModels(
         const session = await connection.agent.request(
             AGENT_METHODS.session_new,
             {
-                cwd: probeCwd,
+                cwd: probe.directory,
                 mcpServers: []
             },
             requestOptions
@@ -567,7 +553,7 @@ export async function discoverMiniMaxModels(
         // process that died looks like from the protocol side.
         throw new Error(`MiniMax Code ACP closed its connection at ${stage}, before advertising its model catalog.`, { cause: error });
     } finally {
-        await cleanupListingProbe(child, probeCwd, "MiniMax Code ACP");
+        await probe.end();
     }
 }
 

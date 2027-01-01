@@ -5,15 +5,10 @@ The CLI's server mode answers `models.list` for the signed-in account without
 opening a session or sending a prompt. Its stdio transport frames JSON-RPC
 messages with a `Content-Length` header.
 */
-import { spawn } from "node:child_process";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-
 import { findAcpExecutor } from "@simulatorlife/autodev-runtime/shared/acp-executors";
 import { z } from "zod";
 
-import { cleanupListingProbe, listingProbeEnvironment } from "./listing-probe.ts";
+import { listingProbeEnvironment, startListingProbe } from "./listing-probe.ts";
 import type { ProviderModelDiscoveryItem } from "./model-discovery.ts";
 
 const COPILOT_LISTING_TIMEOUT_MS = 15_000;
@@ -83,15 +78,10 @@ export async function discoverCopilotModels(
     if (!executor) throw new Error("GitHub Copilot CLI is not installed for model discovery.");
     const timeout = AbortSignal.timeout(COPILOT_LISTING_TIMEOUT_MS);
     const signal = parentSignal ? AbortSignal.any([parentSignal, timeout]) : timeout;
-    const directory = mkdtempSync(path.join(tmpdir(), "autodev-copilot-discovery-"));
     const probeEnvironment = listingProbeEnvironment(environment);
     if (environment.COPILOT_HOME) probeEnvironment.COPILOT_HOME = environment.COPILOT_HOME;
-    const child = spawn(executor.program, [...executor.programArgs, "--headless", "--stdio", "--no-auto-update"], {
-        cwd: directory,
-        env: probeEnvironment,
-        stdio: ["pipe", "pipe", "ignore"],
-        detached: process.platform !== "win32"
-    });
+    const probe = startListingProbe("GitHub Copilot", executor, ["--headless", "--stdio", "--no-auto-update"], probeEnvironment);
+    const { child } = probe;
     let didSpawnFail = false;
     child.once("error", () => {
         didSpawnFail = true;
@@ -133,6 +123,6 @@ export async function discoverCopilotModels(
         throw new Error(`GitHub Copilot model discovery failed at ${expected.method}.`, { cause: error });
     } finally {
         signal.removeEventListener("abort", stop);
-        await cleanupListingProbe(child, directory, "GitHub Copilot");
+        await probe.end();
     }
 }
