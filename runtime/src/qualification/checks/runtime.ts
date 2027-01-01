@@ -16,6 +16,26 @@ import {
 
 import { blocked, failed, passed, type QualificationCheck } from "../types.ts";
 
+/**
+Whether the release the installer published is the one that serves. They differ
+after an installation whose Router hand-over was refused or is still waiting.
+*/
+export function servingReleaseResult(installed: string | null, serving: string | null) {
+    if (installed === null || serving === null) {
+        return blocked(
+            `The ${installed === null ? "installed" : "serving"} Runtime release cannot be read.`,
+            "Resolve the other runtime checks, then qualify again."
+        );
+    }
+    if (installed !== serving) {
+        return failed(
+            `The Router still serves ${serving}, not the installed ${installed}: the last installation is not in service.`,
+            "Wait for the Router's running work to finish, then run the installation again."
+        );
+    }
+    return passed(`The Router serves the installed release ${installed}.`);
+}
+
 export const runtimeChecks: readonly QualificationCheck[] = [
     {
         id: "runtime.source-generation",
@@ -30,6 +50,16 @@ export const runtimeChecks: readonly QualificationCheck[] = [
                 );
             }
             return passed(`The installed Runtime source generation is ${generation}.`);
+        }
+    },
+    {
+        id: "runtime.serving-release",
+        area: "runtime",
+        title: "The Router serves the installed release",
+        run: async (context) => {
+            const token = readIngressControlSecret(context.codexHome);
+            const status = token ? await queryIngressStatus(ingressControlSocketPath(context.codexHome), token) : null;
+            return servingReleaseResult(currentRuntimeSourceGeneration(context.codexHome), status?.activeReleaseName ?? null);
         }
     },
     {

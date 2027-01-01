@@ -82,12 +82,21 @@ export function runScriptAdvertisedDefinition(runner: CommandDefinition): Comman
     return parseCommandDefinition({
         ...runner,
         description:
-            "Run a script declared in the assigned workspace's autodev.jsonc. Inspect commands.scripts there for the current names and execution classes; undeclared scripts are refused.",
+            "Run a script declared in the assigned workspace's autodev.jsonc, such as a repository check or an installation of the checkout. commands.scripts there holds the current names and execution classes; an undeclared name is refused with the list of declared ones.",
         parameters: {
             ...runner.parameters,
             [SCRIPT_PARAMETER]: { ...parameter, description: "A script declared in the selected workspace's autodev.jsonc." }
         }
     });
+}
+
+/**
+The refusal of a name the workspace does not declare. It lists the names it
+does declare, so a caller that guessed can pick one without another read.
+*/
+export function undeclaredScriptMessage(declared: ReadonlyMap<string, CommandDefinition> | undefined): string {
+    const names = [...(declared?.keys() ?? [])].sort(compareStrings);
+    return `The workspace declares no such script. Declared scripts: ${names.length > 0 ? names.join(", ") : "none"}.`;
 }
 
 export type WorkspaceConfigReader = (workspace: string) => WorkspaceConfig | null;

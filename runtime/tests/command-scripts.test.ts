@@ -505,6 +505,7 @@ test("[host] run_script runs a declared script, follows its current declaration 
     );
     let current: ReadonlyMap<string, CommandDefinition> = scripts;
     const started: string[] = [];
+    let refusal: string | null = null;
     const created = createCommandsMcpServer({
         role: "orchestrator",
         workspaceId: "owner/repo",
@@ -515,6 +516,7 @@ test("[host] run_script runs a declared script, follows its current declaration 
         isAuthorized: () => true,
         tryAcquireWorkspace: () => ({ noteCommand: () => {}, release: () => {} }),
         currentScripts: () => current,
+        refusePostSettle: () => Promise.resolve(refusal),
         startPostSettle: (action) => {
             started.push(action);
             return "scheduled";
@@ -540,8 +542,26 @@ test("[host] run_script runs a declared script, follows its current declaration 
     assert.deepEqual((install.structuredContent as { postSettle?: unknown }).postSettle, { action: "service_restart", status: "scheduled" });
     assert.deepEqual(started, ["service_restart"]);
 
+    // A post-settle action that could not work stops the command itself, and
+    // leaves a script without one alone.
+    rmSync(path.join(scope.workspace, "ran"));
+    refusal = "The Router cannot be replaced.";
+    const refused = await client.callTool({ name: RUN_SCRIPT_COMMAND_ID, arguments: { script: "install" } });
+    assert.equal(refused.isError, true);
+    const refusedResult = refused.structuredContent as { status: string; stderr: string; workspaceMayHaveChanged: boolean; postSettle?: unknown };
+    assert.equal(refusedResult.status, "failed");
+    assert.match(refusedResult.stderr, /The Router cannot be replaced/u);
+    assert.equal(refusedResult.workspaceMayHaveChanged, false);
+    assert.equal(refusedResult.postSettle, undefined);
+    assert.equal(existsSync(path.join(scope.workspace, "ran")), false, "a refused install never runs");
+    assert.deepEqual(started, ["service_restart"]);
+    const unaffected = await client.callTool({ name: RUN_SCRIPT_COMMAND_ID, arguments: { script: "build" } });
+    assert.equal(unaffected.isError, false, JSON.stringify(unaffected));
+    refusal = null;
+
     const unknown = await client.callTool({ name: RUN_SCRIPT_COMMAND_ID, arguments: { script: "deploy" } });
     assert.equal(unknown.isError, true);
+    assert.match(JSON.stringify(unknown.content), /declares no such script\. Declared scripts: build, install\./u);
 
     current = workspaceScriptCommands(shellRunner, "/w", configReader({ build: { description: "Build", args: ["--slow"] } }));
     const changed = await client.callTool({ name: RUN_SCRIPT_COMMAND_ID, arguments: { script: "build" } });
@@ -655,6 +675,7 @@ test("[host] a warm script tool admits current manifest additions and withdrawal
             currentScripts,
             scopedCommands: new Map(),
             currentScopedCommands: () => new Map(),
+            refusePostSettle: () => Promise.resolve(null),
             startPostSettle: (action) => {
                 started.push(action);
                 return "scheduled";
@@ -773,19 +794,23 @@ test(
     }
 );
 
-test("install activation takes exactly its paths and a bounded delay", () => {
-    assert.deepEqual(parseInstallActivationArguments(["/repo", "/home", "/home/.codex", "5000"]), {
-        repositoryRoot: "/repo",
-        home: "/home",
-        codexHome: "/home/.codex",
+test("install activation takes one known step, exactly its paths and a bounded delay", () => {
+    const paths = { repositoryRoot: "/repo", home: "/home", codexHome: "/home/.codex" };
+    assert.deepEqual(parseInstallActivationArguments(["check", "/repo", "/home", "/home/.codex"]), { action: "check", ...paths });
+    assert.deepEqual(parseInstallActivationArguments(["activate", "/repo", "/home", "/home/.codex", "5000"]), {
+        action: "activate",
+        ...paths,
         delayMs: 5000
     });
     for (const invalid of [
         [],
-        ["/repo", "/home", "/home/.codex"],
-        ["/repo", "/home", "/home/.codex", "-1"],
-        ["/repo", "/home", "/home/.codex", "60001"],
-        ["/repo", "/home", "/home/.codex", "1", "extra"]
+        ["/repo", "/home", "/home/.codex", "5000"],
+        ["check", "/repo", "/home"],
+        ["check", "/repo", "/home", "/home/.codex", "5000"],
+        ["activate", "/repo", "/home", "/home/.codex"],
+        ["activate", "/repo", "/home", "/home/.codex", "-1"],
+        ["activate", "/repo", "/home", "/home/.codex", "60001"],
+        ["activate", "/repo", "/home", "/home/.codex", "1", "extra"]
     ]) {
         assert.throws(() => parseInstallActivationArguments(invalid), /usage: install-activation\.ts/u);
     }

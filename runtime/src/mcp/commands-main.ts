@@ -7,7 +7,7 @@ workspace -- and never the workspace's own declaration, so a live edit to the
 checkout takes effect only through an install. When the installed catalogue
 cannot be established, the server refuses to start.
 */
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
     chmodSync,
@@ -30,6 +30,7 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
@@ -37,6 +38,7 @@ import {
     type CommandLeaseProcessEvidence,
     hasModeBits,
     isGithubWorkspace,
+    isRecord,
     type WorkspaceDelivery,
     workspaceDelivery
 } from "@simulatorlife/autodev-core";
@@ -1424,6 +1426,10 @@ export interface ResolvedCommandsScope {
   */
     readonly currentScopedCommands: () => ReadonlyMap<string, CommandDefinition>;
     /**
+  Ask, before a host install runs, whether its post-settle action can work.
+  */
+    readonly refusePostSettle: (action: NonNullable<CommandDefinition["postSettle"]>) => Promise<string | null>;
+    /**
   Start a successful host install's post-settle action, detached.
   */
     readonly startPostSettle: (action: NonNullable<CommandDefinition["postSettle"]>) => PostSettleStatus;
@@ -1449,6 +1455,7 @@ function resolveCommandRecoveryScope(
     | "currentScripts"
     | "scopedCommands"
     | "currentScopedCommands"
+    | "refusePostSettle"
     | "startPostSettle"
 > {
     const environment = options.env ?? process.env;
@@ -1576,6 +1583,7 @@ export function resolveCommandsScope(options: CommandsServerOptions): ResolvedCo
         currentScripts,
         scopedCommands,
         currentScopedCommands,
+        refusePostSettle: () => refuseInstallActivation({ moduleDirectory: options.moduleDirectory, workspace, home, codexHome, environment }),
         startPostSettle: (action) =>
             startInstallActivation(action, {
                 moduleDirectory: options.moduleDirectory,
@@ -1602,6 +1610,37 @@ How long the activation process waits before restarting services, so the
 broker records the install's result before its gateway restarts.
 */
 const INSTALL_ACTIVATION_DELAY_MS = 5000;
+const INSTALL_ACTIVATION_CHECK_TIMEOUT_MS = 60_000;
+
+interface InstallActivationContext {
+    readonly moduleDirectory: string;
+    readonly workspace: string;
+    readonly home: string;
+    readonly codexHome: string;
+    readonly environment: NodeJS.ProcessEnv;
+}
+
+function installActivationModule({ moduleDirectory }: InstallActivationContext): string {
+    return path.resolve(moduleDirectory, "..", "platform", "install-activation.ts");
+}
+
+/**
+Ask the Runtime whether the running Router could be handed over to this
+checkout. The confined install cannot reach the Router, so the broker asks
+before it starts one. A check that cannot answer is a refusal.
+*/
+async function refuseInstallActivation(context: InstallActivationContext): Promise<string | null> {
+    try {
+        await promisify(execFile)(process.execPath, [installActivationModule(context), "check", context.workspace, context.home, context.codexHome], {
+            env: { ...context.environment, HOME: context.home, CODEX_HOME: context.codexHome },
+            timeout: INSTALL_ACTIVATION_CHECK_TIMEOUT_MS
+        });
+        return null;
+    } catch (error) {
+        const stderr = isRecord(error) && typeof error.stderr === "string" ? error.stderr.trim() : "";
+        return `The installation was not started and nothing changed. ${stderr || "Whether the running Router can be replaced could not be checked."}`;
+    }
+}
 
 /**
 Start the Runtime's own installation activation, detached from this broker:
@@ -1610,14 +1649,7 @@ the scope's private run directory.
 */
 function startInstallActivation(
     action: NonNullable<CommandDefinition["postSettle"]>,
-    context: {
-        readonly moduleDirectory: string;
-        readonly workspace: string;
-        readonly home: string;
-        readonly codexHome: string;
-        readonly runDirectory: string;
-        readonly environment: NodeJS.ProcessEnv;
-    }
+    context: InstallActivationContext & { readonly runDirectory: string }
 ): PostSettleStatus {
     if (action !== "service_restart") return "failed";
     let log: number | undefined;
@@ -1625,13 +1657,7 @@ function startInstallActivation(
         log = openSync(path.join(context.runDirectory, "install-activation.log"), "a", 0o600);
         const child = spawn(
             process.execPath,
-            [
-                path.resolve(context.moduleDirectory, "..", "platform", "install-activation.ts"),
-                context.workspace,
-                context.home,
-                context.codexHome,
-                String(INSTALL_ACTIVATION_DELAY_MS)
-            ],
+            [installActivationModule(context), "activate", context.workspace, context.home, context.codexHome, String(INSTALL_ACTIVATION_DELAY_MS)],
             { detached: true, env: { ...context.environment, HOME: context.home, CODEX_HOME: context.codexHome }, stdio: ["ignore", log, log] }
         );
         child.unref();
@@ -1726,6 +1752,7 @@ export async function startCommandsServer(
             currentScripts: resolved.currentScripts,
             scopedCommands: resolved.scopedCommands,
             currentScopedCommands: resolved.currentScopedCommands,
+            refusePostSettle: resolved.refusePostSettle,
             startPostSettle: resolved.startPostSettle,
             ...(scheduler && { scheduler }),
             ...(taskStore && { taskStore }),

@@ -27,11 +27,15 @@
             // agent rules and skills, launch agents, Claude/Gemini/Copilot
             // configuration and the global Git ignore), so it is granted the
             // whole home; ~/.ssh, ~/.aws, ~/.gnupg, ~/.config/gh and the
-            // Workspaces records stay denied. After it succeeds, the broker
+            // Workspaces records stay denied. Before it starts, the broker checks
+            // that the running Router can be replaced. After it succeeds, the broker
             // installs the checkout's command catalogue, reconciles the gateway
-            // and restarts the managed services.
+            // and restarts the managed services; `autodev qualify --no-resume
+            // --area runtime` then shows whether the new release serves. Updates
+            // that need the open network or a provider's own CLI are left to
+            // `pnpm run install:autodev` in a terminal.
             "install:autodev": {
-                "description": "Materialize this checkout as the live AutoDev installation, then restart its services.",
+                "description": "Install this checkout as the live AutoDev, then restart its services. Third-party tools, provider host registrations and the ChatGPT tunnel need the terminal install.",
                 "args": ["--materialize-only"],
                 "executionClass": "host_install",
                 "hostWriteRoots": ["."],

@@ -30,8 +30,14 @@ import { runWithDependencyState } from "./command-dependency-state.ts";
 import { commandInputObservation } from "./command-input-revision.ts";
 import { type CommandSelection, resolveCommandInvocation } from "./command-invocation.ts";
 import { commandResultContent } from "./command-result-content.ts";
-import { CommandScheduler, type CommandSchedulingEvent, type SettleWorkspaceCommand } from "./command-scheduler.ts";
-import { RUN_SCRIPT_COMMAND_ID, runScriptAdvertisedDefinition, workspaceValidationCommand } from "./command-scripts.ts";
+import {
+    CommandScheduler,
+    type CommandSchedulingEvent,
+    refusedCommandOutcome,
+    type ScheduledCommandOutcome,
+    type SettleWorkspaceCommand
+} from "./command-scheduler.ts";
+import { RUN_SCRIPT_COMMAND_ID, runScriptAdvertisedDefinition, undeclaredScriptMessage, workspaceValidationCommand } from "./command-scripts.ts";
 import type { SupervisedCommandProgress } from "./command-supervisor.ts";
 import { createLocalHostedRecovery, DurableCommandTaskStore, type HostedRecovery } from "./command-task-store.ts";
 import {
@@ -274,6 +280,11 @@ export interface CommandsServerGrant {
   */
     readonly currentScopedCommands?: () => ReadonlyMap<string, CommandDefinition>;
     /**
+  Why a `host_install` command's post-settle action could not take effect, or
+  null. Asked before the command runs, so a refusal leaves the host unchanged.
+  */
+    readonly refusePostSettle?: (action: NonNullable<CommandDefinition["postSettle"]>) => Promise<string | null>;
+    /**
   Start a `host_install` command's post-settle action after its successful
   result is recorded. Returns whether the action could be started.
   */
@@ -433,8 +444,8 @@ export function commandsScopeHostedAdmission(
     return (tool, toolArguments) => {
         const script = tool === RUN_SCRIPT_COMMAND_ID && isRecord(toolArguments) ? toolArguments.script : undefined;
         if (!scriptRunner || typeof script !== "string") return { admitted: true };
-        const declared = grant.currentScripts?.().get(script);
-        return declared ? { admitted: true } : { admitted: false, message: "The workspace declares no such script." };
+        const declared = grant.currentScripts?.();
+        return declared?.has(script) ? { admitted: true } : { admitted: false, message: undeclaredScriptMessage(declared) };
     };
 }
 
@@ -452,6 +463,20 @@ function resultPayload(result: CommandResult, hasNoProcessLaunchProof: boolean) 
         structuredContent: result,
         ...(hasNoProcessLaunchProof && { _meta: { [COMMAND_NO_PROCESS_LAUNCH_META]: true } })
     };
+}
+
+/**
+Submit a command unless its post-settle action could not take effect; then it
+settles as a failure that never launched a process.
+*/
+async function submitUnlessRefused(
+    commandId: string,
+    definition: CommandDefinition,
+    grant: Pick<CommandsServerGrant, "refusePostSettle">,
+    submit: () => Promise<ScheduledCommandOutcome>
+): Promise<ScheduledCommandOutcome> {
+    const refusal = definition.postSettle === undefined ? null : await grant.refusePostSettle?.(definition.postSettle);
+    return refusal ? refusedCommandOutcome(commandId, refusal) : submit();
 }
 
 type CommandOperationInputSchema = ReturnType<typeof commandInputSchema>;
@@ -695,50 +720,63 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                         invocation.selection?.paths,
                         invocation.selection?.workspaces
                     );
-                    const outcome = await scheduler.submit({
-                        workspace: grant.scope.workspace,
-                        ...(inputObservation && { inputObservation }),
-                        ...(grant.beginWorkspaceCommand && {
-                            beginWorkspaceCommand: grant.beginWorkspaceCommand
-                        }),
-                        commandId,
-                        timeoutMs: definition.timeoutMs,
-                        readOnly: definition.concurrency === "read_only",
-                        signal: controller.signal,
-                        authorize,
-                        acquire: () => grant.tryAcquireWorkspace(definition),
-                        ...(grant.describeWorkspaceBlock && {
-                            describeBlock: grant.describeWorkspaceBlock
-                        }),
-                        ...(grant.reconcileWorkspaceLease && {
-                            reconcileSettled: grant.reconcileWorkspaceLease
-                        }),
-                        run: (runSignal, lease, cleanupUncertain, onProgress) =>
-                            recordCommandExecutionSpan(
-                                commandId,
-                                definition.executionClass,
-                                () =>
-                                    runWithDependencyState(
-                                        grant.scope.dependencyStateRoot,
-                                        definition,
-                                        invocation.selection,
-                                        (isDependencyRepair) => {
-                                            const executionScope = {
-                                                ...grant.scope,
-                                                isDependencyRepair,
-                                                ...(inputObservation?.workspaceReadRoots && {
-                                                    workspaceReadRoots: inputObservation.workspaceReadRoots
-                                                })
-                                            };
-                                            if (definition.gitHubTransport) {
-                                                return runAuthorizedGitHubCommand(
+                    const outcome = await submitUnlessRefused(commandId, definition, grant, () =>
+                        scheduler.submit({
+                            workspace: grant.scope.workspace,
+                            ...(inputObservation && { inputObservation }),
+                            ...(grant.beginWorkspaceCommand && {
+                                beginWorkspaceCommand: grant.beginWorkspaceCommand
+                            }),
+                            commandId,
+                            timeoutMs: definition.timeoutMs,
+                            readOnly: definition.concurrency === "read_only",
+                            signal: controller.signal,
+                            authorize,
+                            acquire: () => grant.tryAcquireWorkspace(definition),
+                            ...(grant.describeWorkspaceBlock && {
+                                describeBlock: grant.describeWorkspaceBlock
+                            }),
+                            ...(grant.reconcileWorkspaceLease && {
+                                reconcileSettled: grant.reconcileWorkspaceLease
+                            }),
+                            run: (runSignal, lease, cleanupUncertain, onProgress) =>
+                                recordCommandExecutionSpan(
+                                    commandId,
+                                    definition.executionClass,
+                                    () =>
+                                        runWithDependencyState(
+                                            grant.scope.dependencyStateRoot,
+                                            definition,
+                                            invocation.selection,
+                                            (isDependencyRepair) => {
+                                                const executionScope = {
+                                                    ...grant.scope,
+                                                    isDependencyRepair,
+                                                    ...(inputObservation?.workspaceReadRoots && {
+                                                        workspaceReadRoots: inputObservation.workspaceReadRoots
+                                                    })
+                                                };
+                                                if (definition.gitHubTransport) {
+                                                    return runAuthorizedGitHubCommand(
+                                                        commandId,
+                                                        definition,
+                                                        invocation.argv,
+                                                        grant.role,
+                                                        executionScope,
+                                                        grant.gitHubAuthorization,
+                                                        grant.workspaceId,
+                                                        runSignal,
+                                                        (pid) => lease.noteCommand(pid),
+                                                        cleanupUncertain,
+                                                        lease.supervisorDescriptor,
+                                                        onProgress
+                                                    );
+                                                }
+                                                return runConfinedCommand(
                                                     commandId,
                                                     definition,
                                                     invocation.argv,
-                                                    grant.role,
                                                     executionScope,
-                                                    grant.gitHubAuthorization,
-                                                    grant.workspaceId,
                                                     runSignal,
                                                     (pid) => lease.noteCommand(pid),
                                                     cleanupUncertain,
@@ -746,35 +784,29 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                                                     onProgress
                                                 );
                                             }
-                                            return runConfinedCommand(
-                                                commandId,
-                                                definition,
-                                                invocation.argv,
-                                                executionScope,
-                                                runSignal,
-                                                (pid) => lease.noteCommand(pid),
-                                                cleanupUncertain,
-                                                lease.supervisorDescriptor,
-                                                onProgress
-                                            );
-                                        }
-                                    ),
-                                {
-                                    metadata: context.mcp?._meta,
-                                    admittedContext
+                                        ),
+                                    {
+                                        metadata: context.mcp?._meta,
+                                        admittedContext
+                                    }
+                                ),
+                            ...(taskContext?.observeProgress && { observeProgress: taskContext.observeProgress }),
+                            observeScheduling: (event, elapsedMs) => {
+                                recordCommandScheduling(commandId, definition.executionClass, event, elapsedMs, admittedContext);
+                                if (event === "reject") {
+                                    recordCommandDenial(commandId, definition.executionClass, "workspace_busy", admittedContext);
                                 }
-                            ),
-                        ...(taskContext?.observeProgress && { observeProgress: taskContext.observeProgress }),
-                        observeScheduling: (event, elapsedMs) => {
-                            recordCommandScheduling(commandId, definition.executionClass, event, elapsedMs, admittedContext);
-                            if (event === "reject") {
-                                recordCommandDenial(commandId, definition.executionClass, "workspace_busy", admittedContext);
-                            }
-                            taskContext?.observeScheduling?.(event, elapsedMs);
-                        },
-                        observeCleanup: (verified) =>
-                            recordCommandCleanupOutcome(commandId, definition.executionClass, verified ? "verified" : "uncertain", admittedContext)
-                    });
+                                taskContext?.observeScheduling?.(event, elapsedMs);
+                            },
+                            observeCleanup: (verified) =>
+                                recordCommandCleanupOutcome(
+                                    commandId,
+                                    definition.executionClass,
+                                    verified ? "verified" : "uncertain",
+                                    admittedContext
+                                )
+                        })
+                    );
                     recordCommandInputObservation(commandId, definition.executionClass, outcome.result, admittedContext);
                     const postSettle =
                         outcome.cleanupVerified && outcome.result.status === "succeeded" && definition.postSettle !== undefined
@@ -986,8 +1018,9 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
         // still carries its own execution class and transport requirements.
         registerCommandTool(RUN_SCRIPT_COMMAND_ID, scriptTool, true, (arguments_) => {
             const name = arguments_.script;
-            const current = typeof name === "string" ? grant.currentScripts?.().get(name) : undefined;
-            if (!current) throw new Error("The workspace declares no such script.");
+            const declared = grant.currentScripts?.();
+            const current = typeof name === "string" ? declared?.get(name) : undefined;
+            if (!current) throw new Error(undeclaredScriptMessage(declared));
             if (!isLaunchable(current)) throw new Error("The workspace's declared script cannot be run in this command scope.");
             return current;
         });

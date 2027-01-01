@@ -154,6 +154,7 @@ function createScopeFixture(
         currentScripts: () => new Map(),
         scopedCommands: new Map(),
         currentScopedCommands: () => new Map(),
+        refusePostSettle: () => Promise.resolve(null),
         startPostSettle: () => {
             throw new Error("No post-settle action is configured in this fixture.");
         }

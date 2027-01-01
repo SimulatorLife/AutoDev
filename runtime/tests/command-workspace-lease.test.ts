@@ -107,6 +107,7 @@ async function openWorkspaceLeaseThroughMcp(
         currentScripts: () => new Map(),
         scopedCommands: new Map(),
         currentScopedCommands: () => new Map(),
+        refusePostSettle: () => Promise.resolve(null),
         startPostSettle: () => "failed"
     };
     let captured: { tryAcquire: () => CommandWorkspaceLease | null; describeBlock: () => string } | undefined;

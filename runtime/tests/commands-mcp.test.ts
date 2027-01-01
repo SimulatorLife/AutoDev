@@ -3571,6 +3571,7 @@ test(
                 currentScripts: () => new Map(),
                 scopedCommands: new Map(),
                 currentScopedCommands: () => new Map(),
+                refusePostSettle: () => Promise.resolve(null),
                 startPostSettle: () => "failed"
             },
             probeServerTransport,

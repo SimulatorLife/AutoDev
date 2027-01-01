@@ -97,6 +97,7 @@ export function createProcessFixtureScope(root: string): ResolvedCommandsScope {
         currentScripts: () => new Map(),
         scopedCommands: new Map(),
         currentScopedCommands: () => new Map(),
+        refusePostSettle: () => Promise.resolve(null),
         startPostSettle: () => {
             throw new Error("Fixture has no post-settle action.");
         }

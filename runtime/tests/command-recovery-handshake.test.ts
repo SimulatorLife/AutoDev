@@ -71,6 +71,7 @@ async function openWorkspaceLease(
         currentScripts: () => new Map(),
         scopedCommands: new Map(),
         currentScopedCommands: () => new Map(),
+        refusePostSettle: () => Promise.resolve(null),
         startPostSettle: () => "failed"
     };
     let tryAcquire: (() => CommandWorkspaceLease | null) | undefined;

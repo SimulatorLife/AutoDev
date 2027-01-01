@@ -11,6 +11,7 @@ import { chatgptGoalSetInputSchema, createChatgptGoalStore } from "../src/mcp/ch
 import { browserChecks } from "../src/qualification/checks/browser.ts";
 import { configChecks } from "../src/qualification/checks/config.ts";
 import { goalChecks } from "../src/qualification/checks/goals.ts";
+import { servingReleaseResult } from "../src/qualification/checks/runtime.ts";
 import { runQualification } from "../src/qualification/runner.ts";
 import { readQualificationRun } from "../src/qualification/store.ts";
 import { blocked, passed, type QualificationCheck, type QualificationOutcome } from "../src/qualification/types.ts";
@@ -343,4 +344,15 @@ test("retained large outstanding goal evidence remains complete and journal-read
     assert.match(outstanding.checks[0]?.detail ?? "", /40 outstanding observation\(s\), 1 pending/u);
     assert.match(outstanding.checks[0]?.detail ?? "", /open: 1 goal\(s\), 40 outstanding, 1 pending/u);
     assert.match(outstanding.checks[0]?.detail ?? "", /not current continuation delivery/u);
+});
+
+test("an installed release the Router does not serve fails qualification", () => {
+    // Observed 2026-12-31: an install whose Router hand-over timed out still
+    // qualified, because the source check and the ingress check each passed.
+    assert.equal(servingReleaseResult(".src-new", ".src-new").status, "passed");
+    const behind = servingReleaseResult(".src-new", ".src-old");
+    assert.equal(behind.status, "failed");
+    assert.match(behind.detail ?? "", /still serves \.src-old, not the installed \.src-new/u);
+    assert.equal(servingReleaseResult(null, ".src-old").status, "blocked");
+    assert.equal(servingReleaseResult(".src-new", null).status, "blocked");
 });

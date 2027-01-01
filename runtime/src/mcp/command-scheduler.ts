@@ -158,7 +158,12 @@ const MAX_PENDING = 64;
 const MAX_RUNNING = 8;
 const MAX_SUBSCRIBERS = 16;
 
-function failure(request: ScheduledCommand, status: CommandResult["status"], stderr: string, started: number): ScheduledCommandOutcome {
+function failure(
+    request: Pick<ScheduledCommand, "commandId">,
+    status: CommandResult["status"],
+    stderr: string,
+    started: number
+): ScheduledCommandOutcome {
     return {
         cleanupVerified: true,
         result: {
@@ -179,6 +184,13 @@ while cleanup remains verified; an ambiguous launched result cannot acquire it.
 */
 function noProcessLaunch(outcome: ScheduledCommandOutcome): ScheduledCommandOutcome {
     return outcome.cleanupVerified ? { ...outcome, noProcessLaunched: true } : outcome;
+}
+
+/**
+The outcome of a command refused before it was scheduled.
+*/
+export function refusedCommandOutcome(commandId: string, reason: string): ScheduledCommandOutcome {
+    return noProcessLaunch(failure({ commandId }, "failed", reason, performance.now()));
 }
 
 /**
