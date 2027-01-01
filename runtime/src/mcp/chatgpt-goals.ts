@@ -308,9 +308,10 @@ const observedCheckSchema = z.strictObject({
     inputCoverage: commandInputCoverageSchema.optional(),
     stale: z.boolean().default(false),
     /**
-  A previously verified pass invalidated by a later workspace mutation.
-  It remains stale until an independent observation proves the same input
-  revision. Stale-on-arrival or measured-changed runs never get this flag.
+  A verified pass invalidated by a covered workspace mutation after its
+  start, regardless of receipt order. It remains stale until an independent
+  observation proves the same input revision. Explicitly stale or measured-
+  changed runs never get this flag.
   */
     reobservationRequired: z.literal(true).optional(),
     invalidatedAt: z.iso.datetime().nullable().default(null),
