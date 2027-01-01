@@ -3,6 +3,14 @@ import { isHardLimitClass, normalizeResetsAt } from "@simulatorlife/autodev-runt
 
 export type CooldownKind = "config" | "probe" | "hard" | "transient";
 
+/**
+A cooldown deadline must be an epoch in the same representable range as the
+canonical timestamp returned by the Router's control API.
+*/
+export function isRepresentableCooldownDeadline(value: number): boolean {
+    return Number.isFinite(new Date(value).getTime());
+}
+
 export interface CooldownEntry {
     until: number;
     kind: CooldownKind;
@@ -679,10 +687,9 @@ export class ProviderCooldowns {
             if (!isRecord(entry)) continue;
             const scope = persistedCooldownScope(entry);
             if (!scope || (this.runtime.isKnownProvider && !this.runtime.isKnownProvider(scope.provider))) continue;
-            const until = Number(entry.until);
-            if (!Number.isFinite(until) || until <= now) continue;
-            // A persisted deadline is restored unchanged: extending it on each
-            // restart would manufacture a new backoff or provider reset.
+            const timing = restorePersistedTiming(entry, scope.model, now);
+            if (!timing) continue;
+            const { until, resetsAt } = timing;
             const common = {
                 until,
                 failureClass: typeof entry.failureClass === "string" ? entry.failureClass : null,
@@ -690,7 +697,7 @@ export class ProviderCooldowns {
             };
             this.invalidateScope(scope.model === null ? scope.provider : modelKey(scope.provider, scope.model));
             if (scope.model === null) {
-                this.cooldowns.set(scope.provider, { ...common, kind: "hard", resetsAt: normalizeResetsAt(entry.resetsAt) });
+                this.cooldowns.set(scope.provider, { ...common, kind: "hard", resetsAt });
             } else {
                 this.modelCooldowns.set(modelKey(scope.provider, scope.model), {
                     ...common,
@@ -711,6 +718,17 @@ export function retainCooldownDeadline(current: CooldownEntry | undefined, obser
     return current && (current.until > observation.until || (current.until === observation.until && current.since >= observation.since))
         ? current
         : observation;
+}
+
+/**
+Keep a representable persisted deadline as-is. Corrupt evidence cannot hold a
+provider indefinitely, but an independent valid declared reset can.
+*/
+function restorePersistedTiming(entry: Record<string, unknown>, model: string | null, now: number): Pick<CooldownEntry, "until" | "resetsAt"> | null {
+    const persistedUntil = Number(entry.until);
+    const resetsAt = model === null ? normalizeResetsAt(entry.resetsAt) : null;
+    const until = isRepresentableCooldownDeadline(persistedUntil) ? persistedUntil : Date.parse(resetsAt ?? "");
+    return isRepresentableCooldownDeadline(until) && until > now ? { until, resetsAt } : null;
 }
 
 function persistedCooldownScope(entry: Record<string, unknown>): { provider: string; model: string | null } | null {

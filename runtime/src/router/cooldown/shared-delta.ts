@@ -1,10 +1,17 @@
 import { z } from "zod";
 
-import { type CooldownEntry, type CooldownSyncDelta, type CooldownSyncMapDelta, type CooldownSyncSnapshot, retainCooldownDeadline } from "./index.ts";
+import {
+    type CooldownEntry,
+    type CooldownSyncDelta,
+    type CooldownSyncMapDelta,
+    type CooldownSyncSnapshot,
+    isRepresentableCooldownDeadline,
+    retainCooldownDeadline
+} from "./index.ts";
 
 const scopeKey = z.string().min(1);
 const cooldownEntry = z.strictObject({
-    until: z.number().finite(),
+    until: z.number().refine(isRepresentableCooldownDeadline),
     kind: z.enum(["config", "probe", "hard", "transient"]),
     failureClass: z.string().nullable(),
     resetsAt: z.string().nullable(),

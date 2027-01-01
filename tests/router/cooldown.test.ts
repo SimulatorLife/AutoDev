@@ -3,6 +3,8 @@ import test from "node:test";
 
 import { COOLDOWN_CONFIG, doesHardCooldownBlockAttempt, ProviderCooldowns } from "@simulatorlife/autodev-runtime/router/cooldown";
 
+import { createCooldownDeltaRequest, mergeObservedCooldownDelta } from "../../runtime/src/router/cooldown/shared-delta.ts";
+
 const NOW = 1_700_000_000_000;
 
 test("typed cooldowns preserve config, probe, transient, and hard ladders", () => {
@@ -198,6 +200,51 @@ test("malformed historical cooldown start times do not conceal a valid provider 
     const normalHold = normal.get("claude", NOW);
     assert.ok(normalHold);
     assert.equal(normal.describe(normalHold, NOW).since, new Date(NOW - 1000).toISOString());
+});
+
+test("restores a valid declared reset if the persisted deadline cannot be represented", () => {
+    const until = NOW + 60_000;
+    const resetsAt = new Date(until).toISOString();
+    const entry = { kind: "hard" as const, failureClass: "quota_exhausted", since: NOW, until: 1e20, resetsAt };
+    const restored = new ProviderCooldowns();
+    restored.restorePersistedEntries(
+        [
+            { ...entry, provider: "claude" },
+            { ...entry, provider: "codex", resetsAt: null },
+            { ...entry, provider: "valid", until: NOW + 30_000 },
+            { ...entry, provider: "valid", resetsAt: null }
+        ],
+        NOW
+    );
+    const hold = restored.get("claude", NOW);
+    assert.ok(hold);
+    assert.equal(restored.describe(hold, NOW).until, resetsAt);
+    assert.equal(restored.describe(hold, NOW).lastResortEligible, false);
+    assert.equal(restored.get("codex", NOW), null, "invalid deadline with no valid reset cannot create an indefinite hold");
+    assert.equal(restored.get("valid", NOW)?.until, NOW + 30_000, "invalid evidence never replaces a valid persisted deadline");
+});
+
+test("the shared cooldown authority rejects an unrepresentable deadline before replacing its valid state", () => {
+    const state = new ProviderCooldowns();
+    state.cooldownProvider("claude", { now: NOW, failureClass: "quota_exhausted", structured: true });
+    const previous = state.snapshotSyncState();
+    const original = structuredClone(previous);
+    const observation = { epoch: "00000000-0000-4000-8000-000000000001", revisions: { claude: 1 } };
+    const hold = previous.cooldowns.claude;
+    assert.ok(hold);
+    const request = (until: number) =>
+        createCooldownDeltaRequest(observation, {
+            cooldowns: { upsert: { claude: { ...hold, until } }, remove: [] },
+            modelCooldowns: { upsert: {}, remove: [] },
+            probeCooldowns: { upsert: {}, remove: [] },
+            failureStreaks: { upsert: {}, remove: [] },
+            probeStreaks: { upsert: {}, remove: [] }
+        });
+    const extendedUntil = hold.until + 1000;
+    const valid = mergeObservedCooldownDelta(previous, observation, request(extendedUntil), true, NOW);
+    assert.equal(valid.snapshot.cooldowns.claude?.until, extendedUntil, "the same request shape is accepted with a valid deadline");
+    assert.throws(() => mergeObservedCooldownDelta(previous, observation, request(1e20), true, NOW), /"until"/u);
+    assert.deepEqual(previous, original, "rejected evidence leaves the input snapshot intact");
 });
 
 test("a hard cooldown with a reset days out stays blocking past the hard ceiling", () => {
