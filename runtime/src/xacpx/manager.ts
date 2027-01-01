@@ -147,9 +147,32 @@ type TurnEventMetadata = Pick<
     | "allocation"
 >;
 
-/** Keep the SDK's single update consumer; retain text exactly as readText did,
-while projecting only bounded, content-free execution milestones. */
 type AcpTurnUpdateMessage = Awaited<ReturnType<ActiveSession["nextUpdate"]>>;
+
+/**
+The text an agent sent during one turn.
+
+The model's messages carry a message id. Text without one is the CLI's own
+notice (a sign-in reminder, a configuration warning), so it is no part of the
+answer once the model has one. An agent that identifies no message sends its
+answer that way.
+*/
+class AcpTurnText {
+    private identified = "";
+    /**
+    Everything the agent sent, notices included: what a failure is diagnosed from.
+    */
+    all = "";
+
+    add(text: string, isIdentified: boolean): void {
+        this.all += text;
+        if (isIdentified) this.identified += text;
+    }
+
+    get answer(): string {
+        return this.identified || this.all;
+    }
+}
 
 type TurnToolObserver = Pick<ReturnType<AcpToolActivityCollector["startTurn"]>, "observe" | "observeOutput">;
 
@@ -167,38 +190,42 @@ function acpTurnUpdates(session: ActiveSession): AsyncIterable<AcpTurnUpdateMess
     };
 }
 
+/** Keep the SDK's single update consumer: collect the turn's text and project
+only bounded, content-free execution milestones. */
 function observeAcpTurnUpdate(
     message: AcpTurnUpdateMessage,
     observe: (summary: string) => void,
     onCompaction: (update: AcpCompactionUpdate) => void,
-    tools: TurnToolObserver
-): string {
-    if (message.kind === "stop") return "";
+    tools: TurnToolObserver,
+    turnText: AcpTurnText
+): void {
+    if (message.kind === "stop") return;
     const update = message.update;
     switch (update.sessionUpdate) {
         case "agent_message_chunk": {
             tools.observeOutput();
             observe("Provider producing response");
-            return update.content.type === "text" ? update.content.text : "";
+            if (update.content.type === "text") turnText.add(update.content.text, Boolean(update.messageId));
+            return;
         }
         case "agent_thought_chunk": {
             tools.observeOutput();
             observe("Provider reasoning");
-            return "";
+            return;
         }
         case "tool_call": {
             tools.observe(update);
             observe("Provider reported a tool call");
-            return "";
+            return;
         }
         case "tool_call_update": {
             tools.observe(update);
             observe("Provider reported a tool update");
-            return "";
+            return;
         }
         case "plan": {
             observe("Provider updated its plan");
-            return "";
+            return;
         }
         case "compaction_update":
         case "compaction_summary_chunk": {
@@ -207,12 +234,10 @@ function observeAcpTurnUpdate(
             // Runtime publishes; it is not the agent's work, so it adds
             // nothing to the turn's text.
             onCompaction(update);
-            return "";
+            break;
         }
-        default: {
-            // Configuration and presentation notifications are not evidence of work.
-            return "";
-        }
+        default:
+        // Configuration and presentation notifications are not evidence of work.
     }
 }
 
@@ -221,10 +246,10 @@ async function readAcpTurnText(
     observe: (summary: string) => void,
     onCompaction: (update: AcpCompactionUpdate) => void,
     tools: TurnToolObserver,
-    onText: (text: string) => void
+    turnText: AcpTurnText
 ): Promise<void> {
     for await (const message of acpTurnUpdates(session)) {
-        onText(observeAcpTurnUpdate(message, observe, onCompaction, tools));
+        observeAcpTurnUpdate(message, observe, onCompaction, tools, turnText);
     }
 }
 
@@ -759,7 +784,7 @@ export class XacpxSessionManager {
         };
         signal?.addEventListener("abort", onAbort, { once: true });
         let promptResponse: Awaited<ReturnType<ActiveSession["prompt"]>>;
-        let outputText = "";
+        const turnText = new AcpTurnText();
         const freshNativeOrigin = handle.promptSent ? undefined : handle.nativeCodexOrigin;
         const turnPrompt =
             !handle.promptSent && handle.injectSystemPromptOnFirstTurn && handle.systemPrompt.trim().length > 0
@@ -790,9 +815,7 @@ export class XacpxSessionManager {
                     });
                 },
                 toolActivity,
-                (text) => {
-                    outputText += text;
-                }
+                turnText
             );
             // The session queues a failed prompt's error behind the updates it
             // already sent, so reading to the end receives all of them.
@@ -802,7 +825,7 @@ export class XacpxSessionManager {
             isToolObservationComplete = true;
             this.reportTurnProgress(request.sessionId, "ACP response received; settling turn");
         } catch (error) {
-            throw acpPromptFailure(acpPlanExecutor(plan), error, outputText, plan.session.provider);
+            throw acpPromptFailure(acpPlanExecutor(plan), error, turnText.all, plan.session.provider);
         } finally {
             clearTimeout(cancelDeadline);
             signal?.removeEventListener("abort", onAbort);
@@ -813,7 +836,7 @@ export class XacpxSessionManager {
         // as completed, so the usage is recorded before that is decided.
         const usage = reportedTurnUsage(promptResponse);
         recordUsage(usage);
-        verifyAcpTurnCompletion(acpPlanExecutor(plan), promptResponse.stopReason, outputText, signal, plan.session.provider);
+        verifyAcpTurnCompletion(acpPlanExecutor(plan), promptResponse.stopReason, turnText.all, signal, plan.session.provider);
         recordLaunch("succeeded", plan.session);
         this.endSessionActivity(plan.session, turn.turnId, "success");
         this.eventSink?.emit({
@@ -827,7 +850,7 @@ export class XacpxSessionManager {
         return {
             session: plan.session,
             kind: "acp",
-            outputText,
+            outputText: turnText.answer,
             stopReason: promptResponse.stopReason,
             acpSessionId: handle.acpSessionId,
             ...(freshNativeOrigin && { [FRESH_CODEX_TURN_ORIGIN]: freshNativeOrigin })
