@@ -6,14 +6,14 @@ opening a session or sending a prompt. Its stdio transport frames JSON-RPC
 messages with a `Content-Length` header.
 */
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { findAcpExecutor } from "@simulatorlife/autodev-runtime/shared/acp-executors";
 import { z } from "zod";
 
-import { listingProbeEnvironment, terminateProbe } from "./listing-probe.ts";
+import { cleanupListingProbe, listingProbeEnvironment } from "./listing-probe.ts";
 import type { ProviderModelDiscoveryItem } from "./model-discovery.ts";
 
 const COPILOT_LISTING_TIMEOUT_MS = 15_000;
@@ -133,10 +133,6 @@ export async function discoverCopilotModels(
         throw new Error(`GitHub Copilot model discovery failed at ${expected.method}.`, { cause: error });
     } finally {
         signal.removeEventListener("abort", stop);
-        try {
-            await terminateProbe(child, "GitHub Copilot");
-        } finally {
-            rmSync(directory, { recursive: true, force: true });
-        }
+        await cleanupListingProbe(child, directory, "GitHub Copilot");
     }
 }

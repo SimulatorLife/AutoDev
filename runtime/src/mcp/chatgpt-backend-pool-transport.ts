@@ -13,7 +13,7 @@ import type { JSONRPCMessage, RequestId } from "@modelcontextprotocol/sdk/types.
 import { isRecord } from "@simulatorlife/autodev-core";
 
 import { createWorkspaceGoalOperations, type WorkspaceGoalOperationsContext } from "../operations/workspace-goals.ts";
-import { didSettleWithin, didStopChild, signalChild } from "../shared/bounded-wait.ts";
+import { didObserveExitedPosixGroupAbsent, didSettleWithin, didStopChild, signalChild } from "../shared/bounded-wait.ts";
 import { createSerialQueue } from "../shared/serial-queue.ts";
 import { MCP_SERVER_XACPX } from "../shared/tool-names.ts";
 import { readOtlpHeaders, readOtlpTraceEndpoint } from "../telemetry/otlp-config.ts";
@@ -505,15 +505,7 @@ export function connectStdioPooledBackend(
             await didStop();
         },
         retireAndVerify: async () => {
-            if (!(await didStop()) || process.platform === "win32" || typeof child.pid !== "number") return false;
-            // Observing the leader exit alone does not rule out a surviving native descendant.
-            // Never signal a group again after its leader has exited; only observe absence.
-            try {
-                process.kill(-child.pid, 0);
-                return false;
-            } catch (error) {
-                return isRecord(error) && error.code === "ESRCH";
-            }
+            return (await didStop()) && didObserveExitedPosixGroupAbsent(child);
         },
         kill: () => {
             if (isClosed) return;

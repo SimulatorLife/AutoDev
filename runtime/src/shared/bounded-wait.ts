@@ -11,6 +11,8 @@ receipts and only use this to stop waiting.
 import type { ChildProcess } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 
+import { isRecord } from "@simulatorlife/autodev-core";
+
 /**
 Settle `work` into a `true` observation: a rejection still counts as settled,
 so the caller learns only that the work finished one way or the other.
@@ -116,6 +118,21 @@ export async function didWaitForProbe(dependencies: ProbeWaitDependencies, timeo
 
 function hasExited(child: ChildProcess): boolean {
     return child.exitCode !== null || child.signalCode !== null;
+}
+
+/**
+Observe absence of the exited child's independent POSIX group. This is not
+proof that descendants could not have escaped the group. Never signal a group
+after its leader exits; the ID could have been recycled.
+*/
+export function didObserveExitedPosixGroupAbsent(child: ChildProcess): boolean {
+    if (!hasExited(child) || process.platform === "win32" || typeof child.pid !== "number") return false;
+    try {
+        process.kill(-child.pid, 0);
+        return false;
+    } catch (error) {
+        return isRecord(error) && error.code === "ESRCH";
+    }
 }
 
 /**

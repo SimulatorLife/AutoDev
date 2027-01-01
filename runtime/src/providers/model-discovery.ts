@@ -2,7 +2,7 @@
 Runtime-owned, off-hot-path discovery of provider model capabilities.
 */
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { Readable, Writable } from "node:stream";
@@ -46,7 +46,7 @@ import { didSettleWithin } from "../shared/bounded-wait.ts";
 import { readClaudeOAuthToken } from "./claude-credential.ts";
 import { loadCodexAuth } from "./codex-auth.ts";
 import { discoverCopilotModels } from "./copilot-models.ts";
-import { listingProbeEnvironment, terminateProbe } from "./listing-probe.ts";
+import { cleanupListingProbe, listingProbeEnvironment } from "./listing-probe.ts";
 import { resolveOpencliServiceEndpoint } from "./opencli-role.ts";
 import { ProviderRefreshLoop } from "./provider-refresh-loop.ts";
 
@@ -567,11 +567,7 @@ export async function discoverMiniMaxModels(
         // process that died looks like from the protocol side.
         throw new Error(`MiniMax Code ACP closed its connection at ${stage}, before advertising its model catalog.`, { cause: error });
     } finally {
-        try {
-            await terminateProbe(child, "MiniMax Code ACP");
-        } finally {
-            rmSync(probeCwd, { recursive: true, force: true });
-        }
+        await cleanupListingProbe(child, probeCwd, "MiniMax Code ACP");
     }
 }
 
