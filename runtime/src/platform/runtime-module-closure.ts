@@ -3,22 +3,33 @@ Executable source dependency closure for installation and ingress identity.
 */
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 
-import ts from "typescript6";
+import type TypeScript from "typescript6";
 
 import type { RuntimeSourceTree } from "../shared/runtime-source-release.ts";
 import { compareStrings } from "../shared/sorting.ts";
 
 const RUNTIME_CODE_EXTENSION = /\.(?:ts|js|mjs)$/u;
 const RUNTIME_IMPORT_EXTENSION = /\.(?:ts|js|mjs|json)$/u;
+const require = createRequire(import.meta.url);
 const URL_SCHEME = /^[a-z][a-z\d+.-]*:/iu;
+
+/**
+The compiler is over 9 MB of source, which has to be read and compiled. Only
+reading a release's imports needs it, while every Router worker and command loads this
+module, so it is loaded on first use.
+*/
+function typescript(): typeof TypeScript {
+    return require("typescript6") as typeof TypeScript;
+}
 
 /**
 A literal module-relative URL may name a child-process or Worker entrypoint
 rather than an import. Its code must be shipped with the importing module.
 */
-function runtimeModuleUrl(node: ts.Node): string | null {
+function runtimeModuleUrl(ts: typeof TypeScript, node: TypeScript.Node): string | null {
     if (!ts.isNewExpression(node) || !ts.isIdentifier(node.expression) || node.expression.text !== "URL") return null;
     const [target, base] = node.arguments ?? [];
     if (
@@ -45,17 +56,18 @@ type-only declarations. Deferred imports still require their target modules.
 */
 const RUNTIME_EXTERNAL_IMPORT_ANNOTATION = /(?:^|[^A-Za-z0-9_-])@runtime-external-import(?:$|[^A-Za-z0-9_-])/u;
 
-function hasRuntimeExternalImportAnnotation(file: ts.SourceFile, expression: ts.Expression): boolean {
+function hasRuntimeExternalImportAnnotation(file: TypeScript.SourceFile, expression: TypeScript.Expression): boolean {
     const leadingTrivia = file.text.slice(expression.getFullStart(), expression.getStart(file));
     const comments = leadingTrivia.match(/\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/gu) ?? [];
     return comments.some((comment) => RUNTIME_EXTERNAL_IMPORT_ANNOTATION.test(comment));
 }
 
 function runtimeImportSpecifiers(modulePath: string, source: string): { specifiers: string[]; hasComputedImport: boolean } {
+    const ts = typescript();
     const file = ts.createSourceFile(modulePath, source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
     const specifiers: string[] = [];
     let hasComputedImport = false;
-    const addSpecifier = (specifier: ts.Expression | undefined): void => {
+    const addSpecifier = (specifier: TypeScript.Expression | undefined): void => {
         if (specifier && ts.isStringLiteralLike(specifier)) specifiers.push(specifier.text);
         else hasComputedImport = true;
     };
@@ -72,14 +84,14 @@ function runtimeImportSpecifiers(modulePath: string, source: string): { specifie
         }
     }
 
-    const visit = (node: ts.Node): void => {
+    const visit = (node: TypeScript.Node): void => {
         if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
             const specifier = node.arguments[0];
             if (specifier === undefined || ts.isStringLiteralLike(specifier) || !hasRuntimeExternalImportAnnotation(file, specifier)) {
                 addSpecifier(specifier);
             }
         }
-        const moduleUrl = runtimeModuleUrl(node);
+        const moduleUrl = runtimeModuleUrl(ts, node);
         if (moduleUrl !== null) specifiers.push(moduleUrl);
         ts.forEachChild(node, visit);
     };

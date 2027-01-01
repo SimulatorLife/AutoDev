@@ -43,21 +43,38 @@ test("the command line compiles through the cache, so the cache holds what it co
     }
 });
 
-test("a command starts without loading the code graph engine", () => {
-    // The engine is over 500 files, which every command and MCP server would
-    // read at each start; from a cold disk that alone can outlast a client's wait.
+/**
+What a process that imports a module loads, before it does anything.
+*/
+function loadedModules(modulePath: string): string[] {
     const program = `
         import { registerHooks } from "node:module";
         const loaded = [];
         registerHooks({ load(url, context, nextLoad) { loaded.push(url); return nextLoad(url, context); } });
-        await import("./runtime/src/operations/autodev.ts");
-        const engine = loaded.filter((url) => url.includes("codegraph-core")).length;
-        process.stdout.write(JSON.stringify({ engine, isObserved: loaded.some((url) => url.endsWith("/operations/autodev.ts")) }));
-        process.exit(0);
+        await import(${JSON.stringify(`./${modulePath}`)});
+        process.stdout.write(JSON.stringify(loaded), () => process.exit(0));
     `;
-    const result = spawnSync(process.execPath, ["--input-type=module", "-e", program], { cwd: REPOSITORY_ROOT, encoding: "utf8" });
+    const result = spawnSync(process.execPath, ["--input-type=module", "-e", program], {
+        cwd: REPOSITORY_ROOT,
+        encoding: "utf8",
+        maxBuffer: 16 * 1024 * 1024
+    });
     assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(JSON.parse(result.stdout), { engine: 0, isObserved: true });
+    const loaded = JSON.parse(result.stdout) as string[];
+    assert.ok(
+        loaded.some((url) => url.endsWith(modulePath)),
+        "the load is observed"
+    );
+    return loaded;
+}
+
+test("commands and Router workers start without the code graph engine or the TypeScript compiler", () => {
+    // The engine is over 500 files and the compiler over 9 MB. Every start would
+    // read them; from a cold disk that alone can outlast the wait for it.
+    for (const entry of ["runtime/src/operations/autodev.ts", "runtime/src/router/server-api.ts"]) {
+        const heavy = loadedModules(entry).filter((url) => url.includes("codegraph-core") || /\/typescript\/lib\//u.test(url));
+        assert.deepEqual(heavy, [], entry);
+    }
 });
 
 test("the test harness gives every process it starts the same compile cache", () => {
