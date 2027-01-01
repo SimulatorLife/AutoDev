@@ -215,14 +215,14 @@ test("ChatgptGoalsPanel keeps a closed enrolled tab and its reason visible", () 
     assert.match(html, /Origin.*Operator recovery/u);
     assert.match(html, /Origin.*Goal command/u);
     assert.match(html, /Goal activation.*failed: The focused tab was not the requesting conversation\./u);
-    assert.match(html, /Enrollment.*revoked/u);
-    assert.match(html, /tab_closed: The enrolled tab was closed\./u);
+    // A tab's state and latest decision are read without opening it, and a
+    // reason the two share is said once.
+    assert.match(html, />Enrollment revoked: The enrolled tab was closed\.<\/p><p[^>]*>Last decision: tab_closed<\/p><details /u);
+    assert.match(html, />Enrollment revoked: The focused tab was not the requesting conversation\.<\/p><p[^>]*>No decision yet<\/p><details /u);
+    assert.doesNotMatch(html, /<details [^>]*open[^>]*data-chatgpt-tab-details/u);
     // A closed tab is decided without reading a turn, so its lifecycle is not
     // applicable rather than a missing observation.
     assert.match(html, /Turn lifecycle<\/[a-z]+>\s*<[a-z][^>]*>Not applicable/u);
-    assert.match(html, /Revoked.*The enrolled tab was closed\./u);
-    // A tab the coordinator has not decided anything for says so.
-    assert.match(html, /Last decision<\/[a-z]+>\s*<[a-z][^>]*>No decision yet/u);
 });
 
 test("ChatgptGoalsPanel counts current bound goals separately from retained records", () => {

@@ -385,16 +385,15 @@ function goalDetailGrid(goal: ChatgptGoalOperatorView): React.ReactElement {
 }
 
 /**
-A goal's requirements and checks run to hundreds of lines, so the list shows
-what state each goal is in and opens the rest on request.
+The facts behind a list entry. A list says what state each entry is in and
+opens the rest on request, so one long entry never pushes the others away.
 */
-function goalDetailsDisclosure(goal: ChatgptGoalOperatorView): React.ReactElement {
-    const label = `Goal details · ${String(goal.progressPercent)}% reported`;
+function foldedFacts(summary: string, facts: React.ReactElement, attributes: Readonly<Record<string, string>>): React.ReactElement {
     return React.createElement(
         "details",
-        { className: "text-sm", "data-chatgpt-goal-details": goal.recordKey },
-        React.createElement("summary", { className: "cursor-pointer font-medium" }, label),
-        React.createElement("div", { className: "mt-2" }, goalDetailGrid(goal))
+        { className: "text-sm", ...attributes },
+        React.createElement("summary", { className: "cursor-pointer font-medium" }, summary),
+        React.createElement("div", { className: "mt-2" }, facts)
     );
 }
 
@@ -432,7 +431,11 @@ function goalCard(goal: ChatgptGoalOperatorView, isReadOnly = false): React.Reac
         description,
         stopNotice,
         budgetNotice,
-        isReadOnly ? goalDetailGrid(goal) : goalDetailsDisclosure(goal),
+        isReadOnly
+            ? goalDetailGrid(goal)
+            : foldedFacts(`Goal details · ${String(goal.progressPercent)}% reported`, goalDetailGrid(goal), {
+                  "data-chatgpt-goal-details": goal.recordKey
+              }),
         goal.clearBlockedReason ? React.createElement("p", { className: MUTED_BODY_CLASS }, goal.clearBlockedReason) : null,
         React.createElement(ChatgptGoalHistory, {
             history: {
@@ -558,7 +561,6 @@ function browserTabCard(tab: ChatgptGoalBrowserTabView): React.ReactElement {
     const details = React.createElement(
         DetailGrid,
         { columns: 2 },
-        React.createElement(DetailValue, { label: "Enrollment" }, tab.status),
         React.createElement(DetailValue, { label: "Origin" }, tab.origin === "goal_request" ? "Goal command" : "Operator recovery"),
         tab.activation &&
             React.createElement(
@@ -570,23 +572,30 @@ function browserTabCard(tab: ChatgptGoalBrowserTabView): React.ReactElement {
         React.createElement(DetailValue, { label: "Conversation digest" }, tab.conversationKey ?? "Unverified"),
         React.createElement(DetailValue, { label: "Verified" }, probeTimestamp(tab.verifiedAt)),
         React.createElement(DetailValue, { label: "Turn lifecycle" }, turnLifecycleLabel(decision)),
-        React.createElement(DetailValue, { label: "Last decision" }, decision ? `${decision.decision}: ${decision.reason}` : NO_DECISION_LABEL),
         React.createElement(DetailValue, { label: "Decided" }, probeTimestamp(decision?.observedAt)),
         React.createElement(DetailValue, { label: "In-flight dispatch" }, tab.inFlightDispatchId ?? "None"),
-        recoveryDetail,
-        tab.revokedReason && React.createElement(DetailValue, { label: "Revoked" }, tab.revokedReason)
+        recoveryDetail
     );
+    const identity = tab.browserConversationId
+        ? React.createElement(
+              "a",
+              { className: MONO_META_CLASS, href: `https://chatgpt.com/c/${tab.browserConversationId}`, rel: "noreferrer", target: "_blank" },
+              `chatgpt.com/c/${tab.browserConversationId}`
+          )
+        : React.createElement("span", { className: MONO_META_CLASS }, `Awaiting browser identity · ${tab.enrollmentId}`);
     return React.createElement(
         "li",
-        { className: "rounded border border-border p-3", key: tab.enrollmentId },
-        tab.browserConversationId
-            ? React.createElement(
-                  "a",
-                  { className: MONO_META_CLASS, href: `https://chatgpt.com/c/${tab.browserConversationId}`, rel: "noreferrer", target: "_blank" },
-                  `chatgpt.com/c/${tab.browserConversationId}`
-              )
-            : React.createElement("span", { className: MONO_META_CLASS }, `Awaiting browser identity · ${tab.enrollmentId}`),
-        details
+        { className: "flex flex-col gap-2 rounded border border-border p-3", key: tab.enrollmentId },
+        React.createElement("div", { className: "min-w-0 break-all" }, identity),
+        React.createElement("p", { className: "text-sm" }, `Enrollment ${tab.status}${tab.revokedReason ? `: ${tab.revokedReason}` : ""}`),
+        React.createElement(
+            "p",
+            { className: MUTED_BODY_CLASS },
+            decision
+                ? `Last decision: ${decision.decision}${decision.reason === tab.revokedReason ? "" : ` · ${decision.reason}`}`
+                : NO_DECISION_LABEL
+        ),
+        foldedFacts("Tab details", details, { "data-chatgpt-tab-details": tab.enrollmentId })
     );
 }
 

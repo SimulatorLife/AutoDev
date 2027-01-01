@@ -3,9 +3,11 @@ import { isSessionDiagnosticsReport, type RecoveryDiagnosticsReportContract, typ
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { ChatgptGoalsPanel } from "../src/features/mcps/chatgpt-goals/index.ts";
 import { RecoveryBlockersPanel } from "../src/features/mcps/RecoveryBlockersPanel.ts";
 import { SessionDiagnosticsView, type SessionDiagnosticsViewState } from "../src/features/usage/SessionDiagnosticsView.ts";
 import { waitForPageContent } from "./acceptance-helpers.ts";
+import { GOALS_FIXTURE } from "./execution-lookup-fixture.ts";
 import { DIAGNOSTICS_SESSION_ID, sessionDiagnosticsReport } from "./session-diagnostics-fixture.ts";
 
 function recoveryReportWithThirteenDetails(): RecoveryDiagnosticsReportContract {
@@ -145,4 +147,52 @@ test("retained detail disclosures expand by keyboard without another request", a
     expect(requests).toEqual([]);
     await expect(nonexistentCoordinator).toHaveCount(0);
     await expect(nonexistentTool).toHaveCount(0);
+});
+
+test("enrolled browser tabs stay short on a phone and open one at a time", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/mcps");
+    await waitForPageContent(page);
+    const reason = "The focused tab was not the requesting conversation.";
+    const browserTabs = Array.from({ length: 13 }, (_, index) => ({
+        enrollmentId: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+        status: "revoked" as const,
+        browserConversationId: null,
+        conversationKey: null,
+        role: null,
+        createdAt: "2026-12-03T18:00:00.000Z",
+        verifiedAt: null,
+        revokedAt: "2026-12-03T18:01:00.000Z",
+        revokedReason: reason,
+        inFlightDispatchId: null,
+        lastDecision: null,
+        origin: "goal_request" as const,
+        activation: {
+            state: "failed" as const,
+            requestedAt: "2026-12-03T18:00:00.000Z",
+            expiresAt: "2026-12-03T18:15:00.000Z",
+            settledAt: "2026-12-03T18:01:00.000Z",
+            outcome: reason
+        }
+    }));
+    const markup = renderToStaticMarkup(React.createElement(ChatgptGoalsPanel, { goals: { ...GOALS_FIXTURE, browserTabs } }));
+    // The panel takes the page's place inside `main`, so it keeps its stylesheet.
+    await page.locator("main").evaluate((main, html) => {
+        main.innerHTML = html;
+    }, markup);
+
+    const tabs = page.getByRole("listitem").filter({ hasText: "Awaiting browser identity" });
+    await expect(tabs).toHaveCount(13);
+    const entries = await tabs.all();
+    for (const tab of entries) {
+        await expect(tab.getByText(`Enrollment revoked: ${reason}`)).toBeVisible();
+        const box = await tab.boundingBox();
+        expect(box?.height, "a folded tab takes at most a quarter of the screen").toBeLessThan(211);
+    }
+    const first = tabs.first();
+    await expect(first.getByText("Goal activation")).toBeHidden();
+    await first.locator("summary").focus();
+    await page.keyboard.press("Enter");
+    await expect(first.getByText("Goal activation")).toBeVisible();
+    await expect(tabs.nth(1).getByText("Goal activation")).toBeHidden();
 });

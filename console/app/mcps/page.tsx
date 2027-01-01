@@ -93,13 +93,8 @@ export default async function McpsPage({
         React.createElement(RecoveryBlockersPanel, {
             report: recoveryResult.kind === "ok" ? recoveryResult.data : null
         }),
-        React.createElement(ChatgptGoalsPanel, {
-            goals: goalsResult.kind === "ok" ? goalsResult.data : null,
-            pageOffset: goalOffset
-        }),
-        React.createElement(ChatgptTunnelPanel, {
-            status: tunnelResult.kind === "ok" ? tunnelResult.data : null
-        }),
+        // The servers are what this page lists, so the optional ChatGPT panels,
+        // which grow with every goal, come after them.
         React.createElement(
             McpLiveProjectionProvider,
             { initial: liveProjection },
@@ -109,7 +104,14 @@ export default async function McpsPage({
                 sourceValidity: result.data.valid,
                 validationIssues: result.data.issues
             })
-        )
+        ),
+        React.createElement(ChatgptGoalsPanel, {
+            goals: goalsResult.kind === "ok" ? goalsResult.data : null,
+            pageOffset: goalOffset
+        }),
+        React.createElement(ChatgptTunnelPanel, {
+            status: tunnelResult.kind === "ok" ? tunnelResult.data : null
+        })
     );
     return React.createElement(
         ConsolePageShell,
