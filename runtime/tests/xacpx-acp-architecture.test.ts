@@ -1535,7 +1535,7 @@ test("Codex ACP confirms routed model before prompting and retires a provider-fa
         assert.equal(COOLDOWNS.isCooling(provider, Date.now(), "unrelated-model"), false);
         assert.deepEqual(
             events.map((event) => event.type),
-            ["turn_started", "turn_failed"]
+            ["turn_started", "turn_first_output", "turn_failed"]
         );
     } finally {
         await manager.closeAllSessions();
@@ -1723,7 +1723,7 @@ test("delegated ACP quota banners are failed tasks with a provider cooldown, not
         assert.equal(prompts, 3);
         assert.deepEqual(
             events.map((event) => event.type),
-            ["turn_started", "turn_completed", "turn_started", "turn_failed", "turn_started", "turn_failed"]
+            ["turn_completed", "turn_failed", "turn_failed"].flatMap((end) => ["turn_started", "turn_first_output", end])
         );
     } finally {
         await handle.close();
@@ -1918,8 +1918,9 @@ test("XacpxSessionManager executes live ACP turns, enforces read-only permission
 
     // Every turn, on either transport, starts and then completes exactly once,
     // labelled with the session's pinned provider and the turn's own id.
+    const lifecycle = events.filter((event) => event.type !== "turn_first_output");
     assert.deepEqual(
-        events.map(({ type, sessionId, transport }) => ({
+        lifecycle.map(({ type, sessionId, transport }) => ({
             type,
             sessionId,
             transport
@@ -1933,13 +1934,13 @@ test("XacpxSessionManager executes live ACP turns, enforces read-only permission
             { type: "turn_completed", sessionId: "sess-gh-1", transport: "opencli" }
         ]
     );
-    for (let index = 0; index < events.length; index += 2) {
-        assert.equal(events[index]!.turnId, events[index + 1]!.turnId);
+    for (let index = 0; index < lifecycle.length; index += 2) {
+        assert.equal(lifecycle[index]!.turnId, lifecycle[index + 1]!.turnId);
     }
-    assert.notEqual(events[0]!.turnId, events[2]!.turnId);
-    assert.equal(events[0]!.role, "explorer");
-    assert.match(events[4]!.provider, /^opencli-/u);
-    assert.equal(events[5]!.provider, events[4]!.provider);
+    assert.notEqual(lifecycle[0]!.turnId, lifecycle[2]!.turnId);
+    assert.equal(lifecycle[0]!.role, "explorer");
+    assert.match(lifecycle[4]!.provider, /^opencli-/u);
+    assert.equal(lifecycle[5]!.provider, lifecycle[4]!.provider);
 
     // HTTP /v1/acp/sessions endpoint round-trip.
     const server = createServer((request, response) => {
@@ -2529,6 +2530,7 @@ test("a definitively rejected ACP startup falls back once without replaying a su
                 ["codex", "turn_started"],
                 ["codex", "turn_failed"],
                 ["claude", "turn_started"],
+                ["claude", "turn_first_output"],
                 ["claude", "turn_completed"]
             ]
         );
