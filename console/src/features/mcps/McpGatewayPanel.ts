@@ -103,7 +103,7 @@ function gatewayDetails(gateway: ControlApiMcpGateway, grants: readonly React.Re
             React.createElement(DetailValue, { label: "Service" }, gateway.label),
             React.createElement(DetailValue, { label: "Readiness" }, gateway.readinessUrl ?? NOT_OBSERVED_VALUE),
             React.createElement(DetailValue, { label: "ChatGPT surface" }, gateway.surfaceUrl ?? NOT_OBSERVED_VALUE),
-            React.createElement(DetailValue, { label: "Generation" }, gateway.generation ?? NOT_OBSERVED_VALUE),
+            React.createElement(DetailValue, { label: "Running version" }, gateway.generation ?? NOT_OBSERVED_VALUE),
             primaryRoleValue,
             React.createElement(DetailValue, { label: "Catalogue workspace", rowClassName: "sm:col-span-2" }, gateway.workspace ?? NOT_OBSERVED_VALUE)
         ),

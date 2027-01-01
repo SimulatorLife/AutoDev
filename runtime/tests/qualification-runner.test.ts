@@ -318,13 +318,13 @@ test("retained pending goal observations block settled-evidence qualification", 
     assert.equal(observe("pending-validation", "pending"), true);
     const pending = await qualify();
     assert.equal(pending.status, "blocked");
-    assert.match(pending.checks[0]?.detail ?? "", /0 outstanding observation\(s\), 1 pending/u);
+    assert.match(pending.checks[0]?.detail ?? "", /0 failed or interrupted, 1 unfinished/u);
     const record = store.listOperatorGoals()[0]!;
     store.applyOperatorAction({ recordKey: record.recordKey, expectedRevision: record.revision, action: "cancel" });
     const historical = await qualify();
     assert.equal(historical.status, "blocked");
-    assert.match(historical.checks[0]?.detail ?? "", /cancelled: 1 goal\(s\), 0 outstanding, 1 pending/u);
-    assert.match(historical.checks[0]?.detail ?? "", /not current continuation delivery/u);
+    assert.match(historical.checks[0]?.detail ?? "", /cancelled: 1 goal\(s\), 0 failed check\(s\), 1 unfinished/u);
+    assert.match(historical.checks[0]?.detail ?? "", /not whether a goal is continuing now/u);
 });
 
 test("retained large outstanding goal evidence remains complete and journal-readable", async () => {
@@ -341,9 +341,9 @@ test("retained large outstanding goal evidence remains complete and journal-read
     assert.equal(recorded.status, "recorded");
     if (recorded.status !== "recorded") throw new Error("Missing readable journal");
     assert.deepEqual(recorded.run, outstanding);
-    assert.match(outstanding.checks[0]?.detail ?? "", /40 outstanding observation\(s\), 1 pending/u);
-    assert.match(outstanding.checks[0]?.detail ?? "", /open: 1 goal\(s\), 40 outstanding, 1 pending/u);
-    assert.match(outstanding.checks[0]?.detail ?? "", /not current continuation delivery/u);
+    assert.match(outstanding.checks[0]?.detail ?? "", /40 failed or interrupted, 1 unfinished/u);
+    assert.match(outstanding.checks[0]?.detail ?? "", /open: 1 goal\(s\), 40 failed check\(s\), 1 unfinished/u);
+    assert.match(outstanding.checks[0]?.detail ?? "", /not whether a goal is continuing now/u);
 });
 
 test("an installed release the Router does not serve fails qualification", () => {

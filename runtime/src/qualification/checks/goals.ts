@@ -32,9 +32,9 @@ export const goalChecks: readonly QualificationCheck[] = [
                 outstanding += failedChecks;
                 pending += pendingChecks;
                 clearBlocked += blockedCount;
-                return `${status}: ${String(matching.length)} goal(s), ${String(failedChecks)} outstanding, ${String(pendingChecks)} pending, ${String(blockedCount)} clear-blocked`;
+                return `${status}: ${String(matching.length)} goal(s), ${String(failedChecks)} failed check(s), ${String(pendingChecks)} unfinished, ${String(blockedCount)} that cannot be cleared`;
             });
-            const detail = `Retained goals: ${String(goals.length)} total, ${String(outstanding)} outstanding observation(s), ${String(pending)} pending, ${String(clearBlocked)} clear-blocked. ${byStatus.join("; ")}. This describes retained evidence, not current continuation delivery.`;
+            const detail = `Saved goals: ${String(goals.length)}. Their checks: ${String(outstanding)} failed or interrupted, ${String(pending)} unfinished. Goals that cannot be cleared: ${String(clearBlocked)}. ${byStatus.join("; ")}. This describes saved results, not whether a goal is continuing now.`;
             const inspect = "Inspect exact goal records with get-chatgpt-goal-status; do not clear or replay uncertain work.";
             if (outstanding > 0) {
                 return failed(detail, inspect);

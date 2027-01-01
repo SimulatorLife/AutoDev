@@ -634,7 +634,7 @@ test("qualification distinguishes all recorded verdicts, stale generations and m
     assert.match(current, /Partial qualification. Areas not selected:/u);
     const stale = render({ ...EMPTY_QUALIFICATION, generation: "gen-2", stale: true, run });
     assert.match(stale, /data-qualification-current="false"/u);
-    assert.match(stale, /current installation is not qualified/u);
+    assert.match(stale, /This report does not cover the installed version/u);
     assert.match(render({ ...EMPTY_QUALIFICATION, run: { ...run, completedAt: null } }), /Incomplete run/u);
     assert.match(render(EMPTY_QUALIFICATION), /No qualification run recorded/u);
     const unavailable = renderToStaticMarkup(

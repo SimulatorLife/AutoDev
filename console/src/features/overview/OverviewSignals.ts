@@ -266,7 +266,7 @@ function qualificationBody(data: ControlApiQualificationResponse): React.JSX.Ele
         h(
             "p",
             { className: isCurrent ? MUTED_META_CLASS : WARNING_CLASS, "data-qualification-current": isCurrent },
-            isCurrent ? "Current installed generation" : "Historical evidence — current installation is not qualified by this report."
+            isCurrent ? "This report covers the installed version." : "This report does not cover the installed version."
         ),
         h("p", { className: "flex flex-wrap items-center gap-2 text-sm", "data-qualification-verdict": verdict }, "Verdict", verdictBadge(verdict)),
         run.completedAt === null ? h("p", { className: WARNING_CLASS }, "Incomplete run.") : null,
