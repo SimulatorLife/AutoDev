@@ -23,6 +23,7 @@ import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { DetailValue } from "../../components/panels/DetailGrid.ts";
 import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
+import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { ACTION_LINK_CLASS, MONO_META_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS, SECTION_LABEL_CLASS } from "../../components/ui/text-classes.ts";
 import { durationLabel } from "./playtesting-episode-presentation.ts";
 
@@ -51,6 +52,15 @@ function fact(label: string, value: React.ReactNode): React.JSX.Element {
         dataAttributes: { "data-launch-fact": label },
         children: value
     });
+}
+
+function launchTiming(startedAt: string, label: string, durationMs: number): React.JSX.Element {
+    return React.createElement(
+        React.Fragment,
+        null,
+        React.createElement(InstantDisplay, { value: startedAt, label }),
+        ` · ${durationLabel(durationMs)}`
+    );
 }
 
 function candidateLabel(candidate: PlaytestLaunchCandidate): string {
@@ -168,7 +178,12 @@ function attemptItem(attempt: PlaytestLaunchAttempt, episode: PlaytestEpisode, w
             { className: "text-sm text-fg" },
             `Attempt ${String(attempt.ordinal)}: ${candidateLabel(attempt.considered.candidate)}`
         ),
-        React.createElement("p", { className: MUTED_META_CLASS }, `${manager} · started ${attempt.startedAt} · ${durationLabel(attempt.durationMs)}`),
+        React.createElement(
+            "p",
+            { className: MUTED_META_CLASS },
+            `${manager} · started `,
+            launchTiming(attempt.startedAt, "Attempt started", attempt.durationMs)
+        ),
         stepsTable(attempt, episode, workspaceId),
         React.createElement(
             "p",
@@ -203,7 +218,7 @@ function receiptBody(receipt: PlaytestLaunchReceipt, episode: PlaytestEpisode, w
         fact("Result", React.createElement("span", { "data-launch-result": receipt.result }, RESULT_LABELS[receipt.result])),
         fact("Snapshot", snapshotText(receipt)),
         fact("Attempts", `${String(receipt.attempts.length)} of ${String(receipt.attemptLimit)} allowed`),
-        fact("Launch time", `${receipt.startedAt} · ${durationLabel(receipt.durationMs)}`),
+        fact("Launch time", launchTiming(receipt.startedAt, "Launch started", receipt.durationMs)),
         fact("Listen constraint", listenConstraintText(receipt))
     );
     const candidates =

@@ -45,6 +45,19 @@ test("the launch receipt shows the snapshot, candidates, steps, readiness, liste
     assert.match(html, /data-launch-receipt-live="false"/u);
 });
 
+test("the receipt and every attempt render exact launch times through the shared instant display", () => {
+    const receipt = {
+        ...readyLaunchReceipt,
+        startedAt: "2026-12-26T10:00:00.000Z",
+        attempts: readyLaunchReceipt.attempts.map((attempt) => ({ ...attempt, startedAt: "2026-12-26T10:00:01.000Z" }))
+    };
+    const html = render(episode({ launchSource: { kind: "commit" }, status: "completed", launchReceipt: receipt }));
+    assert.match(html, /<time dateTime="2026-12-26T10:00:00\.000Z">2026-12-26 10:00:00 UTC<\/time>/u);
+    assert.match(html, /<time dateTime="2026-12-26T10:00:01\.000Z">2026-12-26 10:00:01 UTC<\/time>/u);
+    assert.match(html, /data-launch-fact="Launch time"/u);
+    assert.match(html, /5,200 ms/u);
+});
+
 test("a working-tree receipt is never shown as a clean commit", () => {
     const receipt = { ...readyLaunchReceipt, snapshot: { ...readyLaunchReceipt.snapshot, source: "working-tree" as const, dirty: true } };
     const html = render(episode({ launchSource: { kind: "working-tree" }, status: "completed", launchReceipt: receipt }));

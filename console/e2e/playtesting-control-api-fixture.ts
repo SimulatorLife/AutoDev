@@ -4941,7 +4941,25 @@ const server = createServer(async (request: IncomingMessage, response: ServerRes
         });
         sendOperationSuccess(response, "get-providers", {
             schema: "autodev-control-providers-v5",
-            quotaAxi: null,
+            quotaAxi: {
+                generatedAt: FIXTURE_TIMESTAMP,
+                schemaVersion: 5,
+                providers: [
+                    {
+                        provider: "codex",
+                        windows: [
+                            { id: "five_hour", label: "5-hour", kind: "session", percentUsed: 25, resetsAt: "2026-10-10T05:00:00.000Z" },
+                            { id: "seven_day", label: "7-day", kind: "weekly", percentUsed: 60, resetsAt: "2026-10-17T00:00:00.000Z" }
+                        ],
+                        state: { status: "fresh", stale: false }
+                    },
+                    {
+                        provider: "copilot",
+                        windows: [{ id: "monthly", label: "monthly", kind: "monthly", percentUsed: 5, resetText: "Resets tomorrow" }],
+                        state: { status: "fresh", stale: false }
+                    }
+                ]
+            },
             orchestratorTier: "orchestrator",
             tiers: [
                 { tier: "default", groups: [["claude"], ["codex"]] },

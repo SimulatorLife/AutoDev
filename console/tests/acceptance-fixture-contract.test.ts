@@ -20,6 +20,7 @@ import {
     fetchPlaytestingActiveRuns,
     fetchPlaytestingAnalystRuns,
     fetchPlaytestingCapabilities,
+    fetchProviders,
     fetchWorkspacePlaytestingGrant,
     fetchWorkspaces,
     lookupPlaytestingRequest,
@@ -58,6 +59,20 @@ test("the browser acceptance fixture serves the actual Console operation client"
         AUTODEV_OPENLIT_USAGE_TOKEN: "acceptance-contract-fixture-token"
     });
     const config = { baseUrl, serviceToken: "acceptance-contract-fixture-token" };
+
+    // The actual client must accept populated quota receipts before browser
+    // acceptance can establish the shared toggle behavior.
+    const providers = await fetchProviders(config);
+    assert.equal(providers.kind, "ok", JSON.stringify(providers));
+    const quota = providers.data.quotaAxi;
+    assert.ok(quota);
+    assert.deepEqual(
+        quota.providers.find((provider) => provider.provider === "codex")?.windows.map((window) => window.resetsAt),
+        ["2026-10-10T05:00:00.000Z", "2026-10-17T00:00:00.000Z"]
+    );
+    const approximate = quota.providers.find((provider) => provider.provider === "copilot")?.windows[0];
+    assert.equal(approximate?.resetText, "Resets tomorrow");
+    assert.equal(approximate?.resetsAt, undefined);
 
     const workspaces = await fetchWorkspaces(config);
     assert.equal(workspaces.kind, "ok", JSON.stringify(workspaces));

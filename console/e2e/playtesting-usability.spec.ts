@@ -1077,6 +1077,21 @@ test("Play, Watch, debrief, analyst hypotheses, reproduction, finding and issue 
     await expect(receipt).toBeVisible();
     await expect(receipt.locator('[data-launch-result="ready"]')).toBeVisible();
 
+    // Both actual recorded start times must hydrate into independently operable instant toggles.
+    const launchTime = receipt.locator('[data-launch-fact="Launch time"] [data-inline-display-toggle="instant"]');
+    const attemptTime = receipt.locator('[data-launch-attempt] [data-inline-display-toggle="instant"]').first();
+    await expect(launchTime).toHaveAttribute("data-representation", "relative");
+    await expect(attemptTime).toHaveAttribute("data-representation", "relative");
+    await launchTime.click();
+    await expect(launchTime).toHaveAttribute("data-representation", "local");
+    await expect(attemptTime).toHaveAttribute("data-representation", "relative");
+    await attemptTime.focus();
+    await page.keyboard.press("Enter");
+    await expect(attemptTime).toHaveAttribute("data-representation", "local");
+    await page.keyboard.press("Space");
+    await expect(attemptTime).toHaveAttribute("data-representation", "relative");
+    await expect(launchTime).toHaveAttribute("data-representation", "local");
+
     // The play finishes; session detail shows the debrief and the page error.
     await setEvidenceLoop(request, "complete");
     const activeRuns = await request.post(`${FIXTURE_BASE_URL}/control/operations/playtesting/activeRuns`, {
