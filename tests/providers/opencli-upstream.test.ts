@@ -61,6 +61,8 @@ async function chatgptAdapter(): Promise<{
         submittedText: unknown
     ) => { storedLength: number; submittedLength: number; storedOffset: number; submittedOffset: number } | null;
     stripChatGPTAppReference: (text: unknown) => string;
+    openChatGPTConversation: (page: unknown, value: string) => Promise<string>;
+    waitForChatGPTComposer: (page: unknown, timeoutSeconds?: number, expectedRoute?: string | null) => Promise<boolean>;
 } | null> {
     let entry: string;
     try {
@@ -84,6 +86,8 @@ async function chatgptAdapter(): Promise<{
             submittedText: unknown
         ) => { storedLength: number; submittedLength: number; storedOffset: number; submittedOffset: number } | null;
         stripChatGPTAppReference: (text: unknown) => string;
+        openChatGPTConversation: (page: unknown, value: string) => Promise<string>;
+        waitForChatGPTComposer: (page: unknown, timeoutSeconds?: number, expectedRoute?: string | null) => Promise<boolean>;
     };
 }
 
@@ -331,6 +335,145 @@ test("the model and the app are chosen on a page the browser keeps hidden, witho
     }
 });
 
+test("ChatGPT composer readiness unwraps and validates evaluate results", async () => {
+    const adapter = await chatgptAdapter();
+    assert.ok(adapter, "the patched OpenCLI adapter is installed");
+    const pageFor = (result: unknown) => ({
+        evaluate: async (): Promise<unknown> => result,
+        wait: async (): Promise<void> => {}
+    });
+    const route = "/c/12345678-1234-1234-1234-123456789012";
+
+    assert.equal(await adapter.waitForChatGPTComposer(pageFor(true), 1, route), true, "raw booleans are supported");
+    assert.equal(
+        await adapter.waitForChatGPTComposer(pageFor({ session: "fixture", data: true }), 1, route),
+        true,
+        "Browser Bridge evaluate envelopes are unwrapped"
+    );
+    await assert.rejects(
+        adapter.waitForChatGPTComposer(pageFor({ session: "fixture", data: "true" }), 1, route),
+        /ChatGPT composer readiness returned malformed extraction payload/u
+    );
+});
+
+test(
+    "ChatGPT continuation readiness uses the canonical unique visible composer",
+    { skip: existsSync(chromium.executablePath()) ? false : "playwright-core Chromium executable is unavailable" },
+    async () => {
+        const adapter = await chatgptAdapter();
+        assert.ok(adapter, "the patched OpenCLI adapter is installed");
+        const browser = await headlessChromium();
+        assert.ok(browser, "Chromium executable exists and launches");
+        try {
+            const page = await browser.newPage();
+            const id = "12345678-1234-1234-1234-123456789012";
+            const url = `https://chatgpt.com/c/${id}`;
+            const alternateComposer = `<!doctype html><html><body>
+          <div aria-label="Chat with ChatGPT" contenteditable="true" role="textbox" style="width:320px;height:24px"></div>
+          <button data-testid="send-button" type="button">Send</button>
+          <script>window.submissions = 0; document.querySelector('[data-testid="send-button"]').addEventListener('click', () => window.submissions++);</script>
+        </body></html>`;
+            await page.route("https://chatgpt.com/**", (route) => route.fulfill({ contentType: "text/html", body: alternateComposer }));
+
+            const adapterPage = {
+                evaluate: (script: string): Promise<unknown> => page.evaluate(script),
+                async goto(target: string): Promise<void> {
+                    assert.equal(target, url);
+                    await page.goto(target);
+                },
+                wait: (options: { time?: number }): Promise<void> => page.waitForTimeout((options.time ?? 0) * 1000)
+            };
+
+            assert.equal(await adapter.openChatGPTConversation(adapterPage, id), id);
+            assert.equal(await adapter.waitForChatGPTComposer(adapterPage, 1, `/c/${id}`), true);
+
+            await page.route("https://chatgpt.com/**", (route) =>
+                route.fulfill({
+                    contentType: "text/html",
+                    body: `<div aria-label="Chat with ChatGPT" contenteditable="true" role="textbox" hidden></div>`
+                })
+            );
+            await page.goto(url);
+            assert.equal(await adapter.waitForChatGPTComposer(adapterPage, 0.1, `/c/${id}`), false);
+
+            await page.route("https://chatgpt.com/**", (route) =>
+                route.fulfill({
+                    contentType: "text/html",
+                    body: `<div aria-label="Chat with ChatGPT" contenteditable="true" role="textbox"></div>
+                   <div aria-label="Chat with ChatGPT" contenteditable="true" role="textbox"></div>`
+                })
+            );
+            await page.goto(url);
+            assert.equal(await adapter.waitForChatGPTComposer(adapterPage, 0.1, `/c/${id}`), false);
+
+            await page.route("https://chatgpt.com/**", (route) =>
+                route.fulfill({
+                    contentType: "text/html",
+                    body: `<a href="/auth/login">Log in</a><main></main>`
+                })
+            );
+            await page.goto(url);
+            await assert.rejects(adapter.openChatGPTConversation(adapterPage, id), (error: unknown) => {
+                assert.ok(error instanceof Error);
+                assert.equal((error as Error & { code?: string }).code, "AUTH_REQUIRED");
+                return true;
+            });
+
+            await page.route("https://chatgpt.com/**", (route) =>
+                route.fulfill({
+                    contentType: "text/html",
+                    body: alternateComposer
+                })
+            );
+            await page.goto("https://chatgpt.com/");
+            let gotoCount = 0;
+            const currentRoutePage = {
+                evaluate: (script: string): Promise<unknown> => page.evaluate(script),
+                goto: async (): Promise<void> => {
+                    gotoCount += 1;
+                },
+                wait: (options: { time?: number }): Promise<void> => page.waitForTimeout((options.time ?? 0) * 1000)
+            };
+            await page.evaluate(`history.replaceState({}, "", "/c/${id}")`);
+            assert.equal(await adapter.openChatGPTConversation(currentRoutePage, id), id);
+            assert.equal(gotoCount, 0, "an already verified continuation route is not navigated again");
+
+            await page.route("https://chatgpt.com/**", (route) =>
+                route.fulfill({
+                    contentType: "text/html",
+                    body: `<!doctype html><html><body><div aria-label="Chat with ChatGPT" contenteditable="true" role="textbox" style="width:320px;height:24px"></div><button data-testid="send-button" type="button">Send</button><script>window.submissions = 0; document.querySelector('[data-testid="send-button"]').addEventListener('click', () => window.submissions++); history.replaceState({}, "", "/c/87654321-4321-4321-4321-210987654321");</script></body></html>`
+                })
+            );
+            await page.goto(url);
+            assert.equal(await adapter.waitForChatGPTComposer(adapterPage, 1, `/c/${id}`), false, "a composer on another conversation is not ready");
+            await assert.rejects(adapter.openChatGPTConversation(adapterPage, id), /visible, unique composer/u);
+            assert.equal(await page.evaluate("window.submissions"), 0, "continuation readiness refusal does not submit");
+
+            await page.route("https://evil.example/**", (route) =>
+                route.fulfill({
+                    contentType: "text/html",
+                    body: alternateComposer
+                })
+            );
+            await page.goto(`https://evil.example/c/${id}`);
+            assert.equal(await adapter.waitForChatGPTComposer(adapterPage, 1, `/c/${id}`), false, "a composer on an untrusted origin is not ready");
+            assert.equal(await page.evaluate("window.submissions"), 0, "untrusted-origin readiness refusal does not submit");
+
+            await page.route("https://chatgpt.com/**", (route) =>
+                route.fulfill({
+                    contentType: "text/html",
+                    body: `<!doctype html><html><body><script>setTimeout(() => { const composer = document.createElement('div'); composer.setAttribute('aria-label', 'Chat with ChatGPT'); composer.setAttribute('contenteditable', 'true'); composer.setAttribute('role', 'textbox'); composer.style.cssText = 'width:320px;height:24px'; document.body.append(composer); }, 100);</script></body></html>`
+                })
+            );
+            await page.goto("https://chatgpt.com/");
+            assert.equal(await adapter.openChatGPTConversation(adapterPage, id), id, "a delayed supported composer becomes ready");
+            assert.equal(await page.locator('[aria-label="Chat with ChatGPT"]').count(), 1);
+        } finally {
+            await browser.close();
+        }
+    }
+);
+
 test("the installed ChatGPT ask contract exports the shared turn stability interval", async () => {
     const adapter = (await import(pathToFileURL(require.resolve("@jackwener/opencli/chatgpt")).href)) as {
         CHATGPT_STABLE_SECONDS: number;
@@ -338,29 +481,32 @@ test("the installed ChatGPT ask contract exports the shared turn stability inter
     assert.equal(adapter.CHATGPT_STABLE_SECONDS, 6);
 });
 
-test("the installed ChatGPT ask handler selects its requested model and app in the pinned conversation before a single submission", async () => {
-    const browser = await headlessChromium();
-    if (browser === null) return;
-    try {
-        const packageEntry = require.resolve("@jackwener/opencli");
-        const askModule = resolve(dirname(packageEntry), "..", "..", "clis", "chatgpt", "ask.js");
-        const { askCommand } = (await import(pathToFileURL(askModule).href)) as {
-            askCommand: { func(page: unknown, arguments_: Record<string, unknown>): Promise<unknown> };
-        };
-        const page = await browser.newPage();
-        const id = "12345678-1234-1234-1234-123456789012";
-        const url = "https://chatgpt.com/c/" + id;
-        const fixture = HIDDEN_CHATGPT_COMPOSER.replace(
-            'id="prompt-textarea" contenteditable="true"',
-            'id="prompt-textarea" style="min-height:24px" contenteditable="true"'
-        )
-            .replace(
-                "</form>",
-                '<button data-testid="send-button" type="button">Send</button><button type="button" id="lookalike">AutoDev</button></form>'
+test(
+    "the installed ChatGPT ask handler selects its requested model and app in the pinned conversation before a single submission",
+    { skip: existsSync(chromium.executablePath()) ? false : "playwright-core Chromium executable is unavailable" },
+    async () => {
+        const browser = await headlessChromium();
+        assert.ok(browser, "Chromium executable exists and launches");
+        try {
+            const packageEntry = require.resolve("@jackwener/opencli");
+            const askModule = resolve(dirname(packageEntry), "..", "..", "clis", "chatgpt", "ask.js");
+            const { askCommand } = (await import(pathToFileURL(askModule).href)) as {
+                askCommand: { func(page: unknown, arguments_: Record<string, unknown>): Promise<unknown> };
+            };
+            const page = await browser.newPage();
+            const id = "12345678-1234-1234-1234-123456789012";
+            const url = "https://chatgpt.com/c/" + id;
+            const fixture = HIDDEN_CHATGPT_COMPOSER.replace(
+                'id="prompt-textarea" contenteditable="true"',
+                'id="prompt-textarea" style="min-height:24px" contenteditable="true"'
             )
-            .replace(
-                "</script>",
-                `document.querySelector('[data-testid="send-button"]').addEventListener("click", () => {
+                .replace(
+                    "</form>",
+                    '<button data-testid="send-button" type="button">Send</button><button type="button" id="lookalike">AutoDev</button></form>'
+                )
+                .replace(
+                    "</script>",
+                    `document.querySelector('[data-testid="send-button"]').addEventListener("click", () => {
                 const composer = document.getElementById("prompt-textarea");
                 const message = document.createElement("div");
                 message.setAttribute("data-message-author-role", "user");
@@ -376,75 +522,79 @@ test("the installed ChatGPT ask handler selects its requested model and app in t
                 document.body.append(message);
                 composer.replaceChildren();
             });</script>`
+                );
+            await page.route("https://chatgpt.com/**", (route) => route.fulfill({ contentType: "text/html", body: fixture }));
+            const adapterPage = {
+                evaluate: (script: string): Promise<unknown> => page.evaluate(script),
+                goto: async (target: string): Promise<void> => {
+                    assert.equal(target, url, "an existing conversation must not be replaced by a fresh chat");
+                    await page.goto(target);
+                },
+                wait: () => page.waitForTimeout(50),
+                sleep: () => page.waitForTimeout(50)
+            };
+            const arguments_ = { prompt: "synthetic test prompt", conversation: id, model: "balanced", app: "AutoDev", wait: false, timeout: 1 };
+            const result = await askCommand.func(adapterPage, arguments_);
+            assert.deepEqual(result, [{ conversationId: id, conversationUrl: url, tool: "", app: "AutoDev", response: "" }]);
+            assert.equal(await page.getAttribute("#effort", "data-selected-reasoning-effort"), "medium");
+            const submitted = page.locator('[data-message-id="new-prompt"]');
+            assert.equal(await submitted.count(), 1);
+            assert.equal(await submitted.getAttribute("data-app-at-submit"), "autodev");
+            assert.equal(await submitted.getAttribute("data-effort-at-submit"), "medium");
+
+            const disabled = fixture.replace('data-selected-reasoning-effort="high"', 'data-selected-reasoning-effort="high" data-disabled');
+            await page.route("https://chatgpt.com/**", (route) => route.fulfill({ contentType: "text/html", body: disabled }));
+            await page.goto(url);
+            await assert.rejects(askCommand.func(adapterPage, arguments_), (error: unknown) => {
+                assert.ok(error instanceof Error);
+                assert.equal((error as Error & { code?: string }).code, "PRE_SUBMIT_MODEL_UNAVAILABLE");
+                return true;
+            });
+            assert.equal(await page.locator('[data-message-id="new-prompt"]').count(), 0);
+            assert.equal(await page.locator("#prompt-textarea").textContent(), "");
+
+            await page.route("https://chatgpt.com/**", (route) =>
+                route.fulfill({
+                    contentType: "text/html",
+                    body: fixture.replace(
+                        'id="app" type="button" data-list-navigation-item>AutoDev',
+                        'id="app" type="button" data-list-navigation-item>Other'
+                    )
+                })
             );
-        await page.route("https://chatgpt.com/**", (route) => route.fulfill({ contentType: "text/html", body: fixture }));
-        const adapterPage = {
-            evaluate: (script: string): Promise<unknown> => page.evaluate(script),
-            goto: async (target: string): Promise<void> => {
-                assert.equal(target, url, "an existing conversation must not be replaced by a fresh chat");
-                await page.goto(target);
-            },
-            wait: () => page.waitForTimeout(50),
-            sleep: () => page.waitForTimeout(50)
-        };
-        const arguments_ = { prompt: "synthetic test prompt", conversation: id, model: "balanced", app: "AutoDev", wait: false, timeout: 1 };
-        const result = await askCommand.func(adapterPage, arguments_);
-        assert.deepEqual(result, [{ conversationId: id, conversationUrl: url, tool: "", app: "AutoDev", response: "" }]);
-        assert.equal(await page.getAttribute("#effort", "data-selected-reasoning-effort"), "medium");
-        const submitted = page.locator('[data-message-id="new-prompt"]');
-        assert.equal(await submitted.count(), 1);
-        assert.equal(await submitted.getAttribute("data-app-at-submit"), "autodev");
-        assert.equal(await submitted.getAttribute("data-effort-at-submit"), "medium");
+            await page.goto(url);
+            await assert.rejects(askCommand.func(adapterPage, arguments_), (error: unknown) => {
+                assert.ok(error instanceof Error);
+                assert.equal((error as Error & { code?: string }).code, "PRE_SUBMIT_REJECTED");
+                return true;
+            });
+            assert.equal(await page.locator('[data-message-id="new-prompt"]').count(), 0);
+            assert.equal(await page.locator("#prompt-textarea").textContent(), "");
 
-        const disabled = fixture.replace('data-selected-reasoning-effort="high"', 'data-selected-reasoning-effort="high" data-disabled');
-        await page.route("https://chatgpt.com/**", (route) => route.fulfill({ contentType: "text/html", body: disabled }));
-        await assert.rejects(askCommand.func(adapterPage, arguments_), (error: unknown) => {
-            assert.ok(error instanceof Error);
-            assert.equal((error as Error & { code?: string }).code, "PRE_SUBMIT_MODEL_UNAVAILABLE");
-            return true;
-        });
-        assert.equal(await page.locator('[data-message-id="new-prompt"]').count(), 0);
-        assert.equal(await page.locator("#prompt-textarea").textContent(), "");
-
-        await page.route("https://chatgpt.com/**", (route) =>
-            route.fulfill({
-                contentType: "text/html",
-                body: fixture.replace(
-                    'id="app" type="button" data-list-navigation-item>AutoDev',
-                    'id="app" type="button" data-list-navigation-item>Other'
-                )
-            })
-        );
-        await assert.rejects(askCommand.func(adapterPage, arguments_), (error: unknown) => {
-            assert.ok(error instanceof Error);
-            assert.equal((error as Error & { code?: string }).code, "PRE_SUBMIT_REJECTED");
-            return true;
-        });
-        assert.equal(await page.locator('[data-message-id="new-prompt"]').count(), 0);
-        assert.equal(await page.locator("#prompt-textarea").textContent(), "");
-
-        await page.route("https://chatgpt.com/**", (route) =>
-            route.fulfill({
-                contentType: "text/html",
-                body: fixture.replace('data-reasoning-slider="true" tabindex="0"', 'data-reasoning-slider="true"')
-            })
-        );
-        await assert.rejects(askCommand.func(adapterPage, arguments_), (error: unknown) => {
-            assert.ok(error instanceof Error);
-            assert.equal((error as Error & { code?: string }).code, "PRE_SUBMIT_REJECTED");
-            // The refusal names the control's state and nothing of the page or the prompt.
-            assert.equal(
-                error.message,
-                "Could not focus the ChatGPT reasoning slider (slider row did not take focus; row tabindex none, slider tabindex none, slider visible)."
+            await page.route("https://chatgpt.com/**", (route) =>
+                route.fulfill({
+                    contentType: "text/html",
+                    body: fixture.replace('data-reasoning-slider="true" tabindex="0"', 'data-reasoning-slider="true"')
+                })
             );
-            return true;
-        });
-        assert.equal(await page.locator('[data-message-id="new-prompt"]').count(), 0);
-        assert.equal(await page.locator("#prompt-textarea").textContent(), "");
-    } finally {
-        await browser.close();
+            await page.goto(url);
+            await assert.rejects(askCommand.func(adapterPage, arguments_), (error: unknown) => {
+                assert.ok(error instanceof Error);
+                assert.equal((error as Error & { code?: string }).code, "PRE_SUBMIT_REJECTED");
+                // The refusal names the control's state and nothing of the page or the prompt.
+                assert.equal(
+                    error.message,
+                    "Could not focus the ChatGPT reasoning slider (slider row did not take focus; row tabindex none, slider tabindex none, slider visible)."
+                );
+                return true;
+            });
+            assert.equal(await page.locator('[data-message-id="new-prompt"]').count(), 0);
+            assert.equal(await page.locator("#prompt-textarea").textContent(), "");
+        } finally {
+            await browser.close();
+        }
     }
-});
+);
 
 /**
 A new ChatGPT chat as the adapter observes it: a submission moves the page to

@@ -98,7 +98,7 @@ diff --git a/src/client/src/lib/platform/connectors/datasource/clickhouse/counte
 new file mode 100644
 --- /dev/null
 +++ b/src/client/src/lib/platform/connectors/datasource/clickhouse/counter-delta-buckets.ts
-@@ -0,0 +1,234 @@
+@@ -0,0 +1,228 @@
 +import { OTEL_METRICS_SUM_TABLE_NAME } from "@/lib/platform/common";
 +import { queryConnectorMetrics } from "./direct-read";
 +import { buildCounterDeltaQuery } from "./counter-deltas";
@@ -200,7 +200,7 @@ new file mode 100644
 +	const sql = [
 +		"WITH matching_points AS (",
 +		"\tSELECT MetricName, ServiceName, Attributes, ResourceAttributes, ScopeName,",
-+		"\t\tScopeVersion, ScopeAttributes, StartTimeUnix, TimeUnix, Value,",
++		"\t\tScopeVersion, ScopeAttributes, StartTimeUnix, TimeUnix, Value AS reportedValue,",
 +		"\t\ttoJSONString(Attributes) AS attributes_key,",
 +		"\t\ttoJSONString(ResourceAttributes) AS resource_attributes_key,",
 +		"\t\ttoJSONString(ScopeAttributes) AS scope_attributes_key",
@@ -210,22 +210,16 @@ new file mode 100644
 +		"\tSELECT MetricName, ServiceName, attributes_key, resource_attributes_key,",
 +		"\t\tScopeName, ScopeVersion, scope_attributes_key, StartTimeUnix, TimeUnix,",
 +		"\t\tany(Attributes) AS Attributes, any(ResourceAttributes) AS ResourceAttributes,",
-+		"\t\tany(ScopeAttributes) AS ScopeAttributes, any(Value) AS Value,",
-+		"\t\ttoUInt8(min(Value) != max(Value)) AS pointConflict",
++		"\t\tany(ScopeAttributes) AS ScopeAttributes, any(reportedValue) AS Value,",
++		"\t\ttoUInt8(min(reportedValue) != max(reportedValue)) AS pointConflict",
 +		"\tFROM matching_points",
 +		"\tGROUP BY MetricName, ServiceName, attributes_key, resource_attributes_key,",
 +		"\t\tScopeName, ScopeVersion, scope_attributes_key, StartTimeUnix, TimeUnix",
 +		"), baseline_points AS (",
-+		"\tSELECT MetricName, ServiceName, attributes_key, resource_attributes_key,",
-+		"\t\tScopeName, ScopeVersion, scope_attributes_key, StartTimeUnix,",
-+		"\t\tmax(TimeUnix) AS TimeUnix, argMax(Attributes, TimeUnix) AS Attributes,",
-+		"\t\targMax(ResourceAttributes, TimeUnix) AS ResourceAttributes,",
-+		"\t\targMax(ScopeAttributes, TimeUnix) AS ScopeAttributes,",
-+		"\t\targMax(Value, TimeUnix) AS Value,",
-+		"\t\targMax(pointConflict, TimeUnix) AS pointConflict",
-+		"\tFROM sample_points",
++		"\tSELECT * FROM sample_points",
 +		"\tWHERE TimeUnix < " + start,
-+		"\tGROUP BY MetricName, ServiceName, attributes_key, resource_attributes_key,",
++		"\tORDER BY TimeUnix DESC",
++		"\tLIMIT 1 BY MetricName, ServiceName, attributes_key, resource_attributes_key,",
 +		"\t\tScopeName, ScopeVersion, scope_attributes_key, StartTimeUnix",
 +		"), series_points AS (",
 +		"\tSELECT * FROM sample_points WHERE TimeUnix >= " + start,
@@ -703,7 +697,7 @@ diff --git a/src/client/src/__tests__/lib/platform/datasource/clickhouse-counter
 new file mode 100644
 --- /dev/null
 +++ b/src/client/src/__tests__/lib/platform/datasource/clickhouse-counter-delta-buckets.test.ts
-@@ -0,0 +1,123 @@
+@@ -0,0 +1,125 @@
 +const mockQueryConnectorMetrics = jest.fn();
 +
 +jest.mock("@/lib/platform/common", () => ({
@@ -788,6 +782,8 @@ new file mode 100644
 +		expect(prepared.sql).toContain("lagInFrame(Value");
 +		expect(prepared.sql).toContain("LIMIT 10001 BY bucketIndex");
 +		expect(prepared.sql).not.toContain("avg(");
++		// ClickHouse refuses an aggregate that reads another aggregate's alias.
++		expect(prepared.sql).not.toMatch(/\((Value|TimeUnix)(?:, TimeUnix)?\) AS \1\b/u);
 +		expect(prepared.sql).not.toContain("repo-a' OR 1=1 --");
 +		expect(prepared.params.dimension_0_values).toEqual([
 +			"repo-a' OR 1=1 --",

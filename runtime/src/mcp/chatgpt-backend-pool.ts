@@ -50,7 +50,13 @@ import {
     TaskSchema,
     TaskStatusNotificationSchema
 } from "@modelcontextprotocol/sdk/types.js";
-import { compareStrings, isRecord, type NativeTaskCounts, safeAutoDevelopmentSessionId } from "@simulatorlife/autodev-core";
+import {
+    CHATGPT_OBSERVED_PROVIDER,
+    compareStrings,
+    isRecord,
+    type NativeTaskCounts,
+    safeAutoDevelopmentSessionId
+} from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
 import { didSettleWithin } from "../shared/bounded-wait.ts";
@@ -4946,7 +4952,8 @@ The session, provider and model a call proves it comes from.
 
 A Runtime session's grant names its session. A host's own launcher (the Codex
 app shares one across its threads) does not, and Codex names the session on
-each call; only Codex sends that metadata, so the caller is then Codex.
+each call; only Codex sends that metadata, so the caller is then Codex. An
+external call is ChatGPT's, and names its conversation apart from this.
 */
 function callerIdentity(
     isExternal: boolean,
@@ -4954,7 +4961,7 @@ function callerIdentity(
     attributed: { readonly provider?: string | undefined; readonly model?: string | undefined } | null,
     meta: JsonRecord
 ): Pick<McpToolCallCorrelation, "sessionId" | "provider" | "model"> {
-    if (isExternal) return { sessionId: null };
+    if (isExternal) return { sessionId: null, provider: CHATGPT_OBSERVED_PROVIDER };
     const codexSession = runtimeSession ? null : safeAutoDevelopmentSessionId(codexTurnSessionId(meta));
     const provider = attributed?.provider ?? (codexSession ? "codex" : null);
     return {

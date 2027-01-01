@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { CreateTaskResultSchema, LATEST_PROTOCOL_VERSION, TaskSchema } from "@modelcontextprotocol/sdk/types.js";
-import type { ChangeAttributionLedgerRecord } from "@simulatorlife/autodev-core";
+import { type ChangeAttributionLedgerRecord, CHATGPT_OBSERVED_PROVIDER, commitActor } from "@simulatorlife/autodev-core";
 
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import {
@@ -254,6 +254,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
                         role: "coder",
                         server: "commands",
                         tools: ["git_commit"]
+                    },
+                    "orchestrator.commands": {
+                        kind: "external-admitted",
+                        role: "orchestrator",
+                        server: "commands",
+                        tools: ["git_commit"]
                     }
                 }
             },
@@ -266,6 +272,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
                     secret: ADMISSION_SECRET,
                     catalogueWorkspace: workspace,
                     workspaceKey: (targetWorkspace) => path.basename(targetWorkspace),
+                    resolveExternal: (_conversation, role) => ({ workspace, session: "sess-chatgpt", role, expiresAt: Date.now() + 60_000 }),
                     provision: (server, _role, targetWorkspace) => ({
                         server,
                         command: process.execPath,
@@ -550,6 +557,34 @@ test("async task-backed git_commit captures authenticated object-proven commit o
         );
         assert.equal(resultReply.body.error, undefined);
         assert.equal(readLedgerRecords(f.codexHome).length, 1);
+    } finally {
+        await f.close();
+    }
+});
+
+test("a commit made from ChatGPT is recorded under ChatGPT's provider", async () => {
+    const f = await createAsyncAttributionFixture();
+    try {
+        const route = "orchestrator.commands";
+        const session = await f.open(route);
+        const _meta = { "openai/session": "conversation-1" };
+        writeFileSync(path.join(f.workspace, "feature.ts"), "export const value = 1;\n");
+        git(f.workspace, "add", "feature.ts");
+        const created = await f.rpc(
+            route,
+            session,
+            "tools/call",
+            { name: "git_commit", arguments: { message: "feat: hosted" }, task: {}, _meta },
+            301
+        );
+        const { taskId } = CreateTaskResultSchema.parse(created.body.result).task;
+        await f.rpc(route, session, "tasks/get", { taskId, _meta }, 302);
+
+        const [record] = readLedgerRecords(f.codexHome);
+        assert.ok(record?.kind === "git_commit");
+        assert.equal(record.clientSurface, "chatgpt");
+        assert.equal(record.provider, CHATGPT_OBSERVED_PROVIDER);
+        assert.equal(commitActor(record).provider, CHATGPT_OBSERVED_PROVIDER);
     } finally {
         await f.close();
     }
