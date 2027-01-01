@@ -32,7 +32,7 @@
       "skillsPath": "skills"
     },
     "@jackwener/opencli": {
-      "requestedVersion": "2.2.0",
+      "requestedVersion": "latest",
       "resolvedVersion": "2.2.0",
       "integrity": "sha512-Qn+Gu9x9fx7N80gduW6xQHgFESqtT07proEs3n+2SjUIVOwSV+Nh4yNcP9OKwUTsysPFVgoUMyuBNWMxsJLGmA==",
       "resolvedAt": "2027-01-01T00:47:09.799Z",

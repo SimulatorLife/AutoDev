@@ -91,7 +91,6 @@
     {
       "source": "@jackwener/opencli",
       "transport": "npm",
-      "ref": "2.2.0",
       "skills": [
         "opencli-autofix",
         "opencli-browser",
