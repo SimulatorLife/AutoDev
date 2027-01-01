@@ -14,7 +14,7 @@ reconfiguration, so clients that hold the header file keep working across
 regenerations.
 */
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import path from "node:path";
 
 import { type ListenerPort, resolveServicePort } from "@simulatorlife/autodev-core";
@@ -64,7 +64,7 @@ import { MCP_SERVER_XACPX } from "../shared/tool-names.ts";
 import type { XacpxDiscoveryProbe } from "../shared/xacpx-discovery.ts";
 import { httpHealthProbe } from "./health-probe.ts";
 import { doesLaunchAgentMatch, type LaunchAgentValues, renderLaunchAgent, resolveLaunchAgentValues } from "./macos/launchagent.ts";
-import { LaunchdClient, launchdJobPid } from "./macos/launchd.ts";
+import { captureLaunchAgent, failureDetail, LaunchdClient, launchdJobPid, restoreLaunchAgent, unrestoredServiceError } from "./macos/launchd.ts";
 import {
     type DiscoveredToolEntry,
     readCanonicalPolicyRaw,
@@ -609,15 +609,6 @@ export function isPortFree(port: number): boolean {
     return listeners.status === "observed" && listeners.value.length === 0;
 }
 
-/*
-The reason a stage failed, as short as the operator can act on.
-*/
-export function failureDetail(error: unknown): string {
-    const message = error instanceof Error ? error.message : String(error ?? "unknown error");
-    const trimmed = message.trim();
-    return trimmed.length > 4000 ? `${trimmed.slice(0, 4000)}...` : trimmed || "unknown error";
-}
-
 export function defaultMcpGatewayDependencies(): McpGatewayDependencies {
     return {
         platform: process.platform,
@@ -896,23 +887,6 @@ export async function ensureMcpGateway(
 }
 
 /**
-Restore the previous LaunchAgent configuration after a failed generation.
-*/
-function rollbackGatewayGeneration(launchd: ServiceLaunchd, plistFile: string, previousPlist: string, wasRunning: boolean): void {
-    launchd.bootout(MCP_GATEWAY_LABEL);
-    if (previousPlist) {
-        privateWrite(plistFile, previousPlist);
-        if (wasRunning) {
-            launchd.enable(MCP_GATEWAY_LABEL);
-            launchd.bootstrap(plistFile);
-        } else launchd.disable(MCP_GATEWAY_LABEL);
-    } else {
-        rmSync(plistFile, { force: true });
-        launchd.disable(MCP_GATEWAY_LABEL);
-    }
-}
-
-/**
 The grant selection the reconciliation publishes: the operator's explicit
 selection when there is one, and the previous review's narrowed selection
 otherwise.
@@ -1101,8 +1075,7 @@ async function reconcileGateway(
     const stagedFile = path.join(directory, "staged.json");
     const plistFile = serviceLaunchAgentPath(paths, MCP_GATEWAY_LABEL);
     const stateFile = gatewayStateFile(paths.codexHome);
-    const previousPlist = existsSync(plistFile) ? readFileSync(plistFile, "utf8") : "";
-    const wasRunning = launchd.isLoaded(MCP_GATEWAY_LABEL);
+    const previous = captureLaunchAgent(launchd, MCP_GATEWAY_LABEL, plistFile);
     const state = nextState(path.basename(generation));
     const stageGeneration = async (): Promise<void> => {
         let isStopped = false;
@@ -1136,7 +1109,7 @@ async function reconcileGateway(
             );
 
             stage = "command drain";
-            const runningPid = wasRunning ? launchdJobPid(launchd.print(MCP_GATEWAY_LABEL)) : null;
+            const runningPid = previous.wasRunning ? launchdJobPid(launchd.print(MCP_GATEWAY_LABEL)) : null;
             if (runningPid !== null) await dependencies.drainCommands(runningPid, paths.codexHome);
             stage = "launchd stop";
             launchd.bootout(MCP_GATEWAY_LABEL);
@@ -1170,10 +1143,10 @@ async function reconcileGateway(
         } catch (error) {
             if (isStopped) {
                 try {
-                    rollbackGatewayGeneration(launchd, plistFile, previousPlist, wasRunning);
-                } catch {
+                    restoreLaunchAgent(launchd, previous);
+                } catch (rollbackError) {
                     isRollbackFailed = true;
-                    throw new Error(`MCP gateway setup (${stage}) and rollback failed; candidate generation retained for recovery`);
+                    throw unrestoredServiceError(`MCP gateway setup failed (${stage})`, error, rollbackError, `candidate retained in ${generation}`);
                 }
             }
             const logHint = isStopped

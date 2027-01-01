@@ -26,13 +26,13 @@ import { resolveCommandOnPath } from "../shared/executables.ts";
 import { didDeleteKeychainSecret, readKeychainSecret, writeKeychainSecret } from "../shared/runtime-secrets.ts";
 import { homebrewInvocation } from "./dependencies.ts";
 import { doesLaunchAgentMatch, type LaunchAgentValues, renderLaunchAgent } from "./macos/launchagent.ts";
+import { captureLaunchAgent, failureDetail, restoreLaunchAgent, unrestoredServiceError } from "./macos/launchd.ts";
 import { didWaitForMcpGateway, superviseChild } from "./mcp-gateway-daemon.ts";
 import { readCanonicalContractRaw, readCanonicalPolicyRaw } from "./mcp-gateway-discovery.ts";
 import {
     defaultMcpGatewayDependencies,
     dependencyEnvironment,
     ensurePrivateDirectory,
-    failureDetail,
     generationPath,
     installedServiceRunner,
     mcpGatewayAuthPaths,
@@ -591,8 +591,7 @@ async function installTunnel(context: TunnelContext, id: string): Promise<void> 
     const profile = path.join(generation, "autodev.yaml");
     const stagedFile = path.join(directory, "staged.json");
     const plistFile = serviceLaunchAgentPath(paths, label);
-    const previousPlist = existsSync(plistFile) ? readFileSync(plistFile, "utf8") : "";
-    const wasRunning = launchd.isLoaded(label);
+    const previous = captureLaunchAgent(launchd, label, plistFile);
     const previousKey = dependencies.readKey(environment);
     const nextState = installedStateSchema.parse({
         generation: path.basename(generation),
@@ -645,10 +644,15 @@ async function installTunnel(context: TunnelContext, id: string): Promise<void> 
         if (progress.keyUpdated) rollbackTunnelRuntimeKey(context, previousKey);
         if (progress.stopped) {
             try {
-                rollbackTunnelService(context, plistFile, previousPlist, wasRunning);
-            } catch {
+                restoreLaunchAgent(launchd, previous);
+            } catch (rollbackError) {
                 progress.rollbackFailed = true;
-                throw new Error(`ChatGPT tunnel setup (${progress.stage}) and rollback failed; candidate generation retained for recovery`);
+                throw unrestoredServiceError(
+                    `ChatGPT tunnel setup failed (${progress.stage})`,
+                    error,
+                    rollbackError,
+                    `candidate retained in ${generation}`
+                );
             }
         }
         throw new Error(
@@ -885,21 +889,6 @@ function rollbackTunnelRuntimeKey(context: TunnelContext, previousKey: string | 
         /*
         best effort rollback
         */
-    }
-}
-
-function rollbackTunnelService(context: TunnelContext, plistFile: string, previousPlist: string, wasRunning: boolean): void {
-    const { launchd } = context;
-    launchd.bootout(label);
-    if (previousPlist) {
-        privateWrite(plistFile, previousPlist);
-        if (wasRunning) {
-            launchd.enable(label);
-            launchd.bootstrap(plistFile);
-        } else launchd.disable(label);
-    } else {
-        rmSync(plistFile, { force: true });
-        launchd.disable(label);
     }
 }
 

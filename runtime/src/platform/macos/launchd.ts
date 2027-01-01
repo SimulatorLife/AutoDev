@@ -1,6 +1,7 @@
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 
+import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 import { runCommandSync } from "@simulatorlife/autodev-data/subprocess";
 
 import { ROUTER_LAUNCHD_EXIT_TIMEOUT_SECONDS } from "../../shared/router-ingress-client.ts";
@@ -170,4 +171,67 @@ export class LaunchdClient {
     isLoaded(label: string): boolean {
         return this.runner("launchctl", ["print", `${this.domain}/${label}`]).status === 0;
     }
+}
+
+/**
+A service's launch agent as it was before an attempt to replace it.
+*/
+export interface LaunchAgentSnapshot {
+    readonly label: string;
+    readonly plistFile: string;
+    /**
+  Null when the service was not installed.
+  */
+    readonly plist: { readonly content: string; readonly mode: number } | null;
+    readonly wasRunning: boolean;
+}
+
+export function captureLaunchAgent(launchd: Pick<LaunchdClient, "isLoaded">, label: string, plistFile: string): LaunchAgentSnapshot {
+    return {
+        label,
+        plistFile,
+        plist: existsSync(plistFile) ? { content: readFileSync(plistFile, "utf8"), mode: statSync(plistFile).mode & 0o777 } : null,
+        wasRunning: launchd.isLoaded(label)
+    };
+}
+
+/**
+Put a service back as it was captured: started only if it was running, and
+removed if it was not installed. `restoreState` puts back what the service
+reads, after the replacement stops and before the previous one starts.
+*/
+export function restoreLaunchAgent(
+    launchd: Pick<LaunchdClient, "bootout" | "disable" | "enable" | "bootstrap">,
+    { label, plistFile, plist, wasRunning }: LaunchAgentSnapshot,
+    restoreState?: () => void
+): void {
+    launchd.bootout(label);
+    if (plist) atomicWriteSync(plistFile, plist.content, { mode: plist.mode });
+    else rmSync(plistFile, { force: true });
+    restoreState?.();
+    if (plist && wasRunning) {
+        launchd.enable(label);
+        launchd.bootstrap(plistFile);
+    } else launchd.disable(label);
+}
+
+/**
+The reason a stage failed, as short as the operator can act on.
+*/
+export function failureDetail(error: unknown): string {
+    const message = error instanceof Error ? error.message : String(error ?? "unknown error");
+    const trimmed = message.trim();
+    return trimmed.length > 4000 ? `${trimmed.slice(0, 4000)}...` : trimmed || "unknown error";
+}
+
+/**
+A setup that failed and whose previous service could not be put back either.
+Both reasons are needed to recover, so neither replaces the other.
+*/
+export function unrestoredServiceError(setup: string, setupError: unknown, rollbackError: unknown, retained?: string): AggregateError {
+    return new AggregateError(
+        [setupError, rollbackError],
+        `${setup}: ${failureDetail(setupError)}; the previous service could not be restored: ${failureDetail(rollbackError)}${retained ? `; ${retained}` : ""}`,
+        { cause: setupError }
+    );
 }

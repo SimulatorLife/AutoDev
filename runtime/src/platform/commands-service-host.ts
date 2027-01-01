@@ -18,12 +18,11 @@ private directory because the platform's socket path has a hard length
 bound.
 */
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, realpathSync, rmSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync, rmSync, unlinkSync } from "node:fs";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 import { didWaitForProbe } from "@simulatorlife/autodev-runtime/shared/bounded-wait";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
@@ -34,8 +33,8 @@ import { type RuntimeCommandsService, type RuntimeCommandsServiceOptions, startR
 import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
 import { onStopSignal } from "../shared/stop-signal.ts";
 import { doesLaunchAgentMatch, type LaunchAgentValues, renderLaunchAgent, resolveLaunchAgentValues } from "./macos/launchagent.ts";
-import { LaunchdClient, launchdJobPid } from "./macos/launchd.ts";
-import { failureDetail, installedServiceRunner, serviceSearchPath } from "./mcp-gateway-service.ts";
+import { captureLaunchAgent, failureDetail, LaunchdClient, launchdJobPid, restoreLaunchAgent, unrestoredServiceError } from "./macos/launchd.ts";
+import { installedServiceRunner, serviceSearchPath } from "./mcp-gateway-service.ts";
 import { currentRuntimeSourceGeneration } from "./runtime-source-generation.ts";
 import {
     defaultServiceReplacementDependencies,
@@ -450,35 +449,6 @@ export async function isCommandsServiceHostReady(
 }
 
 /**
-Restore the previous job after a failed candidate. The previous job
-definition and the previous state are put back exactly as they were,
-and the previous service is started again when it was running.
-*/
-function rollbackCommandsServiceHost(
-    launchd: CommandsServiceHostLaunchd,
-    plistFile: string,
-    previousPlist: string,
-    wasRunning: boolean,
-    stateFile: string,
-    previousState: CommandsServiceHostState | undefined
-): void {
-    launchd.bootout(COMMANDS_SERVICE_HOST_LABEL);
-    if (!previousPlist) {
-        rmSync(plistFile, { force: true });
-        rmSync(stateFile, { force: true });
-        launchd.disable(COMMANDS_SERVICE_HOST_LABEL);
-        return;
-    }
-    atomicWriteSync(plistFile, previousPlist, { mode: 0o644 });
-    if (previousState) privateWrite(stateFile, JSON.stringify(previousState, null, 2) + "\n");
-    else rmSync(stateFile, { force: true });
-    if (wasRunning) {
-        launchd.enable(COMMANDS_SERVICE_HOST_LABEL);
-        launchd.bootstrap(plistFile);
-    } else launchd.disable(COMMANDS_SERVICE_HOST_LABEL);
-}
-
-/**
 Wait for the replaced service to let go of its socket, and take the
 socket file back when it is left behind by a service that died. A
 socket that still answers belongs to a live service and is never taken.
@@ -531,14 +501,13 @@ export async function ensureCommandsServiceHost(
         return prior;
     }
     const launchd = dependencies.launchd(paths.home);
-    const previousPlist = existsSync(plistFile) ? readFileSync(plistFile, "utf8") : "";
-    const wasRunning = launchd.isLoaded(COMMANDS_SERVICE_HOST_LABEL);
+    const previous = captureLaunchAgent(launchd, COMMANDS_SERVICE_HOST_LABEL, plistFile);
     let isStopped = false;
     let stage = "staging";
     try {
         // Stopping this service cancels every command it runs.
         stage = "command drain";
-        const runningPid = wasRunning ? launchdJobPid(launchd.print(COMMANDS_SERVICE_HOST_LABEL)) : null;
+        const runningPid = previous.wasRunning ? launchdJobPid(launchd.print(COMMANDS_SERVICE_HOST_LABEL)) : null;
         if (runningPid !== null) await dependencies.drainCommands(runningPid, paths.codexHome);
         stage = "launchd stop";
         launchd.bootout(COMMANDS_SERVICE_HOST_LABEL);
@@ -559,11 +528,13 @@ export async function ensureCommandsServiceHost(
     } catch (error) {
         if (isStopped) {
             try {
-                rollbackCommandsServiceHost(launchd, plistFile, previousPlist, wasRunning, stateFile, prior);
-            } catch {
-                throw new Error("The Runtime Commands service setup failed and its previous configuration could not be restored.", {
-                    cause: error
+                // The previous service reads its own state, so that is back before it starts.
+                restoreLaunchAgent(launchd, previous, () => {
+                    if (prior && previous.plist) privateWrite(stateFile, JSON.stringify(prior, null, 2) + "\n");
+                    else rmSync(stateFile, { force: true });
                 });
+            } catch (rollbackError) {
+                throw unrestoredServiceError(`The Runtime Commands service setup failed (${stage})`, error, rollbackError);
             }
         }
         throw new Error(

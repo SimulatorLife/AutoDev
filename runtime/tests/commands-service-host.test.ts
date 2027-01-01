@@ -453,6 +453,28 @@ test("a failed candidate leaves the previous service configuration in place", as
     assert.equal(fixture.calls.at(-1), "bootstrap");
 });
 
+test("a failed candidate whose previous service cannot start again reports both failures", async (t) => {
+    const fixture = createHostFixture();
+    t.after(() => fixture.cleanup());
+    const first = await ensureCommandsServiceHost(fixture.paths, fixture.dependencies);
+    fixture.publishGeneration(".src-fedcba9876543210");
+    const job = fixture.dependencies.launchd(fixture.paths.home);
+    const errors = ["candidate refused", "previous refused"];
+    await assert.rejects(
+        ensureCommandsServiceHost(fixture.paths, {
+            ...fixture.dependencies,
+            launchd: () => ({
+                ...job,
+                bootstrap: () => {
+                    throw new Error(errors.shift());
+                }
+            })
+        }),
+        /setup failed \(launchd start\): candidate refused; the previous service could not be restored: previous refused/u
+    );
+    assert.deepEqual(readCommandsServiceHostState(fixture.paths.codexHome), first, "its state is back for the next attempt");
+});
+
 test("the owner stops the service it owns and keeps its protected state", async (t) => {
     const fixture = createHostFixture();
     t.after(() => fixture.cleanup());
