@@ -9,7 +9,6 @@ need proof (executor cleanup, command supervision) keep their durable
 receipts and only use this to stop waiting.
 */
 import type { ChildProcess } from "node:child_process";
-import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 
 /**
@@ -143,6 +142,10 @@ export function signalChild(child: ChildProcess, signal: NodeJS.Signals, isGroup
 
 export interface StopChildOptions {
     /**
+    Optional time for a child already asked to close gracefully to exit before any signal.
+    */
+    readonly gracefulExitMs?: number;
+    /**
   How long SIGTERM may take before SIGKILL.
   */
     readonly termGraceMs: number;
@@ -156,6 +159,8 @@ export interface StopChildOptions {
     readonly group?: boolean;
 }
 
+function ignoreChildStopError(): void {}
+
 /**
 SIGTERM, then SIGKILL after the grace, waiting at most the kill grace for the
 exit. Resolves `true` when the child was observed to have exited.
@@ -163,10 +168,25 @@ exit. Resolves `true` when the child was observed to have exited.
 export async function didStopChild(child: ChildProcess, options: StopChildOptions): Promise<boolean> {
     if (hasExited(child)) return true;
     const group = options.group ?? false;
-    const exited = once(child, "exit");
-    signalChild(child, "SIGTERM", group);
-    if ((await didSettleWithin(exited, options.termGraceMs)) || hasExited(child)) return true;
-    signalChild(child, "SIGKILL", group);
-    await didSettleWithin(exited, options.killGraceMs);
-    return hasExited(child);
+    // `events.once(child, "exit")` also rejects on an error, but a failed signal is not exit evidence.
+    // Observe only the exit; leave existing error observers intact while the stop is in progress.
+    const { promise: exited, resolve } = Promise.withResolvers<void>();
+    const onExit = (): void => resolve();
+    child.once("exit", onExit);
+    child.on("error", ignoreChildStopError);
+    try {
+        if (options.gracefulExitMs !== undefined) {
+            await didSettleWithin(exited, options.gracefulExitMs);
+            if (hasExited(child)) return true;
+        }
+        signalChild(child, "SIGTERM", group);
+        await didSettleWithin(exited, options.termGraceMs);
+        if (hasExited(child)) return true;
+        signalChild(child, "SIGKILL", group);
+        await didSettleWithin(exited, options.killGraceMs);
+        return hasExited(child);
+    } finally {
+        child.off("exit", onExit);
+        child.off("error", ignoreChildStopError);
+    }
 }

@@ -27,7 +27,9 @@ const modelPolicySchema = z.object({ state: z.string() });
 const modelSchema = z.object({ id: z.string(), name: z.string().optional(), policy: modelPolicySchema.optional() });
 const modelListSchema = z.object({ models: z.array(modelSchema) });
 const rpcErrorSchema = z.object({ code: z.number() });
-const responseSchema = z.object({ id: z.number(), result: z.unknown().optional(), error: rpcErrorSchema.optional() });
+const responseSchema = z
+    .object({ jsonrpc: z.literal("2.0"), id: z.number().int(), result: z.unknown().optional(), error: rpcErrorSchema.optional() })
+    .refine((response) => Object.hasOwn(response, "result") !== Object.hasOwn(response, "error"));
 
 const AUTH_STATUS_REQUEST = { id: 1, method: "auth.getStatus" } as const;
 const MODEL_LIST_REQUEST = { id: 2, method: "models.list" } as const;
@@ -101,31 +103,34 @@ export async function discoverCopilotModels(
     };
     signal.addEventListener("abort", stop, { once: true });
 
-    let step: string = AUTH_STATUS_REQUEST.method;
+    let expected: typeof AUTH_STATUS_REQUEST | typeof MODEL_LIST_REQUEST = AUTH_STATUS_REQUEST;
     try {
-        child.stdin.write(frame(AUTH_STATUS_REQUEST));
+        signal.throwIfAborted();
+        child.stdin.write(frame(expected));
         for await (const message of framedMessages(child.stdout)) {
+            signal.throwIfAborted();
+            // Notifications do not answer the one outstanding request.
+            if (typeof message !== "object" || message === null || !("id" in message)) continue;
             const response = responseSchema.safeParse(message);
-            // The CLI also sends notifications, which carry no id.
-            if (!response.success) continue;
-            const { id, result, error } = response.data;
+            if (!response.success || response.data.id !== expected.id) throw new Error("The Copilot CLI sent an unexpected response.");
+            const { result, error } = response.data;
             if (error) throw new Error(`The Copilot CLI answered error ${error.code}.`);
-            if (id === MODEL_LIST_REQUEST.id) {
+            if (expected.id === MODEL_LIST_REQUEST.id) {
                 const { models } = modelListSchema.parse(result);
                 return models
                     .filter((model) => model.policy?.state !== "disabled")
                     .map((model) => ({ id: model.id, displayName: model.name ?? null }));
             }
             if (!authStatusSchema.parse(result).isAuthenticated) return "signed_out";
-            step = MODEL_LIST_REQUEST.method;
-            child.stdin.write(frame(MODEL_LIST_REQUEST));
+            expected = MODEL_LIST_REQUEST;
+            child.stdin.write(frame(expected));
         }
         throw new Error("The Copilot CLI closed its output.");
     } catch (error) {
         parentSignal?.throwIfAborted();
         if (didSpawnFail) throw new Error("GitHub Copilot CLI could not be started for model discovery.", { cause: error });
-        if (timeout.aborted) throw new Error(`GitHub Copilot model discovery timed out at ${step}.`, { cause: error });
-        throw new Error(`GitHub Copilot model discovery failed at ${step}.`, { cause: error });
+        if (timeout.aborted) throw new Error(`GitHub Copilot model discovery timed out at ${expected.method}.`, { cause: error });
+        throw new Error(`GitHub Copilot model discovery failed at ${expected.method}.`, { cause: error });
     } finally {
         signal.removeEventListener("abort", stop);
         try {

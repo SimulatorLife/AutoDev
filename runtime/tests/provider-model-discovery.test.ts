@@ -1457,6 +1457,24 @@ test("Copilot discovery lists the account's own models without opening a session
     });
 });
 
+test("Copilot discovery requires the authentication reply before accepting a model list", async (t) => {
+    const cli = fakeCopilot({ "auth.getStatus": { id: 2, result: { models: [{ id: "auto" }] } } });
+    t.after(cli.cleanup);
+    await assert.rejects(discoverCopilotModels(cli.env), { message: "GitHub Copilot model discovery failed at auth.getStatus." });
+    assert.deepEqual(cli.observed(), { args: ["--headless", "--stdio", "--no-auto-update"], methods: ["auth.getStatus"], leaked: false });
+});
+
+test("Copilot discovery does not replay a model request on a duplicate auth reply", async (t) => {
+    const cli = fakeCopilot({ ...COPILOT_SIGNED_IN, "models.list": { id: 1, result: { isAuthenticated: true } } });
+    t.after(cli.cleanup);
+    await assert.rejects(discoverCopilotModels(cli.env), { message: "GitHub Copilot model discovery failed at models.list." });
+    assert.deepEqual(cli.observed(), {
+        args: ["--headless", "--stdio", "--no-auto-update"],
+        methods: ["auth.getStatus", "models.list"],
+        leaked: false
+    });
+});
+
 test("Copilot discovery tells a signed-out account from a failed listing and repeats none of the CLI's text", async (t) => {
     const signedOut = fakeCopilot({ "auth.getStatus": { result: { isAuthenticated: false } } });
     t.after(signedOut.cleanup);

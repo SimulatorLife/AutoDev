@@ -5,6 +5,7 @@ the CLI is given and how its process is ended.
 import type { ChildProcess } from "node:child_process";
 import { homedir } from "node:os";
 
+import { didStopChild } from "@simulatorlife/autodev-runtime/shared/bounded-wait";
 import { managedToolchainPath } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
 
 const HOST_ENVIRONMENT_KEYS = ["HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TERM"] as const;
@@ -26,47 +27,9 @@ export function listingProbeEnvironment(environment: NodeJS.ProcessEnv): NodeJS.
     return probeEnvironment;
 }
 
-function signalProcessTree(child: ChildProcess, signal: NodeJS.Signals): void {
-    const pid = child.pid;
-    if (pid === undefined) return;
-    if (process.platform !== "win32") {
-        try {
-            process.kill(-pid, signal);
-            return;
-        } catch {
-            // Fall back to signalling the direct child if the process group already exited.
-        }
-    }
-    try {
-        child.kill(signal);
-    } catch {
-        // Process already exited.
-    }
-}
-
-async function didChildExitWithin(child: ChildProcess, timeoutMs: number): Promise<boolean> {
-    if (child.exitCode !== null || child.signalCode !== null || child.pid === undefined) return true;
-    let onExit: (() => void) | undefined;
-    const exitPromise = new Promise<boolean>((resolve) => {
-        onExit = () => resolve(true);
-        child.once("exit", onExit);
-    });
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeoutPromise = new Promise<boolean>((resolve) => {
-        timer = setTimeout(() => resolve(false), timeoutMs);
-        timer.unref();
-    });
-    try {
-        return await Promise.race([exitPromise, timeoutPromise]);
-    } finally {
-        if (onExit !== undefined) child.off("exit", onExit);
-        if (timer !== undefined) clearTimeout(timer);
-    }
-}
-
 /**
-End a listing probe and everything it started: end of input first, then
-signals. `label` names the provider in the failure.
+End a listing probe: end of input first, then bounded process-group signals.
+`label` names the provider when its direct exit cannot be observed.
 */
 export async function terminateProbe(child: ChildProcess, label: string): Promise<void> {
     try {
@@ -74,11 +37,12 @@ export async function terminateProbe(child: ChildProcess, label: string): Promis
     } catch {
         // Best-effort EOF on stdin.
     }
-    if (await didChildExitWithin(child, GRACEFUL_EXIT_MS)) return;
-    signalProcessTree(child, "SIGTERM");
-    if (await didChildExitWithin(child, SIGTERM_GRACE_MS)) return;
-    signalProcessTree(child, "SIGKILL");
-    if (!(await didChildExitWithin(child, SIGTERM_GRACE_MS))) {
-        throw new Error(`${label} model-discovery process did not exit after termination.`);
-    }
+    if (child.pid === undefined) return;
+    const stopped = await didStopChild(child, {
+        gracefulExitMs: GRACEFUL_EXIT_MS,
+        termGraceMs: SIGTERM_GRACE_MS,
+        killGraceMs: SIGTERM_GRACE_MS,
+        group: true
+    });
+    if (!stopped) throw new Error(`${label} model-discovery process did not exit after termination.`);
 }
