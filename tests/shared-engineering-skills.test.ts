@@ -109,6 +109,7 @@ test("the shared baseline directs the root agent to delegate and confines the no
 test("the shared-main source collaboration policy is canonical and linked from the project rules", () => {
     const baseline = read(".rulesync/global/rules/agent-baseline.md");
     const policy = baseline.slice(baseline.indexOf("## Shared main checkout"), baseline.indexOf("## Safety"));
+    assert.match(policy, /Cooperative, Continuous Coding/u);
     assert.match(policy, /central repository checkout on `main`/u);
     assert.match(policy, /branch, worktree, clone, private source copy[^.]*unless the user explicitly requests/u);
     assert.match(policy, /Reserve the selected backlog item before editing/u);

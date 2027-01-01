@@ -56,7 +56,7 @@ Classify work by semantic impact, uncertainty, and regression risk—not line co
 
 Do not add agents merely to satisfy a count. Each delegation must contribute useful execution, expertise, or independent evidence.
 
-Give each task one primary implementer and disjoint mutable scope in the shared main checkout. Sequence overlapping work through explicit handoffs; integrate current shared edits rather than collecting independent source patches. Follow the workspace coordination procedure in `references/runtime-contract.md`.
+Follow **Cooperative, Continuous Coding**: give each task one primary implementer and disjoint mutable scope in the shared main checkout. Sequence overlapping work through explicit handoffs; integrate current shared edits rather than collecting independent source patches. Follow the workspace coordination procedure in `references/runtime-contract.md`.
 
 Each delegated task must define:
 
