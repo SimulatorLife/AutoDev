@@ -421,6 +421,25 @@ test("the installed ChatGPT ask handler selects its requested model and app in t
         });
         assert.equal(await page.locator('[data-message-id="new-prompt"]').count(), 0);
         assert.equal(await page.locator("#prompt-textarea").textContent(), "");
+
+        await page.route("https://chatgpt.com/**", (route) =>
+            route.fulfill({
+                contentType: "text/html",
+                body: fixture.replace('data-reasoning-slider="true" tabindex="0"', 'data-reasoning-slider="true"')
+            })
+        );
+        await assert.rejects(askCommand.func(adapterPage, arguments_), (error: unknown) => {
+            assert.ok(error instanceof Error);
+            assert.equal((error as Error & { code?: string }).code, "PRE_SUBMIT_REJECTED");
+            // The refusal names the control's state and nothing of the page or the prompt.
+            assert.equal(
+                error.message,
+                "Could not focus the ChatGPT reasoning slider (slider row did not take focus; row tabindex none, slider tabindex none, slider visible)."
+            );
+            return true;
+        });
+        assert.equal(await page.locator('[data-message-id="new-prompt"]').count(), 0);
+        assert.equal(await page.locator("#prompt-textarea").textContent(), "");
     } finally {
         await browser.close();
     }
@@ -488,6 +507,62 @@ test("the visible disabled reasoning row refuses the requested model even when i
             return true;
         });
         assert.equal(calls.native, 0);
+    } finally {
+        await browser.close();
+    }
+});
+
+test("the reasoning slider is moved only through one verified row, and a refusal says which state the control was in", async () => {
+    const adapter = await chatgptAdapter();
+    if (adapter === null) return;
+    const browser = await headlessChromium();
+    if (browser === null) return;
+    try {
+        const page = await browser.newPage();
+        const row = 'data-reasoning-slider="true" tabindex="0"';
+        const thumb = '<div role="slider" style="width:80px;height:8px"></div>';
+        const focusableThumb = '<div role="slider" tabindex="0" style="width:80px;height:8px"></div>';
+        let body = HIDDEN_CHATGPT_COMPOSER;
+        await page.route("https://chatgpt.com/**", (route) => route.fulfill({ contentType: "text/html", body }));
+        const adapterPage = {
+            async evaluate(script: string): Promise<unknown> {
+                if (script.includes("hasComposer")) return { hasComposer: true, isLoggedIn: true, hasLoginGate: false };
+                return page.evaluate(script);
+            },
+            async goto(): Promise<void> {},
+            wait: () => page.waitForTimeout(50),
+            sleep: () => page.waitForTimeout(50)
+        };
+
+        // A focusable thumb inside a programmatically focusable row: the row takes
+        // the keys, and the requested effort is read back before it counts.
+        body = HIDDEN_CHATGPT_COMPOSER.replace(row, 'data-reasoning-slider="true" tabindex="-1"').replace(thumb, () => focusableThumb);
+        await page.goto("https://chatgpt.com/new");
+        assert.deepEqual(await adapter.selectChatGPTModel(adapterPage, "balanced"), { Status: "Success", Model: "Balanced" });
+        assert.equal(await page.getAttribute("#effort", "data-selected-reasoning-effort"), "medium");
+        assert.deepEqual(await adapter.selectChatGPTModel(adapterPage, "balanced"), { Status: "Already selected", Model: "Balanced" });
+
+        const refusals: readonly (readonly [string, RegExp])[] = [
+            [
+                HIDDEN_CHATGPT_COMPOSER.replace(row, 'data-reasoning-slider="true"').replace(thumb, () => focusableThumb),
+                /\(slider row did not take focus; row tabindex none, slider tabindex 0, slider visible\)/u
+            ],
+            [HIDDEN_CHATGPT_COMPOSER.replace(thumb, '<div style="width:80px;height:8px"></div>'), /\(slider row has no role=slider descendant\)/u],
+            [HIDDEN_CHATGPT_COMPOSER.replace(row, 'tabindex="0"'), /\(no slider row is mounted\)/u],
+            [HIDDEN_CHATGPT_COMPOSER.replace(row, () => `${row} style="display:none"`), /\(slider row is hidden\)/u],
+            [HIDDEN_CHATGPT_COMPOSER.replace(thumb, () => `${thumb}<div ${row}>${thumb}</div>`), /slider is ambiguous/u]
+        ];
+        for (const [fixture, reason] of refusals) {
+            body = fixture;
+            await page.goto("https://chatgpt.com/new");
+            await assert.rejects(adapter.selectChatGPTModel(adapterPage, "balanced"), (error: unknown) => {
+                assert.ok(error instanceof Error);
+                assert.equal((error as Error & { code?: string }).code, "COMMAND_EXEC");
+                assert.match(error.message, reason);
+                return true;
+            });
+            assert.equal(await page.getAttribute("#effort", "data-selected-reasoning-effort"), "high");
+        }
     } finally {
         await browser.close();
     }

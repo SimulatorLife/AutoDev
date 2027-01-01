@@ -327,17 +327,17 @@ index 8f75f399b0e7143949a0e1faabc1c97515388614..35617218275f55c1c801752bbd06b68b
      const rows = reasoningMatches('[data-reasoning-slider="true"]');
 -    if (rows.length !== 1) return false;
 +    if (rows.length > 1) return { ambiguous: true };
-+    if (rows.length !== 1) return { focused: false };
++    if (rows.length !== 1) return { reason: document.querySelector('[data-reasoning-slider="true"]') ? 'slider row is hidden' : 'no slider row is mounted' };
      const row = rows[0];
 -    if (!row.querySelector('[role="slider"]') || row.getAttribute('aria-disabled') === 'true') return false;
 +    if (row.disabled || row.getAttribute('aria-disabled') === 'true' || row.hasAttribute('data-disabled')) return { disabled: true };
-+    if (!row.querySelector('[role="slider"]')) return { focused: false };
++    const slider = row.querySelector('[role="slider"]'), tabStop = (element) => element.hasAttribute('tabindex') ? element.tabIndex : 'none';
++    if (!slider) return { reason: 'slider row has no role=slider descendant' };
      row.focus();
 -    return document.activeElement === row;
-+    return { focused: document.activeElement === row };
++    return document.activeElement === row ? { focused: true } : { reason: 'slider row did not take focus; row tabindex ' + tabStop(row) + ', slider tabindex ' + tabStop(slider) + ', slider ' + (reasoningVisible(slider) ? 'visible' : 'not visible') };
  })()`;
  
-+
  // A closed composer menu may concatenate a numeric prefix with the
  // selected tier. A purchase button elsewhere is not model evidence.
  function composerModelButtons(isVisible) {
@@ -399,7 +399,7 @@ index 8f75f399b0e7143949a0e1faabc1c97515388614..35617218275f55c1c801752bbd06b68b
 +    const state = requireObjectEvaluateResult(unwrapEvaluateResult(await page.evaluate(FOCUS_REASONING_SLIDER_JS)), 'chatgpt reasoning slider focus');
 +    if (state.disabled) throw disabledReasoningModel(target);
 +    if (state.ambiguous) throw new CommandExecutionError('ChatGPT reasoning slider is ambiguous.');
-+    return state.focused === true;
++    return state.focused === true ? null : String(state.reason);
 +}
 +
  async function selectModernChatGPTIntelligence(page, target) {
@@ -428,13 +428,17 @@ index 8f75f399b0e7143949a0e1faabc1c97515388614..35617218275f55c1c801752bbd06b68b
 +    if (!trigger.open) await pressChatGPTPoint(page, trigger.x, trigger.y);
      await page.wait(0.5);
      try {
-         let focused = false;
-         for (let attempt = 0; attempt < 6 && !focused; attempt += 1) {
+-        let focused = false;
+-        for (let attempt = 0; attempt < 6 && !focused; attempt += 1) {
 -            focused = requireBooleanEvaluateResult(unwrapEvaluateResult(await page.evaluate(FOCUS_REASONING_SLIDER_JS)), 'chatgpt reasoning slider focus');
-+            focused = await focusReasoningSlider(page, target);
-             if (!focused) await page.wait({ time: 0.25 });
+-            if (!focused) await page.wait({ time: 0.25 });
++        let refusal = '';
++        for (let attempt = 0; attempt < 6 && refusal !== null; attempt += 1) {
++            refusal = await focusReasoningSlider(page, target);
++            if (refusal !== null) await page.wait({ time: 0.25 });
          }
-         if (!focused) throw new CommandExecutionError('Could not focus the ChatGPT reasoning slider.');
+-        if (!focused) throw new CommandExecutionError('Could not focus the ChatGPT reasoning slider.');
++        if (refusal !== null) throw new CommandExecutionError(`Could not focus the ChatGPT reasoning slider (${refusal}).`);
 @@ -781,32 +859,49 @@ async function selectModernChatGPTIntelligence(page, target) {
                  const buttons = reasoningMatches('button[data-selected-reasoning-effort]');
                  return buttons.length === 1 ? buttons[0].getAttribute('data-selected-reasoning-effort') : null;
@@ -444,8 +448,9 @@ index 8f75f399b0e7143949a0e1faabc1c97515388614..35617218275f55c1c801752bbd06b68b
              const currentIndex = order.indexOf(effort);
              if (currentIndex < 0) throw new CommandExecutionError('ChatGPT returned an unknown reasoning effort.');
 -            if (!requireBooleanEvaluateResult(unwrapEvaluateResult(await page.evaluate(FOCUS_REASONING_SLIDER_JS)), 'chatgpt reasoning slider focus')) {
-+            if (!(await focusReasoningSlider(page, target))) {
-                 throw new CommandExecutionError('ChatGPT reasoning slider lost its unique focus target.');
++            if ((refusal = await focusReasoningSlider(page, target)) !== null) {
+-                throw new CommandExecutionError('ChatGPT reasoning slider lost its unique focus target.');
++                throw new CommandExecutionError(`ChatGPT reasoning slider lost its unique focus target (${refusal}).`);
              }
 -            await page.nativeKeyPress(currentIndex < order.indexOf(desiredEffort) ? 'ArrowRight' : 'ArrowLeft');
 +            await pressChatGPTKey(page, currentIndex < order.indexOf(desiredEffort) ? 'ArrowRight' : 'ArrowLeft');
