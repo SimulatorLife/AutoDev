@@ -12,6 +12,7 @@ import type {
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { liveSessionColumns } from "../src/components/tables/live-session-columns.ts";
 import { formatLatencyMs } from "../src/components/ui/metrics.ts";
 import { formatCacheRate, type UsageMcpInventory, UsageView } from "../src/features/usage/UsageView.ts";
 
@@ -514,6 +515,25 @@ test("Usage active-session stats and detail use the shared section spacing", () 
     assert.ok(markup.includes('href="/providers/claude"'));
     assert.ok(markup.includes('href="/providers/claude/models/opus"'));
     assert.ok(markup.includes('href="/agents/orchestrator"'));
+});
+
+test("only a session you drive reads as waiting for you", () => {
+    const column = liveSessionColumns().find(({ id }) => id === "activity");
+    const activity = (role: string | null) => {
+        const original = {
+            sessionId: "session-between-turns",
+            state: "user_wait",
+            lastActivityAt: 1_760_000_003_000,
+            provider: "claude",
+            model: null,
+            role,
+            clientSurface: "claude_code"
+        };
+        return (column?.cell as (context: unknown) => string)({ row: { original } });
+    };
+    assert.equal(activity("orchestrator"), "Waiting for you");
+    assert.equal(activity(null), "Waiting for you");
+    assert.equal(activity("worker"), "Waiting for its next turn");
 });
 
 test("UsageView keeps scope filters but omits metrics until a snapshot is validated", () => {

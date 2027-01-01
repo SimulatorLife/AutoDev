@@ -60,11 +60,16 @@ const ACTIVITY_LABELS = {
     resumed: "Resumed"
 } as const satisfies Record<UsageActiveSessionIdentity["state"], string>;
 
+/**
+What a live session is doing. A session between turns waits for whoever starts
+the next one: you, unless its role takes its work from an orchestrator.
+*/
 function liveSessionActivity(session: UsageActiveSessionIdentity): string {
     if (isPluginObservedChatgpt(session)) {
         if (session.state === "user_wait") return "No tool running";
         if (session.state === "active") return "Running a tool";
     }
+    if (session.state === "user_wait" && session.role !== null && session.role !== "orchestrator") return "Waiting for its next turn";
     return ACTIVITY_LABELS[session.state];
 }
 
