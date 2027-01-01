@@ -44,6 +44,7 @@ import {
     parseModelApiSpec,
     resolveModelApiHost
 } from "@simulatorlife/autodev-runtime/shared/model-api-providers";
+import { COPILOT_DECLARED_MODEL_IDS } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 import { canProviderRouteModel, providerModelRouteability } from "@simulatorlife/autodev-runtime/shared/provider-model-routeability";
 import { isKeychainSecretName, resolveManagedSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
@@ -1701,6 +1702,21 @@ export class RoutingPolicy {
         return [...new Set([...Object.keys(this.config.providers), ...this.routes.map((route) => route.provider)])].sort((left, right) =>
             ROUTING_MODEL_COLLATOR.compare(left, right)
         );
+    }
+
+    /**
+  Load the models Copilot publishes in its documentation. It offers no
+  listing to read, so nothing saves them: a worker's policy and the
+  ingress's admission policy both take them from here.
+  */
+    declareCopilotModels(): readonly ControlApiDiscoveredProviderModel[] {
+        const models = Array.from(COPILOT_DECLARED_MODEL_IDS, (id) => ({
+            id,
+            displayName: null,
+            routeability: this.modelRouteability("copilot", id)
+        }));
+        this.setDiscoveredProviderModels("copilot", models, { status: "declared" });
+        return models;
     }
 
     /**

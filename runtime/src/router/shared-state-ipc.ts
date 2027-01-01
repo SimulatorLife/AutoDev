@@ -435,6 +435,7 @@ export class SharedRouterStateServer {
             }
         });
         policy.setManagedTransportReadiness(this.managedTransportReadiness);
+        policy.declareCopilotModels();
         this.restoreDiscoveredProviderModels(policy);
         policy.restoreRuntimeState(this.persistedSections, { fromSync: true });
         return policy;

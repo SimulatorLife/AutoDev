@@ -31,7 +31,6 @@ import { modelApiHostsFor } from "@simulatorlife/autodev-runtime/shared/model-ap
 import { providerSignInRequiredMessage } from "@simulatorlife/autodev-runtime/shared/provider-http";
 import {
     antigravityPartitionForDiscoveredModel,
-    COPILOT_DECLARED_MODEL_IDS,
     COPILOT_MODEL_DECLARATION_SOURCE,
     OPENCLI_PROVIDERS,
     type OpencliProvider
@@ -1074,17 +1073,11 @@ export class ProviderModelDiscoveryService {
     private restoreStates(): void {
         for (const provider of this.providerIds()) {
             if (provider === "copilot") {
-                const models = Array.from(COPILOT_DECLARED_MODEL_IDS, (id) => ({
-                    id,
-                    displayName: null,
-                    routeability: ROUTING_POLICY.modelRouteability(provider, id)
-                }));
                 persistedProviderModels.delete(provider);
-                ROUTING_POLICY.setDiscoveredProviderModels(provider, models, { status: "declared" });
                 this.states.set(provider, {
                     status: "declared",
                     source: COPILOT_MODEL_DECLARATION_SOURCE,
-                    models
+                    models: [...ROUTING_POLICY.declareCopilotModels()]
                 });
                 continue;
             }
