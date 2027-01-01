@@ -8,6 +8,7 @@ import { LoadingSpinner } from "../../components/status/LoadingSpinner.ts";
 import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
 import { Chip, chipList } from "../../components/tables/Chips.ts";
 import { TEXT_CONTROL_CLASS } from "../../components/ui/field-classes.ts";
+import { InlineCodeText } from "../../components/ui/InlineCodeText.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { ACTION_LINK_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import { readBoundedJsonResponse } from "../../lib/bounded-response.ts";
@@ -98,7 +99,7 @@ function variantDetails({ tool, roles }: ToolVariant, isOnlyVariant: boolean): R
             roleLinks(roles)
         ),
         tool.description
-            ? React.createElement("p", { className: MUTED_BODY_CLASS }, tool.description)
+            ? React.createElement("p", { className: MUTED_BODY_CLASS }, React.createElement(InlineCodeText, { text: tool.description }))
             : React.createElement("p", { className: MUTED_META_CLASS }, "The server gave no description."),
         tool.descriptionTruncated
             ? React.createElement("p", { className: MUTED_META_CLASS }, "Description shortened to fit the response limit.")
@@ -125,7 +126,11 @@ function toolRow(server: string, tool: InventoryTool, roleCount: number): React.
         "summary",
         { className: "cursor-pointer" },
         React.createElement("span", { className: "wrap-anywhere font-mono font-semibold" }, tool.name),
-        React.createElement("span", { className: `block truncate ${MUTED_BODY_CLASS}`, title: description }, description),
+        React.createElement(
+            "span",
+            { className: `block truncate ${MUTED_BODY_CLASS}`, title: description },
+            React.createElement(InlineCodeText, { text: description })
+        ),
         React.createElement(
             "span",
             { className: `block ${MUTED_META_CLASS}` },

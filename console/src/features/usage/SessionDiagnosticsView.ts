@@ -71,6 +71,7 @@ import { DetailGrid, DetailValue, StatGrid } from "../../components/panels/Detai
 import { NOT_OBSERVED_LABEL, NOT_OBSERVED_VALUE } from "../../components/status/StatusBadge.ts";
 import { Tag } from "../../components/status/Tag.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
+import { toolNameSegments } from "../../components/tables/PathText.ts";
 import { TabNav } from "../../components/tabs/Tabs.ts";
 import { CopyTextButton } from "../../components/ui/CopyTextButton.ts";
 import { formatDurationMs } from "../../components/ui/duration.ts";
@@ -461,6 +462,12 @@ missing transcript are the parent's facts, never the worker's.
 function ownNativeSession(report: SessionDiagnosticsReport): SessionDiagnosticsReport["nativeSession"] {
     return scopedSessionPin(report) ? undefined : report.nativeSession;
 }
+
+/**
+`orchestrator` is the longest single word a role is called by: 80px beside
+the cell's own 32px of inset. A hyphenated role wraps at its hyphen.
+*/
+const ROLE_COLUMN_META = { weight: 120, align: "tokens" } as const;
 
 const NOT_APPLICABLE_LABEL = "Not applicable";
 
@@ -888,7 +895,7 @@ function threadColumns(
             id: "role",
             header: "Role",
             cell: ({ row: { original: thread } }) => roleCell(thread.role),
-            meta: { weight: 90, align: "tokens" }
+            meta: ROLE_COLUMN_META
         },
         {
             id: "provider",
@@ -1738,7 +1745,7 @@ const DELEGATED_TASK_IDENTITY_COLUMNS: DataTableProperties<SessionDelegatedTaskE
         id: "role",
         header: "Role",
         cell: ({ row: { original: task } }) => roleCell(task.role),
-        meta: { weight: 100, align: "tokens" }
+        meta: ROLE_COLUMN_META
     }
 ];
 
@@ -2437,7 +2444,7 @@ function renderAcpPinsPanel(
                           id: "role",
                           header: "Role",
                           cell: ({ row: { original: pin } }) => roleCell(pin.role),
-                          meta: { weight: 110, align: "tokens" }
+                          meta: ROLE_COLUMN_META
                       },
                       {
                           id: "provider",
@@ -3165,8 +3172,8 @@ function failureColumns(): readonly ColumnDef<DataTableFeatures, FailureRow, unk
         {
             id: "tool",
             header: "Tool",
-            cell: ({ row: { original: row } }) => row.tool,
-            meta: { weight: 110, align: "tokens" }
+            cell: ({ row: { original: row } }) => toolNameSegments(row.tool),
+            meta: { weight: 180, align: "tokens" }
         },
         {
             id: "category",
@@ -3283,7 +3290,7 @@ function renderFailures(report: SessionDiagnosticsReport, spans: UsageSessionEvi
                               id: "role",
                               header: "Role",
                               cell: ({ row: { original: span } }) => roleCell(span.role),
-                              meta: { weight: 100, align: "tokens" }
+                              meta: ROLE_COLUMN_META
                           },
                           {
                               id: "status",
@@ -3527,7 +3534,7 @@ function spanColumns(): readonly ColumnDef<DataTableFeatures, UsageSessionSpanSu
             id: "role",
             header: "Role",
             cell: ({ row: { original: span } }) => roleCell(span.role),
-            meta: { weight: 100, align: "tokens" }
+            meta: ROLE_COLUMN_META
         },
         {
             id: "input",

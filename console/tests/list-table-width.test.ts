@@ -92,6 +92,18 @@ test("a table's declared width is the sum of its column weights", () => {
     assert.match(markup, /min-width:\s*547px/u, "the table's minimum width is the sum of the column weights");
 });
 
+test("a column is never narrower than the longest word of its header", () => {
+    const columns: readonly ColumnDef<DataTableFeatures, Row>[] = [
+        { id: "compactions", header: "Compactions", cell: () => "0", meta: { weight: 70 } },
+        { id: "waits", header: "Exhaustion waits", cell: () => "0", meta: { weight: 200 } }
+    ];
+    const markup = renderToStaticMarkup(
+        React.createElement(DataTable<Row>, { data: [{ id: "row" }], columns, keyExtractor: (row) => row.id, emptyMessage: "No rows." })
+    );
+    // `COMPACTIONS` is 11 letters of up to 10px beside 32px of inset; the other column keeps its share.
+    assert.match(markup, /min-width:\s*342px/u);
+});
+
 /**
 The width a rendered table asks the browser for.
 

@@ -28,6 +28,7 @@ import { StatGrid } from "../../components/panels/DetailGrid.ts";
 import { NOT_OBSERVED_LABEL, NOT_OBSERVED_VALUE } from "../../components/status/StatusBadge.ts";
 import { Tag } from "../../components/status/Tag.ts";
 import { DataTable, type DataTableFeatures } from "../../components/tables/DataTable.ts";
+import { PathText } from "../../components/tables/PathText.ts";
 import { CopyTextButton } from "../../components/ui/CopyTextButton.ts";
 import { DiffCounts } from "../../components/ui/DiffCounts.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
@@ -149,6 +150,12 @@ function renderScopeSummaryRow(label: string, counts: ChangeAttributionScopeCoun
     );
 }
 
+/**
+A path breaks after a slash; only a file name longer than the column breaks
+anywhere else.
+*/
+const PATH_CLASS = `${MONO_XS_CLASS} wrap-anywhere`;
+
 function buildEvidenceColumns(
     range: string,
     customRange: UsageCustomRange | undefined
@@ -157,12 +164,14 @@ function buildEvidenceColumns(
         {
             id: "timestamp",
             header: "Time",
-            cell: ({ row }) => React.createElement(InstantDisplay, { value: row.original.timestamp })
+            cell: ({ row }) => React.createElement(InstantDisplay, { value: row.original.timestamp }),
+            meta: { weight: 115 }
         },
         {
             id: "scope",
             header: "Scope",
-            cell: ({ row }) => React.createElement(Tag, null, row.original.scopeRelation === "delegated" ? "Delegated" : "Direct")
+            cell: ({ row }) => React.createElement(Tag, null, row.original.scopeRelation === "delegated" ? "Delegated" : "Direct"),
+            meta: { weight: 110 }
         },
         {
             id: "operation",
@@ -184,14 +193,26 @@ function buildEvidenceColumns(
                         item.commitSha ? React.createElement(CopyTextButton, { value: item.commitSha, label: "commit SHA" }) : null
                     );
                 }
-                const target = item.previousPath && item.path ? `${item.previousPath} -> ${item.path}` : (item.path ?? NOT_OBSERVED_VALUE);
-                return React.createElement("span", { className: `${MONO_XS_CLASS} break-all` }, target);
-            }
+                if (!item.path) return NOT_OBSERVED_VALUE;
+                const current = React.createElement(PathText, { path: item.path, className: PATH_CLASS });
+                return item.previousPath
+                    ? React.createElement(
+                          React.Fragment,
+                          null,
+                          React.createElement(PathText, { path: item.previousPath, className: PATH_CLASS }),
+                          " → ",
+                          current
+                      )
+                    : current;
+            },
+            // The path is what the row is about; the rest are one or two words.
+            meta: { weight: 260 }
         },
         {
             id: "lines",
             header: "Lines",
-            cell: ({ row }) => React.createElement("span", { className: MONO_XS_CLASS }, formatItemLines(row.original))
+            cell: ({ row }) => React.createElement("span", { className: MONO_XS_CLASS }, formatItemLines(row.original)),
+            meta: { weight: 100 }
         },
         {
             id: "actor",
@@ -208,12 +229,14 @@ function buildEvidenceColumns(
                     item.model && " · ",
                     item.model && React.createElement(EntityLink, { href: item.provider ? modelPath(item.provider, item.model) : null }, item.model)
                 );
-            }
+            },
+            meta: { weight: 130 }
         },
         {
             id: "source",
             header: "Tool",
-            cell: ({ row }) => React.createElement("span", { className: MONO_XS_CLASS }, row.original.tool)
+            cell: ({ row }) => React.createElement("span", { className: MONO_XS_CLASS }, row.original.tool),
+            meta: { weight: 120 }
         },
         {
             id: "lineage",
@@ -241,7 +264,8 @@ function buildEvidenceColumns(
                     );
                 }
                 return React.createElement("span", { className: MUTED_META_CLASS }, NOT_OBSERVED_VALUE);
-            }
+            },
+            meta: { weight: 130 }
         }
     ];
 }
@@ -303,7 +327,7 @@ function renderStatCards(totals: ChangeAttributionScopeCounts, isPartial: boolea
         subtitle: "Distinct files in commits / uncommitted mutations"
     });
 
-    return React.createElement(StatGrid, null, commitsCard, filesCard, breakdownCard, linesCard, commitSplitCard);
+    return React.createElement(StatGrid, { columns: 5 }, commitsCard, filesCard, breakdownCard, linesCard, commitSplitCard);
 }
 
 function renderLineageRows(report: SessionChangeAttributionReport, isPartial: boolean): React.JSX.Element {

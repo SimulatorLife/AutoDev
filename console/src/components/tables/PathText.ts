@@ -27,11 +27,26 @@ pushed into a children array is not a key — React renders it as a text node,
 and the path came out as `.rulesync0/1commands1/2advance-autodev.md2`, which
 is a corrupt identifier on a column whose entire job is to be exact.
 */
-export function pathSegments(path: string): React.ReactNode[] {
-    return path
-        .split("/")
+function pathSegments(path: string): React.ReactNode[] {
+    return breakableAfter(path, "/");
+}
+
+/**
+A called tool's full name, `mcp__server__tool`, broken only between its parts.
+*/
+export function toolNameSegments(name: string): React.ReactNode[] {
+    return breakableAfter(name, "__");
+}
+
+function breakableAfter(text: string, separator: string): React.ReactNode[] {
+    return text
+        .split(separator)
         .flatMap((part, index) =>
-            index === 0 ? (part === "" ? [] : [part]) : ["/", React.createElement("wbr", { key: `wbr-${index}` }), ...(part === "" ? [] : [part])]
+            index === 0
+                ? part === ""
+                    ? []
+                    : [part]
+                : [separator, React.createElement("wbr", { key: `wbr-${index}` }), ...(part === "" ? [] : [part])]
         );
 }
 

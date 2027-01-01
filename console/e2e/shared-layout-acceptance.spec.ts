@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 import { waitForPageContent } from "./acceptance-helpers.ts";
+import { DIAGNOSTICS_SESSION_ID } from "./session-diagnostics-fixture.ts";
 
 test("a tag is as wide as its text, not its column", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -94,4 +95,33 @@ test("the Models table breaks a long provider name only at its hyphens", async (
             return new Set(tops).size;
         });
     expect(lines).toBe(1);
+});
+
+test("a session's tables keep header words whole and never scroll the phone page sideways", async ({ page }) => {
+    for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto(`/usage?sessionId=${DIAGNOSTICS_SESSION_ID}`);
+        await waitForPageContent(page);
+        const { broken, count, sideways } = await page.evaluate(() => {
+            const labels = Array.from(document.querySelectorAll("main [data-column-label]"));
+            const words = labels.flatMap((label) =>
+                Array.from((label.textContent ?? "").matchAll(/\w+/gu), (match) => {
+                    const range = document.createRange();
+                    range.setStart(label.firstChild!, match.index);
+                    range.setEnd(label.firstChild!, match.index + match[0].length);
+                    const lines = new Set(Array.from(range.getClientRects(), ({ top }) => Math.round(top))).size;
+                    return { word: match[0], lines };
+                })
+            );
+            const main = document.querySelector("main")!;
+            return {
+                count: words.length,
+                broken: words.filter(({ lines }) => lines > 1).map(({ word }) => word),
+                sideways: main.scrollWidth - main.clientWidth
+            };
+        });
+        expect(count, "the session page shows its tables").toBeGreaterThan(0);
+        expect(broken, `header words broken at ${width}px`).toEqual([]);
+        expect(sideways, `the page scrolls sideways at ${width}px`).toBe(0);
+    }
 });

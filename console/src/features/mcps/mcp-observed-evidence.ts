@@ -14,6 +14,8 @@ import React from "react";
 import { EntityLink } from "../../components/navigation/EntityLink.ts";
 import { FieldBox } from "../../components/panels/DetailGrid.ts";
 import { NOT_OBSERVED_VALUE, StatusBadge } from "../../components/status/StatusBadge.ts";
+import { formatDurationMs } from "../../components/ui/duration.ts";
+import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import { agentDetailHref } from "../../lib/routes.ts";
 import { FLEX_COLUMN_DETAILS_CLASS, McpRuntimeEvidence } from "./runtime-evidence.ts";
@@ -52,13 +54,12 @@ export function ObservedActivity({
             observationAvailable
         });
     }
-    const averageDurationText = `${String(Math.round(observation.averageDurationMs))} ms`;
     const observedRoleNames = observation.roles.map((role) => role.role);
     const summaryList = React.createElement(
         "dl",
         { className: "grid grid-cols-1 gap-2 sm:grid-cols-2" },
         React.createElement(FieldBox, { label: "Calls" }, String(observation.toolCalls)),
-        React.createElement(FieldBox, { label: "Average call duration" }, averageDurationText),
+        React.createElement(FieldBox, { label: "Average call duration" }, formatDurationMs(observation.averageDurationMs)),
         React.createElement(FieldBox, { label: "Roles that called it" }, roleNameLinks(observedRoleNames))
     );
     const roleList =
@@ -74,7 +75,9 @@ export function ObservedActivity({
                               label: React.createElement(EntityLink, { href: agentDetailHref(role.role) }, role.role),
                               valueClassName: "text-sm text-fg"
                           },
-                          `${role.health}${role.lastSeenAt ? `, last seen ${role.lastSeenAt}` : ""}`
+                          role.health,
+                          role.lastSeenAt && ", last seen ",
+                          role.lastSeenAt && React.createElement(InstantDisplay, { value: role.lastSeenAt, label: "Last seen" })
                       )
                   )
               );

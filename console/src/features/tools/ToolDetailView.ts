@@ -10,6 +10,7 @@ import { FieldBox, gridRowClass } from "../../components/panels/DetailGrid.ts";
 import { EmptyState } from "../../components/status/EmptyState.ts";
 import { NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
 import { Chip } from "../../components/tables/Chips.ts";
+import { InlineCodeText } from "../../components/ui/InlineCodeText.ts";
 import { ACTION_LINK_CLASS, MONO_META_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import { agentDetailHref, mcpDetailHref } from "../../lib/routes.ts";
 import { qualifiedToolName } from "./tool-identity.ts";
@@ -218,6 +219,9 @@ export function ToolDetailView({ tool, coverage, validity, executionContractObse
         React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Role exposure"),
         roleExposure(tool)
     );
+    const description = tool.description
+        ? React.createElement("p", { className: "text-sm text-fg leading-relaxed" }, React.createElement(InlineCodeText, { text: tool.description }))
+        : React.createElement(EmptyState, { variant: "inline", message: "This tool has no description." });
     return React.createElement(
         PageBody,
         {
@@ -243,12 +247,7 @@ export function ToolDetailView({ tool, coverage, validity, executionContractObse
             "section",
             { className: DETAIL_PANEL_CLASS, "data-section": "tool-description" },
             React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Description"),
-            tool.description
-                ? React.createElement("p", { className: "text-sm text-fg leading-relaxed" }, tool.description)
-                : React.createElement(EmptyState, {
-                      variant: "inline",
-                      message: "This tool has no description."
-                  })
+            description
         ),
         React.createElement(
             "section",

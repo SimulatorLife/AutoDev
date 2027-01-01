@@ -108,3 +108,10 @@ test("a role that was not read, one read in part and one with no tools read diff
     assert.doesNotMatch(empty, /Search live tools/u);
     assert.match(renderInventory([], "complete"), /No configured role has access to this MCP server\./u);
 });
+
+test("a command quoted in a tool's description is set as code, not shown with its marks", () => {
+    const markup = renderInventory([observed("worker", [{ ...TOOL, description: "Runs `pnpm test` once." }])], "complete");
+    // Once in the row and once in its details; the hover text keeps the original.
+    assert.equal(markup.match(/<code[^>]*>pnpm test<\/code>/gu)?.length, 2);
+    assert.doesNotMatch(markup, />[^<]*`/u);
+});

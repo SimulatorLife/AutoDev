@@ -250,12 +250,30 @@ function proseClampClass(meta: LayoutMeta): string | null {
     return LINE_CLAMP_CLASSES[Math.trunc(meta.clampLines)] ?? null;
 }
 
+const HEADER_WORD_BREAK = /[\s/-]+/u;
+
 /**
-Effective width share for a column.
+The narrowest column that holds the longest word of its header whole.
+
+A header letter is at most about 10px at `text-xs uppercase tracking-wider`,
+beside the cell's own 32px of inset.
 */
-function columnWeight(meta: LayoutMeta): number {
-    if (meta?.weight !== undefined && meta.weight > 0) return meta.weight;
-    return (meta?.align ?? "prose") === "tokens" ? TOKENS_COLUMN_WEIGHT : DEFAULT_COLUMN_WEIGHT;
+function headerWordWidth(header: string): number {
+    return Math.max(...header.split(HEADER_WORD_BREAK).map((word) => word.length)) * 10 + 32;
+}
+
+/**
+Effective width share for a column: what its view declares, but never so
+little that its own header breaks inside a word.
+*/
+function columnWeight(meta: LayoutMeta, header: string): number {
+    const declared =
+        meta?.weight !== undefined && meta.weight > 0
+            ? meta.weight
+            : (meta?.align ?? "prose") === "tokens"
+              ? TOKENS_COLUMN_WEIGHT
+              : DEFAULT_COLUMN_WEIGHT;
+    return Math.max(declared, headerWordWidth(header));
 }
 
 /**
@@ -390,7 +408,7 @@ function resolveColumnRenderSpecs<T extends RowData>(
     let totalWeight = 0;
 
     for (const column of columns) {
-        const weight = columnWeight(column.columnDef.meta);
+        const weight = columnWeight(column.columnDef.meta, headerLabel(column));
         weights.push(weight);
         totalWeight += weight;
     }
@@ -524,7 +542,7 @@ export function DataTable<T extends RowData>({ data, columns, keyExtractor, empt
 
     const isIdentityPinned = firstColumnPx <= MAX_PINNED_COLUMN_PX;
     const tableRegionProperties = {
-        className: "overflow-x-auto rounded-lg border border-border shadow",
+        className: "relative overflow-x-auto rounded-lg border border-border shadow",
         // `globals.css` owns the region's surface, its edge cue, and the first
         // column that stays in view while the others scroll.
         "data-table-region": isIdentityPinned ? "pinned" : "plain",

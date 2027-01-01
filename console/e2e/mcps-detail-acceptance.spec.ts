@@ -429,7 +429,7 @@ test("the MCP detail reports the runtime's evidence for a server it has observed
     await page.goto(`/mcps/${DOCS_SERVER}?tab=connection-health`);
     await expect(page.locator('[data-section="mcp-connection-health"]')).toBeVisible();
     await expect(page.getByText("Runtime health: ready")).toBeVisible();
-    await expect(page.getByText("2026-10-22T12:00:00.000Z")).toBeVisible();
+    await expect(page.locator('[data-section="mcp-connection-health"] time[datetime="2026-10-22T12:00:00.000Z"]')).toBeVisible();
     await expect(page.getByText("Initialization attempts")).toBeVisible();
     await expect(page.getByText("Server activity: Unknown")).toHaveCount(0);
 

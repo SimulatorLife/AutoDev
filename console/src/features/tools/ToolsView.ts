@@ -17,6 +17,7 @@ import { NOT_OBSERVED_STATUS, NOT_OBSERVED_VALUE, StatusBadge } from "../../comp
 import { Tag } from "../../components/status/Tag.ts";
 import { CHIP_CLASS, chipList } from "../../components/tables/Chips.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
+import { InlineCodeText } from "../../components/ui/InlineCodeText.ts";
 import { ACTION_LINK_CLASS, ENTITY_LINK_CLASS, MONO_ID_LINK_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import { ACCENT_TONE_CLASS, SUCCESS_TONE_CLASS } from "../../components/ui/tones.ts";
 import { mcpDetailHref } from "../../lib/routes.ts";
@@ -429,7 +430,7 @@ export function ToolsView({ tools, coverage, validity, executionContractObserved
                               {
                                   className: "mt-0.5 wrap-anywhere text-xs text-fg-muted"
                               },
-                              tool.description
+                              React.createElement(InlineCodeText, { text: tool.description })
                           )
                         : null
                 );
