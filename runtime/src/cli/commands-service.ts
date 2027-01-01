@@ -52,7 +52,7 @@ async function runMode(mode: string, repositoryRoot: string, home: string, codex
         return 0;
     }
     if (mode === "stop") {
-        stopCommandsServiceHost(paths, dependencies);
+        await stopCommandsServiceHost(paths, dependencies);
         return 0;
     }
     throw new Error(USAGE);

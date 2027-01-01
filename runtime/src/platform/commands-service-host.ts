@@ -34,7 +34,7 @@ import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/pri
 import { onStopSignal } from "../shared/stop-signal.ts";
 import { doesLaunchAgentMatch, type LaunchAgentValues, renderLaunchAgent, resolveLaunchAgentValues } from "./macos/launchagent.ts";
 import { captureLaunchAgent, failureDetail, LaunchdClient, launchdJobPid, restoreLaunchAgent, unrestoredServiceError } from "./macos/launchd.ts";
-import { installedServiceRunner, serviceSearchPath } from "./mcp-gateway-service.ts";
+import { installedServiceRunner, serviceSearchPath, withInstallLock } from "./mcp-gateway-service.ts";
 import { currentRuntimeSourceGeneration } from "./runtime-source-generation.ts";
 import {
     defaultServiceReplacementDependencies,
@@ -61,6 +61,7 @@ export const COMMANDS_SERVICE_HOST_RUNNER = "cli/commands-service.ts";
 
 const COMMANDS_SERVICE_SECRET_FILE = "service.key";
 const COMMANDS_SERVICE_STATE_FILE = "state.json";
+const COMMANDS_SERVICE_STAGED_STATE_FILE = "staged.json";
 const COMMANDS_SERVICE_TEMPLATE_FILE = "launchagent.plist";
 const COMMANDS_SERVICE_LOGS_DIRECTORY = "logs";
 const COMMANDS_SERVICE_SOCKET_FILE = "commands.sock";
@@ -127,6 +128,13 @@ The installed state file.
 */
 export function commandsServiceHostStateFile(codexHome: string): string {
     return path.join(commandsServiceHostDirectory(codexHome), COMMANDS_SERVICE_STATE_FILE);
+}
+
+/**
+Candidate state is private to its exact runner until readiness commits it.
+*/
+function commandsServiceHostStagedStateFile(codexHome: string): string {
+    return path.join(commandsServiceHostDirectory(codexHome), COMMANDS_SERVICE_STAGED_STATE_FILE);
 }
 
 /**
@@ -214,6 +222,21 @@ unreadable JSON still fails loudly.
 export function readCommandsServiceHostState(codexHome: string): CommandsServiceHostState | undefined {
     const raw = privateRead(commandsServiceHostStateFile(codexHome));
     return raw ? parseCommandsServiceHostState(raw) : undefined;
+}
+
+/**
+Only the launching generation may read its staged configuration. Other
+clients read the committed state; a superseded runner cannot borrow the
+candidate's generation or socket.
+*/
+export function readCommandsServiceHostStartupState(codexHome: string, runner: string): CommandsServiceHostState | undefined {
+    const raw = privateRead(commandsServiceHostStagedStateFile(codexHome));
+    if (raw) {
+        const staged = parseCommandsServiceHostState(raw);
+        if (!staged || staged.runner === runner) return staged;
+    }
+    const committed = readCommandsServiceHostState(codexHome);
+    return committed?.runner === runner ? committed : undefined;
 }
 
 /**
@@ -430,6 +453,7 @@ export async function isCommandsServiceHostReady(
     dependencies: CommandsServiceHostDependencies = defaultCommandsServiceHostDependencies()
 ): Promise<boolean> {
     try {
+        if (lstatSync(commandsServiceHostStagedStateFile(paths.codexHome), { throwIfNoEntry: false })) return false;
         const state = readCommandsServiceHostState(paths.codexHome);
         if (!state || !readCommandsServiceHostSecret(paths.codexHome)) return false;
         const values = dependencies.launchValues(paths);
@@ -474,12 +498,25 @@ generation changes nothing. A replaced service first finishes the commands it
 runs; one that cannot, or a candidate that fails, leaves the previous service
 running.
 */
-export async function ensureCommandsServiceHost(
+export function ensureCommandsServiceHost(
     paths: CommandsServiceHostPaths,
     dependencies: CommandsServiceHostDependencies = defaultCommandsServiceHostDependencies()
 ): Promise<CommandsServiceHostState> {
-    if (dependencies.platform !== "darwin") throw new Error("The Runtime Commands service host currently requires macOS");
-    ensurePrivateDirectory(commandsServiceHostDirectory(paths.codexHome));
+    return Promise.try(() => {
+        if (dependencies.platform !== "darwin") throw new Error("The Runtime Commands service host currently requires macOS");
+        const directory = commandsServiceHostDirectory(paths.codexHome);
+        ensurePrivateDirectory(directory);
+        return withInstallLock(directory, () => reconcileCommandsServiceHost(paths, dependencies));
+    });
+}
+
+async function reconcileCommandsServiceHost(
+    paths: CommandsServiceHostPaths,
+    dependencies: CommandsServiceHostDependencies
+): Promise<CommandsServiceHostState> {
+    const stagedFile = commandsServiceHostStagedStateFile(paths.codexHome);
+    if (lstatSync(stagedFile, { throwIfNoEntry: false }))
+        throw new Error("The Runtime Commands service has an unresolved staged installation; verify its owner before retrying.");
     ensurePrivateDirectory(commandsServiceHostLogsDirectory(paths.codexHome));
     ensureCommandsServiceHostSecret(paths.codexHome);
     const socketDirectory = dependencies.socketDirectory(paths.codexHome);
@@ -503,6 +540,7 @@ export async function ensureCommandsServiceHost(
     const launchd = dependencies.launchd(paths.home);
     const previous = captureLaunchAgent(launchd, COMMANDS_SERVICE_HOST_LABEL, plistFile);
     let isStopped = false;
+    let isRollbackFailed = false;
     let stage = "staging";
     try {
         // Stopping this service cancels every command it runs.
@@ -514,8 +552,8 @@ export async function ensureCommandsServiceHost(
         isStopped = true;
         stage = "socket release";
         await releaseCommandsServiceSocket(socketPath, dependencies);
-        stage = "state commit";
-        privateWrite(stateFile, JSON.stringify(state, null, 2) + "\n");
+        stage = "state staging";
+        privateWrite(stagedFile, JSON.stringify(state, null, 2) + "\n");
         stage = "launchd start";
         renderLaunchAgent(template, plistFile, launchValues);
         launchd.enable(COMMANDS_SERVICE_HOST_LABEL);
@@ -523,17 +561,21 @@ export async function ensureCommandsServiceHost(
         stage = "service readiness";
         if (!(await dependencies.wait({ probe: () => dependencies.probe(socketPath), sleep: dependencies.sleep }, READINESS_TIMEOUT_MS)))
             throw new Error("The Runtime Commands service did not become ready");
+        stage = "state commit";
+        privateWrite(stateFile, JSON.stringify(state, null, 2) + "\n");
         writeLine("AutoDev Runtime Commands service ready: " + state.socketPath);
         return state;
     } catch (error) {
         if (isStopped) {
             try {
-                // The previous service reads its own state, so that is back before it starts.
+                // Withdraw the candidate before a previous runner may start.
                 restoreLaunchAgent(launchd, previous, () => {
+                    rmSync(stagedFile, { force: true });
                     if (prior && previous.plist) privateWrite(stateFile, JSON.stringify(prior, null, 2) + "\n");
                     else rmSync(stateFile, { force: true });
                 });
             } catch (rollbackError) {
+                isRollbackFailed = true;
                 throw unrestoredServiceError(`The Runtime Commands service setup failed (${stage})`, error, rollbackError);
             }
         }
@@ -545,6 +587,8 @@ export async function ensureCommandsServiceHost(
                 "; the previous service configuration was retained.",
             { cause: error }
         );
+    } finally {
+        if (!isRollbackFailed) rmSync(stagedFile, { force: true });
     }
 }
 
@@ -557,17 +601,27 @@ issuing a new key.
 export function stopCommandsServiceHost(
     paths: CommandsServiceHostPaths,
     dependencies: CommandsServiceHostDependencies = defaultCommandsServiceHostDependencies()
-): { readonly wasRunning: boolean } {
-    const launchd = dependencies.launchd(paths.home);
-    const wasRunning = launchd.isLoaded(COMMANDS_SERVICE_HOST_LABEL);
-    launchd.bootout(COMMANDS_SERVICE_HOST_LABEL);
-    launchd.disable(COMMANDS_SERVICE_HOST_LABEL);
-    const state = readCommandsServiceHostState(paths.codexHome);
-    if (state) {
-        const identity = lstatSync(state.socketPath, { throwIfNoEntry: false });
-        if (identity?.isSocket() && (!process.getuid || identity.uid === process.getuid())) unlinkSync(state.socketPath);
-    }
-    return { wasRunning };
+): Promise<{ readonly wasRunning: boolean }> {
+    return Promise.try(() => {
+        const directory = commandsServiceHostDirectory(paths.codexHome);
+        ensurePrivateDirectory(directory);
+        return withInstallLock(directory, async () => {
+            const launchd = dependencies.launchd(paths.home);
+            const wasRunning = launchd.isLoaded(COMMANDS_SERVICE_HOST_LABEL);
+            launchd.bootout(COMMANDS_SERVICE_HOST_LABEL);
+            launchd.disable(COMMANDS_SERVICE_HOST_LABEL);
+            const stagedFile = commandsServiceHostStagedStateFile(paths.codexHome);
+            const stagedRaw = privateRead(stagedFile);
+            const staged = stagedRaw ? parseCommandsServiceHostState(stagedRaw) : undefined;
+            if (stagedRaw && !staged)
+                throw new Error("The staged Commands installation is invalid; the service is stopped and its state was retained.");
+            const state = readCommandsServiceHostState(paths.codexHome);
+            const sockets = new Set([state?.socketPath, staged?.socketPath].filter((socket): socket is string => socket !== undefined));
+            await Promise.all(Array.from(sockets, (socket) => releaseCommandsServiceSocket(socket, dependencies)));
+            rmSync(stagedFile, { force: true });
+            return { wasRunning };
+        });
+    });
 }
 
 /**
@@ -580,9 +634,10 @@ beyond the key it reads from the protected service directory.
 export async function runCommandsServiceHost(
     paths: CommandsServiceHostPaths,
     environment: NodeJS.ProcessEnv = process.env,
-    dependencies: CommandsServiceHostDependencies = defaultCommandsServiceHostDependencies()
+    dependencies: CommandsServiceHostDependencies = defaultCommandsServiceHostDependencies(),
+    runningRunner = path.join(realpathSync(path.resolve(import.meta.dirname, "..")), COMMANDS_SERVICE_HOST_RUNNER)
 ): Promise<number> {
-    const state = readCommandsServiceHostState(paths.codexHome);
+    const state = readCommandsServiceHostStartupState(paths.codexHome, runningRunner);
     if (!state) {
         writeErrorLine("The Runtime Commands service is not configured.");
         return 1;

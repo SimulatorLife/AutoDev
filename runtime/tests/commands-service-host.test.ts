@@ -9,7 +9,7 @@ no service process is started, and nothing outside this test's temporary
 directory is written.
 */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -42,6 +42,7 @@ import {
     ensureCommandsServiceHost,
     isCommandsServiceHostReady,
     readCommandsServiceHostSecret,
+    readCommandsServiceHostStartupState,
     readCommandsServiceHostState,
     runCommandsServiceHost,
     stopCommandsServiceHost
@@ -116,7 +117,10 @@ function createHostFixture(fixtureOptions: { readonly runRealService?: boolean }
         },
         bootstrap: () => {
             calls.push("bootstrap");
-            bootstrapStates.push(readCommandsServiceHostState(codexHome));
+            const plist = readFileSync(commandsServiceHostLaunchAgentPath({ repositoryRoot, home, codexHome }), "utf8");
+            const runner = /<string>([^<]*\/cli\/commands-service\.ts)<\/string>/u.exec(plist)?.[1];
+            assert.ok(runner, "the fixture must start the actual runner named by launchd");
+            bootstrapStates.push(readCommandsServiceHostStartupState(codexHome, runner));
             isLoaded = true;
             isServiceServing = isServingOnBootstrap && bootstrapStates.at(-1) !== undefined;
             const state = bootstrapStates.at(-1);
@@ -266,7 +270,7 @@ test("the host serves only after the service answers its socket", async (t) => {
     assert.equal(await isCommandsServiceHostReady(fixture.paths, fixture.dependencies), true);
 });
 
-test("launchd starts each installed generation with its committed service state", async (t) => {
+test("launchd starts each installed generation with its exact staged service state", async (t) => {
     const fixture = createHostFixture();
     t.after(() => fixture.cleanup());
     const first = await ensureCommandsServiceHost(fixture.paths, fixture.dependencies);
@@ -276,6 +280,82 @@ test("launchd starts each installed generation with its committed service state"
     const upgraded = await ensureCommandsServiceHost(fixture.paths, fixture.dependencies);
     assert.equal(fixture.bootstrapStates[1]?.generation, upgraded.generation);
     assert.notEqual(upgraded.generation, first.generation);
+});
+
+test("a concurrent reconcile or stop cannot interrupt a Commands host replacement", async (t) => {
+    const fixture = createHostFixture();
+    t.after(() => fixture.cleanup());
+    const first = await ensureCommandsServiceHost(fixture.paths, fixture.dependencies);
+    fixture.publishGeneration(".src-fedcba9876543210");
+    const { promise: draining, resolve: enteredDrain } = Promise.withResolvers<void>();
+    const { promise: release, resolve: releaseDrain } = Promise.withResolvers<void>();
+    const replacement = ensureCommandsServiceHost(fixture.paths, {
+        ...fixture.dependencies,
+        drainCommands: async () => {
+            enteredDrain();
+            await release;
+        }
+    });
+    await draining;
+    try {
+        const before = [...fixture.calls];
+        await assert.rejects(ensureCommandsServiceHost(fixture.paths, fixture.dependencies), /install is locked/u);
+        await assert.rejects(stopCommandsServiceHost(fixture.paths, fixture.dependencies), /install is locked/u);
+        assert.deepEqual(fixture.calls, before, "neither contender reached launchd");
+        assert.deepEqual(readCommandsServiceHostState(fixture.paths.codexHome), first);
+    } finally {
+        releaseDrain();
+        await replacement;
+    }
+    assert.equal(readCommandsServiceHostState(fixture.paths.codexHome)?.generation, ".src-fedcba9876543210");
+});
+
+test("only publishes the new Commands host generation after its readiness probe", async (t) => {
+    const fixture = createHostFixture();
+    t.after(() => fixture.cleanup());
+    const first = await ensureCommandsServiceHost(fixture.paths, fixture.dependencies);
+    fixture.publishGeneration(".src-fedcba9876543210");
+    const observed: Array<CommandsServiceHostState | undefined> = [];
+    const upgraded = await ensureCommandsServiceHost(fixture.paths, {
+        ...fixture.dependencies,
+        wait: async (waitDependencies) => {
+            observed.push(readCommandsServiceHostState(fixture.paths.codexHome));
+            assert.equal(await isCommandsServiceHostReady(fixture.paths, fixture.dependencies), false);
+            assert.deepEqual(readCommandsServiceHostStartupState(fixture.paths.codexHome, first.runner), first);
+            assert.equal(readCommandsServiceHostStartupState(fixture.paths.codexHome, "/unrelated/runner"), undefined);
+            return waitDependencies.probe();
+        }
+    });
+    assert.deepEqual(observed, [first], "other service clients must not see the candidate as committed while it is being qualified");
+    assert.notEqual(upgraded.generation, first.generation);
+    assert.deepEqual(readCommandsServiceHostState(fixture.paths.codexHome), upgraded);
+    const stagedFile = path.join(commandsServiceHostDirectory(fixture.paths.codexHome), "staged.json");
+    assert.equal(existsSync(stagedFile), false);
+});
+
+test("an abandoned staged host is not committed or restarted implicitly; explicit stop clears it", async (t) => {
+    const fixture = createHostFixture();
+    t.after(() => fixture.cleanup());
+    const first = await ensureCommandsServiceHost(fixture.paths, fixture.dependencies);
+    fixture.publishGeneration(".src-fedcba9876543210");
+    const candidate = {
+        ...first,
+        generation: ".src-fedcba9876543210",
+        runner: path.join(fixture.paths.codexHome, ".src-fedcba9876543210", "cli", "commands-service.ts")
+    };
+    const stagedFile = path.join(commandsServiceHostDirectory(fixture.paths.codexHome), "staged.json");
+    writeFileSync(stagedFile, JSON.stringify(candidate), { mode: 0o600 });
+    assert.deepEqual(readCommandsServiceHostState(fixture.paths.codexHome), first);
+    assert.deepEqual(readCommandsServiceHostStartupState(fixture.paths.codexHome, candidate.runner), candidate);
+    assert.equal(await isCommandsServiceHostReady(fixture.paths, fixture.dependencies), false);
+    const calls = [...fixture.calls];
+    await assert.rejects(ensureCommandsServiceHost(fixture.paths, fixture.dependencies), /unresolved staged installation/u);
+    assert.deepEqual(fixture.calls, calls, "an interrupted replacement requires an explicit stop before retrying");
+    await stopCommandsServiceHost(fixture.paths, fixture.dependencies);
+    assert.equal(existsSync(stagedFile), false);
+    assert.deepEqual(readCommandsServiceHostState(fixture.paths.codexHome), first);
+    const upgraded = await ensureCommandsServiceHost(fixture.paths, fixture.dependencies);
+    assert.equal(upgraded.generation, candidate.generation);
 });
 
 test("readiness follows a real socket, not a leftover socket file", async (t) => {
@@ -403,7 +483,8 @@ test("a serving host answers the installer's drain and withdraws it when it stop
                 ({ scheduler } = service);
                 return service;
             }
-        }
+        },
+        readCommandsServiceHostState(fixture.paths.codexHome)!.runner
     );
     // The host runs in this process, whose test runner writes a report on the drain's signal.
     const { reportOnSignal } = process.report;
@@ -449,6 +530,8 @@ test("a failed candidate leaves the previous service configuration in place", as
     assert.equal(readFileSync(commandsServiceHostLaunchAgentPath(fixture.paths), "utf8"), previousPlist);
     const restored = readCommandsServiceHostState(fixture.paths.codexHome);
     assert.deepEqual(restored, first);
+    const stagedFile = path.join(commandsServiceHostDirectory(fixture.paths.codexHome), "staged.json");
+    assert.equal(existsSync(stagedFile), false);
     // The previous job was started again rather than left unloaded.
     assert.equal(fixture.calls.at(-1), "bootstrap");
 });
@@ -487,7 +570,7 @@ test("the owner stops the service it owns and keeps its protected state", async 
                 server.close(() => resolve());
             })
     );
-    const outcome = stopCommandsServiceHost(fixture.paths, fixture.dependencies);
+    const outcome = await stopCommandsServiceHost(fixture.paths, fixture.dependencies);
     assert.equal(outcome.wasRunning, true);
     assert.ok(fixture.calls.includes("disable"));
     assert.equal(existsSync(state.socketPath), false);
