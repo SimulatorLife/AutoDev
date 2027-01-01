@@ -22,6 +22,15 @@ test("each browser refusal is named by the part of the path that refused it", ()
             code: "COMPOSER_UNAVAILABLE"
         },
         {
+            error: new OpencliCommandError(
+                "ChatGPT did not open the requested conversation with a visible, unique composer.",
+                "PRE_SUBMIT_REJECTED",
+                1
+            ),
+            dimension: "composer_model",
+            code: "COMPOSER_UNAVAILABLE"
+        },
+        {
             error: new OpencliCommandError("Could not find the ChatGPT model selector in the composer.", "PRE_SUBMIT_REJECTED", 1),
             dimension: "composer_model",
             code: "MODEL_UNAVAILABLE"
@@ -63,6 +72,10 @@ test("a failure that is not a readiness refusal is left unclassified", () => {
     assert.equal(classifyOpencliFailure(new OpencliCommandError("opencli returned no JSON result", "INVALID_OUTPUT", 1)), null);
     assert.equal(classifyOpencliFailure(new OpencliCommandError('Gemini model "3.1-pro" is out of usage', "MODEL_LIMIT", 1)), null);
     assert.equal(classifyOpencliFailure(new Error("transport closed")), null);
+    assert.equal(
+        classifyOpencliFailure(new OpencliCommandError("ChatGPT composer readiness returned malformed extraction payload", "PRE_SUBMIT_REJECTED", 1)),
+        null
+    );
 });
 
 test("a proven refusal holds only what it was about", () => {
@@ -87,7 +100,8 @@ test("a proven refusal holds only what it was about", () => {
         "ChatGPT ask requires a logged-in ChatGPT session with a visible composer.",
         'ChatGPT could not attach the "AutoDev" app: the composer menu did not open.',
         "ChatGPT did not retain the requested app AutoDev.",
-        "ChatGPT did not open the requested conversation."
+        "ChatGPT did not open the requested conversation.",
+        "ChatGPT did not open the requested conversation with a visible, unique composer."
     ])
         assert.equal(refused(message), null, message);
 });
