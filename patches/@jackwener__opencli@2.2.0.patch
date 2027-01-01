@@ -2389,6 +2389,28 @@ index 62f0f27830a23f96f1d0b48c809eef4094b47457..fe608d0872c52ec4bc2f1bb0afb1cfb5
 +        throw new CommandExecutionError(`the Gemini tab shows chat ${shown ?? 'none'}, not ${expected ?? 'a new chat'}; prompt was not sent`);
 +    }
 +}
+diff --git a/dist/src/browser/daemon-client.d.ts b/dist/src/browser/daemon-client.d.ts
+--- a/dist/src/browser/daemon-client.d.ts
++++ b/dist/src/browser/daemon-client.d.ts
+@@ -86,7 +86,7 @@
+ }
+ export interface DaemonCommand extends Partial<SlotPolicy> {
+     id: string;
+-    action: 'chrome-call' | 'chrome-describe' | 'exec' | 'navigate' | 'tabs' | 'cookies' | 'screenshot' | 'close-window' | 'close-owned-tab' | 'sessions' | 'set-file-input' | 'insert-text' | 'bind' | 'network-capture-start' | 'network-capture-read' | 'wait-download' | 'cdp' | 'frames' | 'lease-release' | 'slot-acquire' | 'interact' | 'console' | 'dialog' | 'finish';
++    action: 'chrome-call' | 'chrome-describe' | 'exec' | 'navigate' | 'tabs' | 'cookies' | 'screenshot' | 'close-window' | 'close-owned-tab' | 'sessions' | 'set-file-input' | 'insert-text' | 'bind' | 'bind-conversation' | 'network-capture-start' | 'network-capture-read' | 'wait-download' | 'cdp' | 'frames' | 'lease-release' | 'slot-acquire' | 'interact' | 'console' | 'dialog' | 'finish';
+     retainIncomplete?: boolean;
+     /** slot-acquire: pooled site and queue wait budget (policy fields via SlotPolicy). */
+     site?: string;
+@@ -101,7 +101,9 @@
+     session?: string;
+     surface?: 'browser' | 'adapter';
+     /** Adapter site session lifecycle. Persistent site sessions do not idle-expire. */
+     siteSession?: 'ephemeral' | 'persistent';
++    /** Digest of an expiring private enrollment capability. */
++    proofDigest?: string;
+     url?: string;
+     op?: DaemonCommandOp;
+     index?: number;
 diff --git a/package.json b/package.json
 index 993899dc9625abb0db68a412decd849e26089c3b..57bdfbf06926b46d02ba5768ac09f2d02c7282f9 100644
 --- a/package.json
