@@ -100,13 +100,17 @@ interface OpenCliSubmissionDrive {
     readonly evaluations: readonly string[];
     readonly nativeClickHidden: boolean;
     readonly refused: string | null;
+    readonly response?: boolean;
 }
 
-function driveOpenCliSubmission(): OpenCliSubmissionDrive {
+function driveOpenCliSubmission(
+    mode: "revoked" | "revoked-once" | "receipt" | "foreign-receipt" | "not-sent" = "revoked"
+): OpenCliSubmissionDrive {
     const script = `
 const { mock } = await import("node:test");
 const evaluations = [];
 let authorized = true;
+const mode = ${JSON.stringify(mode)};
 let nativeClickHidden = null;
 class FakePage {
     constructor(session, context, contextId) {
@@ -171,10 +175,16 @@ mock.module("@jackwener/opencli/chatgpt", {
         },
         async sendChatGPTMessage(page) {
             nativeClickHidden = page.nativeClick === undefined;
-            await page.evaluate("(() => { mutations.push('send'); return true; })()");
+            if (mode === "not-sent") return false;
+            const evaluate = mode === "revoked-once" ? page.evaluateOnce : page.evaluate;
+            await evaluate("(() => { mutations.push('send'); return true; })()");
+            if (mode === "receipt" || mode === "foreign-receipt") {
+                const id = mode === "receipt" ? conversationId : "00000000-0000-4000-8000-000000000000";
+                return { conversationId: id, conversationUrl: "https://chatgpt.com/c/" + id };
+            }
             authorized = false;
-            await page.evaluate("(() => { mutations.push('send'); return true; })()");
-            return true;
+            await evaluate("(() => { mutations.push('send'); return true; })()");
+            return { conversationId, conversationUrl: "https://chatgpt.com/c/" + conversationId };
         }
     }
 });
@@ -197,12 +207,13 @@ const { createOpenCliChatgptTabDriver } = await import(process.argv.at(-1));
 const driver = createOpenCliChatgptTabDriver();
 const target = { openCliSession: "autodev-goal-000000000001", contextId: "fixture-profile", pageId: "PAGE-A" };
 let refused = null;
+let response;
 try {
-    await driver.send(target, "Continue the goal.", conversationId, () => authorized);
+    response = await driver.send(target, "Continue the goal.", conversationId, () => authorized);
 } catch (error) {
     refused = error instanceof Error ? error.message : String(error);
 }
-process.stdout.write(JSON.stringify({ evaluations, nativeClickHidden, refused }));
+process.stdout.write(JSON.stringify({ evaluations, nativeClickHidden, refused, response }));
 `;
     const driverUrl = new URL("../src/mcp/chatgpt-browser-turns.ts", import.meta.url).href;
     const result = spawnSync(process.execPath, ["--experimental-test-module-mocks", "--input-type=module", "--eval", script, driverUrl], {
@@ -219,6 +230,35 @@ test("each browser evaluation rechecks submission authority and never retries a 
     assert.equal(drive.evaluations.length, 1, "a revoked claim is never evaluated again");
     assert.match(drive.refused ?? "", /authorization changed/u);
     assert.equal(drive.nativeClickHidden, true, "the submission never reaches the native click path");
+});
+
+test("OpenCLI one-shot evaluation itself cannot bypass the claim and conversation fences", () => {
+    const drive = driveOpenCliSubmission("revoked-once");
+    assert.equal(drive.evaluations.length, 1);
+    assert.match(drive.refused ?? "", /authorization changed/u);
+    const [code] = drive.evaluations;
+    assert.ok(code);
+    const mutations: string[] = [];
+    assert.throws(
+        () => runInNewContext(code, { location: new URL(`https://chatgpt.com/c/${BROWSER_B}`), mutations }),
+        /no longer shows the authorized/u
+    );
+    assert.deepEqual(mutations, []);
+});
+
+test("OpenCLI submission receipts become exact acknowledgments, never truthy objects or false refusals", () => {
+    const acknowledged = driveOpenCliSubmission("receipt");
+    assert.equal(acknowledged.response, true);
+    assert.equal(acknowledged.refused, null);
+    assert.equal(acknowledged.evaluations.length, 1);
+    const foreign = driveOpenCliSubmission("foreign-receipt");
+    assert.match(foreign.refused ?? "", /delivery remains uncertain/u);
+    assert.equal(foreign.response, undefined);
+    assert.equal(foreign.evaluations.length, 1);
+    const notSent = driveOpenCliSubmission("not-sent");
+    assert.equal(notSent.response, false);
+    assert.equal(notSent.refused, null);
+    assert.equal(notSent.evaluations.length, 0);
 });
 
 test("legacy unpinned browser lease cannot be observed, submitted to or released through a default profile", async () => {

@@ -36,6 +36,7 @@ import { z } from "zod";
 
 import { readBoundedJsonResponse } from "../shared/bounded-response.ts";
 import { type ChatgptConversationRoleBinding, roleBindingPrompt } from "../shared/chatgpt-conversation-roles.ts";
+import { sharedMainCheckoutPolicy } from "../shared/role-subagents.ts";
 import {
     OPENCLI_EXECUTION_STATES,
     OPENCLI_SETTLEMENT_REASONS,
@@ -176,9 +177,10 @@ export class OpencliRoleTurnRejected extends OpencliCommandError {}
 /**
 Compose the prompt one site-driven role turn sends.
 
-The role's canonical system prompt owns the behaviour; this adds only the
-two facts the site cannot know on its own — which repository the task is
-about, and which surface the model may act through.
+The role's canonical system prompt owns role behavior. A managed web role
+lacks native user-level instructions, so project the canonical shared checkout
+policy as well as the repository and permitted app surface. External GitHub
+work follows its own authorized delivery path.
 */
 export function composeOpencliRolePrompt(options: {
     readonly role: string;
@@ -190,6 +192,10 @@ export function composeOpencliRolePrompt(options: {
     const sections: string[] = [];
     const systemPrompt = options.systemPrompt.trim();
     if (systemPrompt) sections.push(systemPrompt);
+    if (options.role !== GITHUB_WORKER_ROLE) {
+        const collaboration = sharedMainCheckoutPolicy();
+        if (!systemPrompt.includes(collaboration)) sections.push(collaboration);
+    }
     if (options.repository) {
         sections.push(`Repository: ${options.repository}`);
     }

@@ -40,7 +40,14 @@ test("registered specialized turns retain capacity on disconnect and restart unt
     const directory = mkdtempSync(path.join(tmpdir(), "autodev-specialized-recovery-"));
     t.after(() => rmSync(directory, { recursive: true, force: true }));
     let isAlive = true;
-    const observation = { readStart: () => "start", isAlive: () => isAlive };
+    let observable = true;
+    const observation = {
+        readStart: () => {
+            if (!observable) throw new Error("process observation failed");
+            return isAlive ? "start" : null;
+        },
+        isAlive: () => !observable || isAlive
+    };
     let capacity = new ManagedTurnReservations();
     let store = new SpecializedTurnRecovery(directory, capacity, observation);
     t.after(() => store.close());
@@ -51,6 +58,18 @@ test("registered specialized turns retain capacity on disconnect and restart unt
     assert.equal(store.authorize(turn.id, "foreign", 123), false);
     assert.equal(store.authorize(turn.id, turn.owner, 123), true);
     assert.equal(store.authorize(turn.id, turn.owner, 123), false);
+    assert.equal(store.acceptsStartedEvidence(turn.id, "foreign"), false);
+    observable = false;
+    assert.equal(store.acceptsStartedEvidence(turn.id, turn.owner), true);
+    assert.equal(capacity.reportLifecycle(turn.id, turn.owner, "started"), true);
+    assert.equal(store.startedState(turn.id), "unknown");
+    assert.equal(store.unsettledIds().has(turn.id), false, "unobservable owner still blocks replacement");
+    assert.equal(capacity.denial(reservation(), LIMIT), "agent_limit_across_sessions");
+    const unknown = capacity.occupancy((id) => store.startedState(id));
+    assert.deepEqual(unknown.running, []);
+    assert.equal(unknown.isComplete, false);
+    observable = true;
+    assert.equal(capacity.occupancy((id) => store.startedState(id)).running.length, 1);
     assert.equal(store.release(turn.id, turn.owner), false);
     store.reconcile(() => false);
     assert.equal(capacity.denial(reservation(), LIMIT), "agent_limit_across_sessions");

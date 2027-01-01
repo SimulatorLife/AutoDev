@@ -1129,6 +1129,7 @@ export async function initializeWorkerSharedState(): Promise<SharedRouterStateCl
             }
             return response.reason as ManagedTurnDenial | null;
         },
+        reportLifecycle: (id, state) => client.notify("report_managed_turn_lifecycle", { id, state }),
         bindExecutor: async (id, existingId) => {
             const response = await client.call("bind_managed_executor", { id, ...(existingId && { existingId }) });
             if (!isRecord(response) || response.id !== (existingId ?? id) || typeof response.receiptPath !== "string") {

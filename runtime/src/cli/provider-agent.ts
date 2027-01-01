@@ -57,6 +57,7 @@ interface SpecializedExecutionRecovery {
     readonly receiptPath: string;
     readonly provider: string;
     authorizeSupervisor(pid: number): Promise<void>;
+    reportStarted(): void;
 }
 
 export interface SpecializedRoleAllocation {
@@ -779,6 +780,7 @@ export async function runCodex(
     child.once("disconnect", boundSettlement);
     child.on("message", (message: unknown) => {
         if (!isRecord(message)) return;
+        if (message.type === "started") recovery?.reportStarted();
         if (message.type === "startup_failed" && typeof message.message === "string") supervisorFailure = message.message;
         if (message.type === "cleanup_failed") supervisorFailure = "Specialized executor cleanup could not be verified.";
     });
@@ -919,6 +921,9 @@ export async function allocateSpecializedRole(role: string, codexHome: string): 
                 async authorizeSupervisor(pid) {
                     const reply = await client.call("authorize_specialized_turn", { id, pid });
                     if (!isRecord(reply) || reply.ok !== true) throw new Error("Router refused specialized supervisor registration.");
+                },
+                reportStarted() {
+                    client.notify("report_managed_turn_lifecycle", { id, state: "started" });
                 }
             },
             async release() {

@@ -1820,6 +1820,7 @@ test("XacpxSessionManager executes live ACP turns, enforces read-only permission
             capacityAvailable: true
         }),
         agentOccupancy: () => null,
+        reportLifecycle: () => {},
         acquire: async (reservation) => {
             admitted.push(reservation.id);
             return null;
@@ -4189,6 +4190,7 @@ function managedPolicy(
             capacityAvailable: true
         }),
         agentOccupancy: () => null,
+        reportLifecycle: () => {},
         ...owner
     });
     return policy;

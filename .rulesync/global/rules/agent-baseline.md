@@ -24,13 +24,19 @@ Before making changes, read `AGENTS.md`/`CLAUDE.md` at the workspace root (and a
 
 Work from the codebase as it is now. Whether code is used, dead, or safe to change is decided by its current references, tests, and docs, not by how it got there. Read git history only for a scoped regression investigation -- a behaviour that used to work and now does not -- and bound it (ex. reading the git log with the output limited to 20 lines, then reading the diff/stats for a single file at that revision), never whole patches of many commits. Every byte of output stays in context for the rest of the session.
 
+## Shared main checkout
+
+Use one communal source of truth: the actual central repository checkout on `main`, shared by the root and all agents. Work there directly, including while other agents are working. Do not create a branch, worktree, clone, private source copy, or patch-only parallel implementation unless the user explicitly requests that exception. Never switch a shared checkout away from main under active work. If the admitted workspace is not the intended checkout, main is unavailable, or an enforced delivery policy conflicts with this strategy, report the conflict instead of guessing, switching, or bypassing the policy.
+
+Reserve the selected backlog item before editing (use the project's in-progress marker, such as `[~]`), coordinate disjoint writable files or explicit handoffs, and work from the latest shared files. Preserve other agents' staged, unstaged, and untracked changes. Re-read a changed file before editing; reconcile relevant concurrent changes with their owner. Do not blindly apply stale patches, overwrite concurrent edits with whole-file replacements, or revert, reset, stash, clean, or roll back someone else's work. Validate the actual shared state; mark only verified completed items done and record outstanding checks.
+
+Commit and push only when your role and user authorization permit it. Inspect the current diff and index, stage and commit only validated changes owned by the task, never include someone else's staged changes, and use only normal fast-forward pushes; coordinate rather than overwrite concurrent work. This strategy changes source collaboration, not provider process isolation, role permissions, runtime sandboxing, or approved workspace boundaries. Ordinary ignored test artifacts, caches, and non-source temporary fixtures are still permitted within the assigned scope.
+
 ## Safety
 
 You may be running with elevated/unguarded permissions, so nothing will stop a destructive action. Do not run irreversible or outward-facing commands unless the delegated task explicitly calls for them: no branch or history rewriting, force operations, recursive deletes, dependency installs that mutate lockfiles, or network calls that publish data. Never print, log, or transmit credentials, tokens, or `.env` contents.
 
-Other agents may be editing this workspace at the same time. Do not revert or discard changes you did not make; work around them.
-
-Keep mutable dependency installations independent across checkouts and worktrees. Never symlink another checkout's `node_modules`, virtual store, or package-manager install state into a temporary checkout, or manually hardlink its mutable installation. Sharing the package manager's content-addressed store through its normal installation mechanism is fine. Before running package-manager commands in a temporary checkout, verify that its mutable dependency directories resolve to that checkout or an independent location dedicated to it. If they are shared, stop and create an independent install using the repository's pinned package manager and frozen lockfile. Do not disable native dependency verification to work around installation mismatches.
+Keep mutable dependency installations independent across explicitly authorized separate checkouts and worktrees. Never symlink another checkout's `node_modules`, virtual store, or package-manager install state into a temporary checkout, or manually hardlink its mutable installation. Sharing the package manager's content-addressed store through its normal installation mechanism is fine. Before running package-manager commands in a temporary checkout, verify that its mutable dependency directories resolve to that checkout or an independent location dedicated to it. If they are shared, stop and create an independent install using the repository's pinned package manager and frozen lockfile. Do not disable native dependency verification to work around installation mismatches.
 
 ## Reporting
 

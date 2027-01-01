@@ -24,7 +24,7 @@ Each reference is a self-contained procedure. Read one when its trigger applies 
 | `references/recovery.md` | A bounded implementation has a confirmed reproducer, or delegation hits an admission failure, capacity refusal, or interruption |
 | `references/validation.md` | You plan or run a validation gate, including browser verification |
 | `references/development-lifecycle.md` | You are making a repository change past trivial |
-| `references/pull-request-delivery.md` | `get_delivery` says `github-pr`, or the task is about an AutoDev pull request |
+| `references/pull-request-delivery.md` | Explicitly authorized pull-request delivery; or resolving a `github-pr` policy conflict |
 | `references/playtesting.md` | The task runs, reviews, or verifies a game playtest |
 | `references/tool-names.md` | You add, rename, or validate an AutoDev tool name |
 
@@ -56,7 +56,7 @@ Classify work by semantic impact, uncertainty, and regression risk—not line co
 
 Do not add agents merely to satisfy a count. Each delegation must contribute useful execution, expertise, or independent evidence.
 
-Give each subagent mutable scope, each task one primary implementer. Avoid concurrent edits to the same files unless deliberately reconciling alternatives.
+Give each task one primary implementer and disjoint mutable scope in the shared main checkout. Sequence overlapping work through explicit handoffs; integrate current shared edits rather than collecting independent source patches. Follow the workspace coordination procedure in `references/runtime-contract.md`.
 
 Each delegated task must define:
 
@@ -66,7 +66,7 @@ Each delegated task must define:
 - important constraints and non-goals
 - the checks that prove the result, sized to the change (`references/validation.md`), and nothing broader
 - for a bounded implementation with a confirmed reproducer, the first useful result and its checkpoint (`references/recovery.md`)
-- repository or worktree context
+- exact runtime-admitted shared checkout and branch context, including any explicitly authorized exception
 
 Delegated roles are leaves unless nested delegation is explicitly designed. Read-only roles may inspect authorized external state but must not edit, stage, commit, or push.
 

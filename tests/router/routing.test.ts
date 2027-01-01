@@ -973,7 +973,7 @@ test("a provider without a free agent slot is not offered with another of its au
         return { status: claude?.status, reason: claude?.reason, capacityAvailable };
     };
     assert.deepEqual(claudeVerdict(new ManagedTurnReservations()), { status: "preferred", reason: null, capacityAvailable: true });
-    const full = new ManagedTurnReservations(() => [{ provider: "claude", subject: "the user's own session" }]);
+    const full = new ManagedTurnReservations(() => ({ active: [{ provider: "claude", subject: "the user's own session" }], isComplete: true }));
     assert.deepEqual(claudeVerdict(full), { status: "excluded", reason: "agent_limit_across_sessions", capacityAvailable: false });
 });
 

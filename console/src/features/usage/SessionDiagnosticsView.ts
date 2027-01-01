@@ -918,7 +918,7 @@ function threadColumns(
         {
             id: "tokens",
             header: "Tokens",
-            cell: ({ row: { original: thread } }) => tokens(thread.efficiency?.tokens.totalTokens ?? null),
+            cell: ({ row: { original: thread } }) => tokens(thread.efficiency?.tokens.observed ? thread.efficiency.tokens.totalTokens : null),
             meta: { weight: 90, align: "tokens" }
         },
         {
@@ -1045,8 +1045,16 @@ function spanTokenStats(spans: UsageSessionEvidence): React.JSX.Element {
 Rollout threads measure a Codex session; a session without any is measured
 by the router's spans instead.
 */
-function sessionTokensFor(aggregates: SessionDiagnosticsReport["aggregates"], spans: UsageSessionEvidence | null): React.JSX.Element {
-    if (aggregates.threadCount > 0) return sessionTokenStats(aggregates);
+function sessionTokensFor(report: SessionDiagnosticsReport, spans: UsageSessionEvidence | null): React.JSX.Element {
+    const { aggregates } = report;
+    if (aggregates.threadCount > 0) {
+        // A task report's numeric aggregate has no coverage field. Refuse
+        // to display placeholders or a partial sum as its measured total.
+        if (report.scope?.kind === "task" && report.threads.some(thread => !thread.efficiency?.tokens.observed)) {
+            return React.createElement("p", { className: MUTED_BODY_CLASS }, "Token usage could not be fully attributed to this task.");
+        }
+        return sessionTokenStats(aggregates);
+    }
     return spans
         ? spanTokenStats(spans)
         : React.createElement("p", { className: MUTED_BODY_CLASS }, "Token usage could not be read for this session.");
@@ -2672,7 +2680,7 @@ function renderOverview(
             peerRequestsPanel,
             linkedGoalsPanel,
             renderAcpPinsPanel(acpPins, childUsageById, state),
-            isWithoutRollouts && worker === undefined ? null : panel("Session tokens", sessionTokensFor(aggregates, spans)),
+            isWithoutRollouts && worker === undefined ? null : panel("Session tokens", sessionTokensFor(report, spans)),
             report.changeAttribution
                 ? React.createElement(ChangeAttributionPanel, {
                       report: report.changeAttribution,

@@ -194,7 +194,9 @@ function renderThreadEfficiency(efficiency: SessionThreadEfficiency): string[] {
           `[${tokens.cacheHitPct ?? QUESTION}${PERCENT}] out=${formatCompactNumber(tokens.outputTokens)} ` +
           `reasoning=${formatCompactNumber(tokens.reasoningOutputTokens)} [${tokens.reasoningPct ?? QUESTION}${PERCENT}]) ` +
           `peak-in=${formatCompactNumber(tokens.peakInputTokens)} cache-drops=${tokens.cacheDrops}`
-        : `${INDENT}efficiency tokens=unreported (0 non-zero samples)`;
+        : tokens.samples > 0
+          ? `${INDENT}efficiency tokens=unavailable (${tokens.samples} samples; baseline or history incomplete)`
+          : `${INDENT}efficiency tokens=unreported (0 non-zero samples)`;
     const compLine =
         `${INDENT}compactions=${compaction.count} (context_compacted=${compaction.contextCompactedEvents}) ` +
         `max-replacement=${compaction.maxReplacementItems} items/${formatBytes(compaction.maxReplacementBytes)}/imgs=${compaction.maxReplacementImages} ` +

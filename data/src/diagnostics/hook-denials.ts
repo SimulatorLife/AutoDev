@@ -112,14 +112,15 @@ function hookLogFile(codexHome: string): string {
 }
 
 /**
-Count one session's refused tool calls inside exclusive bounds, by policy
-alone. The caller supplies an independently verified session and interval.
-The log can have been cut or replaced since, so only a row older than the
-interval proves that the interval's own rows would still be here.
+Count one managed Runtime session's refused tool calls inside exclusive
+bounds, by policy alone. The caller supplies the independently verified
+Runtime session, role and interval. Native-thread IDs are not interchangeable
+with managed session IDs. A best-effort denial-only log cannot establish that
+a session had zero denials; without a qualifying row the count is unavailable.
 */
 export function countSessionHookDenials(
     codexHome: string,
-    { session, startExclusive, endExclusive }: { readonly session: string; readonly startExclusive: string; readonly endExclusive: string },
+    { session, role, startExclusive, endExclusive }: { readonly session: string; readonly role: string; readonly startExclusive: string; readonly endExclusive: string },
     options: BoundedLogScanOptions = {}
 ): TaskHookDenials {
     const byPolicy: Partial<Record<HookDenialPolicy, number>> = {};
@@ -136,19 +137,31 @@ export function countSessionHookDenials(
                 hasUnreadRow = true;
                 return;
             }
-            if (!isRecord(row) || typeof row.time !== "string") return;
-            if (row.time <= startExclusive) hasEarlierRow = true;
-            else if (row.time < endExclusive && row.session === session && row.event === "PreToolUse" && row.decision === "deny") {
+            if (!isRecord(row) || typeof row.time !== "string" || !Number.isFinite(Date.parse(row.time))) {
+                hasUnreadRow = true;
+                return;
+            }
+            const time = new Date(Date.parse(row.time)).toISOString();
+            if (time <= startExclusive) hasEarlierRow = true;
+            else if (time < endExclusive && row.session === session && row.event === "PreToolUse" && row.decision === "deny") {
+                // A reported child role or unmanaged host sharing the same ID
+                // is not independent evidence of this managed role's denial.
+                if (row.origin !== "runtime" || row.role !== role) {
+                    hasUnreadRow = true;
+                    return;
+                }
                 const policy = HOOK_DENIAL_POLICIES.find((known) => known === row.policy);
                 if (policy) byPolicy[policy] = (byPolicy[policy] ?? 0) + 1;
                 else hasUnreadRow = true;
             }
         },
-        options
+        { ...options, maxLines: options.maxLines ?? DEFAULT_HOOK_DENIALS_MAX_LINES }
     );
-    if (scan.status !== "ok") return { coverage: "unavailable", byPolicy: null };
-    // Rows appended during the read belong to later work, so growth is harmless.
-    const isWhole = hasEarlierRow && !hasUnreadRow && !scan.truncatedByLines && scan.oversizedLines === 0 && scan.endOffset === scan.fileBytes;
+    if (scan.status !== "ok" || Object.keys(byPolicy).length === 0) return { coverage: "unavailable", byPolicy: null };
+    // The generic scan cannot distinguish append-only growth from a rewrite.
+    // Keep the observed lower bound but do not certify complete coverage.
+    const isWhole = hasEarlierRow && !hasUnreadRow && !scan.truncatedByLines && !scan.changedDuringRead &&
+        scan.oversizedLines === 0 && scan.endOffset === scan.fileBytes;
     return { coverage: isWhole ? "observed" : "partial", byPolicy };
 }
 

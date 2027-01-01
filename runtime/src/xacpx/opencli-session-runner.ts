@@ -124,9 +124,11 @@ async function readOpencliProgress(
     executionId: string,
     seen: Set<string>,
     opencliReconciler: (executionId: string) => Promise<OpencliExecutionLookupResult>,
-    reportTurnProgress: (sessionId: string, summary: string) => void
+    reportTurnProgress: (sessionId: string, summary: string) => void,
+    observeExecution: (lookup: OpencliExecutionLookupResult) => void
 ): Promise<void> {
     const lookup = await opencliReconciler(executionId);
+    observeExecution(lookup);
     if (lookup.status !== "found") return;
     const diagnostics = lookup.execution.diagnostics ?? [];
     for (const diagnostic of diagnostics) {
@@ -142,15 +144,21 @@ function watchOpencliProgress(
     executionId: string | undefined,
     signal: AbortSignal,
     opencliReconciler: (executionId: string) => Promise<OpencliExecutionLookupResult>,
-    reportTurnProgress: (sessionId: string, summary: string) => void
+    reportTurnProgress: (sessionId: string, summary: string) => void,
+    observeExecution: (lookup: OpencliExecutionLookupResult) => void
 ): { stop(): void } {
     if (!executionId) return { stop: () => {} };
     const seen = new Set<string>();
+    let isStopped = false;
+    const accept = (lookup: OpencliExecutionLookupResult): void => {
+        if (!isStopped && !signal.aborted) observeExecution(lookup);
+    };
     const timer = setInterval(() => {
-        void readOpencliProgress(sessionId, executionId, seen, opencliReconciler, reportTurnProgress).catch(() => undefined);
+        void readOpencliProgress(sessionId, executionId, seen, opencliReconciler, reportTurnProgress, accept).catch(() => undefined);
     }, 2000);
     timer.unref?.();
     const stop = (): void => {
+        isStopped = true;
         clearInterval(timer);
         signal.removeEventListener("abort", stop);
     };
@@ -297,7 +305,14 @@ export async function executeOpencliAdmittedTurn(dependencies: OpencliTurnDepend
             taskWithExecutionId.executionId,
             controller.signal,
             opencliReconciler,
-            reportTurnProgress
+            reportTurnProgress,
+            (lookup) => {
+                if (lookup.status !== "found" || !lookup.durable) return;
+                const execution = lookup.execution;
+                if (execution.executionId !== lease.id || execution.provider !== plan.session.provider || execution.model !== plan.session.model) return;
+                if (execution.settled) lease.reportLifecycle("stopped");
+                else if (["admitted", "running", "cancelling"].includes(execution.state)) lease.reportLifecycle("started");
+            }
         );
         try {
             result = await opencliRunner(taskWithExecutionId, controller.signal);

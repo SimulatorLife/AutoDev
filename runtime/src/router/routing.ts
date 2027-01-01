@@ -284,6 +284,7 @@ export interface ManagedTurnAdmission {
     */
     agentOccupancy(): AgentOccupancy | null;
     acquire(reservation: ManagedTurnReservation, transport?: "opencli" | "acp"): Promise<ManagedTurnDenial | null>;
+    reportLifecycle(id: string, state: "started" | "stopped"): void;
     bindExecutor(id: string, existingId?: string): Promise<ManagedExecutorBinding>;
     release(id: string, isSettled: boolean, isSuccessful?: boolean): Promise<void>;
 }
@@ -296,6 +297,7 @@ export interface ManagedExecutorBinding {
 
 export interface ManagedTurnLease {
     readonly id: string;
+    reportLifecycle(state: "started" | "stopped"): void;
     bindExecutor?(existingId?: string): Promise<ManagedExecutorBinding>;
     release(isSettled: boolean, isSuccessful?: boolean): Promise<void>;
 }
@@ -538,7 +540,7 @@ export class RoutingPolicy {
   */
     private readonly providerHosts = new Map<string, string>();
     private observedTurns: () => readonly ObservedTurn[] = () => [];
-    private readonly localManagedTurns = new ManagedTurnReservations(() => this.observedTurns());
+    private readonly localManagedTurns = new ManagedTurnReservations(() => ({ active: this.observedTurns(), isComplete: true }));
     private managedTurnAdmission: ManagedTurnAdmission | null = null;
     private managedTransportReadiness: ManagedTransportReadiness | null = null;
     /**
@@ -1230,7 +1232,12 @@ export class RoutingPolicy {
             const denial = reservations.denial({ id: subject, owner: "readiness", provider, model, subject, sessionId }, this.limitsFor(provider));
             if (blocker) refused.set(providerModelKey(provider, model), blocker);
             else if (denial && denial !== "session_turn_in_progress")
-                refused.set(providerModelKey(provider, model), { reason: denial, detail: "every agent slot the provider allows is in use" });
+                refused.set(providerModelKey(provider, model), {
+                    reason: denial,
+                    detail: denial === "agent_occupancy_unavailable"
+                        ? "native session capacity evidence is incomplete; a free agent slot cannot be verified yet"
+                        : "every agent slot the provider allows is in use"
+                });
             else return false;
             return true;
         };
@@ -1293,13 +1300,20 @@ export class RoutingPolicy {
         if (reason) throw new ManagedTurnAdmissionDenied(reason);
         return {
             id: reservation.id,
+            reportLifecycle: (state) => {
+                if (admission) admission.reportLifecycle(reservation.id, state);
+                else this.localManagedTurns.reportLifecycle(reservation.id, reservation.owner, state);
+            },
             ...(admission &&
                 transport === "acp" && {
                     bindExecutor: (existingId?: string) => admission.bindExecutor(reservation.id, existingId)
                 }),
             release: async (isSettled, isSuccessful = false) => {
                 if (admission) await admission.release(reservation.id, isSettled, isSettled && isSuccessful);
-                else if (isSettled) this.localManagedTurns.release(reservation.id, reservation.owner, isSuccessful);
+                else {
+                    this.localManagedTurns.reportLifecycle(reservation.id, reservation.owner, "stopped");
+                    if (isSettled) this.localManagedTurns.release(reservation.id, reservation.owner, isSuccessful);
+                }
             }
         };
     }

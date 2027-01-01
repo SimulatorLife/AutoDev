@@ -1,9 +1,15 @@
 # Pull request delivery
 
-Read when `get_delivery` says `github-pr`. The base branch then moves only
-through a reviewed pull request: pushing it, or merging from a shell, is refused.
-The root owns the branch, the commits, the pull request and the merge. Workers
-change files; a validator reviews.
+Read when the user explicitly requests pull-request delivery or `get_delivery`
+says `github-pr`. The base branch then moves only through a reviewed pull
+request: pushing it, or merging from a shell, is refused. The root owns the
+branch, the commits, the pull request and the merge. Workers change files; a
+validator reviews.
+
+The shared main checkout is the default. Do not start or switch branches unless
+the user explicitly authorizes this exception. If `github-pr` is enforced but
+that authorization is absent, report the policy conflict before editing; do not
+bypass required review by committing directly to main.
 
 If `get_delivery` reports `unavailable`, stop before changing anything and tell
 the user the reason it gives.
@@ -11,8 +17,9 @@ the user the reason it gives.
 ## 1. Start the branch
 
 The checkout holds one pull request at a time, because every agent here shares
-it. Check `git_status` first: if there are changes that are not yours, or the
-checkout is on another `autodev/` branch, tell the user instead of switching.
+it. Coordinate with all active owners before switching. Check `git_status`
+first: if unrelated work is active, changes are not yours, or the checkout is
+on another `autodev/` branch, tell the user instead of switching.
 
 1. `git_fetch` the base branch.
 2. `git_start_branch` with branch `autodev/<name>` and start point

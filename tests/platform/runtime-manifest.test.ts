@@ -24,6 +24,7 @@ import {
     resolveRuntimeModuleClosure
 } from "@simulatorlife/autodev-runtime/platform/runtime-module-closure";
 import { materializeRuntimeSourceGeneration } from "@simulatorlife/autodev-runtime/platform/runtime-source-generation";
+import { AGENT_BASELINE_SOURCE } from "@simulatorlife/autodev-runtime/shared/role-subagents";
 import * as ts from "typescript6";
 
 import { removeDirectoryTree } from "../support/test-helpers.ts";
@@ -101,7 +102,7 @@ test("every manifest entry exists in the repository", () => {
 The installed tree is rebuilt whole on every install and swapped in, so it
 holds exactly the inventory's `runtime/src` modules, the canonical permission
 policy the installed Runtime reads from that tree, the canonical role subagents
-it reads the roles from, and its package manifest:
+and shared baseline that managed web prompts read, and its package manifest:
 a module removed from the manifest has no stale copy left to clean up.
 */
 test("the installed source tree is exactly the manifest's runtime/src modules", () => {
@@ -116,8 +117,9 @@ test("the installed source tree is exactly the manifest's runtime/src modules", 
         .map((entry) => join(SUBAGENTS_SOURCE, entry.name));
     assert.deepEqual(
         tree.files.keys().toArray().sort(PATH_ORDER.compare),
-        [...expected, ...subagents, "package.json", RUNTIME_PERMISSIONS_SOURCE].sort(PATH_ORDER.compare)
+        [...expected, ...subagents, "package.json", RUNTIME_PERMISSIONS_SOURCE, AGENT_BASELINE_SOURCE].sort(PATH_ORDER.compare)
     );
+    assert.deepEqual(tree.files.get(AGENT_BASELINE_SOURCE), readFileSync(join(repositoryRoot, AGENT_BASELINE_SOURCE)));
     assert.equal(tree.nodeModules, runtimeDependencyClosure(repositoryRoot, "/codex-home"));
 });
 

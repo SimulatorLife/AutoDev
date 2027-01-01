@@ -9,8 +9,9 @@ import { z } from "zod";
 const count = z.number().int().nonnegative();
 
 /**
-`observed` is false when the rollout carries no `item_completed` records: the
-counts are then unknown, not zero.
+`observed` is false when the rollout carries no usable `item_completed`
+records or the investigation evidence exceeded its bounds: counts are then
+unknown or incomplete, not measured zero.
 */
 export const sessionInvestigationSchema = z.strictObject({
     observed: z.boolean(),

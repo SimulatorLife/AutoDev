@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { PassThrough } from "node:stream";
@@ -11,6 +12,7 @@ import { drainOpencliProxy } from "../src/platform/opencli-maintenance.ts";
 import { createOpencliHealthServer, processRunner } from "../src/providers/opencli.ts";
 import {
     buildOpencliRoleTaskSpec,
+    composeOpencliRolePrompt,
     executeOpencliRoleTurn,
     OPENCLI_ROLE_BINDING_TIMEOUT_SECONDS,
     OPENCLI_ROLE_TURN_PATH,
@@ -27,6 +29,7 @@ import { isOpencliModelSelectionRefusal, OpencliCommandError, parseOpencliOutput
 import { type ChatgptConversationRoleBinding, roleBindingPrompt } from "../src/shared/chatgpt-conversation-roles.ts";
 import type { OpencliBrowserBridgeReadiness } from "../src/shared/opencli-bridge-readiness.ts";
 import { type OpencliMaintenanceClaim, queryOpencliMaintenance, requestOpencliMaintenance } from "../src/shared/opencli-maintenance.ts";
+import { roleSubagent } from "../src/shared/role-subagents.ts";
 import { providerPhasesFromResponse } from "../src/telemetry/provider-phases.ts";
 import { installControlApiCredential } from "./support/control-api-harness.ts";
 
@@ -56,6 +59,32 @@ class FakeChildProcess extends EventTarget {
         return true;
     }
 }
+
+test("managed web role prompts project the exact canonical shared-main policy without changing role scope", () => {
+    const baseline = readFileSync(new URL("../../.rulesync/global/rules/agent-baseline.md", import.meta.url), "utf8");
+    const start = baseline.indexOf("## Shared main checkout\n");
+    const end = baseline.indexOf("\n## ", start + 1);
+    assert.ok(start >= 0 && end > start);
+    const collaboration = baseline.slice(start, end).trimEnd();
+    const systemPrompt = roleSubagent("worker").prompt.trim();
+    const options = {
+        role: "worker",
+        systemPrompt,
+        repository: "Fixture",
+        task: "Add one function comment.",
+        mcpApp: "AutoDev"
+    };
+    const prompt = composeOpencliRolePrompt(options);
+    assert.ok(prompt.startsWith(systemPrompt));
+    assert.equal(prompt.split(collaboration).length, 2);
+    assert.match(prompt, /Act only through the "AutoDev" app's tools/u);
+    assert.ok(prompt.endsWith(options.task));
+    assert.equal(composeOpencliRolePrompt({ ...options, systemPrompt: systemPrompt + "\n\n" + collaboration }).split(collaboration).length, 2);
+
+    const external = composeOpencliRolePrompt({ ...options, role: "github-worker", systemPrompt: roleSubagent("github-worker").prompt });
+    assert.ok(!external.includes(collaboration));
+    assert.match(external, /connected GitHub integration\/tools directly/u);
+});
 
 const roleBinding = { id: "0b5c2f1e-8d7a-4c3b-9e2f-1a2b3c4d5e6f", challenge: "c".repeat(32) };
 const BOUND_CONVERSATION = "0123456789abcdef01234567";

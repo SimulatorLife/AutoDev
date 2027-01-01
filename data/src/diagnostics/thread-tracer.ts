@@ -22,6 +22,7 @@ import {
     clientSurfaceFromOriginator,
     compareStrings,
     isRecord,
+    normalizeNativeTranscriptTimestamp,
     type SessionObservedDelegation,
     type SessionThreadEfficiency,
     type SessionThreadTrace
@@ -446,6 +447,9 @@ interface TokenAccumulatorState {
     How many snapshots fell inside the window.
     */
     windowSamples: number;
+    // Malformed or out-of-order token history cannot qualify the window.
+    hasIncompleteWindowHistory: boolean;
+    lastWindowTokenAt: string | null;
 }
 
 /**
@@ -549,7 +553,9 @@ function createTraceAccumulator(meta: SessionMetaPayload): ThreadTraceAccumulato
             cacheDrops: 0,
             windowStartCumulative: null,
             windowEndCumulative: null,
-            windowSamples: 0
+            windowSamples: 0,
+            hasIncompleteWindowHistory: false,
+            lastWindowTokenAt: null
         },
         compaction: {
             compactedRecords: 0,
@@ -864,6 +870,20 @@ function tokenCumulative(state: TokenAccumulatorState): TokenCumulative {
     };
 }
 
+function windowTokenDelta(state: TokenAccumulatorState): TokenCumulative | null {
+    const start = state.windowStartCumulative;
+    const end = state.windowEndCumulative;
+    if (state.hasIncompleteWindowHistory || start === null || end === null) return null;
+    const delta = {
+        input: end.input - start.input,
+        cached: end.cached - start.cached,
+        output: end.output - start.output,
+        reasoning: end.reasoning - start.reasoning,
+        total: end.total - start.total
+    };
+    return Object.values(delta).every(value => Number.isSafeInteger(value) && value >= 0) ? delta : null;
+}
+
 function recordTokenEfficiency(
     payload: Record<string, unknown>,
     accumulator: ThreadTraceAccumulator,
@@ -873,14 +893,44 @@ function recordTokenEfficiency(
     if (payload.type !== "token_count" || !isRecord(payload.info)) return;
     const total = isRecord(payload.info.total_token_usage) ? payload.info.total_token_usage : null;
     const rawTotal = finiteNonNegative(total, "total_tokens");
+    const state = accumulator.tokenState;
+    const position = recordPosition(at, window);
+    if (window !== undefined) {
+        if (at === null || normalizeNativeTranscriptTimestamp(at) !== at ||
+            (state.lastWindowTokenAt !== null && at < state.lastWindowTokenAt)) {
+            state.hasIncompleteWindowHistory = true;
+            return;
+        }
+        state.lastWindowTokenAt = at;
+        if (position === "after") return;
+        // No usage record is an absent observation rather than a malformed
+        // cumulative snapshot. A present but malformed counter invalidates
+        // window qualification; do not turn it into zero.
+        if (total === null) return;
+        const required = [total.total_tokens, total.input_tokens, total.cached_input_tokens, total.output_tokens];
+        if (required.some(value => typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) ||
+            (total.reasoning_output_tokens !== undefined &&
+                (typeof total.reasoning_output_tokens !== "number" || !Number.isSafeInteger(total.reasoning_output_tokens) || total.reasoning_output_tokens < 0))) {
+            state.hasIncompleteWindowHistory = true;
+            return;
+        }
+    }
     if (rawTotal <= 0) return;
 
     const rawIn = finiteNonNegative(total, "input_tokens");
     const rawCached = finiteNonNegative(total, "cached_input_tokens");
     const rawOut = finiteNonNegative(total, "output_tokens");
     const rawReas = finiteNonNegative(total, "reasoning_output_tokens");
-    const state = accumulator.tokenState;
-    if (state.prevRawTotal === rawTotal && state.prevRawIn === rawIn) return;
+    if (state.prevRawTotal === rawTotal && state.prevRawIn === rawIn &&
+        (window === undefined || (state.prevRawCached === rawCached && state.prevRawOut === rawOut && state.prevRawReas === rawReas))) {
+        // An unchanged in-window cumulative snapshot can establish a measured
+        // zero delta relative to a known baseline without adding a request.
+        if (window !== undefined && position === "inside" && state.windowEndCumulative === null) {
+            state.windowEndCumulative = tokenCumulative(state);
+            state.windowSamples += 1;
+        }
+        return;
+    }
     if (state.prevRawTotal !== null && rawTotal < state.prevRawTotal) {
         state.offsetIn += state.prevRawIn ?? 0;
         state.offsetCached += state.prevRawCached;
@@ -902,7 +952,6 @@ function recordTokenEfficiency(
     // before the window fixes the baseline and a snapshot inside it moves the
     // end. A snapshot after a closed window changes neither.
     if (window !== undefined) {
-        const position = recordPosition(at, window);
         if (position === "before") {
             // The baseline is the cumulative usage as of the window's start, so
             // a snapshot that arrives after an in-window one does not move it.
@@ -913,6 +962,9 @@ function recordTokenEfficiency(
         }
     }
 
+    // Earlier and later tasks cannot set the task's peak or cause its cache
+    // drop by comparing a sample from outside the task with one inside.
+    if (window !== undefined && position !== "inside") return;
     const last = isRecord(payload.info.last_token_usage) ? payload.info.last_token_usage : null;
     const lastIn = finiteNonNegative(last, "input_tokens");
     const lastCached = finiteNonNegative(last, "cached_input_tokens");
@@ -925,6 +977,15 @@ function recordTokenEfficiency(
         state.cacheDrops += 1;
     }
     if (lastIn > 0) state.prevLastInput = lastIn;
+}
+
+/** The existing window token accumulator owns the baseline and any resets. */
+function investigationWindowTokens(payload: EventMessagePayload, state: TokenAccumulatorState, window: TraceWindow | undefined): number | null | undefined {
+    if (window === undefined || payload.type !== "token_count" || !isRecord(payload.info)) return undefined;
+    const usage = isRecord(payload.info.total_token_usage) ? payload.info.total_token_usage : null;
+    const raw = usage?.total_tokens;
+    if (typeof raw !== "number" || !Number.isSafeInteger(raw) || raw <= 0) return undefined;
+    return windowTokenDelta(state)?.total ?? null;
 }
 
 function recordCompactionRecord(record: RolloutPayload, accumulator: ThreadTraceAccumulator): void {
@@ -972,7 +1033,13 @@ function accumulateTraceRecord(
         recordMcpToolCall(payload, accumulator);
         if (payload) {
             recordTokenEfficiency(payload, accumulator, at, window);
-            foldInvestigationRecord(accumulator.investigation, record.type, at, payload);
+            foldInvestigationRecord(
+                accumulator.investigation,
+                record.type,
+                at,
+                payload,
+                investigationWindowTokens(payload, accumulator.tokenState, window)
+            );
         }
         return;
     }
@@ -1017,16 +1084,14 @@ function buildThreadEfficiency(accumulator: ThreadTraceAccumulator, window: Trac
     // difference between the cumulative usage at the window's end and the
     // cumulative usage at its start, so the work a reused worker session did
     // for an earlier task is not counted as this task's.
-    const cumulative = tokenCumulative(state);
-    const baseline = state.windowStartCumulative;
-    const end = state.windowEndCumulative;
     const isWindowed = window !== undefined;
-    const observed = isWindowed ? end !== null : state.observed;
-    const inputTokens = isWindowed ? (end === null ? 0 : end.input - (baseline?.input ?? 0)) : cumulative.input;
-    const cachedInputTokens = isWindowed ? (end === null ? 0 : end.cached - (baseline?.cached ?? 0)) : cumulative.cached;
-    const outputTokens = isWindowed ? (end === null ? 0 : end.output - (baseline?.output ?? 0)) : cumulative.output;
-    const reasoningOutputTokens = isWindowed ? (end === null ? 0 : end.reasoning - (baseline?.reasoning ?? 0)) : cumulative.reasoning;
-    const totalTokens = isWindowed ? (end === null ? 0 : end.total - (baseline?.total ?? 0)) : cumulative.total;
+    const delta = isWindowed ? windowTokenDelta(state) : tokenCumulative(state);
+    const observed = isWindowed ? delta !== null : state.observed;
+    const inputTokens = delta?.input ?? 0;
+    const cachedInputTokens = delta?.cached ?? 0;
+    const outputTokens = delta?.output ?? 0;
+    const reasoningOutputTokens = delta?.reasoning ?? 0;
+    const totalTokens = delta?.total ?? 0;
     const compaction = accumulator.compaction;
     const prompt = accumulator.prompt;
     return {
@@ -1040,8 +1105,8 @@ function buildThreadEfficiency(accumulator: ThreadTraceAccumulator, window: Trac
             totalTokens,
             cacheHitPct: inputTokens > 0 ? round1((cachedInputTokens / inputTokens) * 100) : null,
             reasoningPct: outputTokens > 0 ? round1((reasoningOutputTokens / outputTokens) * 100) : null,
-            peakInputTokens: state.peakInputTokens,
-            cacheDrops: state.cacheDrops
+            peakInputTokens: observed ? state.peakInputTokens : 0,
+            cacheDrops: observed ? state.cacheDrops : 0
         },
         compaction: {
             count: Math.max(compaction.compactedRecords, compaction.contextCompactedEvents),
@@ -1080,13 +1145,11 @@ function buildThreadTrace(
     // that was in effect inside it.
     const context = options.window !== undefined && state.windowContextSeen ? state.windowContext : state.context;
     const efficiency = buildThreadEfficiency(accumulator, options.window);
-    // The investigation's token count is the same measurement the efficiency
-    // reports, so a windowed trace reports the window's count rather than the
-    // thread's whole history.
-    const investigation =
-        options.window !== undefined && efficiency.tokens.observed
-            ? { ...accumulator.investigation.counts, tokens: efficiency.tokens.totalTokens }
-            : accumulator.investigation.counts;
+    // Investigation stops at the first edit; its token count is the
+    // attributed cumulative delta at that boundary, not the full window.
+    const investigation = options.window !== undefined && accumulator.tokenState.hasIncompleteWindowHistory
+        ? { ...accumulator.investigation.counts, tokens: null }
+        : accumulator.investigation.counts;
     const id = typeof meta.id === "string" ? meta.id : file;
     const sessionId = typeof meta.session_id === "string" ? meta.session_id : null;
     const turnEvidence = summarizeThreadTurnEvidence(state, meta, sessionId);
@@ -1156,12 +1219,9 @@ interface ThreadTraceState {
 }
 
 /**
-The cumulative usage a record outside the window still moves.
-
-A token snapshot outside the window is not the window's usage, but it is the
-baseline that usage is measured from: the window's totals are the difference
-between the cumulative usage at the window's end and the cumulative usage at
-its start.
+A token snapshot before the window establishes its cumulative baseline.
+Snapshots after the window may validate source order but cannot move any
+window counters.
 */
 function recordWindowBaseline(record: RolloutPayload, accumulator: ThreadTraceAccumulator, at: string | null, window: TraceWindow | undefined): void {
     if (record.type !== "event_msg" || !isRecord(record.payload)) return;
@@ -1195,7 +1255,12 @@ function foldTraceContextRecord(state: ThreadTraceState, record: RolloutPayload,
 function foldTraceRecord(state: ThreadTraceState, record: RolloutPayload, shouldIncludeItems: boolean, window: TraceWindow | undefined): void {
     const at = record.timestamp;
     const position = recordPosition(typeof at === "string" ? at : null, window);
-    if (shouldSkipUnplacedWindowRecord(state, position, window)) return;
+    if (shouldSkipUnplacedWindowRecord(state, position, window)) {
+        if (record.type === "event_msg" && isRecord(record.payload) && record.payload.type === "token_count") {
+            state.accumulator.tokenState.hasIncompleteWindowHistory = true;
+        }
+        return;
+    }
     if (record.type === "turn_context") {
         foldTraceContextRecord(state, record, position);
         return;
@@ -1241,6 +1306,22 @@ function traceStateOf(
         accumulator: createTraceAccumulator(meta),
         codexTurns
     };
+    if (window !== undefined) {
+        const tokens = state.accumulator.tokenState;
+        tokens.hasIncompleteWindowHistory = hasMalformedLines;
+        // A first, intact native header with explicit session creation
+        // inside this window establishes a genuine zero cumulative baseline.
+        // The envelope timestamp alone may be later than session creation.
+        const headerAt = metaRecord?.timestamp;
+        const createdAt = meta.timestamp;
+        if (!hasMalformedLines && metaRecord === records[0] && typeof meta.id === "string" && meta.id.length > 0 &&
+            typeof headerAt === "string" && normalizeNativeTranscriptTimestamp(headerAt) === headerAt &&
+            typeof createdAt === "string" && normalizeNativeTranscriptTimestamp(createdAt) === createdAt &&
+            createdAt >= window.start && createdAt <= headerAt && recordPosition(headerAt, window) === "inside") {
+            tokens.windowStartCumulative = tokenCumulative(tokens);
+            tokens.lastWindowTokenAt = headerAt;
+        }
+    }
     for (const record of records) foldTraceRecord(state, record, shouldIncludeItems, window);
     return state;
 }

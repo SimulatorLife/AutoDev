@@ -59,7 +59,7 @@ import { type DiscoveredProviderModel, loadRoutingConfig, NO_EXCLUDED_CANDIDATES
 import { SpecializedTurnRecovery, specializedTurnRecoveryDirectory } from "./specialized-turn-recovery.ts";
 
 const SUPPORTED_RPC_ACTION_SET: ReadonlySet<string> = new Set(SHARED_ROUTER_STATE_RPC_ACTIONS);
-const STANDALONE_ALLOWED_ACTIONS: ReadonlySet<string> = new Set(["reserve_specialized_turn", "authorize_specialized_turn", "release_managed_turn"]);
+const STANDALONE_ALLOWED_ACTIONS: ReadonlySet<string> = new Set(["reserve_specialized_turn", "authorize_specialized_turn", "report_managed_turn_lifecycle", "release_managed_turn"]);
 const GENERATION_ADMISSION_ACTIONS: ReadonlySet<string> = new Set([
     "reserve_managed_turn",
     "try_acquire_subagent_slot",
@@ -284,6 +284,7 @@ export class SharedRouterStateServer {
         record_concurrency_denial: (socket, payload) => this.handleRecordConcurrencyDenial(socket, payload),
         reset_concurrency_telemetry: (_socket, _payload, client) => this.handleResetConcurrencyTelemetry(client),
         reserve_managed_turn: (socket, payload, client) => this.handleReserveManagedTurn(socket, payload, client),
+        report_managed_turn_lifecycle: (_socket, payload, client) => this.handleManagedTurnLifecycle(payload, client),
         bind_managed_executor: (_socket, payload, client) => this.handleBindManagedExecutor(payload, client),
         register_managed_executor: (_socket, payload, client) => this.handleRegisterManagedExecutor(payload, client),
         has_eligible_role_capacity: async (_socket, payload, client) => {
@@ -330,12 +331,13 @@ export class SharedRouterStateServer {
     private readonly nativeCodexHeartbeat = createNativeTurnHeartbeat(this.nativeCodexActivity, {
         intervalMs: Math.max(1, Math.floor(AGENT_ACTIVITY_TTL_MS / 3))
     });
-    private readonly managedTurns = new ManagedTurnReservations(() => this.activeObservedTurns());
+    private readonly managedTurns = new ManagedTurnReservations(() => this.observeNativeCapacity());
     // Observing each owner process is too slow for every host event, so the
     // verdict is refreshed with the periodic reconciliation.
     // Without a predecessor's fresh evidence, a session that was already running
     // is unseen until its host reports again or its report would have expired.
     private unseenSessionsUntil = Infinity;
+    private observationStartedAt = Infinity;
     private unsettledTurnIds: ReadonlySet<string> = new Set();
     private agentOccupancy: AgentOccupancy = NO_AGENT_OCCUPANCY;
     private readonly closedGenerationAdmissions = new Set<string>();
@@ -604,18 +606,17 @@ export class SharedRouterStateServer {
     }
 
     private observeAgentOccupancy(): AgentOccupancy {
-        const occupancy = this.managedTurns.occupancy((id) => {
-            if (this.unsettledTurnIds.has(id)) return "unsettled";
-            return this.specializedRecovery?.isStarting(id) ? "starting" : "running";
+        return this.managedTurns.occupancy((id, lifecycle) => {
+            if (this.unsettledTurnIds.has(id) || lifecycle === "stopped") return "unsettled";
+            if (lifecycle === "started") return this.specializedRecovery?.startedState(id) ?? "unknown";
+            return lifecycle;
         });
-        return { ...occupancy, isComplete: Date.now() >= this.unseenSessionsUntil };
     }
 
     /**
     Tell every worker when the running agents or the unsettled turns changed.
     */
-    private publishAgentOccupancy(): void {
-        const occupancy = this.observeAgentOccupancy();
+    private publishAgentOccupancy(occupancy = this.observeAgentOccupancy()): void {
         if (isDeepStrictEqual(occupancy, this.agentOccupancy)) return;
         this.agentOccupancy = occupancy;
         this.version += 1;
@@ -858,6 +859,16 @@ export class SharedRouterStateServer {
         return { reason: null, receiptPath };
     }
 
+    private handleManagedTurnLifecycle(payload: Record<string, unknown>, client: ClientRegistration | undefined): unknown {
+        const owner = client?.generationId;
+        const { id, state } = payload;
+        if (!owner || typeof id !== "string" || (state !== "started" && state !== "stopped")) throw new Error("Invalid managed lifecycle observation.");
+        const ok = (state === "stopped" || this.recovery().acceptsStartedEvidence(id, owner)) &&
+            this.managedTurns.reportLifecycle(id, owner, state);
+        if (ok) this.publishAgentOccupancy();
+        return { ok };
+    }
+
     private handleBindManagedExecutor(payload: Record<string, unknown>, client: ClientRegistration | undefined): unknown {
         const owner = client?.generationId;
         const { id, existingId } = payload;
@@ -1035,11 +1046,26 @@ export class SharedRouterStateServer {
         });
     }
 
-    private activeObservedTurns() {
+    private observeNativeCapacity() {
         const at = Date.now();
-        const exact = this.nativeCodexActivity.listObservedTurns(at).filter((turn) => turn.isActive);
-        const covered = new Set(exact.map(({ subject }) => subject));
-        return [...exact, ...this.observedTurns.active(at).filter(({ subject }) => !covered.has(subject))];
+        const exact = this.nativeCodexActivity.listObservedTurns(at);
+        const exactActive = exact.filter((turn) => turn.isActive);
+        const generic = this.observedTurns
+            .retained(at)
+            .map(({ turn }) => turn)
+            .filter((turn) => turn.expiresAt > at);
+        const active = [...exactActive, ...generic.filter((turn) => turn.isActive)];
+        // A predecessor's inactive record alone cannot rule out a start
+        // during the unseen handover. Only current fresh stop evidence
+        // qualifies the group's own absence during the incomplete horizon.
+        const knownInactive = [...exact, ...generic].filter(
+            (turn) => !turn.isActive && turn.observedAt >= this.observationStartedAt && turn.observedAt <= at
+        );
+        return {
+            active,
+            knownInactive,
+            isComplete: at >= this.unseenSessionsUntil
+        };
     }
 
     private async handleReportPersistedSections(payload: Record<string, unknown>): Promise<unknown> {
@@ -1279,7 +1305,8 @@ export class SharedRouterStateServer {
                 this.coordinatorCheckpoint
             );
             this.reconcileSpecializedReservations();
-            this.unseenSessionsUntil = Date.now() + AGENT_ACTIVITY_TTL_MS;
+            this.observationStartedAt = Date.now();
+            this.unseenSessionsUntil = this.observationStartedAt + AGENT_ACTIVITY_TTL_MS;
             this.persistence.load();
             this.refreshUnsettledTurns();
             this.recoveryTimer = setInterval(() => {
@@ -1289,7 +1316,8 @@ export class SharedRouterStateServer {
                     this.refreshUnsettledTurns();
                     void this.specializedRecovery?.reconcileOpencli(queryOpencliRoleTurn).catch(() => undefined);
                 } catch {
-                    // Unreadable evidence retains capacity; diagnostics report it.
+                    // Unreadable evidence retains capacity; activity is not a current observation.
+                    this.publishAgentOccupancy({ running: [], unsettled: {}, isComplete: false });
                 }
             }, 5000);
             this.recoveryTimer.unref();

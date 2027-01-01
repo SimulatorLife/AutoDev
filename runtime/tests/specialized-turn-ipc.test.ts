@@ -18,6 +18,7 @@ import { loadRoutingConfig } from "../src/router/routing.ts";
 import { SharedRouterStateClient, SharedRouterStateServer } from "../src/router/shared-state-ipc.ts";
 import { didWaitForProbe } from "../src/shared/bounded-wait.ts";
 import { authorizeManagedTurnReceipt, openManagedTurnReceipt, settleManagedTurnReceipt } from "../src/shared/managed-turn-receipt.ts";
+import { seedMatureNativeEvidence } from "./support/mature-native-evidence.ts";
 
 interface Allocation {
     readonly id: string;
@@ -35,6 +36,7 @@ async function createFixture(t: test.TestContext) {
         await current.server.close();
         await rm(directory, { recursive: true, force: true });
     });
+    await seedMatureNativeEvidence(path.join(directory, "state.json"));
     await current.server.listen();
     await current.worker.connectAndSync();
     const providers = Object.keys(loadRoutingConfig().config.providers);
@@ -110,7 +112,7 @@ test("specialized IPC recovers an unregistered allocation after connection loss 
     assert.deepEqual(await fixture.reserveWorker("recovered"), { reason: null });
 });
 
-test("a specialized allocation holds its slot at once and is an active agent only once its supervisor registers", async (t) => {
+test("a specialized allocation holds its slot at once and becomes active only after owned start evidence", async (t) => {
     const fixture = await createFixture(t);
     const client = fixture.standalone();
     t.after(() => client.close());
@@ -120,6 +122,9 @@ test("a specialized allocation holds its slot at once and is an active agent onl
     assert.deepEqual(fixture.runningAgents(), []);
     assert.deepEqual(await client.call("authorize_specialized_turn", { id, pid: process.pid }), { ok: true });
     assert.deepEqual(await fixture.reserveWorker("still-held"), { reason: "agent_limit_across_sessions" });
+    assert.deepEqual(fixture.runningAgents(), [], "supervisor registration only authorizes a future launch");
+    assert.deepEqual(await client.call("report_managed_turn_lifecycle", { id, state: "started" }), { ok: true });
+    assert.deepEqual(await fixture.reserveWorker("still-held-after-start"), { reason: "agent_limit_across_sessions" });
     assert.deepEqual(fixture.runningAgents(), [{ subject: "specialized-fixture", provider: "codex" }]);
 });
 
@@ -144,7 +149,7 @@ test(
             "await client.connectAndSync();",
             'const a=await client.call("reserve_specialized_turn",{role:"smart",subject:"launcher",sessionId:"launcher"});',
             "process.send(a);",
-            `await runCodex(process.execPath,["-e",${JSON.stringify(rootScript)},${JSON.stringify(pidsFile)}],process.env,false,client.disconnectSignal,{receiptPath:a.receiptPath,provider:a.provider,async authorizeSupervisor(pid){const r=await client.call("authorize_specialized_turn",{id:a.id,pid});if(!r.ok)throw new Error("authorization refused");}});`,
+            `await runCodex(process.execPath,["-e",${JSON.stringify(rootScript)},${JSON.stringify(pidsFile)}],process.env,false,client.disconnectSignal,{receiptPath:a.receiptPath,provider:a.provider,async authorizeSupervisor(pid){const r=await client.call("authorize_specialized_turn",{id:a.id,pid});if(!r.ok)throw new Error("authorization refused");},reportStarted(){client.notify("report_managed_turn_lifecycle",{id:a.id,state:"started"});}});`,
             'await client.call("release_managed_turn",{id:a.id});client.close();process.disconnect();'
         ].join("\n");
         const launcher = spawn(process.execPath, ["--input-type=module", "--eval", launchScript], { stdio: ["ignore", "ignore", "inherit", "ipc"] });
@@ -158,6 +163,8 @@ test(
             pids = JSON.parse(await readFile(pidsFile, "utf8")) as number[];
             assert.equal(pids.length, 2);
             assert.ok(pids.every((pid) => isRecordedProcessAlive(pid)));
+            assert.ok(await didWaitForProbe({ sleep: delay, probe: async () => fixture.runningAgents().some((agent) => agent.subject === "launcher") }, 10_000),
+                "actual specialized child start reaches ingress");
             // Crash as soon as the child exists, without waiting for a
             // periodic supervisor snapshot to discover the detached process.
             assert.deepEqual(await fixture.reserveWorker("conflict"), { reason: "agent_limit_across_sessions" });
@@ -266,6 +273,7 @@ test(
             }
             await rm(directory, { recursive: true, force: true });
         });
+        await seedMatureNativeEvidence(stateFile());
         await current.server.listen();
         await current.worker.connectAndSync();
         await current.worker.call("patch_routing_policy", {

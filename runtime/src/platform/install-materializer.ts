@@ -21,6 +21,7 @@ import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
 import { RUNTIME_MCP_ENTRYPOINTS } from "../mcp/runtime-mcp-entrypoints.ts";
+import { AGENT_BASELINE_SOURCE } from "../shared/role-subagents.ts";
 import type { RuntimeSourceTree } from "../shared/runtime-source-release.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import { updateAntigravityPermissions, updateAntigravitySkills } from "./antigravity-settings.ts";
@@ -514,6 +515,7 @@ export function runtimeSourceTree(
         if (filePath.startsWith(RUNTIME_SOURCE_PREFIX))
             files.set(filePath.slice(RUNTIME_SOURCE_PREFIX.length), readFileSync(path.join(repositoryRoot, filePath)));
     files.set(RUNTIME_PERMISSIONS_SOURCE, readFileSync(path.join(repositoryRoot, RUNTIME_PERMISSIONS_SOURCE)));
+    files.set(AGENT_BASELINE_SOURCE, readFileSync(path.join(repositoryRoot, AGENT_BASELINE_SOURCE)));
     const subagentEntries = readdirSync(path.join(repositoryRoot, SUBAGENTS_SOURCE), { withFileTypes: true });
     for (const entry of subagentEntries)
         if (entry.isFile() && entry.name.endsWith(".md")) {

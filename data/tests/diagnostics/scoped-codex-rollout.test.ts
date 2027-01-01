@@ -240,3 +240,37 @@ test("a scoped turn counts what it read and searched before its first edit, with
     });
     assert.doesNotMatch(JSON.stringify(observed), /private|PRIVATE|after-the-edit/u);
 });
+
+test("replayed completion IDs are not repeated investigation and failed edits do not end the investigation", () => {
+    const call = (seconds: number, id: string, tool: string, arguments_: Record<string, unknown>, result: Record<string, unknown> = { isError: false }) =>
+        event(seconds, "item_completed", { turn_id: TURN, item: { type: "McpToolCall", id, server: "filesystem", tool, arguments: arguments_, status: "completed", result } });
+    const rows = positive();
+    const read = call(6, "read-1", "read_text_file", { path: SECRET });
+    const search = call(6, "search-1", "search_files", { path: CWD, pattern: SECRET });
+    const observed = fold([
+        ...rows.slice(0, 7),
+        read, read,
+        search, search,
+        call(6, "write-failed", "write_file", { path: SECRET }, { isError: true }),
+        call(6, "dry-run", "edit_file", { path: SECRET, dryRun: true }),
+        call(6, "read-failed", "read_text_file", { path: "not-read" }, { isError: true }),
+        call(6, "read-2", "read_text_file", { path: `${CWD}/${SECRET}` }),
+        event(6, "item_completed", { turn_id: TURN, item: { type: "FileChange", id: "failed-patch", status: "failed" } }),
+        rows[7],
+        call(7, "delete", "delete_file", { path: SECRET }),
+        call(8, "read-after-delete", "read_text_file", { path: "after-delete" }),
+        ...rows.slice(8)
+    ]);
+    assert.deepEqual(observed.metrics?.investigation, {
+        observed: true,
+        firstEditAt: at(7),
+        toolCalls: 6,
+        tokens: 220,
+        filesRead: 1,
+        repeatedReads: 1,
+        searches: 1,
+        repeatedSearches: 0,
+        context: { ccc: 0, graph: 0, lsp: 0 }
+    });
+    assert.doesNotMatch(JSON.stringify(observed), /PRIVATE|read-1|search-1|not-read|after-delete|failed-patch/u);
+});

@@ -106,6 +106,36 @@ test("the shared baseline directs the root agent to delegate and confines the no
     assert.match(baseline, /## Delegated roles\n\nThis section does not apply to the root orchestrator\./u);
 });
 
+test("the shared-main source collaboration policy is canonical and linked from the project rules", () => {
+    const baseline = read(".rulesync/global/rules/agent-baseline.md");
+    const policy = baseline.slice(baseline.indexOf("## Shared main checkout"), baseline.indexOf("## Safety"));
+    assert.match(policy, /central repository checkout on `main`/u);
+    assert.match(policy, /branch, worktree, clone, private source copy[^.]*unless the user explicitly requests/u);
+    assert.match(policy, /Reserve the selected backlog item before editing/u);
+    assert.match(policy, /disjoint writable files or explicit handoffs/u);
+    assert.match(policy, /staged, unstaged, and untracked changes/u);
+    assert.match(policy, /never include someone else's staged changes/u);
+    assert.match(policy, /fast-forward pushes/u);
+    assert.match(policy, /not provider process isolation, role permissions, runtime sandboxing/u);
+    for (const source of [".rulesync/rules/overview.md", "AGENTS.md"]) {
+        const project = read(source);
+        assert.match(project, /\.rulesync\/global\/rules\/agent-baseline\.md#shared-main-checkout/u);
+        assert.doesNotMatch(project, /^## Shared main checkout$/mu);
+    }
+    const root = ".rulesync/skills/orchestration/references/";
+    const contract = read(root + "runtime-contract.md");
+    const lifecycle = read(root + "development-lifecycle.md");
+    const delivery = read(root + "pull-request-delivery.md");
+    assert.match(contract, /same runtime-admitted absolute working directory/u);
+    assert.match(contract, /disjoint writable files[^.]*explicitly hand off/u);
+    assert.match(contract, /do not commit or unstage unrelated entries/u);
+    assert.match(lifecycle, /separate branch requires explicit user authorization/u);
+    assert.doesNotMatch(lifecycle, /work starts on its own branch/u);
+    assert.match(delivery, /Do not start or switch branches unless[\s\S]*?user explicitly authorizes/u);
+    assert.match(delivery, /report the policy conflict before editing/u);
+    assert.match(delivery, /do not[\s\S]*?bypass required review/u);
+});
+
 test("orchestration uses the xacpx delegation contract without provider-native spawning", () => {
     const root = ".rulesync/skills/orchestration/";
     for (const path of [

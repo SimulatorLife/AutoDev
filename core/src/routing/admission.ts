@@ -60,6 +60,7 @@ export interface ManagedTurnReservation extends LiveProviderAgent {
 const MANAGED_TURN_DENIALS = [
     "agent_limit_per_session",
     "agent_limit_across_sessions",
+    "agent_occupancy_unavailable",
     "session_turn_in_progress",
     "reasoning_effort_unsupported",
     "provider_ineligible",
@@ -172,9 +173,20 @@ export class ObservedTurns {
 Whether a reserved turn has a process yet, runs, or is only held by missing
 evidence of its cleanup.
 */
-type ManagedTurnState = "starting" | "running" | "unsettled";
+type ManagedTurnState = "starting" | "running" | "unsettled" | "unknown";
+type ManagedTurnLifecycle = "starting" | "started" | "stopped" | "unknown";
 
 type ProviderSession = Pick<ObservedTurn, "subject" | "provider">;
+
+/**
+An authority's single native-activity observation. A fresh stop is evidence
+for the subject it names, not evidence about every other possible session.
+*/
+interface ProviderCapacityObservation {
+    readonly active: readonly ProviderSession[];
+    readonly knownInactive?: readonly ProviderSession[];
+    readonly isComplete: boolean;
+}
 
 /**
 One session as one provider runs it: another provider's turn for the same
@@ -193,15 +205,18 @@ new managed turn is admitted against both. The check and insert have no await
 boundary.
 */
 export class ManagedTurnReservations {
-    private readonly entries = new Map<string, { reservation: ManagedTurnReservation; settle?: (isSuccessful: boolean) => void }>();
-    private readonly observedTurns: () => readonly ProviderSession[];
+    private readonly entries = new Map<
+        string,
+        { reservation: ManagedTurnReservation; lifecycle: ManagedTurnLifecycle; settle?: (isSuccessful: boolean) => void }
+    >();
+    private readonly observe: () => ProviderCapacityObservation;
 
-    constructor(observedTurns: () => readonly ProviderSession[] = () => []) {
-        this.observedTurns = observedTurns;
+    constructor(observe: () => ProviderCapacityObservation = () => ({ active: [], isComplete: true })) {
+        this.observe = observe;
     }
 
-    private uncoveredTurns(managed: readonly ProviderSession[]): readonly ProviderSession[] {
-        const uncovered = new Map(this.observedTurns().map((turn) => [providerSessionKey(turn), turn]));
+    private uncoveredTurns(managed: readonly ProviderSession[], observed: readonly ProviderSession[]): readonly ProviderSession[] {
+        const uncovered = new Map(observed.map((turn) => [providerSessionKey(turn), turn]));
         for (const turn of managed) uncovered.delete(providerSessionKey(turn));
         return uncovered.values().toArray();
     }
@@ -210,9 +225,13 @@ export class ManagedTurnReservations {
     The provider's observed turns that no reservation already covers. A turn
     that is the root of the reservation's own session group counts in it.
     */
-    private observedAgents(reservation: ManagedTurnReservation, managed: readonly ManagedTurnReservation[]): LiveProviderAgent[] {
-        const rootSubject = extractCoordinatorThreadId(reservation.sessionId) ?? reservation.sessionId;
-        return this.uncoveredTurns([reservation, ...managed])
+    private observedAgents(
+        reservation: ManagedTurnReservation,
+        managed: readonly ManagedTurnReservation[],
+        observed: readonly ProviderSession[],
+        rootSubject: string
+    ): LiveProviderAgent[] {
+        return this.uncoveredTurns([reservation, ...managed], observed)
             .filter((turn) => turn.provider === reservation.provider)
             .map(({ subject }) => ({ subject, sessionId: subject === rootSubject ? reservation.sessionId : subject }));
     }
@@ -223,10 +242,39 @@ export class ManagedTurnReservations {
             .map((entry) => entry.reservation)
             .toArray();
         if (this.entries.has(reservation.id) || live.some((entry) => entry.subject === reservation.subject)) return "session_turn_in_progress";
-        return providerAgentLimitReason(limits, reservation, [
+        if (!limits || (limits.acrossSessions === null && limits.perSession === null)) return null;
+        const observation = this.observe();
+        const rootSubject = extractCoordinatorThreadId(reservation.sessionId) ?? reservation.sessionId;
+        const providerAgents = [
             ...live.filter((entry) => entry.provider === reservation.provider),
-            ...this.observedAgents(reservation, live)
-        ]);
+            ...this.observedAgents(reservation, live, observation.active, rootSubject)
+        ];
+        const knownDenial = providerAgentLimitReason(limits, reservation, providerAgents);
+        if (knownDenial || observation.isComplete) return knownDenial;
+
+        // Unknown native sessions outside this group can occupy any number
+        // of across-session slots. Only covering an already observed
+        // provider+subject makes no additional claim on that capacity.
+        const alreadyObserved = observation.active.some((turn) => turn.provider === reservation.provider && turn.subject === reservation.subject);
+        if (limits.acrossSessions !== null && !alreadyObserved) return "agent_occupancy_unavailable";
+
+        // Within this session group, only its native root can be an
+        // unseen additional occupant by the grouping contract above.
+        const rootAlreadyCovered = [...observation.active, ...live].some(
+            (turn) => turn.provider === reservation.provider && turn.subject === rootSubject
+        );
+        const rootKnownInactive = observation.knownInactive?.some(
+            (turn) => turn.provider === reservation.provider && turn.subject === rootSubject
+        );
+        const rootMayBeAdditional = !rootAlreadyCovered && !rootKnownInactive && reservation.subject !== rootSubject;
+        if (
+            limits.perSession !== null &&
+            rootMayBeAdditional &&
+            providerAgents.filter((agent) => agent.sessionId === reservation.sessionId).length + 1 >= limits.perSession
+        ) {
+            return "agent_occupancy_unavailable";
+        }
+        return null;
     }
 
     acquire(
@@ -236,7 +284,7 @@ export class ManagedTurnReservations {
     ): ManagedTurnDenial | null {
         const reason = this.denial(reservation, limits);
         if (reason) return reason;
-        this.entries.set(reservation.id, { reservation, ...(captureSettlement && { settle: captureSettlement() }) });
+        this.entries.set(reservation.id, { reservation, lifecycle: "starting", ...(captureSettlement && { settle: captureSettlement() }) });
         return null;
     }
 
@@ -248,26 +296,37 @@ export class ManagedTurnReservations {
         return true;
     }
 
+    reportLifecycle(id: string, owner: string, lifecycle: ManagedTurnLifecycle): boolean {
+        const entry = this.entries.get(id);
+        if (!entry || entry.reservation.owner !== owner || entry.lifecycle === "stopped") return false;
+        entry.lifecycle = lifecycle;
+        return true;
+    }
+
     /**
     What holds capacity now, by the state each reservation's owner observes. A
     turn its host still reports is running. A starting turn holds its slot, so
     `denial` counts it, but no agent runs yet and it is in neither list.
     */
-    occupancy(stateOf: (id: string) => ManagedTurnState = () => "running"): AgentOccupancy {
+    occupancy(stateOf: (id: string, lifecycle: ManagedTurnLifecycle) => ManagedTurnState =
+        (_id, lifecycle) => lifecycle === "started" ? "running" : lifecycle === "stopped" ? "unsettled" : lifecycle): AgentOccupancy {
         const managed = this.entries
             .values()
             .map(({ reservation }) => reservation)
             .toArray();
-        const observed = new Set(this.observedTurns().map((turn) => providerSessionKey(turn)));
+        const observation = this.observe();
+        const observed = new Set(observation.active.map((turn) => providerSessionKey(turn)));
         const running: RunningAgent[] = [];
         const unsettled = new Map<string, number>();
-        for (const { id, subject, provider, model, role } of managed) {
-            const state = observed.has(providerSessionKey({ provider, subject })) ? "running" : stateOf(id);
+        let isComplete = true;
+        for (const { reservation: { id, subject, provider, model, role }, lifecycle } of this.entries.values()) {
+            const state = observed.has(providerSessionKey({ provider, subject })) ? "running" : stateOf(id, lifecycle);
             if (state === "running") running.push({ subject, provider, model, role: role ?? null });
+            else if (state === "unknown") isComplete = false;
             else if (state === "unsettled") unsettled.set(provider, (unsettled.get(provider) ?? 0) + 1);
         }
-        for (const { subject, provider } of this.uncoveredTurns(managed)) running.push({ subject, provider, model: null, role: null });
-        return { running, unsettled: Object.fromEntries(unsettled), isComplete: true };
+        for (const { subject, provider } of this.uncoveredTurns(managed, observation.active)) running.push({ subject, provider, model: null, role: null });
+        return { running, unsettled: Object.fromEntries(unsettled), isComplete: isComplete && observation.isComplete };
     }
 
     get size(): number {

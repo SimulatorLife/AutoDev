@@ -331,6 +331,7 @@ export class SpecializedTurnRecovery {
                 throw new Error("Conflicting durable specialized turn reservation.");
             }
             this.records.set(reservation.id, record);
+            this.reservations.reportLifecycle(reservation.id, reservation.owner, "unknown");
         }
         // A predecessor that lost its authority socket cannot receive a new
         // launch authorization. Registered executions still need a receipt.
@@ -687,13 +688,46 @@ export class SpecializedTurnRecovery {
         return true;
     }
 
-    /**
-    Whether a dedicated launch holds its slot without a supervisor. Nothing can
-    have started before the supervisor registers.
-    */
-    isStarting(id: string): boolean {
+    /** An owned actual start is accepted independently of current process observation. */
+    acceptsStartedEvidence(id: string, owner: string): boolean {
         const record = this.records.get(id);
-        return record !== undefined && !record.worker && !record.supervisor;
+        if (!record || record.reservation.owner !== owner) return false;
+        const receipt = this.readReceipt(record);
+        if (!record.worker) return receipt === "" && !!record.supervisor;
+        if (receipt !== MANAGED_TURN_AUTHORIZED) return false;
+        if (record.worker.transport !== "acp") return true;
+        const executor = record.executorId ? readExecutorRecord(this.directory, record.executorId) : null;
+        return !!executor?.supervisor && isExecutorMatchingTurn(executor, record) &&
+            readPrivateReceipt(executorReceiptPath(this.directory, executor.id), executor.receipt) === "";
+    }
+
+    /**
+    Positive liveness is not the conservative isAlive used to retain
+    capacity and handover fences. Unknown is propagated to coverage.
+    */
+    startedState(id: string): "running" | "starting" | "unknown" {
+        const record = this.records.get(id);
+        if (!record) return "unknown";
+        const verified = (process: { pid: number; start: string | null }): boolean => {
+            if (process.start === null) throw new Error("Process identity unavailable.");
+            return this.processObservation.readStart(process.pid) === process.start;
+        };
+        try {
+            const receipt = this.readReceipt(record);
+            if (receipt === null) return "unknown";
+            if (record.worker) {
+                if (receipt !== MANAGED_TURN_AUTHORIZED || !verified(record.worker)) return "starting";
+                if (record.worker.transport !== "acp") return "running";
+                const executor = record.executorId ? readExecutorRecord(this.directory, record.executorId) : null;
+                if (!executor?.supervisor || !isExecutorMatchingTurn(executor, record)) return "unknown";
+                const executorReceipt = readPrivateReceipt(executorReceiptPath(this.directory, executor.id), executor.receipt);
+                if (executorReceipt === null) return "unknown";
+                return executorReceipt === "" && verified(executor.supervisor) ? "running" : "starting";
+            }
+            return receipt === "" && record.supervisor && verified(record.supervisor) ? "running" : "starting";
+        } catch {
+            return "unknown";
+        }
     }
 
     owns(id: string): boolean {

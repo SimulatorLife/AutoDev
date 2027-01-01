@@ -70,7 +70,7 @@ test("reporting alone reclaims expired subjects without evicting a still-live tu
 });
 
 test("a session is covered only by a managed turn of its own provider, and is counted once however often it is reported", () => {
-    const capacity = new ManagedTurnReservations(() => [active, { ...active }]);
+    const capacity = new ManagedTurnReservations(() => ({ active: [active, { ...active }], isComplete: true }));
     const turn = (subject: string, provider: string): ManagedTurnReservation => ({
         id: subject + provider,
         owner: "worker",
@@ -82,6 +82,9 @@ test("a session is covered only by a managed turn of its own provider, and is co
     assert.equal(capacity.acquire(turn(active.subject, "claude"), { perSession: null, acrossSessions: 1 }), null);
     assert.equal(capacity.denial(turn("new", "codex"), { perSession: null, acrossSessions: 1 }), "agent_limit_across_sessions");
     assert.equal(capacity.denial(turn("new", "codex"), { perSession: null, acrossSessions: 2 }), null);
+    assert.deepEqual(capacity.occupancy().running.map(({ provider }) => provider), ["codex"], "reserved but unstarted Claude is not active");
+    assert.equal(capacity.reportLifecycle(turn(active.subject, "claude").id, "foreign", "started"), false);
+    assert.equal(capacity.reportLifecycle(turn(active.subject, "claude").id, "worker", "started"), true);
     assert.deepEqual(
         capacity.occupancy().running.map(({ subject, provider }) => [subject, provider]),
         [
@@ -89,4 +92,45 @@ test("a session is covered only by a managed turn of its own provider, and is co
             [active.subject, "codex"]
         ]
     );
+    assert.equal(capacity.reportLifecycle(turn(active.subject, "claude").id, "worker", "stopped"), true);
+    assert.equal(capacity.reportLifecycle(turn(active.subject, "claude").id, "worker", "started"), false, "a late start does not reopen settled activity");
+    assert.deepEqual(capacity.occupancy().running.map(({ provider }) => provider), ["codex"]);
+});
+
+test("incomplete native evidence fences only finite additions that could exceed their cap", () => {
+    let isComplete = false;
+    let native: readonly ObservedTurn[] = [];
+    let knownInactive: readonly ObservedTurn[] = [];
+    const capacity = new ManagedTurnReservations(() => ({ active: native, knownInactive, isComplete }));
+    const turn = (subject: string, sessionId = "root"): ManagedTurnReservation => ({
+        id: subject, owner: "worker", provider: "codex", model: "fixture", subject, sessionId
+    });
+    const across = { acrossSessions: 4, perSession: null };
+    assert.equal(capacity.occupancy().isComplete, false);
+    assert.equal(capacity.acquire(turn("new"), across), "agent_occupancy_unavailable");
+    assert.equal(capacity.size, 0);
+    assert.equal(capacity.acquire(turn("new"), { acrossSessions: null, perSession: null }), null);
+    assert.equal(capacity.denial(turn("new"), across), "session_turn_in_progress");
+    assert.equal(capacity.release("new", "worker"), true);
+    // Only the group's own native root could be an extra per-session agent.
+    assert.equal(capacity.denial(turn("child"), { acrossSessions: null, perSession: 2 }), null);
+    assert.equal(capacity.denial(turn("child"), { acrossSessions: null, perSession: 1 }), "agent_occupancy_unavailable");
+    knownInactive = [{ ...active, provider: "claude", isActive: false, subject: "root" }];
+    assert.equal(capacity.denial(turn("child"), { acrossSessions: null, perSession: 1 }), "agent_occupancy_unavailable");
+    knownInactive = [{ ...active, isActive: false, subject: "root" }]; // fresh stop for that provider and root
+    assert.equal(capacity.denial(turn("child"), { acrossSessions: null, perSession: 1 }), null);
+    knownInactive = [];
+    assert.equal(capacity.denial(turn("root"), { acrossSessions: null, perSession: 1 }), null);
+    assert.equal(capacity.acquire(turn("root"), undefined), null, "durable recovery is not a new finite-cap request");
+    assert.equal(capacity.denial(turn("child"), { acrossSessions: null, perSession: 2 }), null, "an already managed root covers its unseen native duplicate");
+    assert.equal(capacity.release("root", "worker"), true);
+    native = [{ ...active, subject: "root" }];
+    assert.equal(capacity.denial(turn("child"), { acrossSessions: null, perSession: 1 }), "agent_limit_per_session");
+    // The same provider+subject already occupies a slot, not an addition.
+    assert.equal(capacity.acquire(turn("root"), across), null);
+    assert.equal(capacity.occupancy().running.length, 1);
+    assert.equal(capacity.release("root", "worker"), true);
+    isComplete = true;
+    assert.equal(capacity.occupancy().isComplete, true);
+    assert.equal(capacity.acquire(turn("new"), across), null);
 });

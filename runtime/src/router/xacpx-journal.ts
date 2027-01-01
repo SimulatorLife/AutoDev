@@ -179,7 +179,12 @@ export function lookupRetainedScopedTaskEvidence(
             startExclusive,
             endExclusive
         }),
-        hookDenials: countSessionHookDenials(diagnosticsHome, { session: nativeOrigin.nativeThreadId, startExclusive, endExclusive })
+        hookDenials: countSessionHookDenials(diagnosticsHome, {
+            session: diagnostic.workerSession,
+            role: lifecycle.task.role,
+            startExclusive,
+            endExclusive
+        })
     };
 }
 

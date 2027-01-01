@@ -536,7 +536,8 @@ export class XacpxSessionManager {
     ): void {
         this.activityTracker.beginRequest(session.sessionId, {
             ...this.sessionAttribution(session, transport, clientSurface),
-            requestId: turnId
+            requestId: turnId,
+            isManagedExecution: true
         });
     }
 
@@ -726,6 +727,7 @@ export class XacpxSessionManager {
         const { request, plan, signal, recordLaunch, lease, turn, markStarted, recordUsage } = context;
         const handle = await this.acquireLiveAcpSession(request, plan, signal, lease);
         markStarted();
+        lease.reportLifecycle("started");
         recordLaunch("started", plan.session);
 
         signal?.throwIfAborted();

@@ -125,6 +125,7 @@ interface ActivityRecord {
     origin: string | null;
     workspace: string | null;
     workspaceBindingObserved?: true;
+    isManagedExecution?: boolean;
     nativeObservedAt?: number;
     /**
     The managed session this natively observed conversation is executing for.
@@ -246,6 +247,7 @@ export interface AgentActivityLiveSessionsProjection {
 Options accepted by the tracker's mutators and filters.
 */
 interface AgentActivityOptions {
+    isManagedExecution?: boolean | undefined;
     sessionId?: NullableText;
     requestId?: NullableText;
     provider?: NullableText;
@@ -535,6 +537,7 @@ export function createAgentActivityTracker({
         if (clientSurface !== null && rec.clientSurface === undefined) {
             rec.clientSurface = clientSurface;
         }
+        if (options.isManagedExecution !== undefined) rec.isManagedExecution = options.isManagedExecution;
         if (requestId && rec.openRequestId === requestId && !TERMINAL_STATES.has(rec.state)) {
             return refreshOpenAttempt(rec, instantOf(timestamp));
         }
@@ -1115,7 +1118,7 @@ export function createAgentActivityTracker({
         const executing = new Map<string, ExecutingAgent>();
         const observed = subjects
             .values()
-            .filter((rec) => AGENT_ACTIVITY_KINDS.includes(rec.kind) && isExecuting(rec))
+            .filter((rec) => AGENT_ACTIVITY_KINDS.includes(rec.kind) && isExecuting(rec) && !rec.isManagedExecution)
             .toArray();
         for (const rec of observed) if (rec.managedSubject === undefined) executing.set(rec.subject, rec);
         const admitted = runningAgentsSource?.() ?? [];

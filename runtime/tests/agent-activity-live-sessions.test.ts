@@ -350,3 +350,17 @@ test("a conversation observed for a managed session is that session's one execut
     tracker.beginRequest("managed-session", { requestId: "turn", provider: "opencli-chatgpt", role: "worker" });
     assert.deepEqual(usage.projectLiveAgents().byProvider, { "opencli-chatgpt": 1 });
 });
+
+test("an owned managed session's local preparation is not an active execution until the authority reports it", () => {
+    const tracker = createAgentActivityTracker();
+    let running: Array<{ subject: string; provider: string; model: string | null; role: string | null }> = [];
+    tracker.setRunningAgentsSource(() => running);
+    tracker.beginRequest("managed-preparing", {
+        requestId: "turn", provider: "codex", model: "gpt", role: "worker", isManagedExecution: true
+    });
+    assert.deepEqual(tracker.listExecuting(), []);
+    running = [{ subject: "managed-preparing", provider: "codex", model: "gpt", role: "worker" }];
+    assert.deepEqual(tracker.listExecuting().map(({ subject }) => subject), ["managed-preparing"]);
+    running = [];
+    assert.deepEqual(tracker.listExecuting(), [], "retained local preparation cannot override the authority's stop");
+});

@@ -19,10 +19,12 @@ defined in the parent skill.
 Establish acceptance criteria, constraints, non-goals, behavior that must remain
 unchanged, affected surfaces, and evidence required for completion.
 
-Ask the `delivery` server's `get_delivery` how this workspace delivers. When it
-says `github-pr`, read `references/pull-request-delivery.md` before changing
-anything, because that work starts on its own branch. When it says `local`, or
-there is no such tool, step 8 applies as written.
+Confirm the shared main checkout and current task reservation before changing
+source. Ask the `delivery` server's `get_delivery` how this workspace delivers.
+When it says `github-pr`, read `references/pull-request-delivery.md` before changing
+anything. A separate branch requires explicit user authorization; if required
+delivery conflicts with shared main, report the conflict and do not bypass it.
+When it says `local`, or there is no such tool, step 8 applies as written.
 
 **Gate:** the target outcome and boundaries are clear enough to investigate and
 implement without guessing
@@ -92,8 +94,9 @@ Report completed validation, unavailable evidence, and remaining known risk.
 
 ## 8. Commit
 
-Commit the completed change to the base branch with a concise message, staging
-only the paths this task changed (see the runtime contract's Commits section).
-In a `github-pr` workspace, follow `references/pull-request-delivery.md` instead.
+Commit the completed, validated change to the shared main branch when authorized,
+with a concise message and only the task's owned changes (see the runtime
+contract's Commits section). Follow `references/pull-request-delivery.md` only
+for explicitly authorized pull-request delivery; never bypass an enforced gate.
 
 **Gate:** the completed repository state is committed

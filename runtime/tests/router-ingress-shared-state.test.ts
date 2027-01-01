@@ -39,6 +39,7 @@ import {
 } from "../src/shared/router-ingress-client.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import { managedTurnAllocationFailure } from "../src/xacpx/acp-errors.ts";
+import { seedMatureNativeEvidence } from "./support/mature-native-evidence.ts";
 import { publishRouterWorker } from "./support/router-worker-release.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
@@ -83,6 +84,11 @@ function managedTurnFixture() {
                 receipts.set(label, { id, fd, owner: client });
             }
             return { reason: result.reason };
+        },
+        async reportStarted(client: SharedRouterStateClient, label: string) {
+            const receipt = receipts.get(label);
+            assert.ok(receipt);
+            return client.call("report_managed_turn_lifecycle", { id: receipt.id, state: "started" });
         },
         async release(client: SharedRouterStateClient, label: string, isSuccessful = false) {
             const receipt = receipts.get(label);
@@ -1539,6 +1545,7 @@ test("read-only role readiness observes quota cooldown and managed capacity acro
     const a = new SharedRouterStateClient({ socketPath, generationId: "a", onSync: () => {} });
     const b = new SharedRouterStateClient({ socketPath, generationId: "b", onSync: () => {} });
     try {
+        await seedMatureNativeEvidence(path.join(directory, "state.json"));
         await server.listen();
         await Promise.all([a.connectAndSync(), b.connectAndSync()]);
         const providers = Object.keys(loadRoutingConfig().config.providers);
@@ -1631,6 +1638,7 @@ test("sessions users start themselves occupy provider capacity for new managed t
         turns.reserve(client, id, id, sessionId, "claude", "sonnet");
     const acrossSessions = { reason: "agent_limit_across_sessions" };
     try {
+        await seedMatureNativeEvidence(path.join(directory, "state.json"));
         await server.listen();
         await Promise.all([a.connectAndSync(), b.connectAndSync()]);
         const limit = (perSession: number | null, across: number | null) =>
@@ -1643,6 +1651,9 @@ test("sessions users start themselves occupy provider capacity for new managed t
         await limit(null, 4);
         assert.deepEqual(occupancy(), { claude: 3 }, "active agents pass the limit of 1, and a refused turn holds nothing");
         assert.deepEqual(await reserve(b, "fourth"), { reason: null });
+        assert.deepEqual(occupancy(), { claude: 3 }, "authorization-only reservation is not active");
+        assert.deepEqual(await turns.reportStarted(a, "fourth"), { ok: false });
+        assert.deepEqual(await turns.reportStarted(b, "fourth"), { ok: true });
         assert.deepEqual(occupancy(), { claude: 4 });
         assert.deepEqual(await reserve(b, "fifth"), acrossSessions);
         await limit(null, 1);
@@ -1671,6 +1682,7 @@ test("sessions users start themselves occupy provider capacity for new managed t
 
         // One execution seen both ways is one occupant.
         await limit(null, 3);
+        assert.deepEqual(await turns.reportStarted(b, "other-child"), { ok: true });
         const before = occupancy();
         await report(b, "other-child", true, 50);
         assert.deepEqual(occupancy(), before);
@@ -1702,24 +1714,27 @@ test("a turn whose cleanup is unproven holds capacity as a named hold, not as an
     };
     const agent = (subject: string) => ({ subject, provider: "claude", model: "sonnet", role: "worker" });
     try {
+        await seedMatureNativeEvidence(path.join(directory, "state.json"));
         await server.listen();
         await Promise.all([a.connectAndSync(), b.connectAndSync()]);
         await a.call("patch_routing_policy", { routingPolicy: { providerLimits: { claude: { perSession: null, acrossSessions: 2 } } } });
         assert.deepEqual(await reserve(a, "ended"), { reason: null });
+        assert.deepEqual(await turns.reportStarted(a, "ended"), { ok: true });
         assert.deepEqual(await reserve(b, "live"), { reason: null });
+        assert.deepEqual(await turns.reportStarted(b, "live"), { ok: true });
         assert.deepEqual(
             await occupancy(),
-            { running: [agent("ended"), agent("live")], unsettled: {}, isComplete: false },
+            { running: [agent("ended"), agent("live")], unsettled: {}, isComplete: true },
             "every generation sees every agent"
         );
 
         turns.leaveUncertain("ended");
         Reflect.apply(Reflect.get(server, "refreshUnsettledTurns") as () => void, server, []);
-        assert.deepEqual(await occupancy(), { running: [agent("live")], unsettled: { claude: 1 }, isComplete: false });
+        assert.deepEqual(await occupancy(), { running: [agent("live")], unsettled: { claude: 1 }, isComplete: true });
         assert.deepEqual(await reserve(b, "third"), { reason: "agent_limit_across_sessions" }, "the hold still protects capacity");
 
         assert.deepEqual(await turns.release(b, "live"), { ok: true });
-        assert.deepEqual(await occupancy(), { running: [], unsettled: { claude: 1 }, isComplete: false });
+        assert.deepEqual(await occupancy(), { running: [], unsettled: { claude: 1 }, isComplete: true });
     } finally {
         turns.close();
         a.close();
@@ -1777,6 +1792,7 @@ test("native Codex lifecycle and occupancy survive worker replacement without ol
             turns: [{ subject: sessionId, provider: "codex", isActive: true, observedAt: at, expiresAt: Date.now() + AGENT_ACTIVITY_TTL_MS }]
         });
     try {
+        await seedMatureNativeEvidence(path.join(root, "state.json"));
         await server.listen();
         await Promise.all([a.connectAndSync(), b.connectAndSync()]);
         await a.call("patch_routing_policy", {
@@ -1921,6 +1937,13 @@ test("a full ingress replacement keeps counting the sessions users started, and 
         await first.client.call("report_persisted_sections", {
             sections: { providerModelDiscovery: { providers: [{ provider: "codex", models: [{ id: "gpt-6-luna" }] }] } }
         });
+        // An unknown predecessor may already have hidden native occupants.
+        assert.deepEqual(await first.reserve("cold-unknown"), { reason: "agent_occupancy_unavailable" });
+        const cold = roleEligibilitySnapshotSchema.parse(
+            await first.client.call("inspect_role_eligibility", { role: "worker", sessionId: "independent-parent" })
+        );
+        assert.equal(cold.candidates.find((candidate) => candidate.provider === "codex")?.reason, "agent_occupancy_unavailable");
+        assert.deepEqual(first.occupancy().running, [], "refusal never reserves capacity");
         assert.equal(await first.codex("prompt", "one"), "accepted");
         await first.claude(claudeRunning, true, 10);
         await first.claude(claudeStopped, false, 20);
@@ -1963,6 +1986,7 @@ test("a full ingress replacement keeps counting the sessions users started, and 
         await writeFile(stateFile, JSON.stringify({ ...saved, nativeEvidence: { savedAt: Date.now(), observedTurns: "damaged" } }), { mode: 0o600 });
         const third = await ingress();
         assert.deepEqual(third.occupancy(), { running: [], unsettled: {}, isComplete: false });
+        assert.deepEqual(await third.reserve("damaged-unknown"), { reason: "agent_occupancy_unavailable" });
         assert.equal(await third.codex("prompt", "three"), "accepted", "the next host event re-establishes the session");
         assert.deepEqual(await third.reserve("limit-kept"), full);
         t.mock.timers.tick(Math.floor(AGENT_ACTIVITY_TTL_MS / 2));
@@ -2017,6 +2041,7 @@ test("shared ingress uses one fresh local transport observation for advisory and
     const client = new SharedRouterStateClient({ socketPath, generationId: "health", onSync: () => {} });
     const disappearing = new SharedRouterStateClient({ socketPath, generationId: "disappearing", onSync: () => {} });
     try {
+        await seedMatureNativeEvidence(path.join(directory, "state.json"));
         await server.listen();
         await client.connectAndSync();
         await client.call("patch_routing_policy", {
@@ -2198,6 +2223,7 @@ test("durable managed settlement resets only unchanged expired evidence from the
         await update;
     };
     try {
+        await seedMatureNativeEvidence(path.join(directory, "state.json"));
         await server.listen();
         await Promise.all([a.connectAndSync(), b.connectAndSync()]);
         await a.call("patch_routing_policy", { routingPolicy: { providerLimits: { claude: { perSession: null, acrossSessions: 3 } } } });
@@ -2365,6 +2391,7 @@ test("managed turn admission is atomic across generations and owner-scoped", asy
     const reserve = (client: SharedRouterStateClient, id: string, subject: string, sessionId = "parent", provider = "claude") =>
         turns.reserve(client, id, subject, sessionId, provider, MODELS_BY_PROVIDER[provider] ?? "sonnet");
     try {
+        await seedMatureNativeEvidence(path.join(directory, "state.json"));
         await server.listen();
         await Promise.all([a.connectAndSync(), b.connectAndSync()]);
         // Workers must negotiate the full state contract before changing
@@ -2605,6 +2632,7 @@ test("shared managed turn admission validates reasoningEffort before capacity in
         assert.deepEqual(await client.call("release_managed_turn", { id }), { ok: true });
     };
     try {
+        await seedMatureNativeEvidence(path.join(directory, "state.json"));
         await server.listen();
         await client.connectAndSync();
         await client.call("patch_routing_policy", {
@@ -2701,6 +2729,7 @@ test("shared managed turn admission validates reasoningEffort before capacity in
                 throw new Error("unused");
             },
             agentOccupancy: () => null,
+            reportLifecycle: () => {},
             acquire: async (reservation, transport) => {
                 capturedEfforts.push(reservation.reasoningEffort);
                 const response = (await client.call("reserve_managed_turn", {

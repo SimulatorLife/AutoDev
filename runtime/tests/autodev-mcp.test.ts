@@ -1336,13 +1336,16 @@ test("only a trusted MCP-launch scope can look up its retained task evidence", a
             .map((row) => JSON.stringify(row))
             .join("\n") + "\n";
     writeFileSync(transcriptFile, transcript, { mode: 0o600 });
-    const denial = (time: string, session: string, policy: string) =>
+    const workerSession = "child-worker-1234abcd";
+    const denial = (time: string, session: string, policy: string, role = "worker", origin = "runtime") =>
         JSON.stringify({
             time,
             event: "PreToolUse",
             decision: "deny",
             policy,
             session,
+            role,
+            origin,
             reason: "PRIVATE REASON",
             commandHead: "PRIVATE COMMAND"
         });
@@ -1350,12 +1353,15 @@ test("only a trusted MCP-launch scope can look up its retained task evidence", a
     writeFileSync(
         path.join(codexHome, "hooks", "hooks.log"),
         [
-            denial("2026-12-01T00:00:00.500Z", thread, "git-publication"),
-            denial("2026-12-01T00:00:03.000Z", thread, "read-only"),
+            denial("2026-12-01T00:00:00.500Z", workerSession, "git-publication"),
+            denial("2026-12-01T00:00:03.000Z", workerSession, "read-only"),
             denial("2026-12-01T00:00:03.500Z", "PRIVATE_OTHER_SESSION", "read-only"),
-            denial("2026-12-01T00:00:04.000Z", thread, "file-surface"),
-            denial("2026-12-01T00:00:05.000Z", thread, "read-only"),
-            denial("2026-12-01T00:00:10.000Z", thread, "read-only")
+            denial("2026-12-01T00:00:04.000Z", workerSession, "file-surface"),
+            denial("2026-12-01T00:00:04.100Z", thread, "file-surface"),
+            denial("2026-12-01T00:00:04.200Z", workerSession, "file-surface", "explorer"),
+            denial("2026-12-01T00:00:04.300Z", workerSession, "file-surface", "worker", "unmanaged"),
+            denial("2026-12-01T00:00:05.000Z", workerSession, "read-only"),
+            denial("2026-12-01T00:00:10.000Z", workerSession, "read-only")
         ].join("\n") + "\n"
     );
     for (const [session, id, conversation] of [
@@ -1380,7 +1386,7 @@ test("only a trusted MCP-launch scope can look up its retained task evidence", a
                         sourceHandle: session,
                         sourceKind: "coordinator" as const,
                         coordinatorSession: session,
-                        workerSession: "child-worker-1234abcd",
+                        workerSession,
                         workspace,
                         cwd: workspace,
                         targetAgent: "codex",
@@ -1455,7 +1461,7 @@ test("only a trusted MCP-launch scope can look up its retained task evidence", a
     }
     assert.doesNotMatch(JSON.stringify(diagnostic), /PRIVATE|native-fixture|rollout-fixture|01a2c352/u);
     if (process.platform !== "win32") {
-        assert.deepEqual(diagnostic.hookDenials, { coverage: "observed", byPolicy: { "read-only": 2, "file-surface": 1 } });
+        assert.deepEqual(diagnostic.hookDenials, { coverage: "partial", byPolicy: { "read-only": 2, "file-surface": 1 } });
     }
     const list = objectResult(await mcpToolCall(client, "list-delegated-tasks", { limit: 1 }));
     assert.equal(list.total, 2, "the total counts this coordinator's own tasks, not the cut list");

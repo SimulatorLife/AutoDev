@@ -357,7 +357,7 @@ function oneShotPage<T extends object>(page: T, expectedConversationId: string, 
     return new Proxy(page, {
         get(target, property, receiver): unknown {
             let value: unknown;
-            if (property === "evaluate") {
+            if (property === "evaluate" || property === "evaluateOnce") {
                 const evaluateOnce = Reflect.get(target, "evaluateOnce", target);
                 if (typeof evaluateOnce === "function") {
                     value = (code: string) => {
@@ -616,7 +616,15 @@ export function createOpenCliChatgptTabDriver(): ChatgptBrowserTabDriver {
                 if (!(await chatgpt.setChatGPTAutomatedInput(oncePage, true))) return false;
                 try {
                     if (isSubmissionCurrent && !isSubmissionCurrent()) return false;
-                    return await chatgpt.sendChatGPTMessage(oncePage, text);
+                    const sent = await chatgpt.sendChatGPTMessage(oncePage, text);
+                    if (sent === false) return false;
+                    // OpenCLI acknowledges a single submission with its
+                    // observed conversation receipt. Contradictory or
+                    // missing evidence is not proof that nothing was sent.
+                    if (sent.conversationId !== expectedConversationId) {
+                        throw new Error("Browser submission returned a different conversation; delivery remains uncertain.");
+                    }
+                    return true;
                 } finally {
                     try {
                         await chatgpt.setChatGPTAutomatedInput(oneShotPage(page, expectedConversationId), false);

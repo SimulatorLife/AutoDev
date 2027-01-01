@@ -330,6 +330,97 @@ test("the model and the app are chosen on a page the browser keeps hidden, witho
     }
 });
 
+test("the installed ChatGPT ask contract exports the shared turn stability interval", async () => {
+    const adapter = (await import(pathToFileURL(require.resolve("@jackwener/opencli/chatgpt")).href)) as {
+        CHATGPT_STABLE_SECONDS: number;
+    };
+    assert.equal(adapter.CHATGPT_STABLE_SECONDS, 6);
+});
+
+test("the installed ChatGPT ask handler selects its requested model and app in the pinned conversation before a single submission", async () => {
+    const browser = await headlessChromium();
+    if (browser === null) return;
+    try {
+        const { askCommand } = (await import(
+            pathToFileURL(resolve(dirname(require.resolve("@jackwener/opencli")), "..", "..", "clis", "chatgpt", "ask.js")).href
+        )) as {
+            askCommand: { func(page: unknown, args: Record<string, unknown>): Promise<unknown> };
+        };
+        const page = await browser.newPage();
+        const id = "12345678-1234-1234-1234-123456789012";
+        const url = "https://chatgpt.com/c/" + id;
+        const fixture = HIDDEN_CHATGPT_COMPOSER.replace(
+            'id="prompt-textarea" contenteditable="true"',
+            'id="prompt-textarea" style="min-height:24px" contenteditable="true"'
+        ).replace(
+            "</form>",
+            '<button data-testid="send-button" type="button">Send</button><button type="button" id="lookalike">AutoDev</button></form>'
+        ).replace(
+            "</script>",
+            `document.querySelector('[data-testid="send-button"]').addEventListener("click", () => {
+                const composer = document.getElementById("prompt-textarea");
+                const message = document.createElement("div");
+                message.setAttribute("data-message-author-role", "user");
+                message.setAttribute("data-message-id", "new-prompt");
+                message.setAttribute("data-app-at-submit", composer.querySelector("[app-mention-name]")?.getAttribute("app-mention-name") || "");
+                message.setAttribute("data-effort-at-submit", document.getElementById("effort").dataset.selectedReasoningEffort);
+                const content = document.createElement("div");
+                content.setAttribute("data-testid", "collapsible-user-message-content");
+                const draft = composer.cloneNode(true);
+                draft.querySelectorAll('[contenteditable="false"]').forEach(chip => chip.remove());
+                content.textContent = draft.textContent;
+                message.append(content);
+                document.body.append(message);
+                composer.replaceChildren();
+            });</script>`
+        );
+        await page.route("https://chatgpt.com/**", (route) => route.fulfill({ contentType: "text/html", body: fixture }));
+        const adapterPage = {
+            evaluate: (script: string): Promise<unknown> => page.evaluate(script),
+            goto: async (target: string): Promise<void> => {
+                assert.equal(target, url, "an existing conversation must not be replaced by a fresh chat");
+                await page.goto(target);
+            },
+            wait: () => page.waitForTimeout(50),
+            sleep: () => page.waitForTimeout(50)
+        };
+        const args = { prompt: "synthetic test prompt", conversation: id, model: "balanced", app: "AutoDev", wait: false, timeout: 1 };
+        const result = await askCommand.func(adapterPage, args);
+        assert.deepEqual(result, [{ conversationId: id, conversationUrl: url, tool: "", app: "AutoDev", response: "" }]);
+        assert.equal(await page.getAttribute("#effort", "data-selected-reasoning-effort"), "medium");
+        const submitted = page.locator('[data-message-id="new-prompt"]');
+        assert.equal(await submitted.count(), 1);
+        assert.equal(await submitted.getAttribute("data-app-at-submit"), "autodev");
+        assert.equal(await submitted.getAttribute("data-effort-at-submit"), "medium");
+
+        const disabled = fixture.replace('data-selected-reasoning-effort="high"', 'data-selected-reasoning-effort="high" data-disabled');
+        await page.route("https://chatgpt.com/**", (route) => route.fulfill({ contentType: "text/html", body: disabled }));
+        await assert.rejects(askCommand.func(adapterPage, args), (error: unknown) => {
+            assert.ok(error instanceof Error);
+            assert.equal((error as Error & { code?: string }).code, "PRE_SUBMIT_MODEL_UNAVAILABLE");
+            return true;
+        });
+        assert.equal(await page.locator('[data-message-id="new-prompt"]').count(), 0);
+        assert.equal(await page.locator("#prompt-textarea").textContent(), "");
+
+        await page.route("https://chatgpt.com/**", (route) =>
+            route.fulfill({
+                contentType: "text/html",
+                body: fixture.replace('id="app" type="button" data-list-navigation-item>AutoDev', 'id="app" type="button" data-list-navigation-item>Other')
+            })
+        );
+        await assert.rejects(askCommand.func(adapterPage, args), (error: unknown) => {
+            assert.ok(error instanceof Error);
+            assert.equal((error as Error & { code?: string }).code, "PRE_SUBMIT_REJECTED");
+            return true;
+        });
+        assert.equal(await page.locator('[data-message-id="new-prompt"]').count(), 0);
+        assert.equal(await page.locator("#prompt-textarea").textContent(), "");
+    } finally {
+        await browser.close();
+    }
+});
+
 test("the visible disabled reasoning row refuses the requested model even when its stale effort attribute matches", async () => {
     const adapter = await chatgptAdapter();
     if (adapter === null) return;

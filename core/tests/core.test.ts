@@ -61,10 +61,12 @@ test("isApprovalPolicy fails fast on anything outside the vocabulary", () => {
 
 test("managed turn denial and allocation refusal vocabularies include reasoning_effort_unsupported", () => {
     assert.equal(isAllocationRefusalReason("reasoning_effort_unsupported"), true);
+    assert.equal(isAllocationRefusalReason("agent_occupancy_unavailable"), true);
     assert.equal(isAllocationRefusalReason("selected"), false);
     for (const valid of [
         "agent_limit_per_session",
         "agent_limit_across_sessions",
+        "agent_occupancy_unavailable",
         "session_turn_in_progress",
         "reasoning_effort_unsupported",
         "candidate_unavailable",

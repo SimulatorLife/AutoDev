@@ -507,11 +507,11 @@ test(
 test("one session's hook denials are counted by policy, and only a log that reaches back far enough is observed", () => {
     const { home, cleanup } = fixture();
     try {
-        const window = { session: "mine", startExclusive: "2026-09-18T10:00:00.000Z", endExclusive: "2026-09-18T11:00:00.000Z" };
+        const window = { session: "mine", role: "worker", startExclusive: "2026-09-18T10:00:00.000Z", endExclusive: "2026-09-18T11:00:00.000Z" };
         assert.deepEqual(countSessionHookDenials(home, window), { coverage: "unavailable", byPolicy: null }, "no log is not zero denials");
 
-        const denial = (time: string, policy = "read-only", session = "mine") =>
-            hookLine({ time, event: "PreToolUse", decision: "deny", policy, session, reason: "private", commandHead: "private" });
+        const denial = (time: string, policy = "read-only", session = "mine", role = "worker", origin = "runtime") =>
+            hookLine({ time, event: "PreToolUse", decision: "deny", policy, session, role, origin, reason: "private", commandHead: "private" });
         const write = (...lines: readonly string[]) => {
             mkdirSync(path.join(home, "hooks"), { recursive: true });
             writeFileSync(path.join(home, "hooks", "hooks.log"), lines.join("\n") + "\n");
@@ -528,13 +528,29 @@ test("one session's hook denials are counted by policy, and only a log that reac
         write(earlier, ...inside);
         assert.deepEqual(countSessionHookDenials(home, window), { coverage: "observed", byPolicy: { "read-only": 1 } });
         write(earlier);
-        assert.deepEqual(countSessionHookDenials(home, window), { coverage: "observed", byPolicy: {} });
+        assert.deepEqual(countSessionHookDenials(home, window), { coverage: "unavailable", byPolicy: null }, "a best-effort denial-only log does not prove zero");
+        write(earlier, ...inside, denial("2026-09-18T10:32:00.000Z", "read-only", "mine", "explorer"),
+            denial("2026-09-18T10:33:00.000Z", "read-only", "mine", "worker", "unmanaged"));
+        assert.deepEqual(countSessionHookDenials(home, window), { coverage: "partial", byPolicy: { "read-only": 1 } });
         write(earlier, ...inside, denial("2026-09-18T10:32:00.000Z", "unlisted-policy"));
         assert.deepEqual(countSessionHookDenials(home, window), { coverage: "partial", byPolicy: { "read-only": 1 } });
         write(earlier, ...inside, "{cut");
         assert.equal(countSessionHookDenials(home, window).coverage, "partial");
         write(earlier, ...inside);
         assert.equal(countSessionHookDenials(home, window, { maxLines: 2 }).coverage, "partial");
+        let changed = false;
+        const filesystem: BoundedLogFilesystem = {
+            openSync, closeSync, fstatSync,
+            readSync: ((...args: Parameters<typeof readSync>) => {
+                const bytes = Reflect.apply(readSync, undefined, args);
+                if (!changed) {
+                    changed = true;
+                    appendFileSync(path.join(home, "hooks", "hooks.log"), "\n");
+                }
+                return bytes;
+            }) as typeof readSync
+        };
+        assert.equal(countSessionHookDenials(home, window, { filesystem }).coverage, "partial", "a changing inode is not a qualified complete observation");
     } finally {
         cleanup();
     }
