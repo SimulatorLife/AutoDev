@@ -618,6 +618,16 @@ test("scope CAS rejects delayed removals, same-value ABA and retired cleanup whi
         await stale.call("apply_cooldown_delta", removeExpired);
         assert.equal(observe().cooldowns.modelCooldowns[provider + "\0sonnet"], undefined);
         assert.ok(observe().cooldowns.modelCooldowns[provider + "\0opus"]);
+        const repeatedAt = now + COOLDOWN_CONFIG.providerCooldownMs;
+        await send(writer, observe(), (state) =>
+            state.cooldownProvider(provider, { now: repeatedAt, failureClass: "model_unavailable", model: "opus" })
+        );
+        assert.equal(observe().cooldowns.failureStreaks[provider + "\0opus"], 2, "processes share one count for the exact model");
+        assert.equal(
+            observe().cooldowns.modelCooldowns[provider + "\0opus"]?.until,
+            repeatedAt + COOLDOWN_CONFIG.providerCooldownMs * 2,
+            "so the second refusal holds it twice as long whichever process sees it"
+        );
         const oldEpoch = { ...currentProbeClear, epoch: randomUUID() };
         await assert.rejects(stale.call("apply_cooldown_delta", oldEpoch), /replaced Router authority/u);
         const missingScope = { ...currentProbeClear, observedScopeRevisions: {} };

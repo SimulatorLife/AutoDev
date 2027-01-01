@@ -360,6 +360,41 @@ test("repeated config cooldowns escalate backoff and reset on success", () => {
     assert.equal(reset.durationMs, COOLDOWN_CONFIG.providerCooldownMs);
 });
 
+test("a model that keeps refusing is held longer each time, alone, until it works or is cleared", () => {
+    const provider = "opencli-chatgpt";
+    const model = "opencli-chatgpt-balanced";
+    const other = "opencli-chatgpt-advanced";
+    const { providerCooldownMs: first, providerCooldownMaxMs: maximum } = COOLDOWN_CONFIG;
+    let now = NOW;
+    const refuse = (cooldowns: ProviderCooldowns, refused = model) => {
+        const result = cooldowns.cooldownProvider(provider, { now, failureClass: "model_unavailable", model: refused });
+        now = result.cooldownUntil;
+        return result.durationMs;
+    };
+    const cooldowns = new ProviderCooldowns();
+    assert.deepEqual([refuse(cooldowns), refuse(cooldowns), refuse(cooldowns)], [first, first * 2, first * 4]);
+    assert.equal(cooldowns.failureStreak(provider), 0, "the provider itself did not fail");
+    assert.equal(refuse(cooldowns, other), first, "another model starts its own count");
+    for (let attempt = 0; attempt < 20; attempt += 1) refuse(cooldowns);
+    assert.equal(refuse(cooldowns), maximum);
+
+    const synced = new ProviderCooldowns();
+    synced.restoreSyncState(cooldowns.snapshotSyncState());
+    assert.equal(refuse(synced), maximum, "another Router process continues the count");
+
+    cooldowns.captureAdmittedSettlement(provider, other, now)(true, now);
+    assert.equal(refuse(cooldowns), maximum, "another model's success proves nothing about this one");
+    cooldowns.captureAdmittedSettlement(provider, model, now)(true, now);
+    assert.equal(refuse(cooldowns), first);
+
+    refuse(cooldowns);
+    cooldowns.clearModel(provider, model);
+    assert.equal(refuse(cooldowns), first);
+    refuse(cooldowns);
+    cooldowns.clear(provider);
+    assert.equal(refuse(cooldowns), first);
+});
+
 test("settled model unavailability persists its exact model and deadline without claiming a quota reset", () => {
     const source = new ProviderCooldowns();
     const provider = "opencli-chatgpt";

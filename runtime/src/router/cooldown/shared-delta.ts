@@ -20,6 +20,22 @@ function mapDelta<T extends z.ZodType>(value: T) {
         .refine(({ upsert, remove }) => new Set(remove).size === remove.length && remove.every((key) => !Object.hasOwn(upsert, key)));
 }
 
+function isProviderScope(key: string): boolean {
+    return !key.includes("\0");
+}
+
+/**
+One exact model of a provider, as `provider\0model`.
+*/
+function isModelScope(key: string): boolean {
+    const separator = key.indexOf("\0");
+    return separator > 0 && separator < key.length - 1 && !key.includes("\0", separator + 1);
+}
+
+function scopesOf({ upsert, remove }: CooldownSyncMapDelta<unknown>): string[] {
+    return [...Object.keys(upsert), ...remove];
+}
+
 const deltaSchema = z
     .strictObject({
         cooldowns: mapDelta(cooldownEntry),
@@ -30,13 +46,9 @@ const deltaSchema = z
     })
     .refine(
         (delta) =>
-            [delta.cooldowns, delta.probeCooldowns, delta.failureStreaks, delta.probeStreaks].every(({ upsert, remove }) =>
-                [...Object.keys(upsert), ...remove].every((key) => !key.includes("\0"))
-            ) &&
-            [...Object.keys(delta.modelCooldowns.upsert), ...delta.modelCooldowns.remove].every((key) => {
-                const separator = key.indexOf("\0");
-                return separator > 0 && separator < key.length - 1 && !key.includes("\0", separator + 1);
-            }) &&
+            [delta.cooldowns, delta.probeCooldowns, delta.probeStreaks].every((track) => scopesOf(track).every(isProviderScope)) &&
+            scopesOf(delta.modelCooldowns).every(isModelScope) &&
+            scopesOf(delta.failureStreaks).every((key) => isProviderScope(key) || isModelScope(key)) &&
             Object.entries(delta.modelCooldowns.upsert).every(
                 ([key, entry]) => entry.kind === "config" && entry.model === key.slice(key.indexOf("\0") + 1)
             ) &&
@@ -59,11 +71,7 @@ export function isCooldownRevisionObservation(value: unknown): value is Cooldown
 }
 
 function touchedScopes(delta: CooldownSyncDelta): Set<string> {
-    const scopes = new Set<string>();
-    for (const { upsert, remove } of Object.values(delta)) {
-        for (const key of [...Object.keys(upsert), ...remove]) scopes.add(key);
-    }
-    return scopes;
+    return new Set(Object.values(delta).flatMap(scopesOf));
 }
 
 export function createCooldownDeltaRequest(observation: CooldownRevisionObservation, delta: CooldownSyncDelta) {

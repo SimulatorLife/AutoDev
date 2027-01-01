@@ -38,7 +38,8 @@ export const ROUTER_INGRESS_CONTRACT_VERSION = 27;
 // Version 18 accepts actual owned execution lifecycle evidence and refuses
 // finite-cap additions while native occupancy evidence is incomplete.
 // Version 19 lets a worker withdraw a reservation whose admission it never completed.
-export const SHARED_ROUTER_STATE_CONTRACT_VERSION = 19;
+// Version 20 counts repeated refusals of one exact model beside a provider's failures.
+export const SHARED_ROUTER_STATE_CONTRACT_VERSION = 20;
 
 /**
 Single authoritative catalogue of shared-state RPC actions supported by the

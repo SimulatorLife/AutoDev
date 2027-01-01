@@ -271,6 +271,16 @@ export class ProviderCooldowns {
         this.pruneScopes();
     }
 
+    /**
+  Count one more configuration failure of a provider or of one exact model, and
+  how long that holds it: twice as long each time, up to the maximum.
+  */
+    private extendConfigStreak(scope: string): { readonly streak: number; readonly durationMs: number } {
+        const streak = (this.failureStreaks.get(scope) ?? 0) + 1;
+        this.failureStreaks.set(scope, streak);
+        return { streak, durationMs: Math.min(this.config.providerCooldownMaxMs, this.config.providerCooldownMs * 2 ** (streak - 1)) };
+    }
+
     private restoreProviderTracks(snapshot: Partial<Pick<CooldownSyncSnapshot, "cooldowns" | "probeCooldowns">>): void {
         const requestEntries = Object.entries(snapshot.cooldowns ?? {});
         for (const [provider, entry] of requestEntries) {
@@ -387,8 +397,11 @@ export class ProviderCooldowns {
     }
 
     clearModel(provider: string, model: string): void {
-        if (!this.modelCooldowns.delete(modelKey(provider, model))) return;
-        this.invalidateScope(modelKey(provider, model));
+        const key = modelKey(provider, model);
+        const hadHold = this.modelCooldowns.delete(key);
+        const hadStreak = this.failureStreaks.delete(key);
+        if (!hadHold && !hadStreak) return;
+        this.invalidateScope(key);
         this.emitMutation();
     }
 
@@ -409,7 +422,9 @@ export class ProviderCooldowns {
         for (const key of this.scopes.keys()) if (key.startsWith(modelKey(provider, ""))) this.invalidateScope(key);
         this.cooldowns.delete(provider);
         this.probeCooldowns.delete(provider);
-        for (const key of this.modelCooldowns.keys()) if (key.startsWith(modelKey(provider, ""))) this.modelCooldowns.delete(key);
+        for (const track of [this.modelCooldowns, this.failureStreaks]) {
+            for (const key of track.keys()) if (key.startsWith(modelKey(provider, ""))) track.delete(key);
+        }
         this.failureStreaks.delete(provider);
         this.probeStreaks.delete(provider);
         this.emitMutation();
@@ -466,6 +481,7 @@ export class ProviderCooldowns {
                 this.modelCooldowns.delete(key);
                 this.probeCooldowns.delete(provider);
                 this.failureStreaks.delete(provider);
+                this.failureStreaks.delete(key);
                 this.probeStreaks.delete(provider);
                 this.emitMutation();
             } finally {
@@ -480,9 +496,10 @@ export class ProviderCooldowns {
         { now = Date.now(), failureClass = null, resetsAt = null, structured = false, model = null, detail = null }: CooldownOptions = {}
     ): CooldownResult {
         if (model !== null && (failureClass === "invalid_model" || failureClass === "model_unavailable")) {
-            this.invalidateScope(modelKey(provider, model));
-            const until = now + this.config.providerCooldownMs;
             const key = modelKey(provider, model);
+            this.invalidateScope(key);
+            const { streak, durationMs } = this.extendConfigStreak(key);
+            const until = now + durationMs;
             const entry: CooldownEntry = { until, kind: "config", failureClass, resetsAt: null, since: now, model, detail };
             const kept = retainCooldownDeadline(this.modelCooldowns.get(key), entry);
             this.modelCooldowns.set(key, kept);
@@ -490,8 +507,8 @@ export class ProviderCooldowns {
             return {
                 provider,
                 kind: "config",
-                streak: 0,
-                durationMs: until - now,
+                streak,
+                durationMs,
                 cooldownUntil: kept.until,
                 resetsAt: null
             };
@@ -534,9 +551,8 @@ export class ProviderCooldowns {
         };
 
         if (failureClass !== null && ["authentication", SIGN_IN_REQUIRED_FAILURE_CLASS, "invalid_model"].includes(failureClass)) {
-            const streak = this.failureStreak(provider) + 1;
-            this.failureStreaks.set(provider, streak);
-            return record("config", Math.min(this.config.providerCooldownMaxMs, this.config.providerCooldownMs * 2 ** (streak - 1)), streak);
+            const { streak, durationMs } = this.extendConfigStreak(provider);
+            return record("config", durationMs, streak);
         }
         if (failureClass === PROBE_FAILURE_CLASS) {
             const streak = this.probeFailureStreak(provider) + 1;
