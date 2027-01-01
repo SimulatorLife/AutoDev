@@ -122,7 +122,10 @@ export function WorkspaceCodeGraphSection({ status, unavailable }: WorkspaceCode
                     label: "Last failure",
                     rowClassName: "sm:col-span-2 lg:col-span-3"
                 },
-                `${status.failure.message} (${status.failure.at})`
+                status.failure.message,
+                " (",
+                React.createElement(InstantDisplay, { value: status.failure.at, label: "Last failure" }),
+                ")"
             )
         );
     }

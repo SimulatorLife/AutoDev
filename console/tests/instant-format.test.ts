@@ -218,6 +218,8 @@ test("the scanner finds an instant shown raw and passes one shown through the to
         "`Revoked ${String(grant.revokedAt)} by ${String(grant.revokedBy)}`",
         "value: `${grant.approvedAt} by ${grant.approvedBy}`",
         'items.push(React.createElement(DetailValue, { label: "Built at" }, status.builtAt));',
+        "`Runtime is holding this route until ${cooldown.until}.`",
+        "`${status.failure.message} (${status.failure.at})`",
         'import { localInstantText } from "../../components/ui/instant.ts";'
     ]) {
         assert.equal(isInstantOffence(raw), true, raw);
@@ -226,7 +228,8 @@ test("the scanner finds an instant shown raw and passes one shown through the to
         "React.createElement(InstantDisplay, { value: status.builtAt }),",
         "title = `Observed ${instantLabel(view.observedAt)}.`;",
         'import { instantLabel } from "../../components/ui/instant.ts";',
-        "key: `${checkpoint.revision}:${checkpoint.recordedAt}`,"
+        "key: `${checkpoint.revision}:${checkpoint.recordedAt}`,",
+        "keyExtractor: (event) => `${event.at}:${event.requestId}`,"
     ]) {
         assert.equal(isInstantOffence(shared), false, shared);
     }
@@ -262,8 +265,8 @@ function isInstantOffence(trimmed: string): boolean {
         // Hover text cannot hold a control, so it may take the storage form and no other.
         (/from "[./]*(?:components\/ui\/)?instant\.ts"/u.test(trimmed) && !trimmed.startsWith("import { instantLabel } from")) ||
         // A source value written into a sentence, or passed as an element's text, is shown raw.
-        /[\s`(]\$\{(?:String\()?[\w.?]+(?:At|Until)\)?\}/u.test(trimmed) ||
-        (trimmed.includes("createElement(") && /, [\w.?]+(?:At|Until)\)+[,;]?$/u.test(trimmed))
+        /[\s`(]\$\{(?:String\()?[\w.?]+(?:At|Until|\.at|\.since|ooldown\.until)\)?\}(?!:\$)/u.test(trimmed) ||
+        (trimmed.includes("createElement(") && /, [\w.?]+(?:At|Until|\.at|\.since|ooldown\.until)\)+[,;]?$/u.test(trimmed))
     );
 }
 

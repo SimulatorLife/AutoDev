@@ -3235,7 +3235,8 @@ test("quota exhaustion changes Ready without overriding provider configuration o
     const cooldown = resolveProviderStatus(coolingProvider, quotaExhaustion);
     assert.equal(cooldown.label, "Quota cooldown");
     assert.equal(cooldown.verdict, "cooling-down");
-    assert.match(cooldown.title ?? "", /holding this route until 2026-11-14T13:00:00.000Z/u);
+    assert.match(cooldown.title ?? "", /holding this route until its cooldown ends/u);
+    assert.equal(cooldown.heldUntil, "2026-11-14T13:00:00.000Z");
 });
 
 test("a signed-out web-chat provider asks for a sign-in instead of reading Ready", () => {

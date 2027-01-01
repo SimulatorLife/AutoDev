@@ -53,6 +53,10 @@ export type ProviderStatus = {
   When the Runtime's own hold on this route ends, for a verdict that has one.
   */
     readonly heldUntil?: string;
+    /**
+  The failure behind that hold, when it is the provider's latest one.
+  */
+    readonly latestFailure?: { readonly at: string; readonly model: string | null };
 };
 
 /**
@@ -62,10 +66,6 @@ export function quotaCooldownStatus(provider: ControlApiProviderRecord): Provide
     const cooldown = provider.health?.cooldown;
     if (cooldown?.failureClass !== "quota_exhausted") return null;
     const lastFailure = provider.health?.lastFailure;
-    const latestFailure =
-        lastFailure?.failureClass === cooldown.failureClass
-            ? ` Latest recorded quota failure: ${lastFailure.at}${lastFailure.model ? ` (${lastFailure.model})` : ""}.`
-            : "";
     const runtimeModels = provider.routingQuota?.models;
     const noQuotaExclusions =
         runtimeModels?.length && runtimeModels.every((model) => model.exclusion === null)
@@ -76,9 +76,9 @@ export function quotaCooldownStatus(provider: ControlApiProviderRecord): Provide
         tone: "unavailable",
         label: "Quota cooldown",
         heldUntil: cooldown.until,
+        ...(lastFailure?.failureClass === cooldown.failureClass && { latestFailure: { at: lastFailure.at, model: lastFailure.model ?? null } }),
         title:
-            `A previous request hit a quota limit. Runtime is holding this route until ${cooldown.until}.` +
-            latestFailure +
+            "A previous request hit a quota limit. Runtime is holding this route until its cooldown ends." +
             noQuotaExclusions +
             " The usage bars are measured separately; remaining capacity there does not prove the failed request's account or profile recovered. A provider re-check tests connectivity and model listing, not recovery from provider-declared quota."
     };
@@ -340,7 +340,16 @@ function ProviderStatusReason({ provider, status }: { readonly provider: string;
         "details",
         { className: "max-w-full text-xs", "data-provider-status-reason": provider },
         React.createElement("summary", { className: "cursor-pointer text-fg-secondary", "aria-label": `Why ${provider} is not ready` }, "Why"),
-        React.createElement("p", { className: "mt-1 whitespace-normal break-words text-fg-secondary" }, status.title)
+        React.createElement("p", { className: "mt-1 whitespace-normal break-words text-fg-secondary" }, status.title),
+        status.latestFailure
+            ? React.createElement(
+                  "p",
+                  { className: "mt-1 whitespace-normal break-words text-fg-secondary" },
+                  "Latest recorded quota failure: ",
+                  React.createElement(InstantDisplay, { value: status.latestFailure.at, label: "Latest quota failure" }),
+                  status.latestFailure.model ? ` (${status.latestFailure.model})` : null
+              )
+            : null
     );
 }
 

@@ -106,7 +106,7 @@ test("WorkspaceDetailView renders distinct code-graph states and fields without 
     });
     assert.match(failedMarkup, /data-code-graph-state="failed"/u);
     assert.match(failedMarkup, />Failed</u);
-    assert.match(failedMarkup, /Parser worker crashed \(2026-12-21T00:12:00\.000Z\)/u);
+    assert.match(failedMarkup, /Parser worker crashed \(<time[^>]*dateTime="2026-12-21T00:12:00\.000Z".*<\/time>\)/u);
 
     const notBuiltMarkup = renderWithGraph({
         codeGraphStatus: {

@@ -1293,8 +1293,10 @@ test("a prior request quota cooldown stays distinct from fresh available Antigra
     const markup = renderProvidersView(report, ANTIGRAVITY_ROW_IDS, [blocked, healthyProviderRecord("antigravity-claude-gpt")]);
     const geminiRow = rowFor(markup, "antigravity-gemini");
     assert.match(geminiRow, />Quota cooldown</u);
-    assert.match(geminiRow, /holding this route until 2026-12-28T03:25:44.932Z/u);
-    assert.match(geminiRow, /Latest recorded quota failure: 2026-12-22T07:13:24.941Z/u);
+    assert.match(geminiRow, /holding this route until its cooldown ends/u);
+    // Both moments are the shared control, not text in the sentence.
+    assert.match(geminiRow, /Until <time[^>]*dateTime="2026-12-28T03:25:44.932Z"/u);
+    assert.match(geminiRow, /Latest recorded quota failure: <time[^>]*dateTime="2026-12-22T07:13:24.941Z".*<\/time> \(hydrogen-medium\)/u);
     assert.match(geminiRow, /current allocation snapshot reports no quota exclusion for the configured models/u);
     assert.match(geminiRow, /account or profile recovered/u);
     assert.doesNotMatch(geminiRow, />Quota exhausted<|>Ready</u);
@@ -1327,7 +1329,7 @@ test("provider detail visibly distinguishes a retained quota hold from absent ex
     const explanation = (markup: string) => /<p[^>]*data-quota-cooldown-explanation="true"[^>]*>([^<]+)<\/p>/u.exec(markup)?.[1];
     const held = explanation(detail(blocked));
     assert.ok(held, "the explanation must be visible text, not only a tooltip");
-    assert.match(held, /holding this route until 2026-12-28T03:25:44.932Z/u);
+    assert.match(held, /holding this route until its cooldown ends/u);
     assert.match(held, /not evidence of available quota/u);
     assert.match(held, /account or profile recovered/u);
     const unobserved = explanation(detail({ ...ready, health: blocked.health }));

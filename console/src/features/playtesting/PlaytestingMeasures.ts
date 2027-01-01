@@ -19,6 +19,7 @@ import React from "react";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
+import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { MONO_META_CLASS, MUTED_META_CLASS, SECTION_LABEL_CLASS } from "../../components/ui/text-classes.ts";
 
 const FAMILY_LABELS: Readonly<Record<PlaytestMeasureFamily, string>> = {
@@ -77,7 +78,12 @@ function signalSamples(label: string, samples: readonly { readonly at: string; r
             "ul",
             { className: "space-y-1", "aria-label": label },
             ...samples.map((sample, index) =>
-                React.createElement("li", { key: `${label}:${String(index)}`, className: MONO_META_CLASS }, `${sample.at} ${sample.text}`)
+                React.createElement(
+                    "li",
+                    { key: `${label}:${String(index)}`, className: MONO_META_CLASS },
+                    React.createElement(InstantDisplay, { value: sample.at, label: "Reported" }),
+                    ` ${sample.text}`
+                )
             )
         )
     );
