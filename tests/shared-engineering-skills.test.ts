@@ -113,6 +113,12 @@ test("the shared-main source collaboration policy is canonical and linked from t
     assert.match(policy, /central repository checkout on `main`/u);
     assert.match(policy, /branch, worktree, clone, private source copy[^.]*unless the user explicitly requests/u);
     assert.match(policy, /Reserve the selected backlog item before editing/u);
+    assert.match(policy, /actively working on that exact item \*\*now\*\*/u);
+    assert.match(policy, /Reopen stale or unverified reservations to `\[ \]`/u);
+    assert.match(policy, /Release your marker whenever you stop/u);
+    const todoCommand = read(".rulesync/commands/todo-list-implementation.md");
+    assert.match(todoCommand, /partial implementations, blocked items and work awaiting validation/u);
+    assert.match(todoCommand, /at the end of a turn/u);
     assert.match(policy, /disjoint writable files or explicit handoffs/u);
     assert.match(policy, /staged, unstaged, and untracked changes/u);
     assert.match(policy, /never include someone else's staged changes/u);
