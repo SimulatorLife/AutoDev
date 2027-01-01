@@ -28,7 +28,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         parameters.getAll("workspaceId").length !== 1 ||
         !PLAYTEST_WORKSPACE_ID_PATTERN.test(workspaceId)
     ) {
-        return jsonErrorResponse(400, "autodev_console_playtesting_invalid_request", "A canonical workspaceId is required to read active runs.");
+        return jsonErrorResponse(400, "autodev_console_playtesting_invalid_request", "A workspaceId is required to read active runs.");
     }
     const config = readControlApiConfig();
     if (!config) {

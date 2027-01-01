@@ -189,7 +189,7 @@ export default async function PlaytestingSessionPage({ params, searchParams }: P
             React.createElement(ResourceUnavailable, {
                 title: "Workspace is unavailable",
                 code: "autodev_control_playtesting_workspace_not_found",
-                message: "The selected workspace is not present in the canonical Workspaces catalog."
+                message: "The selected workspace is not on the Workspaces page."
             })
         );
     }

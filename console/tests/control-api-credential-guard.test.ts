@@ -29,8 +29,8 @@ test("the shared guard renders exactly what the per-page copy rendered", () => {
     // pages were rewritten from, for each noun any page actually passes.
     const nouns = [
         "agent configuration",
-        "canonical prompt content",
-        "canonical prompts",
+        "prompt content",
+        "prompts",
         "evaluation results",
         "GitHub workflow definitions",
         "governed memory",

@@ -148,7 +148,7 @@ test("a catalogue refusal carries the advice the catalogue knows", () => {
     // different remedies.
     const applied = catalogueDetailOutcome({
         subject: "Hook event",
-        source: "canonical hook declaration",
+        source: "hook declaration",
         invalidCode: "autodev_console_hooks_catalogue_invalid",
         unobservedCode: "autodev_console_hooks_catalogue_not_observed",
         observation: { kind: "invalid", reason: null }
@@ -159,7 +159,7 @@ test("a catalogue refusal carries the advice the catalogue knows", () => {
 
     const notObserved = catalogueDetailOutcome({
         subject: "Hook event",
-        source: "canonical hook declaration",
+        source: "hook declaration",
         invalidCode: "autodev_console_hooks_catalogue_invalid",
         unobservedCode: "autodev_console_hooks_catalogue_not_observed",
         observation: { kind: "not-observed", reason: null }

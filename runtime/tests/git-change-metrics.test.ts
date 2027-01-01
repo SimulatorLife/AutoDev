@@ -330,6 +330,11 @@ test("the agent identity is bounded and round-trips through a real commit", asyn
             provider: "claude-code"
         });
 
+        for (const provider of ["lattice", "opencli-chatgpt", "opencli-gemini"]) {
+            const named = gitCommitIdentity({ role: "worker", provider });
+            assert.deepEqual(gitCommitActorFromEmail(named?.email), { role: "worker", provider });
+        }
+
         // An unknown role produces no identity at all, so the commit stays the
         // user's rather than becoming a fabricated agent commit.
         assert.equal(gitCommitIdentity({ role: undefined, provider: "codex" }), null);

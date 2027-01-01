@@ -18,7 +18,7 @@ answer would be a second rule, and the two would drift.
 */
 
 const SUBJECT = "Hook event";
-const SOURCE = "canonical hook declaration";
+const SOURCE = "hook declaration";
 const INVALID_CODE = "autodev_console_hooks_catalogue_invalid";
 const UNOBSERVED_CODE = "autodev_console_hooks_catalogue_not_observed";
 

@@ -104,5 +104,5 @@ test("a tool with no description still renders its section", () => {
     for (const name of SECTIONS) {
         assert.match(markup, new RegExp(`data-section="${name}"`), `${name} disappeared when the tool had no description`);
     }
-    assert.match(markup, /No description is shipped with this tool/u);
+    assert.match(markup, /This tool has no description/u);
 });

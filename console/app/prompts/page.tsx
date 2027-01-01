@@ -23,7 +23,7 @@ export default async function PromptsPage({ searchParams }: PromptsPagePropertie
     const query = readPromptsQuery(parameters);
     const { section, config } = readNodeContext("/prompts");
     if (!config) {
-        return React.createElement(ConsolePageShell, { section }, controlApiCredentialUnavailable("canonical prompts"));
+        return React.createElement(ConsolePageShell, { section }, controlApiCredentialUnavailable("prompts"));
     }
     const result = await fetchPrompts(config);
     if (result.kind !== "ok") {

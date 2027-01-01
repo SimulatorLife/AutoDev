@@ -344,3 +344,21 @@ export function emptyChangeAttributionScopeCounts(): ChangeAttributionScopeCount
         byActor: []
     };
 }
+
+/**
+The provider a commit's identity names when the agent's provider was not known.
+*/
+export const UNKNOWN_COMMIT_PROVIDER = "other";
+
+/**
+Who made a commit: what its own identity names first, then what the recorded
+call proved. An identity stamped without a known provider names none, so it
+never hides the provider of the call.
+*/
+export function commitActor(commit: Readonly<Record<"commitActorRole" | "commitActorProvider" | "role" | "provider", string | null>>): {
+    readonly role: string | null;
+    readonly provider: string | null;
+} {
+    const named = commit.commitActorProvider === UNKNOWN_COMMIT_PROVIDER ? null : commit.commitActorProvider;
+    return { role: commit.commitActorRole ?? commit.role, provider: named ?? commit.provider };
+}

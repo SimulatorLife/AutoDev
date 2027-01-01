@@ -76,7 +76,7 @@ function playtestingControlApiOptions(options: FetchControlApiOptions): FetchCon
     };
 }
 
-const CANONICAL_WORKSPACE_REQUIREMENT = "a canonical workspaceId";
+const CANONICAL_WORKSPACE_REQUIREMENT = "a workspaceId";
 
 function invalidResponse<T>(subject: string, schema: string): ControlApiResult<T> {
     return {

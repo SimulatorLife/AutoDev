@@ -10,6 +10,7 @@ summaries, direct vs inclusive/delegated lineage, and bounded paginated evidence
 import {
     type ChangeAttributionEvidenceItem,
     type ChangeAttributionScopeCounts,
+    commitActor,
     type SessionChangeAttributionReport,
     type UsageCustomRange
 } from "@simulatorlife/autodev-core";
@@ -197,8 +198,7 @@ function buildEvidenceColumns(
             header: "Actor",
             cell: ({ row }) => {
                 const item = row.original;
-                const role = item.commitActorRole ?? item.role;
-                const provider = item.commitActorProvider ?? item.provider;
+                const { role, provider } = commitActor(item);
                 return React.createElement(
                     "span",
                     { className: "text-xs" },

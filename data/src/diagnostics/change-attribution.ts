@@ -27,6 +27,7 @@ import {
     type ChangeAttributionScopeCounts,
     type ChangeAttributionScopeRelation,
     type ChangeAttributionWorkspaceBreakdown,
+    commitActor,
     type CommitAttributionRecord,
     compareStrings,
     emptyChangeAttributionScopeCounts,
@@ -261,11 +262,11 @@ function hasMatchingCommonFilters(
     if (filters.goalId && record.goalId !== filters.goalId) return false;
     if (filters.workspace && (!record.workspaceKey || !filters.workspace.has(record.workspaceKey))) return false;
     if (filters.role) {
-        const effectiveRole = record.kind === "git_commit" ? (record.commitActorRole ?? record.role) : record.role;
+        const effectiveRole = record.kind === "git_commit" ? commitActor(record).role : record.role;
         if (!effectiveRole || !filters.role.has(effectiveRole)) return false;
     }
     if (filters.provider) {
-        const effectiveProvider = record.kind === "git_commit" ? (record.commitActorProvider ?? record.provider) : record.provider;
+        const effectiveProvider = record.kind === "git_commit" ? commitActor(record).provider : record.provider;
         if (!effectiveProvider || !filters.provider.has(effectiveProvider)) return false;
     }
     return !(filters.model && (!record.model || !filters.model.has(record.model)));
@@ -630,8 +631,7 @@ function aggregateCommits(aggregation: ScopeAggregation, commitsByKey: ReadonlyM
         if (commit.partial) partialCommits += 1;
         const commitKey = `${commit.repositoryRootDigest}:${commit.commitSha}`;
         const workspaceBucket = getWorkspaceBucket(aggregation.workspaceBuckets, commit.workspaceKey);
-        const actorRole = commit.commitActorRole ?? commit.role;
-        const actorProvider = commit.commitActorProvider ?? commit.provider;
+        const { role: actorRole, provider: actorProvider } = commitActor(commit);
         const actorBucket = getActorBucket(aggregation.actorBuckets, actorRole, actorProvider, commit.model);
         workspaceBucket.commits.add(commitKey);
         actorBucket.commits.add(commitKey);

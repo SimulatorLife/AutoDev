@@ -66,7 +66,7 @@ export function rejectedSearchReference(query: string): string | null {
     const reference = parseChatgptConversationReference(query.trim());
     if (reference?.kind !== "rejected") return null;
     return reference.reason === "foreign-url"
-        ? "Only canonical https://chatgpt.com/c/<uuid> links can be looked up."
+        ? "Only https://chatgpt.com/c/<uuid> links can be looked up."
         : "That link is not a ChatGPT conversation URL (https://chatgpt.com/c/<uuid>).";
 }
 

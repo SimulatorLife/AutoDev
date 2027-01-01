@@ -66,7 +66,7 @@ empty, and it is not.
 */
 function promptEmptyMessage(commandSourceValidity: boolean | null, query: string, areRolePromptsObserved: boolean): string {
     if (commandSourceValidity === false) {
-        return "No prompt entries are available while the canonical command source is invalid.";
+        return "No prompt entries are available while the command source is invalid.";
     }
     if (commandSourceValidity === null) {
         return "The command source has not been read.";
@@ -77,9 +77,9 @@ function promptEmptyMessage(commandSourceValidity: boolean | null, query: string
         return "No prompts found.";
     }
     if (query.length > 0) {
-        return "No canonical prompts or commands found matching the current criteria.";
+        return "No prompts or commands found matching the current criteria.";
     }
-    return "No canonical prompts or commands are configured.";
+    return "No prompts or commands are configured.";
 }
 
 /**

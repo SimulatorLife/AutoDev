@@ -63,7 +63,7 @@ test("the tool detail reports the catalog's source authority for an MCP tool", a
 
     // The canonical edit surface is the one place the operator can change the
     // tool, so it is a link to the owning surface and not a dead end.
-    const editSurface = fieldValue(page, authority, "Canonical edit surface");
+    const editSurface = fieldValue(page, authority, "Edited in");
     await expect(editSurface.getByRole("link", { name: "MCP lsp" })).toHaveAttribute("href", `/mcps/${MCP_SERVER}`);
 
     await expect(page.locator('[data-section="tool-description"]')).toContainText("Jump to symbol definition.");
@@ -102,7 +102,7 @@ test("the tool detail does not invent a usage count for an unobserved tool", asy
     await expect(historicalUse.getByRole("link", { name: "Open Usage →" })).toHaveAttribute("href", "/usage");
 });
 
-test("a native tool reports no server and no canonical edit surface", async ({ page }) => {
+test("a native tool reports no server and nowhere to edit it", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 844 });
     await page.goto(`${TOOLS_URL}/${NATIVE_TOOL_ID}`);
 
@@ -118,8 +118,8 @@ test("a native tool reports no server and no canonical edit surface", async ({ p
 
     // There is no owning surface to link to, so the field is an absence note
     // and not a link that goes nowhere.
-    const editSurface = fieldValue(page, authority, "Canonical edit surface");
-    await expect(editSurface).toContainText("No canonical edit surface");
+    const editSurface = fieldValue(page, authority, "Edited in");
+    await expect(editSurface).toContainText("Not editable here");
     await expect(editSurface.getByRole("link")).toHaveCount(0);
 
     const roleLinks = page.locator('[data-section="tool-role-exposure"] a');
@@ -129,7 +129,7 @@ test("a native tool reports no server and no canonical edit surface", async ({ p
 
     // The catalog shipped no description for this entry, and the page says so
     // instead of leaving an empty panel.
-    await expect(page.locator('[data-section="tool-description"]')).toContainText("No description is shipped with this tool");
+    await expect(page.locator('[data-section="tool-description"]')).toContainText("This tool has no description");
 });
 
 test("the tool detail stays inside the viewport at narrow and desktop widths", async ({ page }) => {

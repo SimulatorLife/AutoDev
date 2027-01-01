@@ -32,7 +32,7 @@ test("only canonical search results and sources are accepted from the search end
 });
 
 test("a foreign or non-conversation link is rejected with a reason instead of being searched", () => {
-    assert.match(rejectedSearchReference("https://chat.openai.com/c/6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d") ?? "", /^Only canonical/u);
+    assert.match(rejectedSearchReference("https://chat.openai.com/c/6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d") ?? "", /^Only https:/u);
     assert.equal(rejectedSearchReference("https://chatgpt.com/c/6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"), null);
     for (const query of ["codex", "task-fc1d24ba-803", "mvs_ccc0f15d0dcd4c649d6bbe15b7a82511"]) {
         assert.equal(rejectedSearchReference(query), null, query);

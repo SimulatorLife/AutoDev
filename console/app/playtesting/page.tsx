@@ -389,7 +389,7 @@ export default async function PlaytestingPage({ searchParams }: PlaytestingPageP
                 React.createElement(ResourceUnavailable, {
                     title: "Workspace catalog is unavailable",
                     code: "autodev_control_api_workspace_catalog_unavailable",
-                    message: "Playtesting requires a valid canonical workspace catalog before it can query scoped history."
+                    message: "Playtesting needs the workspace list, which could not be read."
                 })
             );
         }
@@ -434,7 +434,7 @@ export default async function PlaytestingPage({ searchParams }: PlaytestingPageP
             React.createElement(ResourceUnavailable, {
                 title: "Workspace catalog is unavailable",
                 code: "autodev_control_api_workspace_catalog_unavailable",
-                message: "Playtesting requires a valid canonical workspace catalog before it can query scoped history."
+                message: "Playtesting needs the workspace list, which could not be read."
             })
         );
     }
@@ -447,7 +447,7 @@ export default async function PlaytestingPage({ searchParams }: PlaytestingPageP
             React.createElement(ResourceUnavailable, {
                 title: "Workspace not found",
                 code: "autodev_control_playtesting_workspace_not_found",
-                message: "Choose a workspace from the canonical Workspaces catalog. No playtest data was queried."
+                message: "Choose a workspace from the Workspaces page. No playtests were read."
             })
         );
     }

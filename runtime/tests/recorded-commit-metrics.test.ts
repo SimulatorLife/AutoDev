@@ -127,6 +127,18 @@ test("a commit the gateway recorded is counted once, by whichever Router worker 
     assert.deepEqual(draining.counted, []);
 });
 
+test("a commit counts under the provider of its call only when its identity names none", () => {
+    const counter = recordingCounter();
+    counter.count();
+    append(commitRecord(sha("a"), { provider: "codex" }));
+    append(commitRecord(sha("b"), { commitActorProvider: "claude", provider: "codex" }));
+    counter.count();
+    assert.deepEqual(
+        counter.counted.map(({ provider }) => provider),
+        ["codex", "claude"]
+    );
+});
+
 test("commits appended around a ledger rotation are all counted", () => {
     const { count, commits, gaps } = recordingCounter();
     append(commitRecord(sha("a")));

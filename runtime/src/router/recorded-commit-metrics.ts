@@ -10,7 +10,7 @@ observed at a turn boundary from being counted twice.
 */
 import { closeSync, fstatSync } from "node:fs";
 
-import { changeAttributionLedgerRecordSchema, type CommitAttributionRecord } from "@simulatorlife/autodev-core";
+import { changeAttributionLedgerRecordSchema, commitActor, type CommitAttributionRecord, UNKNOWN_COMMIT_PROVIDER } from "@simulatorlife/autodev-core";
 import { type AppendedLinesCursor, fileIdentity, readAppendedLinesFrom } from "@simulatorlife/autodev-data/files";
 
 import { changeAttributionLedgerPath, openPrivateLedgerForRead, rotatedChangeAttributionLedgerPath } from "../telemetry/change-attribution-ledger.ts";
@@ -87,7 +87,7 @@ function recordOptions(record: CommitAttributionRecord): RecordGitCommitOptions 
         partial: record.partial,
         workspace: { key: record.workspaceKey },
         role: record.commitActorRole,
-        provider: record.commitActorProvider,
+        provider: commitActor(record).provider ?? UNKNOWN_COMMIT_PROVIDER,
         model: null,
         actorFromCommitIdentity: true
     };

@@ -501,7 +501,7 @@ test("workspace catalog reads and writes use their generated Incur operations", 
             history: []
         },
         diff: {
-            summary: "Canonical workspace configuration changed: base branch.",
+            summary: "Workspace settings changed: base branch.",
             identifier: "b".repeat(64)
         }
     };

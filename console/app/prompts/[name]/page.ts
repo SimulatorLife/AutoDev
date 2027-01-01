@@ -43,7 +43,7 @@ export default async function PromptDetailPage({
     ]);
     const { section, config } = readNodeContext("/prompts");
     if (!config) {
-        return React.createElement(ConsolePageShell, { section }, controlApiCredentialUnavailable("canonical prompt content"));
+        return React.createElement(ConsolePageShell, { section }, controlApiCredentialUnavailable("prompt content"));
     }
 
     const result = await fetchPromptDetail(name, config);

@@ -9,13 +9,13 @@ import { MUTED_BODY_CLASS } from "../../components/ui/text-classes.ts";
 What a provider reset clears, stated once for the dialog and its tests.
 */
 const PROVIDER_RESET_SCOPE =
-    "Runtime provider overrides: role assignments, provider disables, model disables, and provider agent limits, returning to unset operator preferences and neutral automatic allocation.";
+    "your saved provider settings: which model each role gets, which providers and models are turned off, and how many agents each provider may run. AutoDev then chooses providers automatically.";
 
 /**
 What a provider reset leaves untouched, shown beside the cleared scope.
 */
 const PROVIDER_RESET_PRESERVES =
-    "It does not edit config/providers.jsonc and preserves Agent admission, provider discovery snapshots, live health/cooldown, and Runtime concurrency limits.";
+    "It does not edit config/providers.jsonc. Agents that are turned off stay off, and discovered models, provider health, cooldowns and limits across sessions are kept.";
 
 /**
 The Reset to defaults control and the confirmation it opens.

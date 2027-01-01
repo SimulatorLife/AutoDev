@@ -101,12 +101,12 @@ function workspaceConfigDiff(arguments_: {
 }): ReconciliationDiff {
     if (arguments_.changedFields.length === 0) {
         return reconcileDiffSummary({
-            summary: "Canonical workspace configuration unchanged; the catalog already held these values."
+            summary: "Workspace settings unchanged; these values were already saved."
         });
     }
     const labels = arguments_.changedFields.map((field) => WORKSPACE_FIELD_LABELS[field]);
     return reconcileDiffWithIdentifier({
-        summary: `Canonical workspace configuration changed: ${labels.join(", ")}.`,
+        summary: `Workspace settings changed: ${labels.join(", ")}.`,
         identifier: arguments_.revision
     });
 }

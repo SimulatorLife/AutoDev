@@ -150,7 +150,7 @@ export function WorkspaceConfigForm({ workspace, revision, catalogStatus, return
             // The columns follow the form's own width, because a table cell is
             // narrow in a wide window.
             className: "grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-3",
-            "aria-label": `Edit the canonical configuration for ${workspace.id}`,
+            "aria-label": `Edit the configuration for ${workspace.id}`,
             "data-workspace-configuration": workspace.id,
             "data-submit-on-change": "true",
             ref: formReference,

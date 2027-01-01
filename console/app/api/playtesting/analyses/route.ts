@@ -78,11 +78,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     const values = request.nextUrl.searchParams.getAll("workspaceId");
     const workspaceId = values[0] ?? "";
     if (values.length !== 1 || request.nextUrl.searchParams.keys().some((key) => key !== "workspaceId")) {
-        return jsonErrorResponse(
-            400,
-            "autodev_console_playtesting_invalid_request",
-            "A canonical workspaceId is required to read analyst review status."
-        );
+        return jsonErrorResponse(400, "autodev_console_playtesting_invalid_request", "A workspaceId is required to read analyst review status.");
     }
     const config = readControlApiConfig();
     if (!config) {

@@ -131,11 +131,11 @@ export function McpsView({ servers, runtime, validationIssues, sourceValidity }:
             cell: ({ row: { original: server } }) =>
                 React.createElement(StatusBadge, {
                     status: server.declared ? "configured" : "invalid",
-                    label: server.declared ? "Canonical" : "Missing"
+                    label: server.declared ? "Declared" : "Missing"
                 }),
             meta: {
-                // Sized against the pill rather than the word: "Canonical" measures
-                // 107px with its status dot and padding, against 62px of header text.
+                // Sized against the pill rather than the word: the pill, with its status
+                // dot and padding, is wider than the 62px of header text.
                 weight: 135
             }
         },

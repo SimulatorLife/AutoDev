@@ -67,12 +67,12 @@ test("Providers header offers a modal-confirmed reset and no Add provider or inl
     assert.match(markup, /type="submit"[^>]*>Reset provider settings<\/button>/u);
     assert.ok(
         markup.includes(
-            "Runtime provider overrides: role assignments, provider disables, model disables, and provider agent limits, returning to unset operator preferences and neutral automatic allocation."
+            "your saved provider settings: which model each role gets, which providers and models are turned off, and how many agents each provider may run. AutoDev then chooses providers automatically."
         )
     );
     assert.ok(
         markup.includes(
-            "It does not edit config/providers.jsonc and preserves Agent admission, provider discovery snapshots, live health/cooldown, and Runtime concurrency limits."
+            "It does not edit config/providers.jsonc. Agents that are turned off stay off, and discovered models, provider health, cooldowns and limits across sessions are kept."
         )
     );
     assert.doesNotMatch(markup, /type="checkbox"/u);

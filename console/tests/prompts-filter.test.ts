@@ -184,12 +184,12 @@ test("an empty narrowed list says the query excluded everything", () => {
         })
     );
 
-    assert.match(markup, /No canonical prompts or commands found matching the current criteria\./u);
+    assert.match(markup, /No prompts or commands found matching the current criteria\./u);
     assert.match(markup, /data-filter-reset="true"/u);
     assert.match(markup, /href="\/prompts"/u);
     // Not "no prompts are configured": the catalog holds 76 of them, and the
     // query is what removed them.
-    assert.doesNotMatch(markup, /No canonical prompts or commands are configured\./u);
+    assert.doesNotMatch(markup, /No prompts or commands are configured\./u);
 });
 
 test("an empty catalog still says the catalog is empty", () => {
@@ -202,5 +202,5 @@ test("an empty catalog still says the catalog is empty", () => {
         })
     );
 
-    assert.match(markup, /No canonical prompts or commands are configured\./u);
+    assert.match(markup, /No prompts or commands are configured\./u);
 });

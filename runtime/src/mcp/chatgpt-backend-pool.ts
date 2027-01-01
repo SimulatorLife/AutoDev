@@ -4941,6 +4941,29 @@ function admittedScopeKey(server: string, workspace: string, session: string | u
     return JSON.stringify(server === MCP_SERVER_COMMANDS ? [...owner, claims.expiresAt] : owner);
 }
 
+/**
+The session, provider and model a call proves it comes from.
+
+A Runtime session's grant names its session. A host's own launcher (the Codex
+app shares one across its threads) does not, and Codex names the session on
+each call; only Codex sends that metadata, so the caller is then Codex.
+*/
+function callerIdentity(
+    isExternal: boolean,
+    { session, runtimeSession }: SessionGrantClaims,
+    attributed: { readonly provider?: string | undefined; readonly model?: string | undefined } | null,
+    meta: JsonRecord
+): Pick<McpToolCallCorrelation, "sessionId" | "provider" | "model"> {
+    if (isExternal) return { sessionId: null };
+    const codexSession = runtimeSession ? null : safeAutoDevelopmentSessionId(codexTurnSessionId(meta));
+    const provider = attributed?.provider ?? (codexSession ? "codex" : null);
+    return {
+        sessionId: runtimeSession ? session : codexSession,
+        ...(provider && { provider }),
+        ...(attributed?.model && { model: attributed.model })
+    };
+}
+
 function admittedScope(options: {
     readonly name: string;
     readonly spec: AdmittedBackendSpec | ExternalAdmittedBackendSpec;
@@ -4967,7 +4990,7 @@ function admittedScope(options: {
         [MCP_ATTRIBUTION_CONTEXT_META_KEY]: _attributionContext,
         ...forwardedMeta
     } = meta;
-    const { workspace, session, role, runtimeSession } = claims;
+    const { workspace, session, role } = claims;
     // A backend that holds mutable state of its own -- a browser, an
     // agent coordinator -- is provisioned per session, so one session
     // never inherits another's state. The others are workspace-scoped
@@ -5000,12 +5023,7 @@ function admittedScope(options: {
             server: spec.server,
             role,
             workspace: admission.workspaceKey(workspace),
-            // A Runtime session's grant names its session; a host's own
-            // launcher (the Codex app shares one across its threads)
-            // does not, and Codex names the session on each call.
-            sessionId: isExternal ? null : runtimeSession ? session : safeAutoDevelopmentSessionId(codexTurnSessionId(meta)),
-            ...(attributionContext?.provider && { provider: attributionContext.provider }),
-            ...(attributionContext?.model && { model: attributionContext.model })
+            ...callerIdentity(isExternal, claims, attributionContext, meta)
         },
         ...(isExternal &&
             isAdmittedToolCall &&

@@ -34,13 +34,13 @@ export function promptHistoryState(data: ControlApiPromptVersionsResponse | null
     if (data === null) {
         return {
             status: "unavailable",
-            message: "Committed version history could not be loaded; the canonical working-tree source remains available."
+            message: "Committed version history could not be loaded; the current source is still shown."
         };
     }
     if (data.status === "unavailable") {
         return {
             status: "unavailable",
-            message: "Git history is unavailable for this repository; the canonical working-tree source remains available."
+            message: "Git history is unavailable for this repository; the current source is still shown."
         };
     }
     return {

@@ -64,7 +64,7 @@ export default async function HookEventDetailPage({ params }: { readonly params:
     // rather than "this event does not exist", which is a claim nobody made.
     const outcome = catalogueDetailOutcome({
         subject: "Hook event",
-        source: "canonical hook declaration",
+        source: "hook declaration",
         invalidCode: "autodev_console_hooks_catalogue_invalid",
         unobservedCode: "autodev_console_hooks_catalogue_not_observed",
         observation: catalogueObservation(result.data.valid, result.data.issues)

@@ -11,7 +11,7 @@ import { WorkspaceDetailView } from "../src/features/workspaces/WorkspaceDetailV
 import { WorkspacesView } from "../src/features/workspaces/WorkspacesView.ts";
 
 /**
-The canonical workspace catalog publishes the shared desired-vs-actual view.
+The workspace list publishes the shared desired-vs-actual view.
 
 Every other canonical source in the Control API reports convergence with a
 write: the operator is told whether the runtime holds what was written, or

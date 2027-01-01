@@ -113,7 +113,7 @@ function EditSurfaceLink({ tool }: { readonly tool: ToolCatalogItem }): React.JS
     // keeps the small muted treatment instead of the column's.
     const content =
         surface === undefined || surface === null
-            ? React.createElement("span", { className: MUTED_META_CLASS }, "No canonical edit surface")
+            ? React.createElement("span", { className: MUTED_META_CLASS }, "Not editable here")
             : surface.section === "mcps" && tool.server
               ? link(mcpDetailHref(tool.server), surface.label ?? `MCP ${tool.server}`)
               : surface.section === "agents"
@@ -201,7 +201,7 @@ export function ToolDetailView({ tool, coverage, validity, executionContractObse
         React.createElement(FieldBox, { label: "Server" }, tool.server ?? UNCONFIGURED_LABEL),
         React.createElement(FieldBox, { label: "Authority" }, sourceAuthorityLabel(tool.sourceAuthority)),
         React.createElement(FieldBox, { label: "Availability", valueClassName: null }, availabilityBadge(tool.availability)),
-        React.createElement(FieldBox, { label: "Canonical edit surface", valueClassName: null }, React.createElement(EditSurfaceLink, { tool }))
+        React.createElement(FieldBox, { label: "Edited in", valueClassName: null }, React.createElement(EditSurfaceLink, { tool }))
     );
     const sourceAuthoritySection = React.createElement(
         "section",
@@ -247,7 +247,7 @@ export function ToolDetailView({ tool, coverage, validity, executionContractObse
                 ? React.createElement("p", { className: "text-sm text-fg leading-relaxed" }, tool.description)
                 : React.createElement(EmptyState, {
                       variant: "inline",
-                      message: "No description is shipped with this tool; the canonical authority did not surface one."
+                      message: "This tool has no description."
                   })
         ),
         React.createElement(

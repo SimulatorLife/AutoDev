@@ -40,7 +40,7 @@ export async function POST(request: NextRequest, context: { readonly params: Pro
     }
     const workspaceId = form.get("workspaceId")!.trim();
     if (!PLAYTEST_WORKSPACE_ID_PATTERN.test(workspaceId)) {
-        return jsonErrorResponse(400, "autodev_console_playtesting_invalid_cancel_request", "A canonical workspaceId is required.");
+        return jsonErrorResponse(400, "autodev_console_playtesting_invalid_cancel_request", "A workspaceId is required.");
     }
     const config = readControlApiConfig();
     if (!config) {

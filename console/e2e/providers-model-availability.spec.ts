@@ -178,10 +178,10 @@ test("Providers reset opens a confirmation modal that cancels without posting", 
     });
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText(
-        "role assignments, provider disables, model disables, and provider agent limits, returning to unset operator preferences and neutral automatic allocation"
+        "which model each role gets, which providers and models are turned off, and how many agents each provider may run"
     );
     await expect(dialog).toContainText(
-        "does not edit config/providers.jsonc and preserves Agent admission, provider discovery snapshots, live health/cooldown, and Runtime concurrency limits"
+        "Agents that are turned off stay off, and discovered models, provider health, cooldowns and limits across sessions are kept"
     );
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await expect(dialog).toBeHidden();

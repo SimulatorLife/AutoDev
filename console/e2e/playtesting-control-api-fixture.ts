@@ -2958,9 +2958,7 @@ async function didHandleWorkspaceConfigWrite(request: IncomingMessage, response:
         workspace: workspaceConfigRecord(),
         reconciliation: workspaceConfigReconciliation(),
         diff: {
-            summary: isChanged
-                ? "Canonical workspace configuration changed."
-                : "Canonical workspace configuration unchanged; the catalog already held these values.",
+            summary: isChanged ? "Workspace settings changed." : "Workspace settings unchanged; these values were already saved.",
             identifier: workspaceConfig.revision
         }
     });

@@ -474,12 +474,12 @@ test("a host launcher's filesystem mutations are attributed to the session Codex
         assert.deepEqual(
             readLedgerRecords(f.codexHome).map((record) => {
                 assert.ok("path" in record);
-                return [record.path, record.sessionId];
+                return [record.path, record.sessionId, record.provider];
             }),
             [
-                ["named.txt", codexSession],
-                ["string-form.txt", codexSession],
-                ["unnamed.txt", null]
+                ["named.txt", codexSession, "codex"],
+                ["string-form.txt", codexSession, "codex"],
+                ["unnamed.txt", null, null]
             ]
         );
     } finally {

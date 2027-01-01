@@ -2303,7 +2303,7 @@ test("Prompt detail renders canonical text and reports an actually empty source"
             history: unavailablePromptHistory
         })
     );
-    assert.match(emptyMarkup, /The canonical Markdown body is empty\./);
+    assert.match(emptyMarkup, /This prompt has no text\./);
     assert.equal(emptyMarkup.includes("# /dry"), false);
 });
 

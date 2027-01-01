@@ -17,11 +17,7 @@ const ALLOWED_QUERY_KEYS = new Set(["workspaceId"]);
 async function handle(request: NextRequest, shouldRetry: boolean): Promise<NextResponse> {
     const workspaceId = request.nextUrl.searchParams.get("workspaceId")?.trim() ?? "";
     if (request.nextUrl.searchParams.keys().some((key) => !ALLOWED_QUERY_KEYS.has(key)) || !WORKSPACE_ID_PATTERN.test(workspaceId)) {
-        return jsonErrorResponse(
-            400,
-            "autodev_console_playtesting_invalid_request",
-            "A canonical workspaceId is required to check Playtesting readiness."
-        );
+        return jsonErrorResponse(400, "autodev_console_playtesting_invalid_request", "A workspaceId is required to check Playtesting readiness.");
     }
     const config = readControlApiConfig();
     if (!config) {

@@ -21,11 +21,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         !PLAYTEST_WORKSPACE_ID_PATTERN.test(workspaceId) ||
         !PLAYTEST_REQUEST_ID_PATTERN.test(requestId)
     ) {
-        return jsonErrorResponse(
-            400,
-            "autodev_console_playtesting_invalid_request",
-            "A canonical workspaceId and the original requestId are required."
-        );
+        return jsonErrorResponse(400, "autodev_console_playtesting_invalid_request", "A workspaceId and the original requestId are required.");
     }
     const config = readControlApiConfig();
     if (!config) {

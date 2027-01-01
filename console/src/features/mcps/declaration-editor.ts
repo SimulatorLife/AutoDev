@@ -47,7 +47,7 @@ export function McpDeclarationEditor({ name, declared, revision }: McpDeclaratio
             method: "POST",
             action: `/api/mcps/${encodeURIComponent(name)}`,
             className: "flex flex-col gap-3",
-            "aria-label": `Edit the canonical MCP declaration for ${name}`,
+            "aria-label": `Edit the MCP declaration for ${name}`,
             "data-mcp-declaration-editor": "true"
         },
         React.createElement("input", {

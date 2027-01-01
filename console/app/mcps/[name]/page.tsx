@@ -93,7 +93,7 @@ export default async function McpDetailPage({
     // rather than "this server does not exist", which is a claim nobody made.
     const outcome = catalogueDetailOutcome({
         subject: "MCP server",
-        source: "canonical MCP declaration",
+        source: "MCP declaration",
         invalidCode: "autodev_console_mcps_catalogue_invalid",
         unobservedCode: "autodev_console_mcps_catalogue_not_observed",
         observation: catalogueObservation(result.data.valid, result.data.issues)

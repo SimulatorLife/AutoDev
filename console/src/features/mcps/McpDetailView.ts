@@ -242,7 +242,7 @@ function saveNotice(outcome: McpDeclarationSaveOutcome | undefined): React.JSX.E
     const isWarning = outcome === "conflict" || outcome === "validation";
     const message = {
         conflict:
-            "The canonical MCP declaration changed after the editor was filled, so your edit was not saved. The edit is still here; reload the editor to start from the current declaration before saving again.",
+            "The MCP declaration changed after the editor was filled, so your edit was not saved. The edit is still here; reload the editor to start from the current declaration before saving again.",
         validation: "The Runtime refused the submitted launch configuration, so the declaration was not changed. Review the fields and try again.",
         "apply-failed":
             "The declaration was updated, but the Runtime could not apply it. The declaration is shown as it now stands; do not assume the applied configuration matches it.",

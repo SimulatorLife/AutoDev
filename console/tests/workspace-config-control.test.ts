@@ -102,7 +102,7 @@ test("the control posts to the same-origin route and names where the write answe
 test("a catalog that could not be read leaves the control in place, disabled, with the reason", () => {
     for (const markup of [listMarkup(null), detailMarkup(null)]) {
         assert.match(markup, /data-workspace-configuration-disabled="true"/u);
-        assert.match(markup, /The canonical workspace catalog could not be read/u);
+        assert.match(markup, /The workspace list could not be read/u);
         // The fields are still there and still carry their values: a control
         // that disappears is a control the operator cannot find.
         assert.match(markup, /name="baseBranch"/u);

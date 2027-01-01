@@ -196,7 +196,7 @@ test("MCPs keeps the declared default state, the missing declaration and the con
     const lspDefaultState = await cellInRow(page, lsp, DEFAULT_STATE_COLUMN);
     await expect(lspDefaultState).toHaveText("Enabled");
     const lspDeclaration = await cellInRow(page, lsp, "RuleSync");
-    await expect(lspDeclaration).toHaveText("Canonical");
+    await expect(lspDeclaration).toHaveText("Declared");
     const lspTransport = await cellInRow(page, lsp, "Transport");
     await expect(lspTransport).toHaveText("STDIO");
     await assertConnectionNotCalled(page, LSP_SERVER);

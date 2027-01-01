@@ -323,7 +323,7 @@ export function PromptDetailView({
     const renderedPrompt =
         prompt.preview.length > 0
             ? React.createElement(PromptMarkdown, { body: prompt.preview })
-            : React.createElement("p", { className: MUTED_BODY_CLASS }, "The canonical Markdown body is empty.");
+            : React.createElement("p", { className: MUTED_BODY_CLASS }, "This prompt has no text.");
 
     return React.createElement(
         PageBody,
@@ -333,7 +333,7 @@ export function PromptDetailView({
             "section",
             {
                 className: DETAIL_PANEL_CLASS,
-                "aria-label": "Canonical prompt source",
+                "aria-label": "Prompt source",
                 "data-prompt-source": "read-only"
             },
             sourceHeader,

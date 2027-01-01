@@ -333,7 +333,7 @@ function sessionViewState(state: ReturnType<typeof usageViewStateFromSearchParam
 
 function rejectedChatgptLookupMessage(reference: Extract<ChatgptConversationReference, { kind: "rejected" }>): string {
     return reference.reason === "foreign-url"
-        ? "That URL is not a canonical https://chatgpt.com/c/<uuid> conversation link, so it was not looked up."
+        ? "That URL is not an https://chatgpt.com/c/<uuid> conversation link, so it was not looked up."
         : "That looks like a ChatGPT link but not a conversation URL (https://chatgpt.com/c/<uuid>), so it was not looked up.";
 }
 

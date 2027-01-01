@@ -1546,9 +1546,9 @@ export function resolveCommandsScope(options: CommandsServerOptions): ResolvedCo
         toolchainRoots: executables.toolchainRoots,
         executables: executables.executables,
         // A command that commits must attribute the commit to the agent that
-        // made it, exactly as the Runtime's other agent paths do. The provider
-        // is not part of a gateway scope, so the identity records the role and
-        // reports the provider as unknown.
+        // made it, exactly as the Runtime's other agent paths do. One scope
+        // serves agents of several providers, so the identity names only the
+        // role; the gateway records each call's provider beside the commit.
         commitIdentityEnv: gitCommitIdentityEnvironment({ role }),
         hostHome: home,
         ...(environment.PATH && { hostSearchPath: environment.PATH }),

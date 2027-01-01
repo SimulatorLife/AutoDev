@@ -22,13 +22,13 @@ the same identity. A copy per layer would be a copy that can disagree about
 which committer an agent has.
 */
 
-import { ANTIGRAVITY_PROVIDERS } from "@simulatorlife/autodev-core";
+import { ANTIGRAVITY_PROVIDERS, UNKNOWN_COMMIT_PROVIDER } from "@simulatorlife/autodev-core";
 
 import { safeAutoDevelopmentAgentRole } from "./execution-contract.ts";
+import { OPENCLI_PROVIDERS } from "./provider-model-ids.ts";
 
 const IDENTITY_DOMAIN = "agents.autodev.local";
 const IDENTITY_NAME_PREFIX = "AutoDev Agent";
-const OTHER_LABEL = "other";
 const AGENT_ROLE_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/u;
 const PROVIDER_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/u;
 
@@ -37,17 +37,19 @@ The same bounded provider vocabulary the rest of the telemetry uses.
 
 A provider outside it is not written into a commit; it becomes `other`.
 */
-const KNOWN_PROVIDERS = new Set([
+const KNOWN_PROVIDERS = new Set<string>([
     ...ANTIGRAVITY_PROVIDERS,
+    ...OPENCLI_PROVIDERS,
     "claude",
     "claude-code",
     "codex",
     "copilot",
     "gemini",
+    "lattice",
     "minimax",
     "openai",
     "qwen",
-    OTHER_LABEL
+    UNKNOWN_COMMIT_PROVIDER
 ]);
 const IDENTITY_EMAIL_PREFIX = "autodev-";
 const IDENTITY_EMAIL_SUFFIX = `@${IDENTITY_DOMAIN}`;
@@ -70,7 +72,7 @@ function boundedProvider(value: unknown): string | null {
     if (typeof value !== "string") return null;
     const normalized = value.trim().toLowerCase();
     if (!PROVIDER_PATTERN.test(normalized)) return null;
-    return KNOWN_PROVIDERS.has(normalized) ? normalized : OTHER_LABEL;
+    return KNOWN_PROVIDERS.has(normalized) ? normalized : UNKNOWN_COMMIT_PROVIDER;
 }
 
 /**
@@ -87,7 +89,7 @@ export function gitCommitIdentity(options: {
 }): { readonly name: string; readonly email: string } | null {
     const role = boundedRole(options.role);
     if (!role) return null;
-    const provider = boundedProvider(options.provider) ?? OTHER_LABEL;
+    const provider = boundedProvider(options.provider) ?? UNKNOWN_COMMIT_PROVIDER;
     return {
         name: `${IDENTITY_NAME_PREFIX} (${role})`,
         email: `autodev-${role}-${provider}@${IDENTITY_DOMAIN}`

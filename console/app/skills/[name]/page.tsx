@@ -19,7 +19,7 @@ export default async function SkillDetailPage({ params }: { readonly params: Pro
     const { name } = await params;
     const { section, config } = readNodeContext("/skills");
     if (!config) {
-        return React.createElement(ConsolePageShell, { section }, controlApiCredentialUnavailable("canonical skill content"));
+        return React.createElement(ConsolePageShell, { section }, controlApiCredentialUnavailable("skill content"));
     }
 
     // The content and the catalogue are two different facts: the content is the
