@@ -93,6 +93,10 @@
           "enabled": true
         },
         {
+          "name": "architecture-documentation",
+          "enabled": true
+        },
+        {
           "name": "code-simplification",
           "enabled": false
         },
@@ -315,6 +319,7 @@
     }
   },
   "skillsConfigNames": [
+    "architecture-documentation",
     "autodev-router-mcp",
     "ccc",
     "cloud-environment:cloud-desktop",
@@ -357,6 +362,7 @@
     "writing-agent-skills"
   ],
   "skillsConfigNamesRequired": [
+    "architecture-documentation",
     "autodev-router-mcp",
     "ccc",
     "cloud-environment:cloud-desktop",

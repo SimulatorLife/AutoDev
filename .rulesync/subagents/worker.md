@@ -12,6 +12,7 @@ autodev:
   skills:
     - ccc
     - lsp-mcp-server
+    - architecture-documentation
     - code-simplification
     - diagnosing-bugs
     - improve-codebase-architecture

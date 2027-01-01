@@ -12,6 +12,7 @@ autodev:
   skills:
     - ccc
     - lsp-mcp-server
+    - architecture-documentation
   mcp:
     filesystem:
       approval: approve

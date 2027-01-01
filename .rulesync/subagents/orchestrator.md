@@ -11,6 +11,7 @@ autodev:
     - orchestration
     - ccc
     - lsp-mcp-server
+    - architecture-documentation
     - autodev-router-mcp
   mcp:
     filesystem:

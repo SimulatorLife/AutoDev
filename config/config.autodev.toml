@@ -74,6 +74,10 @@ enabled = true
 name = "autodev-router-mcp"
 enabled = true
 
+[[skills.config]]
+name = "architecture-documentation"
+enabled = true
+
 # Explicit root-turn disables for AutoDev user-level skills owned only by
 # specialist or implementation leaf roles. Without explicit `enabled = false`
 # gates, Codex lists all 16 user-level skills on every thread.

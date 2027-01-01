@@ -12,6 +12,7 @@ autodev:
   skills:
     - ccc
     - lsp-mcp-server
+    - architecture-documentation
     - code-simplification
     - improve-codebase-architecture
     - remove-legacy-shims

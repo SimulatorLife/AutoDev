@@ -26,6 +26,7 @@ const EXPECTED_SKILLS = Object.freeze([
     "ccc",
     "orchestration",
     "autodev-router-mcp",
+    "architecture-documentation",
     "code-simplification",
     "diagnosing-bugs",
     "doubt-driven-development",

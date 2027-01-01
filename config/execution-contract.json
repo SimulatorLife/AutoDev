@@ -69,6 +69,7 @@
                 "improve-codebase-architecture",
                 "remove-legacy-shims",
                 "resolve-merge-conflicts",
+                "architecture-documentation",
                 "impeccable"
             ],
             "mcpTools": {
@@ -121,7 +122,7 @@
             "shell": true,
             "hooks": true,
             "mcp": ["filesystem", "lsp", "cocoindex-code", "code-graph", "context7"],
-            "skills": ["ccc", "lsp-mcp-server"],
+            "skills": ["ccc", "lsp-mcp-server", "architecture-documentation"],
             "mcpTools": {
                 "code-graph": ["graph_status", "find_symbols", "find_callers", "find_callees", "file_dependencies"]
             },
@@ -155,7 +156,7 @@
             "shell": true,
             "hooks": true,
             "mcp": ["filesystem", "lsp", "cocoindex-code", "code-graph", "xacpx", "autodev", "commands", "delivery"],
-            "skills": ["orchestration", "ccc", "lsp-mcp-server", "autodev-router-mcp"],
+            "skills": ["orchestration", "ccc", "lsp-mcp-server", "architecture-documentation", "autodev-router-mcp"],
             "mcpTools": {
                 "code-graph": ["graph_status", "find_symbols", "find_callers", "find_callees", "file_dependencies"],
                 "autodev": ["list-model-providers", "update-provider-routing", "update-provider-limits"],
@@ -343,6 +344,7 @@
                 "remove-legacy-shims",
                 "resolve-merge-conflicts",
                 "doubt-driven-development",
+                "architecture-documentation",
                 "impeccable",
                 "retrieving-developer-knowledge"
             ],
@@ -392,7 +394,7 @@
             "shell": true,
             "hooks": true,
             "mcp": ["filesystem", "lsp", "cocoindex-code", "code-graph", "commands", "delivery"],
-            "skills": ["ccc", "lsp-mcp-server", "diagnosing-bugs", "doubt-driven-development", "impeccable"],
+            "skills": ["ccc", "lsp-mcp-server", "diagnosing-bugs", "doubt-driven-development", "architecture-documentation", "impeccable"],
             "mcpTools": {
                 "commands": [
                     "typecheck",
@@ -444,6 +446,7 @@
                 "remove-legacy-shims",
                 "resolve-merge-conflicts",
                 "doubt-driven-development",
+                "architecture-documentation",
                 "impeccable"
             ],
             "mcpTools": {
