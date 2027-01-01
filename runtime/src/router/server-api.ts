@@ -20,6 +20,7 @@ import { readControlApiProviderCatalogSnapshot } from "../control-api/provider-c
 import { createProviderRoutingRpcHandler } from "../control-api/provider-routing-mutations.ts";
 import { didHandleControlApiRequest, warmupDefaultPlaytestingRepository } from "../control-api/request-handler.ts";
 import { readControlApiRoutingView } from "../control-api/routing-view.ts";
+import { readRouterRuntimeStatus } from "../control-api/runtime-status.ts";
 import { createProviderCliVersionService } from "../providers/cli-versions.ts";
 import { createProviderModelDiscoveryService } from "../providers/model-discovery.ts";
 import { getControlApiAvailability } from "../shared/control-api-authorization.ts";
@@ -447,6 +448,7 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
                             readProviderCatalogSnapshot: readControlApiProviderCatalogSnapshot,
                             readModelCatalog: readControlApiModelCatalog,
                             readRoutingView: () => readControlApiRoutingView(Date.now()),
+                            readRuntimeStatus: () => readRouterRuntimeStatus(),
                             updateProviderRouting,
                             ...(workerGenerationId && {
                                 onActiveOperationsChanged: (activeExecutions: number) => {
@@ -479,6 +481,7 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
                                     readProviderCatalogSnapshot: readControlApiProviderCatalogSnapshot,
                                     readModelCatalog: readControlApiModelCatalog,
                                     readRoutingView: () => readControlApiRoutingView(Date.now()),
+                                    readRuntimeStatus: () => readRouterRuntimeStatus(),
                                     updateProviderRouting
                                 });
                                 if (isCleanedUp || processShutdown) {

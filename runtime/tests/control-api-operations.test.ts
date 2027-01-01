@@ -38,6 +38,7 @@ import { type AutoDevelopmentOperationsRouteOptions, didHandleAutoDevelopmentOpe
 import { readControlApiProviderCatalogSnapshot } from "../src/control-api/provider-catalog.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { readControlApiRoutingView } from "../src/control-api/routing-view.ts";
+import { readRouterRuntimeStatus } from "../src/control-api/runtime-status.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import {
     AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA,
@@ -457,7 +458,8 @@ test("canonical read operations match across CLI, MCP, and the authenticated gat
         socketPath,
         repositoryRoot: REPOSITORY_ROOT,
         manager: createScriptedAcpManager(async () => "unused"),
-        readRoutingView: () => readControlApiRoutingView(Date.now())
+        readRoutingView: () => readControlApiRoutingView(Date.now()),
+        readRuntimeStatus: () => readRouterRuntimeStatus({ CODEX_HOME: codexHome })
     });
     try {
         await withControlApiCredential(CREDENTIAL, async () => {

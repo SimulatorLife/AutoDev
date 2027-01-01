@@ -3777,7 +3777,7 @@ const usageOperations = Cli.create("operations", { description: "Fixture Usage o
             AUTODEV_OPENLIT_USAGE_URL: requiredEnvironment("AUTODEV_OPENLIT_USAGE_URL"),
             AUTODEV_OPENLIT_USAGE_TOKEN: requiredEnvironment("AUTODEV_OPENLIT_USAGE_TOKEN")
         },
-        readRuntimeStatus: fixtureRuntimeStatus
+        readRuntimeStatus: () => Promise.try(fixtureRuntimeStatus)
     })
 );
 

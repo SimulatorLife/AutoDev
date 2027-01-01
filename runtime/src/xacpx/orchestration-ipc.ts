@@ -27,7 +27,13 @@ import { chmodSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import path from "node:path";
 
-import { controlApiRoutingResponseSchema, type DelegationRecovery, isRecord, providerRoutingIntentSchema } from "@simulatorlife/autodev-core";
+import {
+    controlApiRoutingResponseSchema,
+    controlApiRuntimeResponseSchema,
+    type DelegationRecovery,
+    isRecord,
+    providerRoutingIntentSchema
+} from "@simulatorlife/autodev-core";
 import { isPathWithin, resolveExistingPhysicalDirectory, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
 import { verifiedOpencliSettlement } from "@simulatorlife/autodev-runtime/providers/opencli-role";
 import { AllocationUnavailableError } from "@simulatorlife/autodev-runtime/router/routing";
@@ -35,6 +41,7 @@ import { type AgentLaunchRejection, recordAgentLaunchStage, recordXacpxRecoveryE
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { roleSystemPrompt } from "@simulatorlife/autodev-runtime/shared/role-skills";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
+import type { z } from "zod";
 
 import { operatorCodexHome } from "../shared/codex-login.ts";
 import { MAX_DELEGATION_OPERATION_TASKS, verifyDelegationContext, type XacpxTaskProvenance } from "../shared/execution-context.ts";
@@ -50,7 +57,7 @@ import {
     type ProviderRoutingUpdateRequest,
     providerRoutingUpdateRpcSchema
 } from "../shared/provider-routing-contract.ts";
-import { PROVIDER_ROUTING_VIEW_RPC_METHOD, providerRoutingViewRpcRequestSchema } from "../shared/provider-routing-view-rpc.ts";
+import { PROVIDER_ROUTING_VIEW_RPC_METHOD, routerViewRpcRequestSchema, RUNTIME_STATUS_RPC_METHOD } from "../shared/router-view-rpc.ts";
 import { createKeyedSerialQueue } from "../shared/serial-queue.ts";
 import {
     isReadOnlyXacpxRpc,
@@ -153,6 +160,7 @@ export interface XacpxOrchestrationIpcOptions {
     readonly readProviderCatalogSnapshot?: () => unknown;
     readonly readModelCatalog?: () => unknown;
     readonly readRoutingView?: () => Promise<unknown>;
+    readonly readRuntimeStatus?: () => Promise<unknown>;
     readonly updateProviderRouting?: (request: ProviderRoutingUpdateRequest) => Promise<unknown>;
     /**
   Catalogue startup may register an identity, but cannot launch agents.
@@ -254,7 +262,8 @@ const DISCOVERY_ALLOWED_ORCHESTRATION_METHODS = new Set([
     "provider.list",
     "provider.model-catalog",
     PROVIDER_CONTROL_CATALOG_RPC_METHOD,
-    PROVIDER_ROUTING_VIEW_RPC_METHOD
+    PROVIDER_ROUTING_VIEW_RPC_METHOD,
+    RUNTIME_STATUS_RPC_METHOD
 ]);
 
 /**
@@ -1871,24 +1880,40 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         }
     }
 
-    async function handleProviderRoutingView(
+    /**
+    Answer one read of a view only this Router holds, for the AutoDev
+    repository orchestrator.
+    */
+    async function readRouterView<Schema extends z.ZodType>(
+        { label, read, schema }: { readonly label: string; readonly read: (() => Promise<unknown>) | undefined; readonly schema: Schema },
         method: string,
         parameters: Record<string, unknown>,
         coordinatorSession: string | null
-    ): Promise<unknown> {
-        const request = providerRoutingViewRpcRequestSchema.safeParse(parameters);
+    ): Promise<z.output<Schema>> {
+        const request = routerViewRpcRequestSchema.safeParse(parameters);
         if (!coordinatorSession || !request.success || request.data.coordinatorSession !== coordinatorSession) {
-            throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "provider.routing-view request is invalid.");
+            throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", `${method} request is invalid.`);
         }
         const pinned = manager.getPinnedSession(coordinatorSession);
         if ((pinned && pinned.role !== "orchestrator") || !isAutoDevelopmentRepositoryCoordinator(coordinatorSession)) {
-            throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "Provider routing reads require the AutoDev repository orchestrator.");
+            throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", `${label} reads require the AutoDev repository orchestrator.`);
         }
-        if (!options.readRoutingView) {
-            throw new OrchestrationRpcError("ORCHESTRATION_UNAVAILABLE", "The live Router routing view is unavailable.");
+        if (!read) {
+            throw new OrchestrationRpcError("ORCHESTRATION_UNAVAILABLE", `The live Router cannot answer ${label} reads.`);
         }
-        return controlApiRoutingResponseSchema.parse(await options.readRoutingView());
+        return schema.parse(await read());
     }
+
+    const handleProviderRoutingView = readRouterView.bind(null, {
+        label: "Provider routing",
+        read: options.readRoutingView,
+        schema: controlApiRoutingResponseSchema
+    });
+    const handleRuntimeStatus = readRouterView.bind(null, {
+        label: "Runtime status",
+        read: options.readRuntimeStatus,
+        schema: controlApiRuntimeResponseSchema
+    });
 
     /**
     Apply one provider routing mutation through the Router that owns
@@ -2727,6 +2752,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         ["provider.eligibility", handleProviderEligibility],
         [PROVIDER_CONTROL_CATALOG_RPC_METHOD, handleProviderControlCatalog],
         [PROVIDER_ROUTING_VIEW_RPC_METHOD, handleProviderRoutingView],
+        [RUNTIME_STATUS_RPC_METHOD, handleRuntimeStatus],
         ["provider.model-catalog", handleProviderModelCatalog],
         ["provider.update", handleProviderUpdate],
         ["group.new", handleGroupNew],

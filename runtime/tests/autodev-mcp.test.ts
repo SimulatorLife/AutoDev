@@ -46,6 +46,7 @@ import { readControlApiProviderCatalogSnapshot } from "../src/control-api/provid
 import { createProviderRoutingRpcHandler } from "../src/control-api/provider-routing-mutations.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { readControlApiRoutingView } from "../src/control-api/routing-view.ts";
+import { readRouterRuntimeStatus } from "../src/control-api/runtime-status.ts";
 import { type AutoDevelopmentDiagnosticsQuery, createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { createAutoDevelopmentControlCli } from "../src/operations/control-api.ts";
 import { WORKSPACE_CATALOG_AUDIT_RESOURCE } from "../src/operations/workspace-catalog.ts";
@@ -1713,7 +1714,8 @@ test("canonical read operations have CLI, MCP, and HTTP execution and validation
         discoveryOnly: true,
         manager: createScriptedAcpManager(async () => "unused"),
         readProviderCatalogSnapshot: readControlApiProviderCatalogSnapshot,
-        readModelCatalog: readControlApiModelCatalog
+        readModelCatalog: readControlApiModelCatalog,
+        readRuntimeStatus: () => readRouterRuntimeStatus({ CODEX_HOME: codexHome })
     });
     t.after(async () => {
         await orchestration.close();
@@ -2449,7 +2451,8 @@ test("defaultable read-only handlers execute with parity through CLI, MCP, and t
         manager: createScriptedAcpManager(async () => "unused"),
         readProviderCatalogSnapshot: readControlApiProviderCatalogSnapshot,
         readModelCatalog: readControlApiModelCatalog,
-        readRoutingView: () => readControlApiRoutingView(Date.now())
+        readRoutingView: () => readControlApiRoutingView(Date.now()),
+        readRuntimeStatus: () => readRouterRuntimeStatus({ CODEX_HOME: codexHome })
     });
     const routerStatus = getRouterStatus();
     const routerStatusServer = createServer((request, response) => {

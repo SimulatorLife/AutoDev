@@ -26,6 +26,7 @@ import { didHandlePlaytestingControlApiRequest, doesWorkspaceExist, type Playtes
 import { handlePlaytestEpisodeToolRequest } from "./playtesting-episode-tools.ts";
 import { PLAYTEST_PROCESS_SESSION_HEADER, resolvePlaytestingSessionContext } from "./playtesting-session-context.ts";
 import { readControlApiRoutingView } from "./routing-view.ts";
+import { readRouterRuntimeStatus } from "./runtime-status.ts";
 
 export type { ControlApiActor, ControlApiAuthorization, ControlApiAvailability, ControlApiConfig } from "@simulatorlife/autodev-core";
 
@@ -242,6 +243,7 @@ function controlApiOperationsCli(
         operatorActor,
         fullDiagnosticsAccess: actor.playtestingService !== true,
         readRoutingView: () => readControlApiRoutingView(Date.now()),
+        readRuntimeStatus: () => readRouterRuntimeStatus(environment),
         ...(requestOptions.evaluationRepository !== undefined && { evaluationRepository: requestOptions.evaluationRepository }),
         playtestingOptions,
         hostAdminMcp: actor.hostAdmin === true

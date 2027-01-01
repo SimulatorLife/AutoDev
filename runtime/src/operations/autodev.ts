@@ -34,6 +34,7 @@ import {
     controlApiProvidersResponseSchema,
     controlApiProviderVersionsResponseSchema,
     controlApiRoutingResponseSchema,
+    controlApiRuntimeResponseSchema,
     providerRolePrioritySchema,
     providerRoleSchema,
     sessionDiagnosticsReportSchema
@@ -69,7 +70,7 @@ import type { discoverMcpServerTools } from "../mcp/tool-inventory.ts";
 import { createAutoDevelopmentPlaytestingOperations } from "../playtesting/mcp-main.ts";
 import { PROVIDER_CONTROL_CATALOG_RPC_METHOD, providerControlCatalogRpcResponseSchema } from "../shared/provider-catalog-rpc.ts";
 import { ProviderRoutingMutationError, providerRoutingUpdateSchema } from "../shared/provider-routing-contract.ts";
-import { PROVIDER_ROUTING_VIEW_RPC_METHOD } from "../shared/provider-routing-view-rpc.ts";
+import { PROVIDER_ROUTING_VIEW_RPC_METHOD, RUNTIME_STATUS_RPC_METHOD } from "../shared/router-view-rpc.ts";
 import type { ScopedCoordinatorTaskLookup } from "../shared/scoped-task-evidence.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 import { requestXacpxOrchestration, XacpxOrchestrationError } from "../xacpx/orchestration-client.ts";
@@ -149,7 +150,12 @@ const CHATGPT_TUNNEL_UPDATE_ERROR_STATUSES = {
 export interface AutoDevelopmentOperationsOptions {
     readonly environment?: NodeJS.ProcessEnv;
     readonly request?: typeof requestXacpxOrchestration;
+    /**
+    Set only inside the Router, which holds these views. Every other process
+    asks the Router for them.
+    */
     readonly readRoutingView?: () => Promise<unknown>;
+    readonly readRuntimeStatus?: () => Promise<unknown>;
     readonly diagnostics?: (query: AutoDevelopmentDiagnosticsQuery, options?: AutoDevelopmentDiagnosticsOptions) => Promise<unknown>;
     readonly evaluationRepository?: Pick<EvaluationRepository, "listEvaluations">;
     readonly operatorActor?: string | null;
@@ -360,6 +366,7 @@ export function createAutoDevelopmentCli({
     environment = process.env,
     request = requestXacpxOrchestration,
     readRoutingView,
+    readRuntimeStatus,
     diagnostics = readAutoDevelopmentDiagnostics,
     evaluationRepository = new EvaluationRepository(),
     operatorActor = null,
@@ -407,6 +414,54 @@ export function createAutoDevelopmentCli({
         return request(socketPath, method, parameters);
     };
 
+    /**
+    Read a view only the Router holds: directly inside the Router, and over its
+    socket from any other process, which reports the view unavailable when the
+    Router does not answer.
+    */
+    const readRouterView = async <Schema extends z.ZodType>({
+        read,
+        method,
+        schema,
+        code,
+        view
+    }: {
+        readonly read: (() => Promise<unknown>) | undefined;
+        readonly method: string;
+        readonly schema: Schema;
+        readonly code: string;
+        readonly view: string;
+    }): Promise<z.output<Schema>> => {
+        if (read) {
+            resolveAutoDevelopmentMcpScope(environment);
+            return schema.parse(await read());
+        }
+        const scope = resolveAutoDevelopmentMcpScope(environment);
+        try {
+            return schema.parse(await callRouter(scope, method, { coordinatorSession: scope.coordinatorSession }));
+        } catch (error) {
+            if (
+                error instanceof XacpxOrchestrationError &&
+                error.code !== "ORCHESTRATION_UNAVAILABLE" &&
+                error.message !== `Unsupported XACPX orchestration RPC method: ${method}`
+            )
+                throw error;
+            throw new AutoDevelopmentDiagnosticsError(
+                code,
+                `The live Router ${view} is unavailable. Verify that the local AutoDev Router is running with a compatible Runtime.`
+            );
+        }
+    };
+
+    const readLiveRuntimeStatus = () =>
+        readRouterView({
+            read: readRuntimeStatus,
+            method: RUNTIME_STATUS_RPC_METHOD,
+            schema: controlApiRuntimeResponseSchema,
+            code: "autodev_control_api_runtime_unavailable",
+            view: "status"
+        });
+
     const readProviderCatalog = async (scope: AutoDevelopmentMcpScope) =>
         providerControlCatalogRpcResponseSchema.parse(
             await callRouter(scope, PROVIDER_CONTROL_CATALOG_RPC_METHOD, {
@@ -414,7 +469,7 @@ export function createAutoDevelopmentCli({
             })
         );
 
-    const diagnosticsContext = { environment, diagnostics, fullDiagnosticsAccess, scopedTaskEvidence };
+    const diagnosticsContext = { environment, diagnostics, fullDiagnosticsAccess, scopedTaskEvidence, readRuntimeStatus: readLiveRuntimeStatus };
     const readDiagnostics = createSessionDiagnosticsReader(diagnosticsContext);
 
     let operations = Cli.create("operations", {
@@ -608,31 +663,15 @@ export function createAutoDevelopmentCli({
                 annotations: READ_ONLY_MCP_ANNOTATIONS
             },
             run: ({ error }) =>
-                execute({ error }, async () => {
-                    if (readRoutingView) {
-                        resolveAutoDevelopmentMcpScope(environment);
-                        return controlApiRoutingResponseSchema.parse(await readRoutingView());
-                    }
-                    const scope = resolveAutoDevelopmentMcpScope(environment);
-                    try {
-                        return controlApiRoutingResponseSchema.parse(
-                            await callRouter(scope, PROVIDER_ROUTING_VIEW_RPC_METHOD, {
-                                coordinatorSession: scope.coordinatorSession
-                            })
-                        );
-                    } catch (routingError) {
-                        if (
-                            routingError instanceof XacpxOrchestrationError &&
-                            routingError.code !== "ORCHESTRATION_UNAVAILABLE" &&
-                            routingError.message !== `Unsupported XACPX orchestration RPC method: ${PROVIDER_ROUTING_VIEW_RPC_METHOD}`
-                        )
-                            throw routingError;
-                        throw new AutoDevelopmentDiagnosticsError(
-                            "autodev_control_api_routing_unavailable",
-                            "The live Router routing view is unavailable. Verify that the local AutoDev Router is running with a compatible Runtime."
-                        );
-                    }
-                })
+                execute({ error }, () =>
+                    readRouterView({
+                        read: readRoutingView,
+                        method: PROVIDER_ROUTING_VIEW_RPC_METHOD,
+                        schema: controlApiRoutingResponseSchema,
+                        code: "autodev_control_api_routing_unavailable",
+                        view: "routing view"
+                    })
+                )
         })
         .command("list-model-providers", {
             description: [
@@ -878,7 +917,7 @@ export function createAutoDevelopmentCli({
         }
     });
 
-    const usage = createUsageOperationDefinition({ environment });
+    const usage = createUsageOperationDefinition({ environment, readRuntimeStatus: readLiveRuntimeStatus });
     const operationsWithUsage = operations.command("get-usage", {
         ...usage,
         run: fullDiagnosticsAccess ? usage.run : ({ error }) => execute({ error }, refuseHostRecordAccess)

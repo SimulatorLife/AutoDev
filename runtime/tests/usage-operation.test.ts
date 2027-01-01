@@ -31,6 +31,10 @@ function deferred<T>(): {
     return { promise, resolve };
 }
 
+const readRuntimeStatus = async (): Promise<never> => {
+    throw new Error("only the active-session refresh reads the live status");
+};
+
 test("get-usage defaults range, filters, and wait behavior from its canonical schema", () => {
     const options = usageOperationOptionsSchema.parse({
         scope: "dashboard-refresh",
@@ -126,7 +130,7 @@ test("get-usage normalizes filter values before the source query", async () => {
         loadedSelection = requestSelection;
         return { kind: "unreachable" };
     });
-    const operation = createUsageOperationDefinition({ reader, now: () => Date.parse("2026-12-14T12:00:00.000Z") });
+    const operation = createUsageOperationDefinition({ readRuntimeStatus, reader, now: () => Date.parse("2026-12-14T12:00:00.000Z") });
     const values = ["  first  ", "first", "x".repeat(300), ...Array.from({ length: 35 }, (_, index) => " value-" + index + " ")];
     const options = usageOperationOptionsSchema.parse({ scope: "snapshot", workspace: values });
     const expectedValues = ["first", "x".repeat(256), ...Array.from({ length: 30 }, (_, index) => "value-" + index)];
@@ -144,7 +148,7 @@ test("get-usage returns a schema-valid unavailable envelope for an OpenLIT sourc
         async () => ({ kind: "unreachable" }),
         () => Date.parse("2026-12-14T12:00:00.000Z")
     );
-    const operation = createUsageOperationDefinition({ reader, now: () => Date.parse("2026-12-14T12:00:00.000Z") });
+    const operation = createUsageOperationDefinition({ readRuntimeStatus, reader, now: () => Date.parse("2026-12-14T12:00:00.000Z") });
     const options = usageOperationOptionsSchema.parse({ scope: "snapshot" });
 
     const result = await operation.run({ options });
@@ -270,7 +274,7 @@ test("get-usage reads v7 session, goal, and trace detail through the Runtime-own
         AUTODEV_OPENLIT_USAGE_TOKEN: "runtime-openlit-test-token",
         AUTODEV_OPENLIT_USAGE_URL: `http://127.0.0.1:${port}`
     } as NodeJS.ProcessEnv;
-    const operation = createUsageOperationDefinition({ environment, now: () => Date.parse("2026-12-14T12:00:00.000Z") });
+    const operation = createUsageOperationDefinition({ readRuntimeStatus, environment, now: () => Date.parse("2026-12-14T12:00:00.000Z") });
 
     const sessionOptions = usageOperationOptionsSchema.parse({
         scope: "session-spans",
@@ -368,6 +372,7 @@ test("get-usage cancels all three scoped OpenLIT reads with the caller signal", 
     });
     const { port } = server.address() as AddressInfo;
     const operation = createUsageOperationDefinition({
+        readRuntimeStatus,
         environment: {
             AUTODEV_OPENLIT_USAGE_TOKEN: "runtime-openlit-test-token",
             AUTODEV_OPENLIT_USAGE_URL: `http://127.0.0.1:${port}`
@@ -450,7 +455,7 @@ test("get-usage propagates Incur request cancellation to the shared telemetry re
                 });
             })
     );
-    const operation = createUsageOperationDefinition({ reader });
+    const operation = createUsageOperationDefinition({ readRuntimeStatus, reader });
     const options = usageOperationOptionsSchema.parse({ scope: "dashboard-read" });
     const controller = new AbortController();
     const request = new Request("http://runtime.test/control/operations/get-usage", { signal: controller.signal });

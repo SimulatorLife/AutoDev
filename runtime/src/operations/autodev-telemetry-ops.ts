@@ -11,6 +11,7 @@ import {
     CONTROL_API_SEARCH_OPERATION_NAME,
     controlApiContractResponseSchema,
     controlApiQualificationResponseSchema,
+    type ControlApiRuntimeResponse,
     controlApiRuntimeResponseSchema,
     controlApiSearchQuerySchema,
     controlApiSearchResponseSchema,
@@ -38,7 +39,6 @@ import { queryChangeAttribution } from "@simulatorlife/autodev-data/diagnostics"
 import { type Cli, z } from "incur";
 
 import { QualificationRunUnavailableError, qualificationView } from "../control-api/qualification.ts";
-import { readControlApiRuntimeStatus, readHostPressure } from "../control-api/runtime-status.ts";
 import { collectRecoveryDiagnostics } from "../router/recovery-diagnostics.ts";
 import { routerRuntimeStatusSchema } from "../router/status.ts";
 import { fetchRouterStatus } from "../router/status-client.ts";
@@ -218,6 +218,10 @@ export interface TelemetryOperationsContext {
     readonly diagnostics: (query: AutoDevelopmentDiagnosticsQuery, options?: AutoDevelopmentDiagnosticsOptions) => Promise<unknown>;
     readonly fullDiagnosticsAccess: boolean;
     readonly scopedTaskEvidence?: ScopedCoordinatorTaskLookup | undefined;
+    /**
+    The running Router's own status, wherever this operation runs.
+    */
+    readonly readRuntimeStatus: () => Promise<ControlApiRuntimeResponse>;
 }
 
 export function createSessionDiagnosticsReader({ environment, diagnostics, fullDiagnosticsAccess }: TelemetryOperationsContext) {
@@ -281,11 +285,10 @@ export function registerTelemetryAndStatusOperations(operations: Cli.Cli, contex
                 annotations: READ_ONLY_MCP_ANNOTATIONS
             },
             run: ({ error }) =>
-                execute({ error }, async () => {
+                execute({ error }, () => {
                     resolveAutoDevelopmentMcpScope(environment);
                     requireHostRecordAccess(context.fullDiagnosticsAccess);
-                    const hostPressure = await readHostPressure(resolveAutoDevelopmentCodexHome(environment));
-                    return readControlApiRuntimeStatus(Date.now(), hostPressure);
+                    return context.readRuntimeStatus();
                 })
         })
         .command("get-qualification-status", {

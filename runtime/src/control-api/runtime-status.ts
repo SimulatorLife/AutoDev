@@ -10,6 +10,7 @@ import { getDefaultConcurrencyManager } from "@simulatorlife/autodev-runtime/rou
 import { getDefaultRouterLifecycle } from "@simulatorlife/autodev-runtime/router/lifecycle";
 
 import { ROUTER_INSTANCE_ID } from "../router/proxy.ts";
+import { operatorCodexHome } from "../shared/codex-login.ts";
 import { ingressControlSocketPath, queryIngressStatus, readIngressControlSecret } from "../shared/router-ingress-client.ts";
 import { readControlApiLiveAgentCounts, readControlApiLiveSessions } from "./live-agent-source.ts";
 
@@ -31,7 +32,8 @@ export async function readHostPressure(codexHome: string): Promise<HostPressureR
 }
 
 /**
-Read the Runtime's source-backed health and activity projection.
+Read this process's own health and activity projection. Only the Router holds
+the real one; every other process asks it.
 */
 export function readControlApiRuntimeStatus(now: number, hostPressure: HostPressureReading | null = null): ControlApiRuntimeResponse {
     const runtime = getDefaultRouterLifecycle();
@@ -46,4 +48,12 @@ export function readControlApiRuntimeStatus(now: number, hostPressure: HostPress
         telemetry: RUNTIME_OBSERVATION_SIGNAL_INVENTORY,
         ...(hostPressure && { hostPressure })
     });
+}
+
+/**
+The projection the Router publishes, with the host reading its ingress holds.
+*/
+export async function readRouterRuntimeStatus(environment: NodeJS.ProcessEnv = process.env): Promise<ControlApiRuntimeResponse> {
+    const hostPressure = await readHostPressure(operatorCodexHome(environment));
+    return readControlApiRuntimeStatus(Date.now(), hostPressure);
 }
