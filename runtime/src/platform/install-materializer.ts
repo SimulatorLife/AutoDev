@@ -10,7 +10,7 @@ import {
 } from "@simulatorlife/autodev-data";
 import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 import { parseRuleSyncFrontmatter } from "@simulatorlife/autodev-data/rulesync-parser";
-import { SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
+import { AGENT_BASELINE_SOURCE, SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
 import { runCommandSync } from "@simulatorlife/autodev-data/subprocess";
 import { writeExecutionContractToFile } from "@simulatorlife/autodev-runtime/config";
 import { autodevHome as resolveAutodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
@@ -21,7 +21,6 @@ import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
 import { RUNTIME_MCP_ENTRYPOINTS } from "../mcp/runtime-mcp-entrypoints.ts";
-import { AGENT_BASELINE_SOURCE } from "../shared/role-subagents.ts";
 import type { RuntimeSourceTree } from "../shared/runtime-source-release.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import { updateAntigravityPermissions, updateAntigravitySkills } from "./antigravity-settings.ts";

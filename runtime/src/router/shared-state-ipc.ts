@@ -59,7 +59,12 @@ import { type DiscoveredProviderModel, loadRoutingConfig, NO_EXCLUDED_CANDIDATES
 import { SpecializedTurnRecovery, specializedTurnRecoveryDirectory } from "./specialized-turn-recovery.ts";
 
 const SUPPORTED_RPC_ACTION_SET: ReadonlySet<string> = new Set(SHARED_ROUTER_STATE_RPC_ACTIONS);
-const STANDALONE_ALLOWED_ACTIONS: ReadonlySet<string> = new Set(["reserve_specialized_turn", "authorize_specialized_turn", "report_managed_turn_lifecycle", "release_managed_turn"]);
+const STANDALONE_ALLOWED_ACTIONS: ReadonlySet<string> = new Set([
+    "reserve_specialized_turn",
+    "authorize_specialized_turn",
+    "report_managed_turn_lifecycle",
+    "release_managed_turn"
+]);
 const GENERATION_ADMISSION_ACTIONS: ReadonlySet<string> = new Set([
     "reserve_managed_turn",
     "try_acquire_subagent_slot",
@@ -607,7 +612,7 @@ export class SharedRouterStateServer {
 
     private observeAgentOccupancy(): AgentOccupancy {
         return this.managedTurns.occupancy((id, lifecycle) => {
-            if (this.unsettledTurnIds.has(id) || lifecycle === "stopped") return "unsettled";
+            if (lifecycle === "stopped" || this.unsettledTurnIds.has(id)) return "unsettled";
             if (lifecycle === "started") return this.specializedRecovery?.startedState(id) ?? "unknown";
             return lifecycle;
         });
@@ -862,9 +867,9 @@ export class SharedRouterStateServer {
     private handleManagedTurnLifecycle(payload: Record<string, unknown>, client: ClientRegistration | undefined): unknown {
         const owner = client?.generationId;
         const { id, state } = payload;
-        if (!owner || typeof id !== "string" || (state !== "started" && state !== "stopped")) throw new Error("Invalid managed lifecycle observation.");
-        const ok = (state === "stopped" || this.recovery().acceptsStartedEvidence(id, owner)) &&
-            this.managedTurns.reportLifecycle(id, owner, state);
+        if (!owner || typeof id !== "string" || (state !== "started" && state !== "stopped"))
+            throw new Error("Invalid managed lifecycle observation.");
+        const ok = (state === "stopped" || this.recovery().acceptsStartedEvidence(id, owner)) && this.managedTurns.reportLifecycle(id, owner, state);
         if (ok) this.publishAgentOccupancy();
         return { ok };
     }

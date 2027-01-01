@@ -568,11 +568,11 @@ export function createAgentActivityTracker({
             return snapshotRecord(rec, timestamp ?? now());
         }
         const wasWaiting = WAIT_STATES.has(rec.state);
-        if (provider !== null) rec.provider = provider;
-        if (model !== null) rec.model = model;
-        if (role !== null) rec.role = role;
-        if (origin !== null) rec.origin = origin;
-        if (workspace !== null) rec.workspace = workspace;
+        rec.provider = provider ?? rec.provider;
+        rec.model = model ?? rec.model;
+        rec.role = role ?? rec.role;
+        rec.origin = origin ?? rec.origin;
+        rec.workspace = workspace ?? rec.workspace;
         // A new request must carry its own source-confirmed identity. Do not let
         // a prior turn's session ID bleed onto this activity when a caller omits it.
         rec.sessionId = safeSessionId;

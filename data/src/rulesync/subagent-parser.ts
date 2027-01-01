@@ -22,6 +22,11 @@ Control API -- answers with the same parser.
 
 export const SUBAGENTS_SOURCE = ".rulesync/subagents" as const;
 
+/**
+The shared user-level instructions, also carried by the managed web Runtime.
+*/
+export const AGENT_BASELINE_SOURCE = ".rulesync/global/rules/agent-baseline.md" as const;
+
 export type RoleKind = "leaf" | "orchestrator";
 
 /**

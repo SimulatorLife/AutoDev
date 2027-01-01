@@ -128,7 +128,34 @@ function recordTokenUsage(payload: Record<string, unknown>, investigation: Mutab
     const info = isRecord(payload.info) ? payload.info : undefined;
     const usage = isRecord(info?.total_token_usage) ? info.total_token_usage : undefined;
     // A provider that reports no usage leaves every total at 0: unknown, not zero.
-    if (typeof usage?.total_tokens === "number" && Number.isSafeInteger(usage.total_tokens) && usage.total_tokens > 0) investigation.tokens = usage.total_tokens;
+    if (typeof usage?.total_tokens === "number" && Number.isSafeInteger(usage.total_tokens) && usage.total_tokens > 0)
+        investigation.tokens = usage.total_tokens;
+}
+
+/**
+Whether this completion adds nothing: its ID was already counted, or the
+transcript holds more IDs than are kept.
+*/
+function shouldSkipCompletion(payload: Record<string, unknown>, item: Record<string, unknown>, state: InvestigationState): boolean {
+    if (typeof item.id !== "string" || item.id.length === 0) return false;
+    const turn = typeof payload.turn_id === "string" ? payload.turn_id : (state.turnId ?? "");
+    const key = boundedKey(turn, item.id);
+    if (state.itemIds.has(key)) return true;
+    if (state.itemIds.size >= MAX_NATIVE_TRANSCRIPT_ROWS) {
+        markIncomplete(state);
+        return true;
+    }
+    state.itemIds.add(key);
+    return false;
+}
+
+function recordToolInvestigation(kind: string, item: Record<string, unknown>, state: InvestigationState): void {
+    if (kind === "CommandExecution") recordCommandInvestigation(item, state);
+    else if (kind === "McpToolCall" && typeof item.server === "string") {
+        if (item.server === FILESYSTEM_SERVER) recordFilesystemInvestigation(item, state);
+        const server = CONTEXT_SERVERS[item.server];
+        if (server) state.counts.context[server] += 1;
+    }
 }
 
 /**
@@ -155,20 +182,10 @@ export function foldInvestigationRecord(
     if (payload.type !== "item_completed") return;
     const item = isRecord(payload.item) ? payload.item : {};
     const kind = typeof item.type === "string" ? item.type : "";
-    if (!kind) return;
-    if (typeof item.id === "string" && item.id.length > 0) {
-        const turn = typeof payload.turn_id === "string" ? payload.turn_id : (state.turnId ?? "");
-        const key = boundedKey(turn, item.id);
-        if (state.itemIds.has(key)) return;
-        if (state.itemIds.size >= MAX_NATIVE_TRANSCRIPT_ROWS) {
-            markIncomplete(state);
-            return;
-        }
-        state.itemIds.add(key);
-    }
+    if (!kind || shouldSkipCompletion(payload, item, state)) return;
     investigation.observed = true;
-    const failed = isFailedCompletion(item);
-    if (!failed && (kind === "FileChange" || isFilesystemEdit(kind, item))) {
+    const isFailed = isFailedCompletion(item);
+    if (!isFailed && (kind === "FileChange" || isFilesystemEdit(kind, item))) {
         investigation.firstEditAt = at ?? "";
         return;
     }
@@ -178,24 +195,25 @@ export function foldInvestigationRecord(
         return;
     }
     investigation.toolCalls += 1;
-    if (failed) return;
-    if (kind === "CommandExecution") recordCommandInvestigation(item, state);
-    else if (kind === "McpToolCall" && typeof item.server === "string") {
-        if (item.server === FILESYSTEM_SERVER) recordFilesystemInvestigation(item, state);
-        const server = CONTEXT_SERVERS[item.server];
-        if (server) investigation.context[server] += 1;
-    }
+    if (!isFailed) recordToolInvestigation(kind, item, state);
 }
 
 function isFailedCompletion(item: Record<string, unknown>): boolean {
-    return (typeof item.status === "string" && UNSUCCESSFUL_COMPLETION_STATUSES.has(item.status.toLowerCase())) ||
+    return (
+        (typeof item.status === "string" && UNSUCCESSFUL_COMPLETION_STATUSES.has(item.status.toLowerCase())) ||
         (isRecord(item.result) && item.result.isError === true) ||
-        (item.error !== undefined && item.error !== null);
+        (item.error !== undefined && item.error !== null)
+    );
 }
 
 function isFilesystemEdit(kind: string, item: Record<string, unknown>): boolean {
-    return kind === "McpToolCall" && item.server === FILESYSTEM_SERVER && typeof item.tool === "string" && FILESYSTEM_EDIT_TOOLS.has(item.tool) &&
-        !(item.tool === "edit_file" && isRecord(item.arguments) && item.arguments.dryRun === true);
+    return (
+        kind === "McpToolCall" &&
+        item.server === FILESYSTEM_SERVER &&
+        typeof item.tool === "string" &&
+        FILESYSTEM_EDIT_TOOLS.has(item.tool) &&
+        (item.tool !== "edit_file" || !isRecord(item.arguments) || item.arguments.dryRun !== true)
+    );
 }
 
 /**

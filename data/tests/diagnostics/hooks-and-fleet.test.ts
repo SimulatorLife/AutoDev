@@ -528,9 +528,17 @@ test("one session's hook denials are counted by policy, and only a log that reac
         write(earlier, ...inside);
         assert.deepEqual(countSessionHookDenials(home, window), { coverage: "observed", byPolicy: { "read-only": 1 } });
         write(earlier);
-        assert.deepEqual(countSessionHookDenials(home, window), { coverage: "unavailable", byPolicy: null }, "a best-effort denial-only log does not prove zero");
-        write(earlier, ...inside, denial("2026-09-18T10:32:00.000Z", "read-only", "mine", "explorer"),
-            denial("2026-09-18T10:33:00.000Z", "read-only", "mine", "worker", "unmanaged"));
+        assert.deepEqual(
+            countSessionHookDenials(home, window),
+            { coverage: "unavailable", byPolicy: null },
+            "a best-effort denial-only log does not prove zero"
+        );
+        write(
+            earlier,
+            ...inside,
+            denial("2026-09-18T10:32:00.000Z", "read-only", "mine", "explorer"),
+            denial("2026-09-18T10:33:00.000Z", "read-only", "mine", "worker", "unmanaged")
+        );
         assert.deepEqual(countSessionHookDenials(home, window), { coverage: "partial", byPolicy: { "read-only": 1 } });
         write(earlier, ...inside, denial("2026-09-18T10:32:00.000Z", "unlisted-policy"));
         assert.deepEqual(countSessionHookDenials(home, window), { coverage: "partial", byPolicy: { "read-only": 1 } });
@@ -538,19 +546,25 @@ test("one session's hook denials are counted by policy, and only a log that reac
         assert.equal(countSessionHookDenials(home, window).coverage, "partial");
         write(earlier, ...inside);
         assert.equal(countSessionHookDenials(home, window, { maxLines: 2 }).coverage, "partial");
-        let changed = false;
+        let isChanged = false;
         const filesystem: BoundedLogFilesystem = {
-            openSync, closeSync, fstatSync,
-            readSync: ((...args: Parameters<typeof readSync>) => {
-                const bytes = Reflect.apply(readSync, undefined, args);
-                if (!changed) {
-                    changed = true;
+            openSync,
+            closeSync,
+            fstatSync,
+            readSync: ((...arguments_: Parameters<typeof readSync>) => {
+                const bytes = Reflect.apply(readSync, undefined, arguments_);
+                if (!isChanged) {
+                    isChanged = true;
                     appendFileSync(path.join(home, "hooks", "hooks.log"), "\n");
                 }
                 return bytes;
             }) as typeof readSync
         };
-        assert.equal(countSessionHookDenials(home, window, { filesystem }).coverage, "partial", "a changing inode is not a qualified complete observation");
+        assert.equal(
+            countSessionHookDenials(home, window, { filesystem }).coverage,
+            "partial",
+            "a changing inode is not a qualified complete observation"
+        );
     } finally {
         cleanup();
     }

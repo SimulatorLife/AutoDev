@@ -688,7 +688,9 @@ export class SpecializedTurnRecovery {
         return true;
     }
 
-    /** An owned actual start is accepted independently of current process observation. */
+    /**
+    An owned actual start is accepted independently of current process observation.
+    */
     acceptsStartedEvidence(id: string, owner: string): boolean {
         const record = this.records.get(id);
         if (!record || record.reservation.owner !== owner) return false;
@@ -697,8 +699,11 @@ export class SpecializedTurnRecovery {
         if (receipt !== MANAGED_TURN_AUTHORIZED) return false;
         if (record.worker.transport !== "acp") return true;
         const executor = record.executorId ? readExecutorRecord(this.directory, record.executorId) : null;
-        return !!executor?.supervisor && isExecutorMatchingTurn(executor, record) &&
-            readPrivateReceipt(executorReceiptPath(this.directory, executor.id), executor.receipt) === "";
+        return (
+            !!executor?.supervisor &&
+            isExecutorMatchingTurn(executor, record) &&
+            readPrivateReceipt(executorReceiptPath(this.directory, executor.id), executor.receipt) === ""
+        );
     }
 
     /**
@@ -708,7 +713,7 @@ export class SpecializedTurnRecovery {
     startedState(id: string): "running" | "starting" | "unknown" {
         const record = this.records.get(id);
         if (!record) return "unknown";
-        const verified = (process: { pid: number; start: string | null }): boolean => {
+        const isVerified = (process: { pid: number; start: string | null }): boolean => {
             if (process.start === null) throw new Error("Process identity unavailable.");
             return this.processObservation.readStart(process.pid) === process.start;
         };
@@ -716,15 +721,15 @@ export class SpecializedTurnRecovery {
             const receipt = this.readReceipt(record);
             if (receipt === null) return "unknown";
             if (record.worker) {
-                if (receipt !== MANAGED_TURN_AUTHORIZED || !verified(record.worker)) return "starting";
+                if (receipt !== MANAGED_TURN_AUTHORIZED || !isVerified(record.worker)) return "starting";
                 if (record.worker.transport !== "acp") return "running";
                 const executor = record.executorId ? readExecutorRecord(this.directory, record.executorId) : null;
                 if (!executor?.supervisor || !isExecutorMatchingTurn(executor, record)) return "unknown";
                 const executorReceipt = readPrivateReceipt(executorReceiptPath(this.directory, executor.id), executor.receipt);
                 if (executorReceipt === null) return "unknown";
-                return executorReceipt === "" && verified(executor.supervisor) ? "running" : "starting";
+                return executorReceipt === "" && isVerified(executor.supervisor) ? "running" : "starting";
             }
-            return receipt === "" && record.supervisor && verified(record.supervisor) ? "running" : "starting";
+            return receipt === "" && record.supervisor && isVerified(record.supervisor) ? "running" : "starting";
         } catch {
             return "unknown";
         }

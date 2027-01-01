@@ -242,15 +242,28 @@ test("a scoped turn counts what it read and searched before its first edit, with
 });
 
 test("replayed completion IDs are not repeated investigation and failed edits do not end the investigation", () => {
-    const call = (seconds: number, id: string, tool: string, arguments_: Record<string, unknown>, result: Record<string, unknown> = { isError: false }) =>
-        event(seconds, "item_completed", { turn_id: TURN, item: { type: "McpToolCall", id, server: "filesystem", tool, arguments: arguments_, status: "completed", result } });
+    const call = (seconds: number, id: string, tool: string, arguments_: Record<string, unknown>, result?: Record<string, unknown>) =>
+        event(seconds, "item_completed", {
+            turn_id: TURN,
+            item: {
+                type: "McpToolCall",
+                id,
+                server: "filesystem",
+                tool,
+                arguments: arguments_,
+                status: "completed",
+                result: result ?? { isError: false }
+            }
+        });
     const rows = positive();
     const read = call(6, "read-1", "read_text_file", { path: SECRET });
     const search = call(6, "search-1", "search_files", { path: CWD, pattern: SECRET });
     const observed = fold([
         ...rows.slice(0, 7),
-        read, read,
-        search, search,
+        read,
+        read,
+        search,
+        search,
         call(6, "write-failed", "write_file", { path: SECRET }, { isError: true }),
         call(6, "dry-run", "edit_file", { path: SECRET, dryRun: true }),
         call(6, "read-failed", "read_text_file", { path: "not-read" }, { isError: true }),

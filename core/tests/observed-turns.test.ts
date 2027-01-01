@@ -82,7 +82,11 @@ test("a session is covered only by a managed turn of its own provider, and is co
     assert.equal(capacity.acquire(turn(active.subject, "claude"), { perSession: null, acrossSessions: 1 }), null);
     assert.equal(capacity.denial(turn("new", "codex"), { perSession: null, acrossSessions: 1 }), "agent_limit_across_sessions");
     assert.equal(capacity.denial(turn("new", "codex"), { perSession: null, acrossSessions: 2 }), null);
-    assert.deepEqual(capacity.occupancy().running.map(({ provider }) => provider), ["codex"], "reserved but unstarted Claude is not active");
+    assert.deepEqual(
+        capacity.occupancy().running.map(({ provider }) => provider),
+        ["codex"],
+        "reserved but unstarted Claude is not active"
+    );
     assert.equal(capacity.reportLifecycle(turn(active.subject, "claude").id, "foreign", "started"), false);
     assert.equal(capacity.reportLifecycle(turn(active.subject, "claude").id, "worker", "started"), true);
     assert.deepEqual(
@@ -93,8 +97,15 @@ test("a session is covered only by a managed turn of its own provider, and is co
         ]
     );
     assert.equal(capacity.reportLifecycle(turn(active.subject, "claude").id, "worker", "stopped"), true);
-    assert.equal(capacity.reportLifecycle(turn(active.subject, "claude").id, "worker", "started"), false, "a late start does not reopen settled activity");
-    assert.deepEqual(capacity.occupancy().running.map(({ provider }) => provider), ["codex"]);
+    assert.equal(
+        capacity.reportLifecycle(turn(active.subject, "claude").id, "worker", "started"),
+        false,
+        "a late start does not reopen settled activity"
+    );
+    assert.deepEqual(
+        capacity.occupancy().running.map(({ provider }) => provider),
+        ["codex"]
+    );
 });
 
 test("incomplete native evidence fences only finite additions that could exceed their cap", () => {
@@ -102,8 +113,13 @@ test("incomplete native evidence fences only finite additions that could exceed 
     let native: readonly ObservedTurn[] = [];
     let knownInactive: readonly ObservedTurn[] = [];
     const capacity = new ManagedTurnReservations(() => ({ active: native, knownInactive, isComplete }));
-    const turn = (subject: string, sessionId = "root"): ManagedTurnReservation => ({
-        id: subject, owner: "worker", provider: "codex", model: "fixture", subject, sessionId
+    const turn = (subject: string): ManagedTurnReservation => ({
+        id: subject,
+        owner: "worker",
+        provider: "codex",
+        model: "fixture",
+        subject,
+        sessionId: "root"
     });
     const across = { acrossSessions: 4, perSession: null };
     assert.equal(capacity.occupancy().isComplete, false);
@@ -122,7 +138,11 @@ test("incomplete native evidence fences only finite additions that could exceed 
     knownInactive = [];
     assert.equal(capacity.denial(turn("root"), { acrossSessions: null, perSession: 1 }), null);
     assert.equal(capacity.acquire(turn("root"), undefined), null, "durable recovery is not a new finite-cap request");
-    assert.equal(capacity.denial(turn("child"), { acrossSessions: null, perSession: 2 }), null, "an already managed root covers its unseen native duplicate");
+    assert.equal(
+        capacity.denial(turn("child"), { acrossSessions: null, perSession: 2 }),
+        null,
+        "an already managed root covers its unseen native duplicate"
+    );
     assert.equal(capacity.release("root", "worker"), true);
     native = [{ ...active, subject: "root" }];
     assert.equal(capacity.denial(turn("child"), { acrossSessions: null, perSession: 1 }), "agent_limit_per_session");

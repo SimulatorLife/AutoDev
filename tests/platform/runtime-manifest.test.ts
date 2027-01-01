@@ -6,7 +6,7 @@ import { dirname, join, normalize, relative, sep } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
+import { AGENT_BASELINE_SOURCE, SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
 import {
     LAUNCH_LABELS,
     OBSOLETE_DASHBOARD,
@@ -24,7 +24,6 @@ import {
     resolveRuntimeModuleClosure
 } from "@simulatorlife/autodev-runtime/platform/runtime-module-closure";
 import { materializeRuntimeSourceGeneration } from "@simulatorlife/autodev-runtime/platform/runtime-source-generation";
-import { AGENT_BASELINE_SOURCE } from "@simulatorlife/autodev-runtime/shared/role-subagents";
 import * as ts from "typescript6";
 
 import { removeDirectoryTree } from "../support/test-helpers.ts";

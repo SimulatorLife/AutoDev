@@ -341,10 +341,10 @@ test("the installed ChatGPT ask handler selects its requested model and app in t
     const browser = await headlessChromium();
     if (browser === null) return;
     try {
-        const { askCommand } = (await import(
-            pathToFileURL(resolve(dirname(require.resolve("@jackwener/opencli")), "..", "..", "clis", "chatgpt", "ask.js")).href
-        )) as {
-            askCommand: { func(page: unknown, args: Record<string, unknown>): Promise<unknown> };
+        const packageEntry = require.resolve("@jackwener/opencli");
+        const askModule = resolve(dirname(packageEntry), "..", "..", "clis", "chatgpt", "ask.js");
+        const { askCommand } = (await import(pathToFileURL(askModule).href)) as {
+            askCommand: { func(page: unknown, arguments_: Record<string, unknown>): Promise<unknown> };
         };
         const page = await browser.newPage();
         const id = "12345678-1234-1234-1234-123456789012";
@@ -352,12 +352,14 @@ test("the installed ChatGPT ask handler selects its requested model and app in t
         const fixture = HIDDEN_CHATGPT_COMPOSER.replace(
             'id="prompt-textarea" contenteditable="true"',
             'id="prompt-textarea" style="min-height:24px" contenteditable="true"'
-        ).replace(
-            "</form>",
-            '<button data-testid="send-button" type="button">Send</button><button type="button" id="lookalike">AutoDev</button></form>'
-        ).replace(
-            "</script>",
-            `document.querySelector('[data-testid="send-button"]').addEventListener("click", () => {
+        )
+            .replace(
+                "</form>",
+                '<button data-testid="send-button" type="button">Send</button><button type="button" id="lookalike">AutoDev</button></form>'
+            )
+            .replace(
+                "</script>",
+                `document.querySelector('[data-testid="send-button"]').addEventListener("click", () => {
                 const composer = document.getElementById("prompt-textarea");
                 const message = document.createElement("div");
                 message.setAttribute("data-message-author-role", "user");
@@ -373,7 +375,7 @@ test("the installed ChatGPT ask handler selects its requested model and app in t
                 document.body.append(message);
                 composer.replaceChildren();
             });</script>`
-        );
+            );
         await page.route("https://chatgpt.com/**", (route) => route.fulfill({ contentType: "text/html", body: fixture }));
         const adapterPage = {
             evaluate: (script: string): Promise<unknown> => page.evaluate(script),
@@ -384,8 +386,8 @@ test("the installed ChatGPT ask handler selects its requested model and app in t
             wait: () => page.waitForTimeout(50),
             sleep: () => page.waitForTimeout(50)
         };
-        const args = { prompt: "synthetic test prompt", conversation: id, model: "balanced", app: "AutoDev", wait: false, timeout: 1 };
-        const result = await askCommand.func(adapterPage, args);
+        const arguments_ = { prompt: "synthetic test prompt", conversation: id, model: "balanced", app: "AutoDev", wait: false, timeout: 1 };
+        const result = await askCommand.func(adapterPage, arguments_);
         assert.deepEqual(result, [{ conversationId: id, conversationUrl: url, tool: "", app: "AutoDev", response: "" }]);
         assert.equal(await page.getAttribute("#effort", "data-selected-reasoning-effort"), "medium");
         const submitted = page.locator('[data-message-id="new-prompt"]');
@@ -395,7 +397,7 @@ test("the installed ChatGPT ask handler selects its requested model and app in t
 
         const disabled = fixture.replace('data-selected-reasoning-effort="high"', 'data-selected-reasoning-effort="high" data-disabled');
         await page.route("https://chatgpt.com/**", (route) => route.fulfill({ contentType: "text/html", body: disabled }));
-        await assert.rejects(askCommand.func(adapterPage, args), (error: unknown) => {
+        await assert.rejects(askCommand.func(adapterPage, arguments_), (error: unknown) => {
             assert.ok(error instanceof Error);
             assert.equal((error as Error & { code?: string }).code, "PRE_SUBMIT_MODEL_UNAVAILABLE");
             return true;
@@ -406,10 +408,13 @@ test("the installed ChatGPT ask handler selects its requested model and app in t
         await page.route("https://chatgpt.com/**", (route) =>
             route.fulfill({
                 contentType: "text/html",
-                body: fixture.replace('id="app" type="button" data-list-navigation-item>AutoDev', 'id="app" type="button" data-list-navigation-item>Other')
+                body: fixture.replace(
+                    'id="app" type="button" data-list-navigation-item>AutoDev',
+                    'id="app" type="button" data-list-navigation-item>Other'
+                )
             })
         );
-        await assert.rejects(askCommand.func(adapterPage, args), (error: unknown) => {
+        await assert.rejects(askCommand.func(adapterPage, arguments_), (error: unknown) => {
             assert.ok(error instanceof Error);
             assert.equal((error as Error & { code?: string }).code, "PRE_SUBMIT_REJECTED");
             return true;

@@ -505,13 +505,18 @@ test("windowed investigation tokens use the earlier cumulative baseline and stop
     try {
         const file = childRollout(home);
         const at = (seconds: number) => new Date(Date.UTC(2026, 8, 18, 21, 20, seconds)).toISOString();
-        const usage = (seconds: number, total: number) => rolloutLine(at(seconds), "event_msg", {
-            type: "token_count", info: { total_token_usage: { total_tokens: total, input_tokens: total, cached_input_tokens: 0, output_tokens: 0 } }
-        });
+        const usage = (seconds: number, total: number) =>
+            rolloutLine(at(seconds), "event_msg", {
+                type: "token_count",
+                info: { total_token_usage: { total_tokens: total, input_tokens: total, cached_input_tokens: 0, output_tokens: 0 } }
+            });
         const rows = [
             rolloutLine(at(0), "session_meta", { id: CHILD, session_id: ROOT, cwd: "/tmp/repo" }),
             usage(1, 100),
-            rolloutLine(at(3), "event_msg", { type: "item_completed", item: { type: "CommandExecution", parsed_cmd: [{ type: "read", path: "a.txt" }] } }),
+            rolloutLine(at(3), "event_msg", {
+                type: "item_completed",
+                item: { type: "CommandExecution", parsed_cmd: [{ type: "read", path: "a.txt" }] }
+            }),
             usage(4, 150),
             rolloutLine(at(5), "event_msg", { type: "item_completed", item: { type: "FileChange" } }),
             usage(6, 200),
@@ -536,18 +541,24 @@ test("task-window token efficiency never assumes an older worker had zero prior 
     try {
         const file = childRollout(home);
         const at = (seconds: number) => new Date(Date.UTC(2026, 8, 18, 21, 20, seconds)).toISOString();
-        const header = (materialized: number, created: number) => rolloutLine(at(materialized), "session_meta", {
-            id: CHILD, session_id: ROOT, cwd: "/tmp/repo", timestamp: at(created)
-        });
-        const usage = (seconds: number, total: number, lastInput: number, lastCached: number) => rolloutLine(at(seconds), "event_msg", {
-            type: "token_count", info: {
-                total_token_usage: { total_tokens: total, input_tokens: total, cached_input_tokens: 0, output_tokens: 0 },
-                last_token_usage: { input_tokens: lastInput, cached_input_tokens: lastCached }
-            }
-        });
+        const header = (materialized: number, created: number) =>
+            rolloutLine(at(materialized), "session_meta", {
+                id: CHILD,
+                session_id: ROOT,
+                cwd: "/tmp/repo",
+                timestamp: at(created)
+            });
+        const usage = (seconds: number, total: number, lastInput: number, lastCached: number) =>
+            rolloutLine(at(seconds), "event_msg", {
+                type: "token_count",
+                info: {
+                    total_token_usage: { total_tokens: total, input_tokens: total, cached_input_tokens: 0, output_tokens: 0 },
+                    last_token_usage: { input_tokens: lastInput, cached_input_tokens: lastCached }
+                }
+            });
         const window = { start: at(2), end: at(8) };
-        const inside = [usage(4, 150, 40000, 3000), usage(6, 200, 20000, 0)];
-        const later = usage(9, 300, 70000, 0);
+        const inside = [usage(4, 150, 40_000, 3000), usage(6, 200, 20_000, 0)];
+        const later = usage(9, 300, 70_000, 0);
         const trace = (rows: string[]) => {
             writeFileSync(file, rows.join("\n"));
             return traceThread(file, { items: false, window });
@@ -564,20 +575,19 @@ test("task-window token efficiency never assumes an older worker had zero prior 
         assert.equal(fresh.efficiency!.tokens.observed, true);
         assert.equal(fresh.efficiency!.tokens.totalTokens, 200);
         assert.equal(fresh.investigation.tokens, 200, "the same zero baseline feeds the first-edit fold");
-        assert.equal(fresh.efficiency!.tokens.peakInputTokens, 40000, "later task peak is not ours");
+        assert.equal(fresh.efficiency!.tokens.peakInputTokens, 40_000, "later task peak is not ours");
 
-        const reused = trace([header(0, 0), usage(1, 100, 80000, 80000), ...inside, later]);
+        const reused = trace([header(0, 0), usage(1, 100, 80_000, 80_000), ...inside, later]);
         assert.equal(reused.efficiency!.tokens.observed, true);
         assert.equal(reused.efficiency!.tokens.totalTokens, 100);
-        assert.equal(reused.efficiency!.tokens.peakInputTokens, 40000);
+        assert.equal(reused.efficiency!.tokens.peakInputTokens, 40_000);
         assert.equal(reused.efficiency!.tokens.cacheDrops, 1, "only consecutive samples inside the task count");
-        assert.equal(trace([header(0, 0), usage(1, 100, 80000, 80000), "{truncated", ...inside, later]).efficiency!.tokens.observed, false);
+        assert.equal(trace([header(0, 0), usage(1, 100, 80_000, 80_000), "{truncated", ...inside, later]).efficiency!.tokens.observed, false);
         const malformed = rolloutLine(at(3), "event_msg", { type: "token_count", info: { total_token_usage: { total_tokens: "unknown" } } });
-        assert.equal(trace([header(0, 0), usage(1, 100, 80000, 80000), malformed, ...inside, later]).efficiency!.tokens.observed, false);
-        const unchanged = trace([header(0, 0), usage(1, 100, 80000, 80000), usage(4, 100, 80000, 80000)]).efficiency!.tokens;
+        assert.equal(trace([header(0, 0), usage(1, 100, 80_000, 80_000), malformed, ...inside, later]).efficiency!.tokens.observed, false);
+        const unchanged = trace([header(0, 0), usage(1, 100, 80_000, 80_000), usage(4, 100, 80_000, 80_000)]).efficiency!.tokens;
         assert.equal(unchanged.observed, true, "a qualified unchanged snapshot is measured zero");
         assert.equal(unchanged.totalTokens, 0);
-
     } finally {
         cleanup();
     }

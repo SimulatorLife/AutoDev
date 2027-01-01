@@ -103,9 +103,7 @@ interface OpenCliSubmissionDrive {
     readonly response?: boolean;
 }
 
-function driveOpenCliSubmission(
-    mode: "revoked" | "revoked-once" | "receipt" | "foreign-receipt" | "not-sent" = "revoked"
-): OpenCliSubmissionDrive {
+function driveOpenCliSubmission(mode: "revoked" | "revoked-once" | "receipt" | "foreign-receipt" | "not-sent" = "revoked"): OpenCliSubmissionDrive {
     const script = `
 const { mock } = await import("node:test");
 const evaluations = [];

@@ -64,7 +64,7 @@ test("managed web role prompts project the exact canonical shared-main policy wi
     const baseline = readFileSync(new URL("../../.rulesync/global/rules/agent-baseline.md", import.meta.url), "utf8");
     const start = baseline.indexOf("## Shared main checkout\n");
     const end = baseline.indexOf("\n## ", start + 1);
-    assert.ok(start >= 0 && end > start);
+    assert.ok(start !== -1 && end > start);
     const collaboration = baseline.slice(start, end).trimEnd();
     const systemPrompt = roleSubagent("worker").prompt.trim();
     const options = {

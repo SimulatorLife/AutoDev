@@ -309,7 +309,8 @@ export async function executeOpencliAdmittedTurn(dependencies: OpencliTurnDepend
             (lookup) => {
                 if (lookup.status !== "found" || !lookup.durable) return;
                 const execution = lookup.execution;
-                if (execution.executionId !== lease.id || execution.provider !== plan.session.provider || execution.model !== plan.session.model) return;
+                if (execution.executionId !== lease.id || execution.provider !== plan.session.provider || execution.model !== plan.session.model)
+                    return;
                 if (execution.settled) lease.reportLifecycle("stopped");
                 else if (["admitted", "running", "cancelling"].includes(execution.state)) lease.reportLifecycle("started");
             }

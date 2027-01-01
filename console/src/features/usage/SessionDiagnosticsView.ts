@@ -1050,7 +1050,7 @@ function sessionTokensFor(report: SessionDiagnosticsReport, spans: UsageSessionE
     if (aggregates.threadCount > 0) {
         // A task report's numeric aggregate has no coverage field. Refuse
         // to display placeholders or a partial sum as its measured total.
-        if (report.scope?.kind === "task" && report.threads.some(thread => !thread.efficiency?.tokens.observed)) {
+        if (report.scope?.kind === "task" && report.threads.some((thread) => !thread.efficiency?.tokens.observed)) {
             return React.createElement("p", { className: MUTED_BODY_CLASS }, "Token usage could not be fully attributed to this task.");
         }
         return sessionTokenStats(aggregates);

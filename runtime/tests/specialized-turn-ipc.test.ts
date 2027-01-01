@@ -163,8 +163,13 @@ test(
             pids = JSON.parse(await readFile(pidsFile, "utf8")) as number[];
             assert.equal(pids.length, 2);
             assert.ok(pids.every((pid) => isRecordedProcessAlive(pid)));
-            assert.ok(await didWaitForProbe({ sleep: delay, probe: async () => fixture.runningAgents().some((agent) => agent.subject === "launcher") }, 10_000),
-                "actual specialized child start reaches ingress");
+            assert.ok(
+                await didWaitForProbe(
+                    { sleep: delay, probe: async () => fixture.runningAgents()?.some((agent) => agent.subject === "launcher") === true },
+                    10_000
+                ),
+                "actual specialized child start reaches ingress"
+            );
             // Crash as soon as the child exists, without waiting for a
             // periodic supervisor snapshot to discover the detached process.
             assert.deepEqual(await fixture.reserveWorker("conflict"), { reason: "agent_limit_across_sessions" });

@@ -873,7 +873,7 @@ function tokenCumulative(state: TokenAccumulatorState): TokenCumulative {
 function windowTokenDelta(state: TokenAccumulatorState): TokenCumulative | null {
     const start = state.windowStartCumulative;
     const end = state.windowEndCumulative;
-    if (state.hasIncompleteWindowHistory || start === null || end === null) return null;
+    if (start === null || end === null || state.hasIncompleteWindowHistory) return null;
     const delta = {
         input: end.input - start.input,
         cached: end.cached - start.cached,
@@ -881,7 +881,54 @@ function windowTokenDelta(state: TokenAccumulatorState): TokenCumulative | null 
         reasoning: end.reasoning - start.reasoning,
         total: end.total - start.total
     };
-    return Object.values(delta).every(value => Number.isSafeInteger(value) && value >= 0) ? delta : null;
+    return Object.values(delta).every((value) => Number.isSafeInteger(value) && value >= 0) ? delta : null;
+}
+
+function isTokenCount(value: unknown): boolean {
+    return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+/**
+Whether a snapshot can be folded into the window's totals. One out of order or
+malformed leaves the window's history incomplete.
+*/
+function canUseWindowSnapshot(
+    total: Record<string, unknown> | null,
+    state: TokenAccumulatorState,
+    at: string | null,
+    position: RecordPosition
+): boolean {
+    if (at === null || normalizeNativeTranscriptTimestamp(at) !== at || (state.lastWindowTokenAt !== null && at < state.lastWindowTokenAt)) {
+        state.hasIncompleteWindowHistory = true;
+        return false;
+    }
+    state.lastWindowTokenAt = at;
+    // No usage record is an absent observation rather than a malformed
+    // cumulative snapshot. A present but malformed counter invalidates
+    // window qualification; do not turn it into zero.
+    if (position === "after" || total === null) return false;
+    const counters = [total.total_tokens, total.input_tokens, total.cached_input_tokens, total.output_tokens];
+    if (total.reasoning_output_tokens !== undefined) counters.push(total.reasoning_output_tokens);
+    if (counters.every((value) => isTokenCount(value))) return true;
+    state.hasIncompleteWindowHistory = true;
+    return false;
+}
+
+/**
+The window's totals are the difference between the cumulative usage at the
+window's end and the cumulative usage at its start, so a snapshot before the
+window fixes the baseline and a snapshot inside it moves the end. A snapshot
+after a closed window changes neither.
+*/
+function recordWindowSnapshot(state: TokenAccumulatorState, position: RecordPosition): void {
+    if (position === "before") {
+        // The baseline is the cumulative usage as of the window's start, so
+        // a snapshot that arrives after an in-window one does not move it.
+        if (state.windowEndCumulative === null) state.windowStartCumulative = tokenCumulative(state);
+    } else if (position === "inside") {
+        state.windowEndCumulative = tokenCumulative(state);
+        state.windowSamples += 1;
+    }
 }
 
 function recordTokenEfficiency(
@@ -895,40 +942,21 @@ function recordTokenEfficiency(
     const rawTotal = finiteNonNegative(total, "total_tokens");
     const state = accumulator.tokenState;
     const position = recordPosition(at, window);
-    if (window !== undefined) {
-        if (at === null || normalizeNativeTranscriptTimestamp(at) !== at ||
-            (state.lastWindowTokenAt !== null && at < state.lastWindowTokenAt)) {
-            state.hasIncompleteWindowHistory = true;
-            return;
-        }
-        state.lastWindowTokenAt = at;
-        if (position === "after") return;
-        // No usage record is an absent observation rather than a malformed
-        // cumulative snapshot. A present but malformed counter invalidates
-        // window qualification; do not turn it into zero.
-        if (total === null) return;
-        const required = [total.total_tokens, total.input_tokens, total.cached_input_tokens, total.output_tokens];
-        if (required.some(value => typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) ||
-            (total.reasoning_output_tokens !== undefined &&
-                (typeof total.reasoning_output_tokens !== "number" || !Number.isSafeInteger(total.reasoning_output_tokens) || total.reasoning_output_tokens < 0))) {
-            state.hasIncompleteWindowHistory = true;
-            return;
-        }
-    }
+    if (window !== undefined && !canUseWindowSnapshot(total, state, at, position)) return;
     if (rawTotal <= 0) return;
 
     const rawIn = finiteNonNegative(total, "input_tokens");
     const rawCached = finiteNonNegative(total, "cached_input_tokens");
     const rawOut = finiteNonNegative(total, "output_tokens");
     const rawReas = finiteNonNegative(total, "reasoning_output_tokens");
-    if (state.prevRawTotal === rawTotal && state.prevRawIn === rawIn &&
-        (window === undefined || (state.prevRawCached === rawCached && state.prevRawOut === rawOut && state.prevRawReas === rawReas))) {
+    if (
+        state.prevRawTotal === rawTotal &&
+        state.prevRawIn === rawIn &&
+        (window === undefined || (state.prevRawCached === rawCached && state.prevRawOut === rawOut && state.prevRawReas === rawReas))
+    ) {
         // An unchanged in-window cumulative snapshot can establish a measured
         // zero delta relative to a known baseline without adding a request.
-        if (window !== undefined && position === "inside" && state.windowEndCumulative === null) {
-            state.windowEndCumulative = tokenCumulative(state);
-            state.windowSamples += 1;
-        }
+        if (window !== undefined && position === "inside" && state.windowEndCumulative === null) recordWindowSnapshot(state, position);
         return;
     }
     if (state.prevRawTotal !== null && rawTotal < state.prevRawTotal) {
@@ -947,25 +975,15 @@ function recordTokenEfficiency(
     state.observed = true;
     state.samples += 1;
 
-    // The window's totals are the difference between the cumulative usage at
-    // the window's end and the cumulative usage at its start, so a snapshot
-    // before the window fixes the baseline and a snapshot inside it moves the
-    // end. A snapshot after a closed window changes neither.
-    if (window !== undefined) {
-        if (position === "before") {
-            // The baseline is the cumulative usage as of the window's start, so
-            // a snapshot that arrives after an in-window one does not move it.
-            if (state.windowEndCumulative === null) state.windowStartCumulative = tokenCumulative(state);
-        } else if (position === "inside") {
-            state.windowEndCumulative = tokenCumulative(state);
-            state.windowSamples += 1;
-        }
-    }
+    if (window !== undefined) recordWindowSnapshot(state, position);
 
     // Earlier and later tasks cannot set the task's peak or cause its cache
     // drop by comparing a sample from outside the task with one inside.
     if (window !== undefined && position !== "inside") return;
-    const last = isRecord(payload.info.last_token_usage) ? payload.info.last_token_usage : null;
+    recordRequestInput(payload.info.last_token_usage, state);
+}
+
+function recordRequestInput(last: unknown, state: TokenAccumulatorState): void {
     const lastIn = finiteNonNegative(last, "input_tokens");
     const lastCached = finiteNonNegative(last, "cached_input_tokens");
     if (lastIn > state.peakInputTokens) state.peakInputTokens = lastIn;
@@ -979,13 +997,19 @@ function recordTokenEfficiency(
     if (lastIn > 0) state.prevLastInput = lastIn;
 }
 
-/** The existing window token accumulator owns the baseline and any resets. */
-function investigationWindowTokens(payload: EventMessagePayload, state: TokenAccumulatorState, window: TraceWindow | undefined): number | null | undefined {
-    if (window === undefined || payload.type !== "token_count" || !isRecord(payload.info)) return undefined;
-    const usage = isRecord(payload.info.total_token_usage) ? payload.info.total_token_usage : null;
+/**
+The existing window token accumulator owns the baseline and any resets.
+*/
+function investigationWindowTokens(
+    payload: EventMessagePayload,
+    state: TokenAccumulatorState,
+    window: TraceWindow | undefined
+): number | null | undefined {
+    const info = window !== undefined && payload.type === "token_count" && isRecord(payload.info) ? payload.info : null;
+    const usage = isRecord(info?.total_token_usage) ? info.total_token_usage : null;
     const raw = usage?.total_tokens;
-    if (typeof raw !== "number" || !Number.isSafeInteger(raw) || raw <= 0) return undefined;
-    return windowTokenDelta(state)?.total ?? null;
+    const isReported = typeof raw === "number" && Number.isSafeInteger(raw) && raw > 0;
+    return isReported ? (windowTokenDelta(state)?.total ?? null) : undefined;
 }
 
 function recordCompactionRecord(record: RolloutPayload, accumulator: ThreadTraceAccumulator): void {
@@ -1147,9 +1171,10 @@ function buildThreadTrace(
     const efficiency = buildThreadEfficiency(accumulator, options.window);
     // Investigation stops at the first edit; its token count is the
     // attributed cumulative delta at that boundary, not the full window.
-    const investigation = options.window !== undefined && accumulator.tokenState.hasIncompleteWindowHistory
-        ? { ...accumulator.investigation.counts, tokens: null }
-        : accumulator.investigation.counts;
+    const investigation =
+        options.window !== undefined && accumulator.tokenState.hasIncompleteWindowHistory
+            ? { ...accumulator.investigation.counts, tokens: null }
+            : accumulator.investigation.counts;
     const id = typeof meta.id === "string" ? meta.id : file;
     const sessionId = typeof meta.session_id === "string" ? meta.session_id : null;
     const turnEvidence = summarizeThreadTurnEvidence(state, meta, sessionId);
@@ -1314,10 +1339,19 @@ function traceStateOf(
         // The envelope timestamp alone may be later than session creation.
         const headerAt = metaRecord?.timestamp;
         const createdAt = meta.timestamp;
-        if (!hasMalformedLines && metaRecord === records[0] && typeof meta.id === "string" && meta.id.length > 0 &&
-            typeof headerAt === "string" && normalizeNativeTranscriptTimestamp(headerAt) === headerAt &&
-            typeof createdAt === "string" && normalizeNativeTranscriptTimestamp(createdAt) === createdAt &&
-            createdAt >= window.start && createdAt <= headerAt && recordPosition(headerAt, window) === "inside") {
+        if (
+            !hasMalformedLines &&
+            typeof headerAt === "string" &&
+            typeof createdAt === "string" &&
+            createdAt <= headerAt &&
+            createdAt >= window.start &&
+            metaRecord === records[0] &&
+            typeof meta.id === "string" &&
+            meta.id.length > 0 &&
+            normalizeNativeTranscriptTimestamp(headerAt) === headerAt &&
+            normalizeNativeTranscriptTimestamp(createdAt) === createdAt &&
+            recordPosition(headerAt, window) === "inside"
+        ) {
             tokens.windowStartCumulative = tokenCumulative(tokens);
             tokens.lastWindowTokenAt = headerAt;
         }

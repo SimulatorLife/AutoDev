@@ -356,11 +356,18 @@ test("an owned managed session's local preparation is not an active execution un
     let running: Array<{ subject: string; provider: string; model: string | null; role: string | null }> = [];
     tracker.setRunningAgentsSource(() => running);
     tracker.beginRequest("managed-preparing", {
-        requestId: "turn", provider: "codex", model: "gpt", role: "worker", isManagedExecution: true
+        requestId: "turn",
+        provider: "codex",
+        model: "gpt",
+        role: "worker",
+        isManagedExecution: true
     });
     assert.deepEqual(tracker.listExecuting(), []);
     running = [{ subject: "managed-preparing", provider: "codex", model: "gpt", role: "worker" }];
-    assert.deepEqual(tracker.listExecuting().map(({ subject }) => subject), ["managed-preparing"]);
+    assert.deepEqual(
+        tracker.listExecuting().map(({ subject }) => subject),
+        ["managed-preparing"]
+    );
     running = [];
     assert.deepEqual(tracker.listExecuting(), [], "retained local preparation cannot override the authority's stop");
 });

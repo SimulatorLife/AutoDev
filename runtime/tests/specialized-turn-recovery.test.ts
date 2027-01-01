@@ -40,13 +40,13 @@ test("registered specialized turns retain capacity on disconnect and restart unt
     const directory = mkdtempSync(path.join(tmpdir(), "autodev-specialized-recovery-"));
     t.after(() => rmSync(directory, { recursive: true, force: true }));
     let isAlive = true;
-    let observable = true;
+    let isObservable = true;
     const observation = {
         readStart: () => {
-            if (!observable) throw new Error("process observation failed");
+            if (!isObservable) throw new Error("process observation failed");
             return isAlive ? "start" : null;
         },
-        isAlive: () => !observable || isAlive
+        isAlive: () => !isObservable || isAlive
     };
     let capacity = new ManagedTurnReservations();
     let store = new SpecializedTurnRecovery(directory, capacity, observation);
@@ -59,7 +59,7 @@ test("registered specialized turns retain capacity on disconnect and restart unt
     assert.equal(store.authorize(turn.id, turn.owner, 123), true);
     assert.equal(store.authorize(turn.id, turn.owner, 123), false);
     assert.equal(store.acceptsStartedEvidence(turn.id, "foreign"), false);
-    observable = false;
+    isObservable = false;
     assert.equal(store.acceptsStartedEvidence(turn.id, turn.owner), true);
     assert.equal(capacity.reportLifecycle(turn.id, turn.owner, "started"), true);
     assert.equal(store.startedState(turn.id), "unknown");
@@ -68,7 +68,7 @@ test("registered specialized turns retain capacity on disconnect and restart unt
     const unknown = capacity.occupancy((id) => store.startedState(id));
     assert.deepEqual(unknown.running, []);
     assert.equal(unknown.isComplete, false);
-    observable = true;
+    isObservable = true;
     assert.equal(capacity.occupancy((id) => store.startedState(id)).running.length, 1);
     assert.equal(store.release(turn.id, turn.owner), false);
     store.reconcile(() => false);

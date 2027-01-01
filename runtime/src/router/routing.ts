@@ -1234,9 +1234,10 @@ export class RoutingPolicy {
             else if (denial && denial !== "session_turn_in_progress")
                 refused.set(providerModelKey(provider, model), {
                     reason: denial,
-                    detail: denial === "agent_occupancy_unavailable"
-                        ? "native session capacity evidence is incomplete; a free agent slot cannot be verified yet"
-                        : "every agent slot the provider allows is in use"
+                    detail:
+                        denial === "agent_occupancy_unavailable"
+                            ? "native session capacity evidence is incomplete; a free agent slot cannot be verified yet"
+                            : "every agent slot the provider allows is in use"
                 });
             else return false;
             return true;

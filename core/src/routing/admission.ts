@@ -256,20 +256,18 @@ export class ManagedTurnReservations {
         // of across-session slots. Only covering an already observed
         // provider+subject makes no additional claim on that capacity.
         const alreadyObserved = observation.active.some((turn) => turn.provider === reservation.provider && turn.subject === reservation.subject);
-        if (limits.acrossSessions !== null && !alreadyObserved) return "agent_occupancy_unavailable";
+        if (!alreadyObserved && limits.acrossSessions !== null) return "agent_occupancy_unavailable";
 
         // Within this session group, only its native root can be an
         // unseen additional occupant by the grouping contract above.
-        const rootAlreadyCovered = [...observation.active, ...live].some(
+        const isRootAlreadyCovered = [...observation.active, ...live].some(
             (turn) => turn.provider === reservation.provider && turn.subject === rootSubject
         );
-        const rootKnownInactive = observation.knownInactive?.some(
-            (turn) => turn.provider === reservation.provider && turn.subject === rootSubject
-        );
-        const rootMayBeAdditional = !rootAlreadyCovered && !rootKnownInactive && reservation.subject !== rootSubject;
+        const rootKnownInactive = observation.knownInactive?.some((turn) => turn.provider === reservation.provider && turn.subject === rootSubject);
+        const isRootMayBeAdditional = !isRootAlreadyCovered && !rootKnownInactive && reservation.subject !== rootSubject;
         if (
+            isRootMayBeAdditional &&
             limits.perSession !== null &&
-            rootMayBeAdditional &&
             providerAgents.filter((agent) => agent.sessionId === reservation.sessionId).length + 1 >= limits.perSession
         ) {
             return "agent_occupancy_unavailable";
@@ -308,8 +306,10 @@ export class ManagedTurnReservations {
     turn its host still reports is running. A starting turn holds its slot, so
     `denial` counts it, but no agent runs yet and it is in neither list.
     */
-    occupancy(stateOf: (id: string, lifecycle: ManagedTurnLifecycle) => ManagedTurnState =
-        (_id, lifecycle) => lifecycle === "started" ? "running" : lifecycle === "stopped" ? "unsettled" : lifecycle): AgentOccupancy {
+    occupancy(
+        stateOf: (id: string, lifecycle: ManagedTurnLifecycle) => ManagedTurnState = (_id, lifecycle) =>
+            lifecycle === "started" ? "running" : lifecycle === "stopped" ? "unsettled" : lifecycle
+    ): AgentOccupancy {
         const managed = this.entries
             .values()
             .map(({ reservation }) => reservation)
@@ -319,13 +319,17 @@ export class ManagedTurnReservations {
         const running: RunningAgent[] = [];
         const unsettled = new Map<string, number>();
         let isComplete = true;
-        for (const { reservation: { id, subject, provider, model, role }, lifecycle } of this.entries.values()) {
+        for (const {
+            reservation: { id, subject, provider, model, role },
+            lifecycle
+        } of this.entries.values()) {
             const state = observed.has(providerSessionKey({ provider, subject })) ? "running" : stateOf(id, lifecycle);
             if (state === "running") running.push({ subject, provider, model, role: role ?? null });
             else if (state === "unknown") isComplete = false;
             else if (state === "unsettled") unsettled.set(provider, (unsettled.get(provider) ?? 0) + 1);
         }
-        for (const { subject, provider } of this.uncoveredTurns(managed, observation.active)) running.push({ subject, provider, model: null, role: null });
+        for (const { subject, provider } of this.uncoveredTurns(managed, observation.active))
+            running.push({ subject, provider, model: null, role: null });
         return { running, unsettled: Object.fromEntries(unsettled), isComplete: isComplete && observation.isComplete };
     }
 

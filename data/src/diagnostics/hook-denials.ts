@@ -120,7 +120,12 @@ a session had zero denials; without a qualifying row the count is unavailable.
 */
 export function countSessionHookDenials(
     codexHome: string,
-    { session, role, startExclusive, endExclusive }: { readonly session: string; readonly role: string; readonly startExclusive: string; readonly endExclusive: string },
+    {
+        session,
+        role,
+        startExclusive,
+        endExclusive
+    }: { readonly session: string; readonly role: string; readonly startExclusive: string; readonly endExclusive: string },
     options: BoundedLogScanOptions = {}
 ): TaskHookDenials {
     const byPolicy: Partial<Record<HookDenialPolicy, number>> = {};
@@ -160,8 +165,13 @@ export function countSessionHookDenials(
     if (scan.status !== "ok" || Object.keys(byPolicy).length === 0) return { coverage: "unavailable", byPolicy: null };
     // The generic scan cannot distinguish append-only growth from a rewrite.
     // Keep the observed lower bound but do not certify complete coverage.
-    const isWhole = hasEarlierRow && !hasUnreadRow && !scan.truncatedByLines && !scan.changedDuringRead &&
-        scan.oversizedLines === 0 && scan.endOffset === scan.fileBytes;
+    const isWhole =
+        hasEarlierRow &&
+        !hasUnreadRow &&
+        !scan.truncatedByLines &&
+        !scan.changedDuringRead &&
+        scan.oversizedLines === 0 &&
+        scan.endOffset === scan.fileBytes;
     return { coverage: isWhole ? "observed" : "partial", byPolicy };
 }
 
