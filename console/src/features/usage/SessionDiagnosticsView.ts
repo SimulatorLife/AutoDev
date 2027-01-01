@@ -70,7 +70,7 @@ import { Pagination } from "../../components/navigation/Pagination.ts";
 import { DetailGrid, DetailValue, StatGrid } from "../../components/panels/DetailGrid.ts";
 import { NOT_OBSERVED_LABEL, NOT_OBSERVED_VALUE } from "../../components/status/StatusBadge.ts";
 import { Tag } from "../../components/status/Tag.ts";
-import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
+import { DataTable, type DataTableFeatures, type DataTableProperties, ROLE_COLUMN_META } from "../../components/tables/DataTable.ts";
 import { toolNameSegments } from "../../components/tables/PathText.ts";
 import { TabNav } from "../../components/tabs/Tabs.ts";
 import { CopyTextButton } from "../../components/ui/CopyTextButton.ts";
@@ -463,12 +463,6 @@ function ownNativeSession(report: SessionDiagnosticsReport): SessionDiagnosticsR
     return scopedSessionPin(report) ? undefined : report.nativeSession;
 }
 
-/**
-`orchestrator` is the longest single word a role is called by: 80px beside
-the cell's own 32px of inset. A hyphenated role wraps at its hyphen.
-*/
-const ROLE_COLUMN_META = { weight: 120, align: "tokens" } as const;
-
 const NOT_APPLICABLE_LABEL = "Not applicable";
 
 /**
@@ -610,6 +604,24 @@ function clientVersionValue(report: SessionDiagnosticsReport): React.ReactNode {
     return report.clientSurface === null || hasClientVersionChannel(report.clientSurface) ? NOT_OBSERVED_VALUE : NOT_REPORTED_LABEL;
 }
 
+/**
+The workspace one page is about, as its source recorded it.
+
+A session's own verified binding comes first; otherwise the directory it ran
+in, then what its host or its task recorded.
+*/
+function recordedWorkspace(
+    report: SessionDiagnosticsReport | null | undefined,
+    scope: SessionDiagnosticsViewState["scope"]["kind"],
+    taskWorkspace: string | null | undefined
+): string | null {
+    const native = report ? ownNativeSession(report) : undefined;
+    if (scope === "session" && native?.workspaceBindingObserved) return native.workspace;
+    const root = report?.threads.find((thread) => thread.parentId === null);
+    const pin = report ? scopedSessionPin(report) : undefined;
+    return root?.cwd ?? pin?.cwd ?? native?.workspace ?? taskWorkspace ?? null;
+}
+
 function renderContextHeader(
     report: SessionDiagnosticsReport,
     now: number,
@@ -620,7 +632,7 @@ function renderContextHeader(
     const native = ownNativeSession(report);
     const root = report.threads.find((thread) => thread.parentId === null);
     const live = liveState(report, root?.id, now);
-    const workspace = root?.cwd ?? pin?.cwd ?? native?.workspace ?? null;
+    const workspace = recordedWorkspace(report, state.scope.kind, null);
     const started = native
         ? (native.startedAt ?? undefined)
         : (report.threads
@@ -3759,18 +3771,12 @@ export function SessionDiagnosticsView({
         }
     })();
 
-    const rootThread = report?.threads.find((thread) => thread.parentId === null);
-    const native = report?.nativeSession;
-    const projectIdentity =
-        state.scope.kind === "session" && native?.workspaceBindingObserved
-            ? native.workspace
-            : (rootThread?.cwd ?? native?.workspace ?? task?.workspace);
     return React.createElement(
         "div",
         { className: PAGE_SECTION_STACK_CLASS, "data-session-diagnostics": "true" },
         React.createElement(WorkspaceCheckouts, {
             catalog: observedProjectCatalog,
-            identityValue: projectIdentity
+            identityValue: recordedWorkspace(report, state.scope.kind, task?.workspace)
         }),
         task === null || task === undefined
             ? null

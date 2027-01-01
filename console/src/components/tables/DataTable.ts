@@ -263,6 +263,12 @@ function headerWordWidth(header: string): number {
 }
 
 /**
+`orchestrator` is the longest single word a role is called by: 80px beside
+the cell's own 32px of inset. A hyphenated role wraps at its hyphen.
+*/
+export const ROLE_COLUMN_META = { weight: 120, align: "tokens" } as const;
+
+/**
 Effective width share for a column: what its view declares, but never so
 little that its own header breaks inside a word.
 */

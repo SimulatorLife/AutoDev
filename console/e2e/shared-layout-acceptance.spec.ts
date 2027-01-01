@@ -114,6 +114,9 @@ test("a session's tables keep header words whole and never scroll the phone page
                 })
             );
             const main = document.querySelector("main")!;
+            // A tool list joined by commas has no space to break at.
+            const sentence = main.querySelector("p")!;
+            sentence.textContent = "mcp_filesystem_write_file,".repeat(12);
             return {
                 count: words.length,
                 broken: words.filter(({ lines }) => lines > 1).map(({ word }) => word),

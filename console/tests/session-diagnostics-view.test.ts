@@ -923,6 +923,15 @@ test("a managed worker's page states the worker's own evidence, never its parent
     assert.match(markup, />Session tokens</u, "the worker's token evidence has its panel");
     assert.doesNotMatch(markup, />Context, prompts and tools</u, "rollout counts are not shown as zeros");
 
+    // The checkout panel reads the worker's own directory too, never the parent's.
+    const checkout = { checkoutId: "checkout_worker", checkoutRoot: pin.cwd, branch: "main", identityKind: "git" as const };
+    const located = render("overview", undefined, report, undefined, null, null, {
+        readOnly: true,
+        status: "available",
+        projects: [{ projectId: "project_worker", configuredWorkspaceIds: [], repositoryIds: [], checkouts: [checkout] }]
+    });
+    assert.match(located, /data-observed-project-state="matched"/u);
+    assert.match(located, /data-observed-checkout="checkout_worker"/u);
     const closed = render("overview", undefined, { ...report, acpPins: [{ ...pin, closedAt: "2026-12-30T14:55:00.000Z" }] });
     assert.match(closed, /2026-12-30T14:55:00/u);
     assert.match(closed, /Ended/u);

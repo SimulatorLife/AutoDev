@@ -6,7 +6,7 @@ import { agentDetailHref, modelPath, providerPath } from "../../lib/routes.ts";
 import { EntityLink, SessionIdentityLink } from "../navigation/EntityLink.ts";
 import { NOT_OBSERVED_LABEL, NOT_OBSERVED_VALUE } from "../status/StatusBadge.ts";
 import { InstantDisplay } from "../ui/InstantDisplay.ts";
-import type { DataTableFeatures } from "./DataTable.ts";
+import { type DataTableFeatures, ROLE_COLUMN_META } from "./DataTable.ts";
 
 /**
 A host session the operator runs directly (Claude Code, MiniMax Code) is not
@@ -128,7 +128,7 @@ export function liveSessionColumns(
                     : isUnmanagedHostSession(session)
                       ? UNMANAGED_HOST_ROLE_LABEL
                       : NOT_OBSERVED_VALUE,
-            meta: { weight: 100, align: "tokens" }
+            meta: ROLE_COLUMN_META
         },
         {
             id: "native-tasks",
