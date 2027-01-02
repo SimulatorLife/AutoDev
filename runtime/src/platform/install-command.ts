@@ -1,4 +1,4 @@
-import { rmSync } from "node:fs";
+import { rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -235,6 +235,18 @@ installation later (the Commands broker, after a `run_script` install).
 export async function activateMaterializedInstallation(paths: InstallationPaths): Promise<void> {
     const { repositoryRoot, home, codexHome } = paths;
     const environment = { AUTODEV_REPO_ROOT: repositoryRoot, CODEX_HOME: codexHome, HOME: home };
+    // Reconcile only a complete set of known entry points. Resolving the installed
+    // source link alone does not prove either runner file exists. A predictable
+    // missing runner must not publish the catalogue and revoke existing grants.
+    const commandsRunner = installedServiceRunner(paths, "cli/commands-service.ts");
+    const gatewayRunner = installedServiceRunner(paths, "cli/mcp-gateway-service.ts");
+    if (path.dirname(commandsRunner) !== path.dirname(gatewayRunner)) {
+        throw new ConfigError("The installed Runtime generation changed during activation preflight");
+    }
+    const restartRunner = resolveRuntimeSourcePath(repositoryRoot, "cli/service-restart.ts");
+    for (const runner of [commandsRunner, gatewayRunner, restartRunner]) {
+        if (!statSync(runner).isFile()) throw new ConfigError(`Invalid activation runner: ${runner}`);
+    }
     // The checkout's command catalogue goes live with the services that serve
     // it: the AutoDev home for provider sessions, the Codex home for the
     // gateway, whose reconcile below reviews the installed revision.
@@ -245,26 +257,22 @@ export async function activateMaterializedInstallation(paths: InstallationPaths)
     // serves would admit work nobody can run. The reconcile runs from the
     // materialized release, like the gateway's below, so the job it publishes
     // and the generation it names are the installed ones.
-    runNodeModule(installedServiceRunner(paths, "cli/commands-service.ts"), ["reconcile", repositoryRoot, home, codexHome], environment);
+    runNodeModule(commandsRunner, ["reconcile", repositoryRoot, home, codexHome], environment);
     // Reconcile using the materialized release, not the editable checkout:
     // its isolated orchestration IPC, gateway and vendor launcher must all
     // qualify the same installed Runtime and dependency generation.
     // The gateway is mandatory independently of the optional tunnel.
-    runNodeModule(installedServiceRunner(paths, "cli/mcp-gateway-service.ts"), ["reconcile", repositoryRoot, home, codexHome], environment);
+    runNodeModule(gatewayRunner, ["reconcile", repositoryRoot, home, codexHome], environment);
     // Discovery uses an isolated coordinator, not the real Router.
     // Qualify the live admitted backend after service reconciliation and
     // before treating the installation as operational.
-    runNodeModule(resolveRuntimeSourcePath(repositoryRoot, "cli/service-restart.ts"), [], environment);
+    runNodeModule(restartRunner, [], environment);
     await requireGatewayXacpxReady(codexHome, home);
     await reportChatgptBrowserBridgeReadiness(home);
     // The previous gateway and Commands generations can share the goal files
     // throughout reconciliation. Only after both committed services qualify
     // may the installed generation publish the richer private goal wire format.
-    runNodeModule(
-        installedServiceRunner(paths, "cli/mcp-gateway-service.ts"),
-        ["activate-goal-history", repositoryRoot, home, codexHome],
-        environment
-    );
+    runNodeModule(gatewayRunner, ["activate-goal-history", repositoryRoot, home, codexHome], environment);
 }
 
 /**

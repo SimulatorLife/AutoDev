@@ -435,9 +435,8 @@ test("the install refuses a missing Runtime dependency before it touches install
 Activation, not materialization, puts the command catalogue live, and it does
 so before the gateway reconcile reads the installed revision. A `run_script`
 install materializes while the Commands broker supervises it; installing the
-catalogue then would revoke the very session running the install. The fixture
-home has no materialized Runtime, so the reconcile step fails to resolve its
-runner: everything activation did before that step is what this observes.
+catalogue then would revoke the very session running the install. Tests use
+only inert local fixture runners, never the machine's live services.
 */
 function withActivationFixture(run: (paths: { checkout: string; home: string; codexHome: string; autodevHome: string }) => Promise<void>) {
     return async () => {
@@ -460,10 +459,62 @@ function withActivationFixture(run: (paths: { checkout: string; home: string; co
     };
 }
 
+function writeInertActivationRunners(checkout: string, codexHome: string): string {
+    const cli = path.join(codexHome, "src", "cli");
+    const checkoutCli = path.join(checkout, "src", "cli");
+    mkdirSync(cli, { recursive: true });
+    mkdirSync(checkoutCli, { recursive: true });
+    for (const file of [
+        path.join(cli, "commands-service.ts"),
+        path.join(cli, "mcp-gateway-service.ts"),
+        path.join(checkoutCli, "service-restart.ts")
+    ]) {
+        writeFileSync(file, "process.exitCode = 1;");
+    }
+    return cli;
+}
+
+test(
+    "activation does not publish the catalogue if an essential materialized runner is absent",
+    withActivationFixture(async ({ checkout, home, codexHome, autodevHome }) => {
+        const installed = installedCommandCataloguePath(codexHome);
+        mkdirSync(path.dirname(installed), { recursive: true });
+        writeFileSync(installed, "previous revision", { mode: 0o644 });
+        const activate = () => activateMaterializedInstallation({ repositoryRoot: checkout, home, codexHome });
+        const assertUnchanged = async () => {
+            await assert.rejects(activate());
+            assert.equal(readFileSync(installed, "utf8"), "previous revision");
+            assert.equal(existsSync(installedCommandCataloguePath(autodevHome)), false);
+        };
+        await assertUnchanged(); // missing installed generation
+        const cli = path.join(codexHome, "src", "cli");
+        mkdirSync(cli, { recursive: true });
+        writeFileSync(path.join(cli, "commands-service.ts"), "process.exitCode = 1;");
+        await assertUnchanged(); // missing gateway runner
+        writeFileSync(path.join(cli, "mcp-gateway-service.ts"), "process.exitCode = 1;");
+        await assertUnchanged(); // missing checkout restart runner
+        mkdirSync(path.join(checkout, "src", "cli", "service-restart.ts"), { recursive: true });
+        await assertUnchanged(); // non-file restart runner
+    })
+);
+
 test(
     "activation installs the checkout's command catalogue in both Runtime homes before the gateway reconcile",
     withActivationFixture(async ({ checkout, home, codexHome, autodevHome }) => {
-        await assert.rejects(activateMaterializedInstallation({ repositoryRoot: checkout, home, codexHome }), { code: "ENOENT" });
+        const observed = path.join(home, "catalogue-observed");
+        const cli = writeInertActivationRunners(checkout, codexHome);
+        writeFileSync(
+            path.join(cli, "commands-service.ts"),
+            `import { readFileSync, writeFileSync } from "node:fs";
+const source = readFileSync(${JSON.stringify(path.join(checkout, "config", "commands.json"))});
+for (const target of ${JSON.stringify([codexHome, autodevHome].map(installedCommandCataloguePath))}) {
+    if (!readFileSync(target).equals(source)) throw new Error("catalogue not published");
+}
+writeFileSync(${JSON.stringify(observed)}, "observed");
+process.exitCode = 1;`
+        );
+        await assert.rejects(activateMaterializedInstallation({ repositoryRoot: checkout, home, codexHome }), /commands-service\.ts failed/u);
+        assert.equal(readFileSync(observed, "utf8"), "observed");
         const checkoutCatalogue = readFileSync(path.join(checkout, "config", "commands.json"));
         for (const runtimeHome of [codexHome, autodevHome]) {
             assert.deepEqual(readFileSync(installedCommandCataloguePath(runtimeHome)), checkoutCatalogue, runtimeHome);
@@ -481,9 +532,11 @@ test(
             path.join(checkout, "config", "commands.json"),
             JSON.stringify({ version: 1, commands: { x: { executable: "sh", shell: true } } })
         );
+        writeInertActivationRunners(checkout, codexHome);
         await assert.rejects(activateMaterializedInstallation({ repositoryRoot: checkout, home, codexHome }), (error: NodeJS.ErrnoException) => {
-            // Not the reconcile's missing runner: activation stopped first.
+            // All runners are present; reject the invalid catalogue before executing one.
             assert.notEqual(error.code, "ENOENT");
+            assert.doesNotMatch(error.message, /commands-service\.ts failed/u);
             return true;
         });
         assert.equal(readFileSync(installed, "utf8"), "previous revision");
