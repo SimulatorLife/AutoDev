@@ -263,6 +263,39 @@ test("a selective read preserves lanes synchronized while the collector is in fl
     );
 });
 
+test("a late overlapping read cannot overwrite a covered lane accepted during collection", () => {
+    const cases = [
+        { selective: false, lateRows: [] },
+        { selective: false, lateRows: [provider("agy")] },
+        { selective: true, lateRows: [] },
+        { selective: true, lateRows: [provider("agy")] }
+    ];
+    for (const { selective, lateRows } of cases) {
+        const poll = pollAfterRead([provider("agy"), provider("codex"), ...(selective ? [RATE_LIMITED_CLAUDE] : [])], {});
+        const started = NOW + MINUTE;
+        const oldRead = poll.beginRead(started)!;
+        assert.deepEqual(oldRead.plan.providers, selective ? ["agy", "codex"] : null);
+        const other = new QuotaPoll({ intervals: {} });
+        const synced = started + 100;
+        const entry = exhaustedProvider("agy", "gemini", "gemini_weekly");
+        const candidate = { provider: "antigravity-gemini", model: "gemini-3-pro-high" };
+        other.beginRead(synced)!.accept(report([entry], new Date(synced).toISOString()), synced);
+        const merged = mergeQuotaPollPersistence(poll.persistenceSnapshot(), other.persistenceSnapshot(), synced);
+        assert.ok(poll.restore(merged, synced));
+        assert.ok(poll.exclusion(candidate, synced));
+
+        const finished = synced + 100;
+        oldRead.accept(report([...lateRows, provider("codex")], new Date(finished).toISOString()), finished);
+        assert.equal(poll.persistenceSnapshot().readAt.agy, synced);
+        assert.equal(poll.persistenceSnapshot().readAt.codex, finished);
+        assert.deepEqual(
+            poll.report?.providers.find((row) => row.provider === "agy"),
+            entry
+        );
+        assert.ok(poll.exclusion(candidate, finished));
+    }
+});
+
 test("a read with nothing deferred is the report that was read", () => {
     const poll = pollAfterRead([provider("codex")]);
     const next = report([provider("claude")], "2026-11-15T16:41:18.000Z");

@@ -399,6 +399,7 @@ export class QuotaPoll {
         next: QuotaAxiReport,
         plan: QuotaPollPlan,
         credentials: ReadonlyMap<string, ProviderCredential | null>,
+        receiptAtStart: ReadonlyMap<string, number>,
         nowMs: number
     ): void {
         if (!isQuotaAxiReport(next)) throw new Error("Invalid quota-axi report.");
@@ -406,7 +407,13 @@ export class QuotaPoll {
         // lanes. A cached or extraneous row cannot reset a deferred vendor's
         // retry deadline, bind its credential, or replace its routing evidence.
         const requested = plan.providers;
-        const accepted = requested === null ? next : { ...next, providers: next.providers.filter((entry) => requested.includes(entry.provider)) };
+        // A successor may publish a receipt for a covered lane while this
+        // subprocess is collecting. Its later receipt could precede our
+        // completion but follow our vendor observation. Do not replace it
+        // with an overlapping, ambiguously ordered response or omission.
+        const synchronized = new Set(this.readAt.keys().filter((provider) => this.readAt.get(provider) !== receiptAtStart.get(provider)));
+        const isCovered = (provider: string): boolean => (requested === null || requested.includes(provider)) && !synchronized.has(provider);
+        const accepted = { ...next, providers: next.providers.filter((entry) => isCovered(entry.provider)) };
         // A trustworthy local receipt clock can move backwards. Previously
         // observed evidence ahead of that clock is not a valid observation,
         // even if the new collector read did not resolve that quota scope.
@@ -444,18 +451,18 @@ export class QuotaPoll {
             ...this.readAt.keys()
         ]);
         for (const provider of previouslyKnown) {
-            if (updated.has(provider) || (requested !== null && !requested.includes(provider))) {
+            if (updated.has(provider) || !isCovered(provider)) {
                 continue;
             }
 
             this.invalidateEvidence(provider);
             this.readAt.set(provider, nowMs);
         }
-        if (previous === null || requested === null) {
+        if (previous === null || (requested === null && synchronized.size === 0)) {
             this.current = publicReport;
             return;
         }
-        const carried = previous.providers.filter((entry) => !requested.includes(entry.provider));
+        const carried = previous.providers.filter((entry) => !isCovered(entry.provider));
         this.current = {
             ...publicReport,
             providers: [...publicReport.providers, ...carried]
@@ -533,9 +540,10 @@ export class QuotaPoll {
                 : (binding?.credential() ?? null);
             credentials.set(provider, credential);
         }
+        const receiptAtStart = new Map(this.readAt);
         return {
             plan,
-            accept: (report, at) => this.acceptReport(report, plan, credentials, at)
+            accept: (report, at) => this.acceptReport(report, plan, credentials, receiptAtStart, at)
         };
     }
 
