@@ -682,6 +682,7 @@ test("explicit ChatGPT lookup distinguishes unresolved, conflict and unavailable
         const uuid = "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
         for (const [result, expected] of [
             [incurSuccessResponse({ status: "unresolved" }), /No retained verified ChatGPT conversation mapping/u],
+            [incurSuccessResponse({ status: "pending", expiresAt: "2027-01-02T07:20:00.000Z" }), /identity verification is pending/u],
             [incurSuccessResponse({ status: "conflict" }), /Conflicting verified enrollment/u],
             [incurSuccessResponse({ status: "resolved", sessionId: "untrusted" }), /lookup is unavailable/u],
             [Response.json({}, { status: 503 }), /lookup is unavailable/u]

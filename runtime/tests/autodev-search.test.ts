@@ -5,7 +5,9 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { createChatgptConversationAliasStore } from "../src/mcp/chatgpt-conversation-aliases.ts";
 import { executeAutoDevelopmentSearch, renderAutoDevelopmentSearch } from "../src/operations/search.ts";
+import { mcpGatewayDirectory } from "../src/shared/local-admission.ts";
 
 const REPOSITORY_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -78,6 +80,23 @@ test("ChatGPT conversation links resolve to the canonical link, and foreign link
         assert.equal(canonical.results[0]?.consolePath, `/usage?${new URLSearchParams({ sessionId: `https://chatgpt.com/c/${uuid}` }).toString()}`);
 
         assert.deepEqual(search(`https://chat.openai.com/c/${uuid}`, environment).results, []);
+    });
+});
+
+test("explicit ChatGPT search exposes a live pending verification without selecting a session", () => {
+    withEmptyCodexHome((environment) => {
+        const uuid = "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+        assert.ok(environment.CODEX_HOME);
+        createChatgptConversationAliasStore(mcpGatewayDirectory(environment.CODEX_HOME)).beginVerification(uuid);
+        const url = `https://chatgpt.com/c/${uuid}`;
+        const result = search(url, environment).results[0];
+        assert.equal(result?.detail, "ChatGPT conversation · verification pending");
+        assert.equal(result?.consolePath, `/usage?${new URLSearchParams({ sessionId: url })}`);
+        assert.equal(
+            search(uuid, environment).results[0]?.consolePath,
+            `/usage?sessionId=${uuid}&lookup=1`,
+            "bare UUID retains the shared goal/session lookup"
+        );
     });
 });
 

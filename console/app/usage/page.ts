@@ -28,6 +28,7 @@ import React from "react";
 
 import type { BreadcrumbsProperties } from "../../src/components/navigation/Breadcrumbs.ts";
 import { ResourceUnavailable } from "../../src/components/status/ResourceUnavailable.ts";
+import { InstantDisplay } from "../../src/components/ui/InstantDisplay.ts";
 import { MUTED_BODY_CLASS } from "../../src/components/ui/text-classes.ts";
 import { WorkspaceCheckouts } from "../../src/components/WorkspaceCheckouts.ts";
 import { ChatgptGoalDetail } from "../../src/features/mcps/chatgpt-goals/index.ts";
@@ -337,7 +338,8 @@ function rejectedChatgptLookupMessage(reference: Extract<ChatgptConversationRefe
         : "That looks like a ChatGPT link but not a conversation URL (https://chatgpt.com/c/<uuid>), so it was not looked up.";
 }
 
-type ChatgptAliasResolution = { readonly sessionId: string } | { readonly message: string; readonly unresolvedUuid?: string };
+type ChatgptAliasFailure = { readonly message: string; readonly unresolvedUuid?: string; readonly pendingUntil?: string };
+type ChatgptAliasResolution = ChatgptAliasFailure | { readonly sessionId: string };
 
 /**
 What the session lookup found for an id that matched no session.
@@ -367,6 +369,15 @@ async function resolveChatgptAlias(
             message: sessionLookupNotice + "Conflicting verified enrollment identities match this ChatGPT conversation. No session was selected."
         };
     }
+    if (result.data.status === "pending") {
+        return {
+            message:
+                sessionLookupNotice +
+                "ChatGPT conversation identity verification is pending. No session has been linked yet. Complete the challenge in the requested chat, then refresh.",
+            unresolvedUuid: reference.uuid,
+            pendingUntil: result.data.expiresAt
+        };
+    }
     return {
         message:
             sessionLookupNotice +
@@ -378,7 +389,8 @@ async function resolveChatgptAlias(
 function renderSessionLookupFailure(
     state: ReturnType<typeof usageViewStateFromSearchParameters>,
     message: string,
-    unresolvedUuid?: string
+    unresolvedUuid?: string,
+    pendingUntil?: string
 ): React.JSX.Element {
     return React.createElement(UsageView, {
         selection: state.selection,
@@ -387,7 +399,13 @@ function renderSessionLookupFailure(
             "div",
             { className: "flex flex-col gap-4" },
             React.createElement("p", { className: "text-sm text-warning", role: "status" }, message),
-            unresolvedUuid ? React.createElement(ChatgptVerificationAction, { conversationUuid: unresolvedUuid }) : null
+            pendingUntil ? React.createElement(InstantDisplay, { value: pendingUntil, label: "Verification expires" }) : null,
+            unresolvedUuid
+                ? React.createElement(ChatgptVerificationAction, {
+                      conversationUuid: unresolvedUuid,
+                      hasPendingChallenge: pendingUntil !== undefined
+                  })
+                : null
         )
     });
 }
@@ -1446,7 +1464,7 @@ async function readSessionScope(state: ReturnType<typeof usageViewStateFromSearc
     };
 }
 
-type SessionScopeResolution = Awaited<ReturnType<typeof readSessionScope>> | { readonly message: string; readonly unresolvedUuid?: string };
+type SessionScopeResolution = Awaited<ReturnType<typeof readSessionScope>> | ChatgptAliasFailure;
 
 async function readAliasScope(
     state: ReturnType<typeof usageViewStateFromSearchParameters>,
@@ -1479,7 +1497,10 @@ async function resolveSessionScope(
     if (reference?.kind !== "conversation" || exact.report?.found === true || (exact.spansEvidence?.total ?? 0) > 0) return exact;
     const alias = await readAliasScope(state, reference, config, true);
     if ("message" in alias && (exact.diagnosticsFailureValue !== null || exact.spansFailureValue !== null)) {
-        return { message: "Exact session evidence could not be fully checked. " + alias.message };
+        return {
+            message: "Exact session evidence could not be fully checked. " + alias.message,
+            ...(alias.pendingUntil && { pendingUntil: alias.pendingUntil })
+        };
     }
     return alias;
 }
@@ -1507,7 +1528,7 @@ async function renderSessionScopedPage(
     config: ControlApiConfig | null,
     observedProjectCatalog: ObservedProjectCatalog
 ): Promise<React.JSX.Element> {
-    if ("message" in scope) return renderSessionLookupFailure(state, scope.message, scope.unresolvedUuid);
+    if ("message" in scope) return renderSessionLookupFailure(state, scope.message, scope.unresolvedUuid, scope.pendingUntil);
     const {
         state: resolvedState,
         sessionId,

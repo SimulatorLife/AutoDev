@@ -15075,6 +15075,16 @@ export interface operations {
                             @constant
                             */
                                   status: "conflict";
+                              }
+                            | {
+                                  /**
+                            @constant
+                            */
+                                  status: "pending";
+                                  /**
+                            Format: date-time
+                            */
+                                  expiresAt: string;
                               };
                         meta: {
                             command: string;

@@ -291,6 +291,30 @@ test("explicit diagnostics verification submits single-use prompt and immediatel
     assert.equal(unboundCount, 1);
 });
 
+test("an active diagnostics challenge is pending, not resolved or missing, and expires without linking another conversation", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-alias-pending-"));
+    const aliases = createChatgptConversationAliasStore(mcpGatewayDirectory(root.path));
+    const uuid = uuidForIndex(701);
+    const other = uuidForIndex(702);
+    const now = Date.now();
+    const pending = aliases.beginVerification(uuid, now);
+    assert.deepEqual(resolveChatgptConversationAlias(root.path, uuid, now), { status: "pending", expiresAt: pending.expiresAt });
+    assert.deepEqual(resolveChatgptConversationAlias(root.path, other, now), { status: "unresolved" });
+    assert.deepEqual(resolveChatgptConversationAlias(root.path, uuid, Date.parse(pending.expiresAt)), { status: "unresolved" });
+    const key = chatgptConversationDigest("verified-test-identity");
+    assert.ok(aliases.confirmVerification(pending.challenge, { conversationKey: key, role: "orchestrator", now: now + 1 }));
+    assert.deepEqual(resolveChatgptConversationAlias(root.path, uuid, now + 1), { status: "resolved", sessionId: `native:chatgpt:${key}` });
+    aliases.beginVerification(uuid, now + 2);
+    assert.deepEqual(resolveChatgptConversationAlias(root.path, uuid, now + 2), { status: "resolved", sessionId: `native:chatgpt:${key}` });
+    aliases.recordVerified({
+        browserConversationId: uuid,
+        conversationKey: chatgptConversationDigest("other-test-identity"),
+        provenance: "diagnostics_verification",
+        role: null
+    });
+    assert.deepEqual(resolveChatgptConversationAlias(root.path, uuid, now + 2), { status: "conflict" });
+});
+
 test("alias resolver detects conflicting identities (same UUID to two digests, or same digest to two UUIDs)", () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-chatgpt-aliases-conflict-"));
     const codexHome = root.path;

@@ -619,6 +619,12 @@ test("diagnostics reads use generated Incur paths and defer defaults to the Runt
     const chatgptUrl = new URL(chatgptFetch.requests[0]!.request.url);
     assert.equal(chatgptUrl.pathname, "/control/operations/get-chatgpt-conversation-lookup");
     assert.equal(chatgptUrl.searchParams.get("conversationId"), conversationId);
+    const pendingData = { status: "pending", expiresAt: "2027-01-02T07:20:00.000Z" };
+    const pendingFetch = stubbedFetch(incurSuccess(pendingData));
+    assert.deepEqual(await fetchChatgptConversationLookup(conversationId, CONFIG, { fetchImpl: pendingFetch.fetchImpl }), {
+        kind: "ok",
+        data: pendingData
+    });
 
     const verificationData = {
         mode: "manual",
@@ -635,6 +641,20 @@ test("diagnostics reads use generated Incur paths and defer defaults to the Runt
     assert.equal(new URL(verificationRequest.url).pathname, "/control/operations/begin-chatgpt-conversation-verification");
     assert.equal(verificationRequest.method, "POST");
     assert.deepEqual(await verificationRequest.clone().json(), { conversationId });
+    const submittedData = {
+        mode: "explicit_tab",
+        verificationId: verificationData.verificationId,
+        browserConversationId: conversationId,
+        expiresAt: verificationData.expiresAt,
+        submitted: true
+    };
+    const submittedFetch = stubbedFetch(incurSuccess(submittedData));
+    assert.deepEqual(await beginChatgptConversationVerification(conversationId, CONFIG, { fetchImpl: submittedFetch.fetchImpl, submit: true }), {
+        kind: "ok",
+        data: submittedData
+    });
+    assert.equal(submittedFetch.requests.length, 1);
+    assert.deepEqual(await submittedFetch.requests[0]!.request.clone().json(), { conversationId, submit: true });
 
     const attributionReport = {
         schema: CHANGE_ATTRIBUTION_REPORT_SCHEMA,

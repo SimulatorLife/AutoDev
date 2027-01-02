@@ -40,7 +40,9 @@ export type BoundedJsonResponseResult =
     | { readonly kind: "aborted"; readonly message: string }
     | { readonly kind: "unavailable"; readonly message: string };
 
-function parseDeclaredContentLength(response: Response): number | null {
+type BoundedBodySource = Pick<Response, "headers" | "body">;
+
+function parseDeclaredContentLength(response: BoundedBodySource): number | null {
     const raw = response.headers?.get("content-length") ?? null;
     if (raw === null) return null;
     const trimmed = raw.trim();
@@ -134,7 +136,10 @@ async function drainReaderChunks(state: StreamDrainState): Promise<BoundedRespon
     return { kind: "ok", bytes: concatChunks(chunks, totalBytes) };
 }
 
-export async function readBoundedResponseBytes(response: Response, options: BoundedResponseReadOptions): Promise<BoundedResponseBytesResult> {
+export async function readBoundedResponseBytes(
+    response: BoundedBodySource,
+    options: BoundedResponseReadOptions
+): Promise<BoundedResponseBytesResult> {
     const label = options.label ?? "HTTP response";
     const maxBytes = options.maxBytes;
     const declaredBytes = parseDeclaredContentLength(response);
@@ -198,7 +203,7 @@ export async function readBoundedResponseBytes(response: Response, options: Boun
     }
 }
 
-export async function readBoundedResponseText(response: Response, options: BoundedResponseReadOptions): Promise<BoundedResponseTextResult> {
+export async function readBoundedResponseText(response: BoundedBodySource, options: BoundedResponseReadOptions): Promise<BoundedResponseTextResult> {
     const label = options.label ?? "HTTP response";
     const bytesResult = await readBoundedResponseBytes(response, options);
     if (bytesResult.kind !== "ok") return bytesResult;
@@ -210,7 +215,7 @@ export async function readBoundedResponseText(response: Response, options: Bound
     }
 }
 
-export async function readBoundedJsonResponse(response: Response, options: BoundedResponseReadOptions): Promise<BoundedJsonResponseResult> {
+export async function readBoundedJsonResponse(response: BoundedBodySource, options: BoundedResponseReadOptions): Promise<BoundedJsonResponseResult> {
     const label = options.label ?? "HTTP response";
     const textResult = await readBoundedResponseText(response, options);
     if (textResult.kind === "invalid-utf8") {

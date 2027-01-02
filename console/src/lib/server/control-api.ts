@@ -2448,16 +2448,16 @@ export async function fetchChatgptConversationLookup(
 export function beginChatgptConversationVerification(
     conversationId: string,
     config: ControlApiConfig,
-    options: FetchControlApiOptions = {}
+    { submit = false, ...options }: FetchControlApiOptions & { readonly submit?: boolean } = {}
 ): Promise<ControlApiResult<BeginChatgptConversationVerificationResult>> {
     return fetchIncurOperation<BeginChatgptConversationVerificationResult>(
         (client, signal) =>
             client.POST("/begin-chatgpt-conversation-verification", {
-                body: { conversationId },
+                body: { conversationId, ...(submit && { submit: true }) },
                 signal
             }),
         config,
-        { timeoutMs: DIAGNOSTICS_CONTROL_API_TIMEOUT_MS, ...options }
+        { timeoutMs: submit ? 45_000 : DIAGNOSTICS_CONTROL_API_TIMEOUT_MS, ...options, maxRetries: 0 }
     );
 }
 

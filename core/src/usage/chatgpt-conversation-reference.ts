@@ -15,7 +15,10 @@ const URL_LIKE_PATTERN = /^(?:[a-z][a-z0-9+.-]*:\/\/|(?:www\.)?chatgpt\.com\b)/i
 const EXPLICIT_SCHEME_PATTERN = /^[a-z][a-z0-9+.-]*:\/\//iu;
 const CANONICAL_HOST = "chatgpt.com";
 
-export type ChatgptConversationLookup = { readonly status: "resolved"; readonly sessionId: string } | { readonly status: "unresolved" | "conflict" };
+export type ChatgptConversationLookup =
+    | { readonly status: "resolved"; readonly sessionId: string }
+    | { readonly status: "pending"; readonly expiresAt: string }
+    | { readonly status: "unresolved" | "conflict" };
 
 export function isChatgptConversationLookup(value: unknown): value is ChatgptConversationLookup {
     if (typeof value !== "object" || value === null || !("status" in value)) return false;
@@ -25,6 +28,11 @@ export function isChatgptConversationLookup(value: unknown): value is ChatgptCon
             typeof value.sessionId === "string" &&
             (NATIVE_CHATGPT_SESSION_ID_PATTERN.test(value.sessionId) || UUID_PATTERN.test(value.sessionId))
         );
+    }
+    if (value.status === "pending") {
+        if (!("expiresAt" in value) || typeof value.expiresAt !== "string") return false;
+        const timestamp = Date.parse(value.expiresAt);
+        return Number.isFinite(timestamp) && new Date(timestamp).toISOString() === value.expiresAt && !("sessionId" in value);
     }
     return value.status === "unresolved" || value.status === "conflict";
 }

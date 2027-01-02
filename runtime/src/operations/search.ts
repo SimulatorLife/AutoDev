@@ -1,4 +1,5 @@
 import {
+    type ChatgptConversationLookup,
     CONTROL_API_SEARCH_SCHEMA_ID,
     type ControlApiSearchResponse,
     controlApiSearchResponseSchema,
@@ -139,6 +140,11 @@ function searchTasks(
     }
 }
 
+function conversationLookupDetail(status: ChatgptConversationLookup["status"]): string {
+    if (status === "pending") return "ChatGPT conversation · verification pending";
+    return `ChatGPT conversation (${status === "conflict" ? "conflicting aliases" : "unresolved"}; open to verify)`;
+}
+
 function searchSessions(
     codexHome: string,
     trimmed: string,
@@ -167,7 +173,7 @@ function searchSessions(
                     kind: "session",
                     id: reference.uuid,
                     title: canonicalUrl,
-                    detail: `ChatGPT conversation (${alias.status === "conflict" ? "conflicting aliases" : "unresolved"}; open to verify)`,
+                    detail: conversationLookupDetail(alias.status),
                     consolePath: usageExecutionPath("sessionId", canonicalUrl),
                     matchType: "exact"
                 });

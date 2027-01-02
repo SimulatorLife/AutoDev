@@ -35,7 +35,7 @@ import { chatgptConversationDigest, nativeSessionIdentity } from "../shared/nati
 import { assertPrivateDirectory, ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
 import { isSha256DigestMatch, sha256Hex } from "../shared/secure-digest.ts";
 import { MOUNTED_GET_GOAL_TOOL } from "../shared/tool-names.ts";
-import { createBrowserEnrollmentStore } from "./chatgpt-browser-enrollments.ts";
+import { type BrowserTabEnrollment, createBrowserEnrollmentStore } from "./chatgpt-browser-enrollments.ts";
 import { type ChatgptBrowserTabDriver, isChatgptTabGone, isChatgptTabUnavailable } from "./chatgpt-browser-turns.ts";
 import { BROWSER_ENROLLMENT_CHALLENGE_PATTERN } from "./chatgpt-goals.ts";
 
@@ -141,6 +141,13 @@ function canonicalUuid(value: string): string {
 
 export interface ChatgptConversationAliasStore {
     list(): readonly VerifiedChatgptConversationAlias[];
+    lookupEvidence(
+        browserConversationId: string,
+        now: number
+    ): {
+        readonly aliases: readonly VerifiedChatgptConversationAlias[];
+        readonly pendingExpiresAt: string | null;
+    };
     recordVerified(input: {
         readonly browserConversationId: string;
         readonly conversationKey: string;
@@ -216,6 +223,17 @@ export function createChatgptConversationAliasStore(directory: string): ChatgptC
 
     return {
         list: () => withAliasStoreLock(root, "shared", () => readLocked().aliases),
+
+        lookupEvidence(browserConversationId, now) {
+            const uuid = canonicalUuid(browserConversationId);
+            return withAliasStoreLock(root, "shared", () => {
+                const current = readLocked();
+                const pending = current.pendingVerifications.find(
+                    (entry) => entry.browserConversationId === uuid && Date.parse(entry.expiresAt) > now
+                );
+                return { aliases: current.aliases, pendingExpiresAt: pending?.expiresAt ?? null };
+            });
+        },
 
         recordVerified({ browserConversationId, conversationKey, provenance, role, verifiedAt }) {
             const uuid = canonicalUuid(browserConversationId);
@@ -428,6 +446,22 @@ function readManagedOpenCliChatgptAliases(codexHome: string): ReadonlyArray<{ re
     return results;
 }
 
+function pendingAliasLookup(
+    uuid: string,
+    now: number,
+    pendingExpiresAt: string | null,
+    enrollments: readonly BrowserTabEnrollment[]
+): ChatgptConversationLookup {
+    let expiresAt = pendingExpiresAt;
+    for (const entry of enrollments) {
+        const expiry = entry.challengeExpiresAt;
+        if (expiry === null || entry.status !== "challenging" || entry.browserConversationId.toLowerCase() !== uuid) continue;
+        const until = Date.parse(expiry);
+        if (until > now && (expiresAt === null || until > Date.parse(expiresAt))) expiresAt = expiry;
+    }
+    return expiresAt === null ? { status: "unresolved" } : { status: "pending", expiresAt };
+}
+
 /**
 Resolve a ChatGPT browser conversation UUID through all source-confirmed,
 verified identity evidence:
@@ -439,10 +473,10 @@ Fails closed on conflicts (multiple sessions for one UUID, or one native
 ChatGPT digest claimed by multiple distinct UUIDs) and throws on unreadable
 or invalid identity stores so callers distinguish unavailable from unresolved.
 */
-export function resolveChatgptConversationAlias(codexHome: string, browserConversationUuid: string): ChatgptConversationLookup {
+export function resolveChatgptConversationAlias(codexHome: string, browserConversationUuid: string, now = Date.now()): ChatgptConversationLookup {
     const uuid = canonicalUuid(browserConversationUuid);
     const gatewayDirectory = mcpGatewayDirectory(codexHome);
-    const aliasRecords = createChatgptConversationAliasStore(gatewayDirectory).list();
+    const { aliases: aliasRecords, pendingExpiresAt } = createChatgptConversationAliasStore(gatewayDirectory).lookupEvidence(uuid, now);
     const enrollmentRecords = createBrowserEnrollmentStore(path.join(gatewayDirectory, "goals")).list();
     const openCliRecords = readManagedOpenCliChatgptAliases(codexHome);
 
@@ -477,7 +511,7 @@ export function resolveChatgptConversationAlias(codexHome: string, browserConver
         if (pair.browserUuid === uuid) matchingSessions.add(pair.sessionId);
     }
 
-    if (matchingSessions.size === 0) return { status: "unresolved" };
+    if (matchingSessions.size === 0) return pendingAliasLookup(uuid, now, pendingExpiresAt, enrollmentRecords);
     if (matchingSessions.size > 1) return { status: "conflict" };
 
     const [sessionId] = matchingSessions;

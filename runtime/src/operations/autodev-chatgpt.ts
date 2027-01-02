@@ -142,7 +142,8 @@ const conflictingConversationLookupSchema = z.object({ status: z.literal("confli
 const chatgptConversationLookupOutputSchema = z.union([
     resolvedConversationLookupSchema,
     unresolvedConversationLookupSchema,
-    conflictingConversationLookupSchema
+    conflictingConversationLookupSchema,
+    z.strictObject({ status: z.literal("pending"), expiresAt: z.iso.datetime() })
 ]);
 
 const metricNames = ["toolCalls", "tokens", "filesRead", "repeatedReads", "searches", "repeatedSearches", "ccc", "graph", "lsp"] as const;

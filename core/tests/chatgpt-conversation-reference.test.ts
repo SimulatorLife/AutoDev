@@ -45,6 +45,9 @@ test("ChatGPT lookup validation accepts verified native digests and managed UUID
     assert.equal(isChatgptConversationLookup({ status: "resolved", sessionId: "native:chatgpt:0123456789abcdef01234567" }), true);
     assert.equal(isChatgptConversationLookup({ status: "resolved", sessionId: UUID }), true);
     assert.equal(isChatgptConversationLookup({ status: "resolved", sessionId: "untrusted" }), false);
+    assert.equal(isChatgptConversationLookup({ status: "pending", expiresAt: "2027-01-02T07:20:00.000Z" }), true);
+    assert.equal(isChatgptConversationLookup({ status: "pending", expiresAt: "not-a-date" }), false);
+    assert.equal(isChatgptConversationLookup({ status: "pending", expiresAt: "2027-01-02T07:20:00.000Z", sessionId: UUID }), false);
     assert.equal(isChatgptConversationLookup({ status: "unresolved" }), true);
     assert.equal(isChatgptConversationLookup({ status: "conflict" }), true);
 });
