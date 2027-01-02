@@ -435,7 +435,8 @@ export class QuotaPoll {
             ...accepted,
             providers: accepted.providers.map(publicQuotaEntry)
         };
-        // A non-deferred lane omitted by the collector is no longer evidence.
+        // Only a covered lane omitted by the collector is no longer evidence.
+        // A shared-state update may have introduced a lane after this read was planned.
         const updated = new Set(accepted.providers.map((entry) => entry.provider));
         const previouslyKnown = new Set([
             ...(previous?.providers.map((entry) => entry.provider) ?? []),
@@ -443,18 +444,18 @@ export class QuotaPoll {
             ...this.readAt.keys()
         ]);
         for (const provider of previouslyKnown) {
-            if (updated.has(provider) || plan.deferred.has(provider)) {
+            if (updated.has(provider) || (requested !== null && !requested.includes(provider))) {
                 continue;
             }
 
             this.invalidateEvidence(provider);
             this.readAt.set(provider, nowMs);
         }
-        if (previous === null || plan.deferred.size === 0) {
+        if (previous === null || requested === null) {
             this.current = publicReport;
             return;
         }
-        const carried = previous.providers.filter((entry) => plan.deferred.has(entry.provider) && !updated.has(entry.provider));
+        const carried = previous.providers.filter((entry) => !requested.includes(entry.provider));
         this.current = {
             ...publicReport,
             providers: [...publicReport.providers, ...carried]

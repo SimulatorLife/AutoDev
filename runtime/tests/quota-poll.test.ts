@@ -228,6 +228,41 @@ test("a selective report cannot replace a deferred provider or register an unreq
     assert.deepEqual(planAt(poll, NOW + 5 * MINUTE)?.providers, ["codex", "agy"]);
 });
 
+test("a selective read preserves lanes synchronized while the collector is in flight", () => {
+    const poll = pollAfterRead([RATE_LIMITED_CLAUDE, provider("codex")], { agy: 5 * MINUTE, claude: CLAUDE_INTERVAL });
+    const started = NOW + MINUTE;
+    const read = poll.beginRead(started)!;
+    assert.deepEqual(read.plan.providers, ["codex"]);
+    const other = new QuotaPoll();
+    const synced = started + 100;
+    const entry = exhaustedProvider("agy", "gemini", "gemini_weekly");
+    const candidate = { provider: "antigravity-gemini", model: "gemini-3-pro-high" };
+    other.beginRead(synced)!.accept(report([entry], new Date(synced).toISOString()), synced);
+    const merged = mergeQuotaPollPersistence(poll.persistenceSnapshot(), other.persistenceSnapshot(), synced);
+    assert.ok(poll.restore(merged, synced));
+    assert.ok(poll.exclusion(candidate, synced));
+
+    const finished = synced + 100;
+    // Codex was requested but omitted: that lane must update independently of the new Agy lane.
+    read.accept(report([], new Date(finished).toISOString()), finished);
+    const state = poll.persistenceSnapshot();
+    assert.equal(state.readAt.agy, synced);
+    assert.equal(state.readAt.codex, finished);
+    assert.deepEqual(
+        poll.report?.providers.find((row) => row.provider === "agy"),
+        entry
+    );
+    assert.deepEqual(
+        poll.report?.providers.find((row) => row.provider === "claude"),
+        RATE_LIMITED_CLAUDE
+    );
+    assert.ok(poll.exclusion(candidate, finished));
+    assert.equal(
+        poll.report?.providers.some((row) => row.provider === "codex"),
+        false
+    );
+});
+
 test("a read with nothing deferred is the report that was read", () => {
     const poll = pollAfterRead([provider("codex")]);
     const next = report([provider("claude")], "2026-11-15T16:41:18.000Z");
