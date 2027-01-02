@@ -171,6 +171,35 @@ test("a refused second Runtime catalogue destination leaves the first revision u
     }
 });
 
+test("an oversized but valid checkout catalogue cannot revoke either installed revision", () => {
+    const { checkout, home, codexHome, cleanup } = fixture();
+    try {
+        const [previous] = installCommandCatalogue(checkout, [home, codexHome]);
+        const first = installedCommandCataloguePath(home);
+        const second = installedCommandCataloguePath(codexHome);
+        const previousBytes = readFileSync(first);
+        const inodes = [statSync(first).ino, statSync(second).ino];
+        const source = path.join(checkout, "config", "commands.json");
+        const content = readFileSync(source, "utf8");
+        // Valid JSON at the installed reader's exact byte limit is still accepted.
+        const limit = 1024 * 1024;
+        const padded = content + " ".repeat(limit - Buffer.byteLength(content));
+        writeFileSync(source, padded + " ");
+        assert.throws(() => installCommandCatalogue(checkout, [home, codexHome]), /size limit/u);
+        assert.deepEqual(readFileSync(first), previousBytes);
+        assert.deepEqual(readFileSync(second), previousBytes);
+        assert.deepEqual([statSync(first).ino, statSync(second).ino], inodes);
+        assert.equal(installedCommandCatalogueDigest(home), previous?.digest);
+        assert.equal(installedCommandCatalogueDigest(codexHome), previous?.digest);
+        writeFileSync(source, padded);
+        const [next] = installCommandCatalogue(checkout, [home, codexHome]);
+        assert.equal(installedCommandCatalogueDigest(home), next?.digest);
+        assert.equal(installedCommandCatalogueDigest(codexHome), next?.digest);
+    } finally {
+        cleanup();
+    }
+});
+
 test("an invalid checkout catalogue is never installed", () => {
     const { checkout, home, cleanup } = fixture();
     try {

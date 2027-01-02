@@ -30,6 +30,14 @@ An option's name, and the placeholder that refers to it in an argument.
 const parameterName = z.string().regex(/^[a-z][a-zA-Z0-9_]{0,31}$/u);
 export const HOSTED_COMMAND_SUBMISSION_KEY = "idempotencyKey";
 /**
+Maximum UTF-8 bytes of a catalogue that a Runtime can serve.
+*/
+export const MAX_CATALOGUE_BYTES = 1024 * 1024;
+
+export function assertCommandCatalogueSize(bytes: number): void {
+    if (bytes > MAX_CATALOGUE_BYTES) throw new CommandCatalogueError("The command catalogue exceeds its size limit.", "INVALID_CATALOGUE");
+}
+/**
 Native terminal receipt metadata: the scheduler proved no subprocess was launched.
 */
 export const COMMAND_NO_PROCESS_LAUNCH_META = "autodev/command-no-process-launch";
@@ -892,6 +900,7 @@ installed copy the backend serves and for the checkout's copy the installer
 installs.
 */
 export function parseCommandCatalogueText(text: string): CommandCatalogue {
+    assertCommandCatalogueSize(Buffer.byteLength(text));
     let parsed: unknown;
     try {
         parsed = JSON.parse(text);

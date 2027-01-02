@@ -13,12 +13,12 @@ sessions admitted under the previous revision, and activation is the moment
 those sessions are restarted anyway. A `run_script` install therefore never
 revokes itself: its activation runs after the install command has settled.
 */
-import { lstatSync, readFileSync } from "node:fs";
+import { lstatSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
 import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 
-import { parseCommandCatalogueText } from "../mcp/commands-catalogue.ts";
+import { assertCommandCatalogueSize, parseCommandCatalogueText } from "../mcp/commands-catalogue.ts";
 import { catalogueDigest, COMMAND_CATALOGUE_FILE, readInstalledCatalogue } from "../mcp/commands-main.ts";
 
 /**
@@ -32,7 +32,9 @@ export function installedCommandCataloguePath(runtimeHome: string): string {
 The checkout's catalogue, validated. An invalid catalogue is never installed.
 */
 export function readCheckoutCommandCatalogue(repositoryRoot: string): string {
-    const content = readFileSync(path.join(repositoryRoot, "config", COMMAND_CATALOGUE_FILE), "utf8");
+    const checkoutPath = path.join(repositoryRoot, "config", COMMAND_CATALOGUE_FILE);
+    assertCommandCatalogueSize(statSync(checkoutPath).size);
+    const content = readFileSync(checkoutPath, "utf8");
     parseCommandCatalogueText(content);
     return content;
 }

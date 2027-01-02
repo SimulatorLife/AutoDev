@@ -65,6 +65,7 @@ import {
     type CommandCatalogue,
     type CommandDefinition,
     isPackageRegistryRequired,
+    MAX_CATALOGUE_BYTES,
     parseCommandCatalogueText,
     type PostSettleStatus
 } from "./commands-catalogue.ts";
@@ -161,17 +162,15 @@ function installedCataloguePath(moduleDirectory: string, workspace: string): str
     return catalogue;
 }
 
+function isSameRegularFile(left: ReturnType<typeof fstatSync>, right: NonNullable<ReturnType<typeof lstatSync>>): boolean {
+    return left.isFile() && right.isFile() && left.dev === right.dev && left.ino === right.ino;
+}
+
 /**
 Read one protected revision through a descriptor, refusing symbolic links,
 shared hard links and files writable by another user. The installed parent
 directory must also be protected by the Runtime admission boundary.
 */
-const MAX_CATALOGUE_BYTES = 1024 * 1024;
-
-function isSameRegularFile(left: ReturnType<typeof fstatSync>, right: NonNullable<ReturnType<typeof lstatSync>>): boolean {
-    return left.isFile() && right.isFile() && left.dev === right.dev && left.ino === right.ino;
-}
-
 export function readInstalledCatalogue(cataloguePath: string): string {
     if (lstatSync(path.dirname(cataloguePath)).isSymbolicLink()) {
         throw new CommandsAdmissionError("The installed command catalogue directory must not be a symbolic link.");

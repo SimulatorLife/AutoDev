@@ -207,6 +207,17 @@ test("command execution spans reuse the MCP tracer without double-counting or le
     }
 });
 
+test("catalogue text enforces the installed reader's UTF-8 byte limit, not character count", () => {
+    const text = JSON.stringify({ version: 1, commands: { fixture: { ...fixture, description: "é" } } });
+    const limit = 1024 * 1024;
+    const exact = text + " ".repeat(limit - Buffer.byteLength(text));
+    assert.equal(Buffer.byteLength(exact), limit);
+    assert.equal(parseCommandCatalogueText(exact).commands.fixture?.description, "é");
+    const oversized = exact + " ";
+    assert.equal(oversized.length, limit);
+    assert.throws(() => parseCommandCatalogueText(oversized), /size limit/u);
+});
+
 test("a catalogue that declares one key twice is rejected, not silently resolved", () => {
     const text = JSON.stringify(catalogue, null, 2);
     assert.deepEqual(parseCommandCatalogueText(text), parseCommandCatalogue(catalogue));
