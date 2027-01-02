@@ -14,7 +14,13 @@ import {
 } from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
-import { nativeSessionIdentity, type NativeSessionObservation, nativeSessionRole, OBSERVED_WORKSPACE } from "../shared/native-session-observation.ts";
+import {
+    nativeSessionIdentity,
+    type NativeSessionObservation,
+    nativeSessionRole,
+    OBSERVED_LABEL,
+    OBSERVED_WORKSPACE
+} from "../shared/native-session-observation.ts";
 import { compareStrings } from "../shared/sorting.ts";
 
 /**
@@ -132,6 +138,7 @@ interface ActivityRecord {
     */
     managedSubject?: string;
     nativeTurnId?: string;
+    nativeModelConflict?: true;
     nativeTurnReceipts?: Map<string, NativeTurnReceipt>;
     requestId: string | null;
     startedAt: number;
@@ -181,6 +188,7 @@ const nativeCodexActivitySchema = z.strictObject({
     subject: z.string().refine(isCodexNativeThreadId),
     clientSurface: z.enum(CODEX_NATIVE_SESSION_CLIENTS),
     provider: z.literal("codex").nullable(),
+    model: z.string().regex(OBSERVED_LABEL).nullable().default(null),
     workspace: z.string().regex(OBSERVED_WORKSPACE).nullable(),
     state: z.enum(["active", "user_wait", "finished"]),
     startedAt: z.number().nonnegative(),
@@ -202,6 +210,7 @@ const nativeCodexEvidenceSchema = nativeCodexActivitySchema.omit({ ttlMs: true }
     state: z.enum(["active", "user_wait", "finished", "stale"]),
     observedAt: z.number().nonnegative(),
     turnId: z.string().min(1).max(512).nullable(),
+    modelConflict: z.boolean().default(false),
     receipts: z.array(nativeTurnReceiptSchema).max(MAX_NATIVE_TURN_RECEIPTS)
 });
 export const nativeCodexEvidenceListSchema = z.array(nativeCodexEvidenceSchema).max(MAX_NATIVE_SESSION_RECORDS);
@@ -843,6 +852,10 @@ export function createAgentActivityTracker({
         rec.clientSurface = observation.client;
         rec.role = role ?? rec.role;
         if (isCodexNativeSessionClient(observation.client)) {
+            if (observation.event === "prompt" || observation.turnId !== rec.nativeTurnId || observation.provider !== rec.provider) {
+                rec.model = null;
+                delete rec.nativeModelConflict;
+            }
             rec.provider = observation.provider;
             if (observation.turnId === undefined) {
                 delete rec.nativeTurnId;
@@ -855,8 +868,8 @@ export function createAgentActivityTracker({
         } else {
             if (observation.client === "chatgpt") rec.provider = CHATGPT_OBSERVED_PROVIDER;
             rec.provider = observation.provider ?? rec.provider;
+            rec.model = observation.model ?? rec.model;
         }
-        rec.model = observation.model ?? rec.model;
         const workspace = mergeNativeWorkspaceObservation(rec, {
             workspace: observation.workspace,
             ...(observation.workspaceBinding && { workspaceBindingObserved: true })
@@ -904,6 +917,39 @@ export function createAgentActivityTracker({
         transition(rec, nativeActivityState(observation), orderedAt);
         notifyObservedTurns(at);
         return snapshotRecord(rec, at);
+    }
+
+    /**
+    Record model evidence from the ingress's verified exact native rollout, never
+    the client hook, configured model, a mirrored worker record or another turn.
+    Null denotes conflicting exact evidence, not merely an absent context. A
+    conflict stays unknown until a new prompt; attribution does not renew TTL.
+    */
+    function didRecordNativeCodexTurnModel(subject: string, turnId: string, model: string | null): boolean {
+        const rec = subjects.get(subject);
+        const at = now();
+        if (
+            !rec ||
+            rec.origin !== "native_session" ||
+            !isCodexNativeSessionClient(rec.clientSurface) ||
+            rec.provider !== "codex" ||
+            rec.state !== "active" ||
+            isStale(rec, at) ||
+            rec.nativeTurnId !== turnId ||
+            rec.nativeTurnReceipts?.get(turnId)?.event !== "prompt" ||
+            rec.nativeModelConflict ||
+            (model !== null && !OBSERVED_LABEL.test(model))
+        )
+            return false;
+        if (model === null || (rec.model !== null && rec.model !== model)) {
+            rec.model = null;
+            rec.nativeModelConflict = true;
+        } else {
+            if (rec.model === model) return true;
+            rec.model = model;
+        }
+        notifyObservedTurns(at);
+        return true;
     }
 
     /**
@@ -959,6 +1005,7 @@ export function createAgentActivityTracker({
                         subject: rec.subject,
                         clientSurface: rec.clientSurface,
                         provider: rec.provider,
+                        model: rec.provider === "codex" ? rec.model : null,
                         workspace: rec.workspace,
                         state: state.data,
                         startedAt: rec.startedAt,
@@ -977,12 +1024,14 @@ export function createAgentActivityTracker({
                 subject: rec.subject,
                 clientSurface: rec.clientSurface,
                 provider: rec.provider,
+                model: rec.provider === "codex" ? rec.model : null,
                 workspace: rec.workspace,
                 state: rec.state,
                 startedAt: rec.startedAt,
                 updatedAt: rec.updatedAt,
                 observedAt: rec.nativeObservedAt,
                 turnId: rec.nativeTurnId ?? null,
+                modelConflict: rec.nativeModelConflict === true,
                 receipts: Array.from(rec.nativeTurnReceipts ?? [], ([turnId, receipt]) => ({ turnId, ...receipt }))
             });
             return evidence.success && !isReclaimableNativeRecord(rec, at) ? [evidence.data] : [];
@@ -994,7 +1043,7 @@ export function createAgentActivityTracker({
     record keeps its original times, so it expires exactly when it would have.
     */
     function restoreNativeCodexEvidence(evidence: readonly NativeCodexEvidence[], at = now()): void {
-        for (const { subject, turnId, observedAt, receipts, ...activity } of evidence) {
+        for (const { subject, turnId, observedAt, receipts, modelConflict, ...activity } of evidence) {
             if (activity.updatedAt > at || observedAt > at) continue;
             const rec = Object.assign(ensure(subject, { sessionId: subject }), activity, {
                 origin: "native_session",
@@ -1002,7 +1051,11 @@ export function createAgentActivityTracker({
                 nativeObservedAt: observedAt,
                 nativeTurnReceipts: new Map(receipts.map(({ turnId: id, ...receipt }) => [id, receipt]))
             });
-            if (turnId !== null) rec.nativeTurnId = turnId;
+            if (turnId === null) delete rec.nativeTurnId;
+            else rec.nativeTurnId = turnId;
+            if (modelConflict) rec.nativeModelConflict = true;
+            else delete rec.nativeModelConflict;
+            if (modelConflict || turnId === null || rec.provider !== "codex") rec.model = null;
             if (isReclaimableNativeRecord(rec, at)) subjects.delete(subject);
         }
     }
@@ -1023,6 +1076,7 @@ export function createAgentActivityTracker({
             rec.role = "orchestrator";
             rec.clientSurface = activity.clientSurface;
             rec.provider = activity.provider;
+            rec.model = activity.provider === "codex" ? (activity.model ?? null) : null;
             rec.workspace = activity.workspace;
             rec.state = activity.state;
             rec.startedAt = activity.startedAt;
@@ -1330,6 +1384,7 @@ export function createAgentActivityTracker({
         noteSubagentResolved,
         applyLifecycleEvent,
         observeNativeSession,
+        didRecordNativeCodexTurnModel,
         listObservedTurns,
         nativeCodexActivityProjection,
         replaceNativeCodexActivity,

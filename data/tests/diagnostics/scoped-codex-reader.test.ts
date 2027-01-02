@@ -22,7 +22,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { readNativeCodexRootEvidence, readScopedCodexTurnDiagnostics } from "../../src/diagnostics/scoped-codex-rollout.ts";
-import { readPrivateFirstLine, readPrivateTextFile } from "../../src/files/private-read.ts";
+import { readPrivateFirstLine, readPrivateTextFile, readPrivateTextWindow } from "../../src/files/private-read.ts";
 
 const THREAD = "01a2c352-ea80-7fd0-9b12-bb0a91b6f52b";
 const OTHER = "01a2c352-ea80-7fd0-9b12-bb0a91b6f52c";
@@ -85,6 +85,74 @@ test("private first-line admission reads exactly to the newline and never reads 
     });
     assert.ok(accepted.ok);
     assert.equal(accepted.content, header + "PRIVATE_BODY_MUST_NOT_BE_READ");
+});
+
+test("admitted bounded windows align complete UTF-8 records and resume without skipping a partial tail", () => {
+    using temporary = mkdtempDisposableSync(path.join(tmpdir(), "ad-private-window-"));
+    const file = path.join(temporary.path, "rollout.jsonl");
+    const header = '{"id":"own"}\n';
+    const first = '{"model":"alpha"}\n';
+    const partial = '{"message":"café';
+    writeFileSync(file, header + "x".repeat(4096) + "\n" + first + partial, { mode: 0o600 });
+    const stat = lstatSync(file, { bigint: true });
+    let bytes = 0;
+    const options = {
+        maxBytes: 128,
+        directoryPolicy: "private-owned" as const,
+        expectedIdentity: { dev: stat.dev, ino: stat.ino },
+        firstLineAdmission: { maxBytes: 32, accept: (line: string) => JSON.parse(line).id === "own" },
+        filesystem: {
+            openSync,
+            closeSync,
+            fstatSync,
+            lstatSync,
+            readSync: ((...arguments_: Parameters<typeof readSync>) => {
+                const count = Reflect.apply(readSync, undefined, arguments_);
+                bytes += count;
+                return count;
+            }) as typeof readSync
+        }
+    };
+    const tail = readPrivateTextWindow(file, options, null);
+    assert.ok(tail.ok && tail.window);
+    assert.equal(tail.content, first);
+    assert.equal(tail.window.skippedPrefix, true);
+    assert.equal(tail.window.nextOffset, Buffer.byteLength(header + "x".repeat(4096) + "\n" + first));
+    assert.equal(tail.bytes, bytes);
+    assert.ok(bytes <= options.maxBytes);
+    appendFileSync(file, ' ☕"}\n{"model":"beta"}\n');
+    const next = readPrivateTextWindow(file, options, tail.window.nextOffset);
+    assert.ok(next.ok && next.window);
+    assert.equal(next.content, partial + ' ☕"}\n{"model":"beta"}\n');
+    assert.equal(next.window.nextOffset, next.window.fileBytes);
+    const empty = readPrivateTextWindow(file, options, next.window.nextOffset);
+    assert.ok(empty.ok && empty.window);
+    assert.equal(empty.content, "");
+    truncateSync(file, Buffer.byteLength(header));
+    assert.equal(readPrivateTextWindow(file, options, next.window.nextOffset).ok, false, "truncated cursor is not reset");
+});
+
+test("admitted bounded windows explicitly discard an oversized record and retain the next complete record", () => {
+    using temporary = mkdtempDisposableSync(path.join(tmpdir(), "ad-private-window-large-"));
+    const file = path.join(temporary.path, "rollout.jsonl");
+    const header = '{"id":"own"}\n';
+    const long = "x".repeat(160) + "\n";
+    const valid = '{"model":"alpha"}\n';
+    writeFileSync(file, header + long + valid, { mode: 0o600 });
+    const options = {
+        maxBytes: 128,
+        directoryPolicy: "private-owned" as const,
+        firstLineAdmission: { maxBytes: 32, accept: (line: string) => JSON.parse(line).id === "own" }
+    };
+    const first = readPrivateTextWindow(file, options, Buffer.byteLength(header));
+    assert.ok(first.ok && first.window);
+    assert.equal(first.content, "");
+    assert.equal(first.window.skippedOversizedRecord, true);
+    const next = readPrivateTextWindow(file, options, first.window.nextOffset);
+    assert.ok(next.ok && next.window);
+    assert.equal(next.window.skippedPrefix, true);
+    assert.equal(next.content, valid);
+    assert.equal(next.window.nextOffset, next.window.fileBytes);
 });
 
 test("scoped reader uses only unique exact private rollout with source identity, physical ownership and complete framing", () => {

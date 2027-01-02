@@ -8,6 +8,7 @@ are retained. Never emits prompts, tool names, call IDs, arguments, or outputs,
 and never fabricates turns when `session_meta` or canonical identity is absent.
 */
 import {
+    type ExactCodexTurnModel,
     isRecord,
     MAX_NATIVE_TRANSCRIPT_MODELS_PER_TURN,
     MAX_NATIVE_TRANSCRIPT_ROWS,
@@ -157,6 +158,28 @@ function normalizeProviderId(value: unknown): string | null {
     if (typeof value !== "string") return null;
     const normalized = value.trim().toLowerCase();
     return NATIVE_TRANSCRIPT_PROVIDER_ID_PATTERN.test(normalized) ? normalized : null;
+}
+
+/**
+Observe only a context explicitly naming the exact current turn. Never infer from neighboring history.
+*/
+export function projectExactCodexTurnModel(rows: Iterable<unknown>, turnId: string): ExactCodexTurnModel {
+    let model: string | null = null;
+    for (const row of rows) {
+        if (!isRecord(row)) return { kind: "conflict" };
+        if (row.type !== "turn_context" || !isRecord(row.payload) || row.payload.turn_id !== turnId) continue;
+        const candidate = normalizeModelId(row.payload.model);
+        const explicitProvider = row.payload.model_provider ?? row.payload.provider;
+        if (
+            candidate === null ||
+            normalizeNativeTranscriptTimestamp(row.timestamp) === null ||
+            (explicitProvider !== undefined && normalizeProviderId(explicitProvider) !== "openai") ||
+            (model !== null && model !== candidate)
+        )
+            return { kind: "conflict" };
+        model = candidate;
+    }
+    return model === null ? { kind: "none" } : { kind: "model", model };
 }
 
 function parseExplicitOrigin(value: unknown): NativeTurnOrigin | null {

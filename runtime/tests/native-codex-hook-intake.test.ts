@@ -16,9 +16,10 @@ import path from "node:path";
 import test from "node:test";
 
 import { agentActivity, createAgentActivityTracker } from "../src/agents/agent-activity.ts";
-import { createNativeTurnHeartbeat } from "../src/agents/native-turn-heartbeat.ts";
+import { createNativeTurnHeartbeat, followedNativeTurnsSchema } from "../src/agents/native-turn-heartbeat.ts";
 import { nativeCodexHookObservation } from "../src/hooks/native-session.ts";
 import { RouterEventRecorder, setDefaultRouterEventRecorder } from "../src/router/events.ts";
+import { createNativeCodexHeartbeat } from "../src/router/native-codex-observation.ts";
 import { didHandleObservationRoute } from "../src/router/observation-routes.ts";
 import { UsageTracker } from "../src/router/usage.ts";
 import { CODEX_HOST_ARGUMENT } from "../src/shared/codex-host-argument.ts";
@@ -169,6 +170,68 @@ test("exact terminal receipts dominate reordered prompts and allow another turn 
     assert.equal(receipt("prompt", "four", 1000), null);
 });
 
+test("trusted exact-turn model evidence survives ingress and worker handoff but never crosses turn boundaries", () => {
+    let now = 1000;
+    const tracker = createAgentActivityTracker({ now: () => now, ttlMs: 300 });
+    const observe = (owner: typeof tracker, event: "prompt" | "stop", id: string, provider: "codex" | null = "codex") =>
+        owner.observeNativeSession(
+            nativeSessionObservationSchema.parse({
+                client: "codex_desktop",
+                sessionId,
+                event,
+                turnId: id,
+                observedAt: now,
+                provider,
+                model: null,
+                workspace: null
+            })
+        );
+    assert.ok(observe(tracker, "prompt", "first"));
+    const before = tracker.getRecord(sessionId)!;
+    now++;
+    assert.equal(tracker.didRecordNativeCodexTurnModel(sessionId, "old-turn", "wrong"), false);
+    assert.equal(tracker.didRecordNativeCodexTurnModel(sessionId, "first", "bad model"), false);
+    assert.equal(tracker.didRecordNativeCodexTurnModel(sessionId, "first", "gpt-6-luna"), true);
+    assert.equal(tracker.getRecord(sessionId)?.model, "gpt-6-luna");
+    assert.equal(tracker.getRecord(sessionId)?.updatedAt, before.updatedAt, "model attribution does not renew liveness");
+
+    const mirror = createAgentActivityTracker({ now: () => now, ttlMs: 300 });
+    mirror.replaceNativeCodexActivity(tracker.nativeCodexActivityProjection());
+    assert.equal(mirror.getRecord(sessionId)?.model, "gpt-6-luna");
+    assert.equal(new UsageTracker({ activityTracker: mirror }).projectLiveAgents(now).byModel["codex/gpt-6-luna"], 1);
+    assert.equal(mirror.didRecordNativeCodexTurnModel(sessionId, "first", "foreign"), false, "worker mirror has no exact turn authority");
+
+    const successor = createAgentActivityTracker({ now: () => now, ttlMs: 300 });
+    successor.restoreNativeCodexEvidence(tracker.nativeCodexEvidence());
+    assert.equal(successor.getRecord(sessionId)?.model, "gpt-6-luna");
+    assert.equal(successor.didRecordNativeCodexTurnModel(sessionId, "first", "gpt-6-luna"), true);
+    assert.equal(successor.didRecordNativeCodexTurnModel(sessionId, "first", "gpt-6-sol"), true);
+    assert.equal(successor.getRecord(sessionId)?.model, null, "conflicting exact evidence cannot choose a model");
+    assert.equal(successor.didRecordNativeCodexTurnModel(sessionId, "first", "gpt-6-luna"), false, "conflict stays latched for this turn");
+
+    const next = createAgentActivityTracker({ now: () => now, ttlMs: 300 });
+    next.restoreNativeCodexEvidence(successor.nativeCodexEvidence());
+    assert.equal(next.didRecordNativeCodexTurnModel(sessionId, "first", "gpt-6-sol"), false, "conflict survives authority replacement");
+    now++;
+    assert.ok(observe(next, "prompt", "second"));
+    assert.equal(next.getRecord(sessionId)?.model, null);
+    assert.equal(next.didRecordNativeCodexTurnModel(sessionId, "first", "gpt-6-sol"), false);
+    assert.equal(next.didRecordNativeCodexTurnModel(sessionId, "second", "gpt-6-sol"), true);
+    now++;
+    assert.ok(observe(next, "stop", "second"));
+    assert.equal(next.didRecordNativeCodexTurnModel(sessionId, "second", "gpt-6-luna"), false, "no late attribution after Stop");
+    now++;
+    assert.ok(observe(next, "prompt", "third", null));
+    assert.equal(next.getRecord(sessionId)?.model, null, "a new unattributed provider cannot inherit a model");
+    assert.equal(next.didRecordNativeCodexTurnModel(sessionId, "third", "gpt-6-luna"), false);
+    now++;
+    assert.ok(observe(next, "prompt", "fourth"));
+    assert.equal(next.didRecordNativeCodexTurnModel(sessionId, "fourth", "gpt-6-luna"), true);
+    now += 301;
+    assert.equal(next.didRecordNativeCodexTurnModel(sessionId, "fourth", "gpt-6-sol"), false, "stale evidence cannot revive the turn");
+    assert.equal(next.getState(sessionId), "stale");
+});
+
 test("a mirrored canonical activity snapshot cannot republish exact native capacity", () => {
     const tracker = createAgentActivityTracker({ now: () => 1000, ttlMs: 300 });
     const projection = [
@@ -176,6 +239,7 @@ test("a mirrored canonical activity snapshot cannot republish exact native capac
             subject: sessionId,
             clientSurface: "codex_desktop" as const,
             provider: "codex" as const,
+            model: null,
             workspace: null,
             state: "active" as const,
             startedAt: 900,
@@ -301,6 +365,79 @@ test("a turn longer than the activity TTL stays live only while its own rollout 
     }
 });
 
+test("late exact rollout context is observed from a persisted bounded cursor, never a prior turn", () => {
+    using fixture = mkdtempDisposableSync(path.join(tmpdir(), "autodev-native-model-cursor-"));
+    const nativeRoot = realpathSync(fixture.path);
+    const sessions = path.join(nativeRoot, "sessions");
+    mkdirSync(sessions, { mode: 0o700 });
+    const file = path.join(sessions, "rollout-fixture-" + sessionId + ".jsonl");
+    const row = (type: string, fields: Record<string, unknown>) => JSON.stringify({ type, payload: fields, timestamp: "2026-12-30T00:00:00Z" });
+    const header = row("session_meta", {
+        id: sessionId,
+        originator: "Codex Desktop",
+        model_provider: "openai",
+        account_scoped: true,
+        creator_account_id: "fixture-account"
+    });
+    const context = (id: string, model: string) => row("turn_context", { turn_id: id, model, ignored: "private-content" });
+    writeFileSync(file, header + "\n" + context("old", "old-model") + "\n", { mode: 0o600 });
+    let now = 1000;
+    const tracker = createAgentActivityTracker({ now: () => now, ttlMs: 300 });
+    const options = { intervalMs: 60_000, now: () => now, currentAccount: () => "fixture-account" };
+    const heartbeat = createNativeCodexHeartbeat(tracker, options);
+    const identity = lstatSync(file, { bigint: true });
+    const physical = { dev: String(identity.dev), ino: String(identity.ino) };
+    const append = (text: string) => {
+        appendFileSync(file, text);
+        now += 10;
+        utimesSync(file, now / 1000, now / 1000);
+    };
+    utimesSync(file, now / 1000, now / 1000);
+    tracker.observeNativeSession(
+        nativeSessionObservationSchema.parse({
+            client: "codex_desktop",
+            sessionId,
+            event: "prompt",
+            observedAt: now,
+            turnId,
+            provider: "codex",
+            model: null,
+            workspace: null
+        })
+    );
+    try {
+        heartbeat.follow(sessionId, file, physical, { nativeRoot, turnId, afterByte: null });
+        assert.equal(tracker.getRecord(sessionId)?.model, null);
+        append(context(turnId, "gpt-6-luna"));
+        heartbeat.beat();
+        assert.equal(tracker.getRecord(sessionId)?.model, null, "unterminated context is not evidence");
+        append("\n");
+        heartbeat.beat();
+        assert.equal(tracker.getRecord(sessionId)?.model, "gpt-6-luna");
+        const persisted = followedNativeTurnsSchema.parse(structuredClone(heartbeat.followed()));
+        assert.equal(persisted[0]?.modelCursor?.afterByte, Number(lstatSync(file).size));
+        assert.doesNotMatch(JSON.stringify(persisted), /fixture-account|private-content/u);
+        const next = createAgentActivityTracker({ now: () => now, ttlMs: 300 });
+        next.restoreNativeCodexEvidence(tracker.nativeCodexEvidence());
+        const successor = createNativeCodexHeartbeat(next, options);
+        try {
+            heartbeat.close();
+            successor.resume(persisted);
+            append(context("old", "different-old-model") + "\n");
+            successor.beat();
+            assert.equal(next.getRecord(sessionId)?.model, "gpt-6-luna");
+            append(context(turnId, "gpt-6-sol") + "\n");
+            successor.beat();
+            assert.equal(next.getRecord(sessionId)?.model, null, "conflicting context after handoff is not attributed");
+            successor.release(sessionId);
+        } finally {
+            successor.close();
+        }
+    } finally {
+        heartbeat.close();
+    }
+});
+
 test("authenticated HTTP intake derives Codex surface and account from the private root, never caller fields", async () => {
     using fixture = mkdtempDisposableSync(path.join(tmpdir(), "autodev-native-codex-hook-"));
     const root = realpathSync(fixture.path);
@@ -330,6 +467,10 @@ test("authenticated HTTP intake derives Codex surface and account from the priva
             { mode: 0o600 }
         );
     writeHeader("fixture-account");
+    appendFileSync(
+        file,
+        JSON.stringify({ type: "turn_context", timestamp: "2026-12-30T00:00:01Z", payload: { turn_id: turnId, model: "gpt-6-luna" } }) + "\n"
+    );
     const auth = path.join(root, "auth.json");
     writeFileSync(auth, JSON.stringify({ tokens: { access_token: "test-only", account_id: "fixture-account" } }), { mode: 0o600 });
     const previousHome = process.env.CODEX_HOME;
@@ -390,6 +531,7 @@ test("authenticated HTTP intake derives Codex surface and account from the priva
         assert.equal(await submit(receipt), 200);
         assert.equal(agentActivity.getRecord(sessionId)?.clientSurface, "codex_desktop");
         assert.equal(agentActivity.getRecord(sessionId)?.provider, "codex");
+        assert.equal(agentActivity.getRecord(sessionId)?.model, "gpt-6-luna");
         assert.equal(agentActivity.getRecord(sessionId)?.role, "orchestrator");
         assert.equal(agentActivity.getState(sessionId), "active");
         assert.equal(await submit(receipt), 409);

@@ -8,6 +8,12 @@ import { sessionInvestigationSchema } from "./investigation.ts";
 
 export const CLAUDE_TRANSCRIPT_VERSION_PATTERN = /^\d{1,4}\.\d{1,4}\.\d{1,5}$/u;
 export const NATIVE_TRANSCRIPT_MODEL_ID_PATTERN = /^[A-Za-z0-9_.:/-]{1,128}$/u;
+export type ExactCodexTurnModel = { readonly kind: "none" | "conflict" } | { readonly kind: "model"; readonly model: string };
+export interface NativeCodexTurnModelWindow {
+    readonly nextOffset: number;
+    readonly evidence: ExactCodexTurnModel;
+}
+
 export const NATIVE_TRANSCRIPT_PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/u;
 export const MAX_NATIVE_TRANSCRIPT_VERSIONS = 64;
 export const MAX_NATIVE_TRANSCRIPT_ROWS = 65_536;

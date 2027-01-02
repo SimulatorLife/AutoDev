@@ -6,7 +6,7 @@ Local enrollment credentials authorize observations only, never execution.
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { CHATGPT_OBSERVED_PROVIDER, isCodexNativeSessionClient } from "@simulatorlife/autodev-core";
-import { agentActivity, nativeTurnHeartbeat } from "@simulatorlife/autodev-runtime/agents";
+import { agentActivity } from "@simulatorlife/autodev-runtime/agents";
 import { isLoopbackAddress } from "@simulatorlife/autodev-runtime/router/auth";
 import { recordRouterEvent } from "@simulatorlife/autodev-runtime/router/events";
 import type { LiveFeedRecorder } from "@simulatorlife/autodev-runtime/router/live-feed";
@@ -34,7 +34,7 @@ import {
     skillReadObservationSchema
 } from "../shared/skill-read-observation.ts";
 import { workspaceTelemetryKey } from "../telemetry/otel-resource-context.ts";
-import { type NativeCodexObservationResult, observeNativeCodexRoot } from "./native-codex-observation.ts";
+import { nativeCodexHeartbeat, type NativeCodexObservationResult, observeNativeCodexRoot } from "./native-codex-observation.ts";
 import { errorBody, sendJson } from "./proxy.ts";
 import { didRecordSkillReadTelemetry } from "./telemetry.ts";
 
@@ -190,7 +190,7 @@ async function handleNativeSessionObservation(
         const result = codexHook.success
             ? dependencies.observeCodexRoot
                 ? await dependencies.observeCodexRoot(codexHook.data)
-                : observeNativeCodexRoot(codexHook.data, dependencies.codexHome, { tracker: agentActivity, heartbeat: nativeTurnHeartbeat })
+                : observeNativeCodexRoot(codexHook.data, dependencies.codexHome, { tracker: agentActivity, heartbeat: nativeCodexHeartbeat })
             : observeOtherNativeSession(raw, dependencies.codexHome);
         if (result.outcome === "invalid") throw new Error("Unverified native session observation");
         if (result.outcome === "rejected" || result.outcome === "binding_changed") {

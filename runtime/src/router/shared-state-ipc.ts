@@ -19,7 +19,6 @@ import {
 import {
     AGENT_ACTIVITY_TTL_MS,
     createAgentActivityTracker,
-    createNativeTurnHeartbeat,
     followedNativeTurnsSchema,
     type NativeCodexActivityProjection,
     nativeCodexActivityProjectionSchema,
@@ -58,7 +57,7 @@ import {
 } from "./cooldown/shared-delta.ts";
 import type { IngressAdmission } from "./ingress-maintenance.ts";
 import type { ManagedTransportReadiness } from "./managed-transport-readiness.ts";
-import { observeNativeCodexRoot } from "./native-codex-observation.ts";
+import { createNativeCodexHeartbeat, observeNativeCodexRoot } from "./native-codex-observation.ts";
 import { mergeQuotaPollPersistence, QuotaPoll } from "./quota-poll.ts";
 import { type DiscoveredProviderModel, loadRoutingConfig, NO_EXCLUDED_CANDIDATES, type RoutingConfig, RoutingPolicy } from "./routing.ts";
 import { SpecializedTurnRecovery, specializedTurnRecoveryDirectory } from "./specialized-turn-recovery.ts";
@@ -339,9 +338,7 @@ export class SharedRouterStateServer {
     // Native Codex turn boundaries and rollout heartbeats belong to the stable
     // ingress, not a serving worker. A successor mirrors their activity.
     private readonly nativeCodexActivity = createAgentActivityTracker();
-    private readonly nativeCodexHeartbeat = createNativeTurnHeartbeat(this.nativeCodexActivity, {
-        intervalMs: Math.max(1, Math.floor(AGENT_ACTIVITY_TTL_MS / 3))
-    });
+    private readonly nativeCodexHeartbeat = createNativeCodexHeartbeat(this.nativeCodexActivity);
     private readonly managedTurns = new ManagedTurnReservations(() => this.observeNativeCapacity());
     // Observing each owner process is too slow for every host event, so the
     // verdict is refreshed with the periodic reconciliation.

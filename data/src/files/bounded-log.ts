@@ -393,7 +393,7 @@ function isOffsetMidLine(descriptor: number, offset: number, filesystem: Bounded
     return read !== 1 || probe[0] !== NEWLINE_BYTE;
 }
 
-function readDescriptorRange(
+export function readDescriptorRange(
     descriptor: number,
     startOffset: number,
     length: number,

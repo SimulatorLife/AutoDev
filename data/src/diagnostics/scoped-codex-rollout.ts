@@ -12,17 +12,19 @@ import {
     isCodexNativeThreadId,
     isRecord,
     MAX_NATIVE_TRANSCRIPT_ROWS,
+    type NativeCodexTurnModelWindow,
     normalizeNativeTranscriptTimestamp,
     type ScopedCodexTurnDiagnostics
 } from "@simulatorlife/autodev-core";
 
 import { isPathWithin, resolveExistingPhysicalDirectory } from "../files/path-containment.ts";
-import { isPrivateOwnedDirectory, readPrivateFirstLine, readPrivateTextFile } from "../files/private-read.ts";
-import { hasMatchingScopedCodexRolloutHeader, summarizeScopedCodexRolloutTurn } from "./codex-native-rollout.ts";
+import { isPrivateOwnedDirectory, readPrivateFirstLine, readPrivateTextFile, readPrivateTextWindow } from "../files/private-read.ts";
+import { hasMatchingScopedCodexRolloutHeader, projectExactCodexTurnModel, summarizeScopedCodexRolloutTurn } from "./codex-native-rollout.ts";
 import { rolloutRoots } from "./rollout-discovery.ts";
 
 const MAX_SCOPED_ROLLOUT_BYTES = 8 * 1024 * 1024;
 const MAX_SCOPED_HEADER_BYTES = 64 * 1024;
+const MAX_NATIVE_MODEL_WINDOW_BYTES = 512 * 1024;
 const MAX_SCOPED_DIRECTORIES = 4096;
 const MAX_SCOPED_ENTRIES = MAX_NATIVE_TRANSCRIPT_ROWS;
 const MAX_SCOPED_DEPTH = 8;
@@ -242,6 +244,59 @@ function projectNativeCodexRootHeader(raw: unknown, source: NativeCodexRootSourc
     }
 }
 
+function isExactNativeCodexRootPath(source: NativeCodexRootSource): boolean {
+    const file = source.rolloutPath;
+    return (
+        process.platform !== "win32" &&
+        path.isAbsolute(file) &&
+        path.resolve(file) === file &&
+        isCodexNativeThreadId(source.nativeThreadId) &&
+        path.basename(file).startsWith("rollout-") &&
+        path.basename(file).endsWith("-" + source.nativeThreadId + ".jsonl") &&
+        rolloutRoots(source.nativeRoot).some((root) => root !== file && isPathWithin(root, file)) &&
+        resolveExistingPhysicalDirectory(source.nativeRoot, { rejectLeafSymlink: true }) === source.nativeRoot &&
+        isPrivateOwnedDirectory(source.nativeRoot) &&
+        realpathSync(file) === file
+    );
+}
+
+/**
+Project only a verified exact turn's model evidence from one bounded cursor
+window. Never return the raw rollout, body content or account fields to Runtime.
+*/
+export function readNativeCodexTurnModelWindow(
+    source: NativeCodexRootSource,
+    identity: NativeCodexRootEvidence["fileIdentity"],
+    turnId: string,
+    afterByte: number | null
+): NativeCodexTurnModelWindow | null {
+    try {
+        if (!turnId || turnId.length > 512 || !source.expectedAccountId || !isExactNativeCodexRootPath(source)) return null;
+        const read = readPrivateTextWindow(
+            source.rolloutPath,
+            {
+                maxBytes: MAX_NATIVE_MODEL_WINDOW_BYTES,
+                directoryPolicy: "private-ancestor",
+                privateAncestor: source.nativeRoot,
+                expectedIdentity: { dev: BigInt(identity.dev), ino: BigInt(identity.ino) },
+                firstLineAdmission: {
+                    maxBytes: MAX_SCOPED_HEADER_BYTES,
+                    accept: (line) => projectNativeCodexRootHeader(JSON.parse(line) as unknown, source)?.provider === "codex"
+                }
+            },
+            afterByte
+        );
+        if (!read.ok || !read.window) return null;
+        const evidence =
+            read.window.skippedOversizedRecord || (afterByte !== null && read.window.skippedPrefix)
+                ? ({ kind: "conflict" } as const)
+                : projectExactCodexTurnModel(scopedRolloutRows(read.content), turnId);
+        return { nextOffset: read.window.nextOffset, evidence };
+    } catch {
+        return null;
+    }
+}
+
 /**
 Observe only the exact native root rollout named by an authenticated local hook.
 Unlike scoped task diagnostics, this needs no transcript body or global scan.
@@ -250,19 +305,7 @@ Do not persist a raw account identifier, path, model inference or header content
 export function readNativeCodexRootEvidence(source: NativeCodexRootSource): NativeCodexRootEvidence | null {
     try {
         const file = source.rolloutPath;
-        if (
-            process.platform === "win32" ||
-            !path.isAbsolute(file) ||
-            path.resolve(file) !== file ||
-            !isCodexNativeThreadId(source.nativeThreadId) ||
-            !path.basename(file).startsWith("rollout-") ||
-            !path.basename(file).endsWith("-" + source.nativeThreadId + ".jsonl") ||
-            rolloutRoots(source.nativeRoot).every((root) => root === file || !isPathWithin(root, file)) ||
-            resolveExistingPhysicalDirectory(source.nativeRoot, { rejectLeafSymlink: true }) !== source.nativeRoot ||
-            !isPrivateOwnedDirectory(source.nativeRoot) ||
-            realpathSync(file) !== file
-        )
-            return null;
+        if (!isExactNativeCodexRootPath(source)) return null;
         const before = lstatSync(file, { bigint: true });
         if (!before.isFile()) return null;
         const projection: { evidence: NativeCodexRootHeader | null } = { evidence: null };

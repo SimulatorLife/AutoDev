@@ -3,6 +3,8 @@ import path from "node:path";
 
 import { hasModeBits } from "@simulatorlife/autodev-core";
 
+import { readDescriptorRange } from "./bounded-log.ts";
+
 const READ_CHUNK_BYTES = 64 * 1024;
 const PRIVATE_DISALLOWED_MODE_BITS = 0o077;
 /**
@@ -72,6 +74,17 @@ export type PrivateFileReadFailure =
           readonly cause?: unknown;
       };
 
+/**
+A complete-line window of the admitted source; the cursor never jumps backward.
+*/
+export interface PrivateTextWindow {
+    readonly startOffset: number;
+    readonly nextOffset: number;
+    readonly fileBytes: number;
+    readonly skippedPrefix: boolean;
+    readonly skippedOversizedRecord: boolean;
+}
+
 export type PrivateTextReadResult =
     | PrivateFileReadFailure
     | {
@@ -80,6 +93,7 @@ export type PrivateTextReadResult =
           readonly file: string;
           readonly content: string;
           readonly bytes: number;
+          readonly window?: PrivateTextWindow;
       };
 
 export type PrivateJsonReadResult =
@@ -524,7 +538,7 @@ the actual descriptor read and verifying the inode did not change mid-read.
 A file its owner atomically replaced meanwhile is opened and checked again.
 */
 export function readPrivateTextFile(file: string, options: PrivateFileReadOptions): PrivateTextReadResult {
-    return readPrivateText(file, options, false);
+    return readPrivateText(file, options, { kind: "whole" });
 }
 
 /**
@@ -536,7 +550,71 @@ export function readPrivateFirstLine(
     file: string,
     options: PrivateFileReadOptions & { readonly firstLineAdmission: NonNullable<PrivateFileReadOptions["firstLineAdmission"]> }
 ): PrivateTextReadResult {
-    return readPrivateText(file, options, true);
+    return readPrivateText(file, options, { kind: "header" });
+}
+
+type PrivateReadMode = { readonly kind: "whole" | "header" } | { readonly kind: "window"; readonly afterByte: number | null };
+
+/**
+Read a bounded complete-line window only after verifying the same descriptor's
+header and source identity. A null cursor begins at the bounded tail; a known
+cursor progresses forward without silently jumping over unread complete rows.
+The byte budget includes header admission and the preceding-byte alignment probe.
+*/
+export function readPrivateTextWindow(
+    file: string,
+    options: PrivateFileReadOptions & { readonly firstLineAdmission: NonNullable<PrivateFileReadOptions["firstLineAdmission"]> },
+    afterByte: number | null
+): PrivateTextReadResult {
+    if (afterByte !== null && (!Number.isSafeInteger(afterByte) || afterByte < 0)) throw new RangeError("Invalid private window cursor.");
+    if (options.firstLineAdmission.maxBytes >= options.maxBytes - 1) throw new RangeError("Private window requires room beyond header admission.");
+    return readPrivateText(file, options, { kind: "window", afterByte });
+}
+
+type DescriptorRead =
+    PrivateFileReadFailure | { readonly ok: true; readonly buffer: Buffer; readonly totalBytes: number; readonly window?: PrivateTextWindow };
+
+function readAdmittedWindow(
+    file: string,
+    descriptor: number,
+    before: BigIntStats,
+    prefix: Buffer,
+    maxBytes: number,
+    afterByte: number | null,
+    filesystem: PrivateFileReadFilesystem
+): DescriptorRead {
+    const size = Number(before.size);
+    // Never reset a cursor after truncation or unsafely large file coordinates.
+    if (!Number.isSafeInteger(size) || (afterByte !== null && afterByte > size)) {
+        return { ok: false, status: "unsafe", reason: "changed_during_read", file, detail: "Private window source no longer contains its cursor." };
+    }
+    const budget = maxBytes - prefix.length - 1;
+    const start = Math.max(prefix.length, afterByte === null ? size - budget : afterByte);
+    const previous = readDescriptorRange(descriptor, start - 1, 1, filesystem);
+    const range = readDescriptorRange(descriptor, start, Math.min(budget, size - start), filesystem);
+    if (previous.bytesRead !== 1 || range.bytesRead !== Math.min(budget, size - start)) {
+        return { ok: false, status: "unsafe", reason: "changed_during_read", file, detail: "Private window source changed while reading." };
+    }
+    const hasSkippedPrefix = previous.slice[0] !== 10;
+    const firstNewline = range.slice.indexOf(10);
+    const begin = hasSkippedPrefix ? (firstNewline === -1 ? range.bytesRead : firstNewline + 1) : 0;
+    const end = Math.max(begin, range.slice.lastIndexOf(10) + 1);
+    // A record larger than the entire window cannot be held forever; discard
+    // it explicitly, and the next cursor will align through its remainder.
+    const hasSkippedOversizedRecord = begin === 0 && end === 0 && range.bytesRead === budget;
+    const nextOffset = start + (hasSkippedOversizedRecord ? range.bytesRead : end);
+    return {
+        ok: true,
+        buffer: range.slice.subarray(begin, end),
+        totalBytes: prefix.length + previous.bytesRead + range.bytesRead,
+        window: {
+            startOffset: start,
+            nextOffset,
+            fileBytes: size,
+            skippedPrefix: hasSkippedPrefix,
+            skippedOversizedRecord: hasSkippedOversizedRecord
+        }
+    };
 }
 
 function readAdmittedDescriptor(
@@ -545,9 +623,13 @@ function readAdmittedDescriptor(
     before: BigIntStats,
     filesystem: PrivateFileReadFilesystem,
     firstLineAdmission: PrivateFileReadOptions["firstLineAdmission"],
-    isFirstLineOnly: boolean,
+    mode: PrivateReadMode,
+    maxBytes: number,
     verifySource: (stat: BigIntStats) => PrivateFileReadFailure | null
-): PrivateFileReadFailure | { readonly ok: true; readonly buffer: Buffer; readonly totalBytes: number } {
+): DescriptorRead {
+    if (!firstLineAdmission && mode.kind !== "whole") {
+        return { ok: false, status: "unsafe", reason: "identity_mismatch", file, detail: "First-line admission is required." };
+    }
     const initialSourceFailure = verifySource(before);
     if (initialSourceFailure) return initialSourceFailure;
     const expectedSize = Number(before.size);
@@ -560,22 +642,23 @@ function readAdmittedDescriptor(
         const sourceFailure = verifySource(admittedStat);
         if (sourceFailure) return sourceFailure;
     }
-    if (isFirstLineOnly) return { ok: true, buffer: prefix!, totalBytes: prefix!.length };
+    if (mode.kind === "header") return { ok: true, buffer: prefix!, totalBytes: prefix!.length };
+    if (mode.kind === "window") return readAdmittedWindow(file, descriptor, before, prefix!, maxBytes, mode.afterByte, filesystem);
     const tail = readBoundedDescriptor(descriptor, expectedSize - (prefix?.length ?? 0), filesystem);
     const totalBytes = (prefix?.length ?? 0) + tail.totalBytes;
     const buffer = prefix ? Buffer.concat([prefix, tail.buffer], totalBytes) : tail.buffer;
     return { ok: true, buffer, totalBytes };
 }
 
-function readPrivateText(file: string, options: PrivateFileReadOptions, isFirstLineOnly: boolean): PrivateTextReadResult {
-    let result = readPrivateTextOnce(file, options, isFirstLineOnly);
+function readPrivateText(file: string, options: PrivateFileReadOptions, mode: PrivateReadMode): PrivateTextReadResult {
+    let result = readPrivateTextOnce(file, options, mode);
     for (let read = 1; read < MAX_REPLACED_READS && result.status === "unsafe" && result.reason === "replaced"; read += 1) {
-        result = readPrivateTextOnce(file, options, isFirstLineOnly);
+        result = readPrivateTextOnce(file, options, mode);
     }
     return result;
 }
 
-function readPrivateTextOnce(file: string, options: PrivateFileReadOptions, isFirstLineOnly: boolean): PrivateTextReadResult {
+function readPrivateTextOnce(file: string, options: PrivateFileReadOptions, mode: PrivateReadMode): PrivateTextReadResult {
     const {
         maxBytes,
         directoryPolicy,
@@ -587,9 +670,7 @@ function readPrivateTextOnce(file: string, options: PrivateFileReadOptions, isFi
         filesystem = DEFAULT_FILESYSTEM
     } = options;
     assertPrivateReadBudget(maxBytes, firstLineAdmission);
-    if (isFirstLineOnly && !firstLineAdmission) {
-        return { ok: false, status: "unsafe", reason: "identity_mismatch", file, detail: "First-line admission is required." };
-    }
+    const isWholeFile = mode.kind === "whole";
 
     const hasPrivateAncestorPolicy = directoryPolicy === "private-ancestor";
     if (hasPrivateAncestorPolicy && (!privateAncestor || !expectedIdentity || !firstLineAdmission)) {
@@ -622,7 +703,7 @@ function readPrivateTextOnce(file: string, options: PrivateFileReadOptions, isFi
         const beforeFailure = validateOpenedFileStat(
             file,
             before,
-            isFirstLineOnly ? null : maxBytes,
+            isWholeFile ? maxBytes : null,
             ownerPolicy,
             platform,
             expectedIdentity,
@@ -630,13 +711,13 @@ function readPrivateTextOnce(file: string, options: PrivateFileReadOptions, isFi
         );
         if (beforeFailure) return beforeFailure;
 
-        const verifySource = (stat: BigIntStats) => verifyNamedSnapshot(file, stat, isFirstLineOnly ? null : maxBytes, filesystem, verifyDirectory);
-        const read = readAdmittedDescriptor(file, opened.descriptor, before, filesystem, firstLineAdmission, isFirstLineOnly, verifySource);
+        const verifySource = (stat: BigIntStats) => verifyNamedSnapshot(file, stat, isWholeFile ? maxBytes : null, filesystem, verifyDirectory);
+        const read = readAdmittedDescriptor(file, opened.descriptor, before, filesystem, firstLineAdmission, mode, maxBytes, verifySource);
         if (!read.ok) return read;
         const { buffer, totalBytes } = read;
         const after = filesystem.fstatSync(opened.descriptor, { bigint: true });
 
-        if (totalBytes > maxBytes || (!isFirstLineOnly && after.size > BigInt(maxBytes))) {
+        if (totalBytes > maxBytes || (isWholeFile && after.size > BigInt(maxBytes))) {
             return {
                 ok: false,
                 status: "too_large",
@@ -649,7 +730,7 @@ function readPrivateTextOnce(file: string, options: PrivateFileReadOptions, isFi
 
         if (after.nlink === 0n) return replacedFile(file);
         if (
-            (!isFirstLineOnly && BigInt(totalBytes) !== before.size) ||
+            (isWholeFile && BigInt(totalBytes) !== before.size) ||
             !hasUnchangedFileSnapshot(before, after) ||
             !after.isFile() ||
             after.nlink !== 1n ||
@@ -682,7 +763,7 @@ function readPrivateTextOnce(file: string, options: PrivateFileReadOptions, isFi
             };
         }
 
-        return { ok: true, status: "ok", file, content, bytes: totalBytes };
+        return { ok: true, status: "ok", file, content, bytes: totalBytes, ...(read.window && { window: read.window }) };
     } catch (error) {
         return {
             ok: false,

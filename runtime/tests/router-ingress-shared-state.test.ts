@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { closeSync, existsSync } from "node:fs";
-import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
+import { appendFile, chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { connect as connectUnixSocket, createServer as createUnixServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -1865,7 +1865,9 @@ test("native Codex lifecycle and occupancy survive worker replacement without ol
             timestamp: new Date().toISOString(),
             payload: { id: sessionId, originator: "Codex Desktop", model_provider: "openai", account_scoped: true, creator_account_id: account }
         }) + "\n";
-    await writeFile(rolloutPath, header("fixture-account"), { mode: 0o600 });
+    const context = (turnId: string, model: string) =>
+        JSON.stringify({ type: "turn_context", timestamp: new Date().toISOString(), payload: { turn_id: turnId, model } }) + "\n";
+    await writeFile(rolloutPath, header("fixture-account") + context("one", "gpt-6-luna"), { mode: 0o600 });
     const at = Date.now();
     t.mock.timers.enable({ apis: ["Date"], now: at });
     const retired = new Set<string>();
@@ -1908,6 +1910,7 @@ test("native Codex lifecycle and occupancy survive worker replacement without ol
         // The next worker can read and stop the same authority-owned turn,
         // even if quota-account attribution is no longer established.
         assert.equal(mirror.getState(sessionId), "active");
+        assert.equal(mirror.getRecord(sessionId)?.model, "gpt-6-luna");
         assert.deepEqual(await reserve("same-subject", b, sessionId), { reason: null }, "one physical subject counts once");
         assert.deepEqual(await turns.release(b, "same-subject"), { ok: true });
         await writeFile(rolloutPath, header("other-account"), { mode: 0o600 });
@@ -1915,6 +1918,7 @@ test("native Codex lifecycle and occupancy survive worker replacement without ol
         assert.equal(stopped.outcome, "accepted");
         assert.equal(stopped.observed.provider, null);
         assert.equal(mirror.getState(sessionId), "user_wait");
+        assert.equal(mirror.getRecord(sessionId)?.model, null);
         assert.deepEqual(await reserve("after-stop"), { reason: null });
         assert.deepEqual(await turns.release(b, "after-stop"), { ok: true });
         // Distinct exact IDs can start on the same host millisecond, but the
@@ -1929,6 +1933,8 @@ test("native Codex lifecycle and occupancy survive worker replacement without ol
         b.close();
         await c.connectAndSync();
         assert.equal(c.currentSnapshot?.nativeCodexActivity[0]?.state, "active");
+        assert.equal(c.currentSnapshot?.nativeCodexActivity[0]?.model, null);
+        await appendFile(rolloutPath, context("two", "gpt-6-sol"));
         // Execute the actual ingress-owned heartbeat body deterministically,
         // rather than sleeping for its production interval. Neither old
         // worker can prolong this turn, but the private file still can.
@@ -1938,6 +1944,7 @@ test("native Codex lifecycle and occupancy survive worker replacement without ol
             await utimes(rolloutPath, Date.now() / 1000, Date.now() / 1000);
             ownerHeartbeat.beat();
             assert.deepEqual(await reserve(`still-active-${index}`, c), { reason: "agent_limit_across_sessions" });
+            assert.equal(c.currentSnapshot?.nativeCodexActivity[0]?.model, "gpt-6-sol");
         }
         assert.equal(((await lifecycle(c, "stop", "two")) as { outcome: string }).outcome, "accepted");
         // Once terminal evidence expires, no worker heartbeat/snapshot is
