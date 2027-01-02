@@ -64,7 +64,14 @@ import { MCP_SERVER_XACPX } from "../shared/tool-names.ts";
 import type { XacpxDiscoveryProbe } from "../shared/xacpx-discovery.ts";
 import { httpHealthProbe } from "./health-probe.ts";
 import { doesLaunchAgentMatch, type LaunchAgentValues, renderLaunchAgent, resolveLaunchAgentValues } from "./macos/launchagent.ts";
-import { captureLaunchAgent, failureDetail, LaunchdClient, launchdJobPid, restoreLaunchAgent, unrestoredServiceError } from "./macos/launchd.ts";
+import {
+    captureLaunchAgent,
+    failureDetail,
+    LaunchdClient,
+    launchdReplacementPid,
+    restoreLaunchAgent,
+    unrestoredServiceError
+} from "./macos/launchd.ts";
 import {
     type DiscoveredToolEntry,
     readCanonicalPolicyRaw,
@@ -1109,10 +1116,10 @@ async function reconcileGateway(
             );
 
             stage = "command drain";
-            const runningPid = previous.wasRunning ? launchdJobPid(launchd.print(MCP_GATEWAY_LABEL)) : null;
+            const runningPid = previous.wasRunning ? launchdReplacementPid(launchd.print(MCP_GATEWAY_LABEL), MCP_GATEWAY_LABEL) : null;
             if (runningPid !== null) await dependencies.drainCommands(runningPid, paths.codexHome);
             stage = "launchd stop";
-            launchd.bootout(MCP_GATEWAY_LABEL);
+            launchd.bootout(MCP_GATEWAY_LABEL, runningPid);
             isStopped = true;
             stage = "gateway port check";
             if (!dependencies.portFree(mcpPort)) throw new Error(`MCP gateway port ${mcpPort} is already in use or could not be checked`);

@@ -13,21 +13,73 @@ export interface CommandResult {
 }
 export type CommandRunner = (command: string, arguments_: string[]) => CommandResult;
 
-const LAUNCHD_PID_LINE_PATTERN = /^\s*pid\s*=\s*(\d+)\s*$/u;
+const LAUNCHD_ROOT_PATTERN = /^\S.* = \{\s*$/u;
+const LAUNCHD_PID_PATTERN = /^\d+$/u;
 
 /**
-The PID `launchctl print` reports for a running job, or null when the job
-is loaded but not running.
+Read fields of the job itself, never a nested Mach service or endpoint.
+Real launchctl uses one tab for the job fields; flat and four-space
+representations remain valid. Nested blocks never contribute job fields.
 */
-export function launchdJobPid(printOutput: string): number | null {
-    for (const line of printOutput.split("\n")) {
-        const match = LAUNCHD_PID_LINE_PATTERN.exec(line);
-        if (match?.[1] !== undefined) return Number(match[1]);
+function launchdFieldValues(printOutput: string, name: string): string[] {
+    const lines = printOutput.split("\n");
+    const first = lines.find((line) => line.trim().length > 0) ?? "";
+    const rootDepth = LAUNCHD_ROOT_PATTERN.test(first) ? 1 : 0;
+    let depth = 0;
+    let isRootClosed = false;
+    const values: string[] = [];
+    for (const line of lines) {
+        const field = line.trimStart();
+        if (isRootClosed && field.length > 0) return [];
+        const indentation = line.slice(0, line.length - field.length);
+        const separator = field.indexOf("=");
+        if (depth === rootDepth && ["", "\t", " ".repeat(4)].includes(indentation) && separator > 0 && field.slice(0, separator).trimEnd() === name)
+            values.push(field.slice(separator + 1).trim());
+        if (field.trimEnd().endsWith(" = {")) depth++;
+        else if (field.trimEnd() === "}") {
+            depth--;
+            if (rootDepth === 1 && depth === 0) isRootClosed = true;
+        }
+        if (depth < 0) return [];
     }
-    return null;
+    return depth === 0 ? values : [];
 }
 
-const LAUNCHD_PLIST_LINE_PATTERN = /^\s*path = (\/.+\.plist)$/mu;
+/**
+The safe, unambiguous PID launchctl reports for the job itself.
+Null means absent or unverified, not necessarily a stopped service.
+*/
+export function launchdJobPid(printOutput: string): number | null {
+    const values = launchdFieldValues(printOutput, "pid");
+    const value = values[0];
+    if (value === undefined || values.length !== 1 || !LAUNCHD_PID_PATTERN.test(value)) return null;
+    const pid = Number(value);
+    return Number.isSafeInteger(pid) && pid > 1 ? pid : null;
+}
+
+function isLaunchdJobProvablyStopped(printOutput: string): boolean {
+    const states = launchdFieldValues(printOutput, "state");
+    const active = launchdFieldValues(printOutput, "active count");
+    return (
+        states.length === 1 &&
+        states[0] === "not running" &&
+        active.length === 1 &&
+        active[0] === "0" &&
+        launchdFieldValues(printOutput, "pid").length === 0
+    );
+}
+
+/**
+Resolve a loaded service's drain target, or explicitly prove it stopped.
+Missing or ambiguous launchd evidence must never turn into an undrained stop.
+*/
+export function launchdReplacementPid(printOutput: string, label: string): number | null {
+    const pid = launchdJobPid(printOutput);
+    const states = launchdFieldValues(printOutput, "state");
+    if (pid !== null && states.length <= 1 && !states.includes("not running")) return pid;
+    if (isLaunchdJobProvablyStopped(printOutput)) return null;
+    throw new Error(`The loaded job ${label} has a PID or running state that is unverified; verify settlement before replacement.`);
+}
 
 /**
 What a loaded job came from when that is not `home`, or null when this home may
@@ -36,12 +88,14 @@ of its own home. A process outlives the launch agent it started from, so a
 deleted or unreadable origin leaves only a job that is not running unowned.
 */
 function foreignJobOrigin(printOutput: string, home: string): string | null {
-    const isRunning = launchdJobPid(printOutput) !== null;
-    const plist = LAUNCHD_PLIST_LINE_PATTERN.exec(printOutput)?.[1];
-    if (!plist) return isRunning ? "an unreadable launch agent" : null;
+    const isPossiblyRunning = !isLaunchdJobProvablyStopped(printOutput);
+    const paths = launchdFieldValues(printOutput, "path");
+    const plist = paths[0];
+    if (!plist || paths.length !== 1 || !path.isAbsolute(plist) || !plist.endsWith(".plist"))
+        return isPossiblyRunning || paths.length > 0 ? "an unreadable launch agent" : null;
     const resolved = (directory: string): string => (existsSync(directory) ? realpathSync(directory) : directory);
     if (resolved(path.dirname(plist)) === resolved(path.join(home, "Library", "LaunchAgents"))) return null;
-    return isRunning || existsSync(plist) ? plist : null;
+    return isPossiblyRunning || existsSync(plist) ? plist : null;
 }
 
 export class LaunchdError extends Error {
@@ -139,11 +193,19 @@ export class LaunchdClient {
   torn it down. `launchctl bootout` is asynchronous, and bootstrapping the
   same label while it is still loaded fails with `Bootstrap failed: 5:
   Input/output error`, so a job that outlives the wait is an error.
+  A replacement passes the PID it drained (null for verified stopped/absent)
+  so this final observation cannot silently authorize a different process.
   */
-    bootout(label: string): void {
+    bootout(label: string, expectedPid?: number | null): void {
         const loaded = this.runner("launchctl", ["print", `${this.domain}/${label}`]);
-        if (loaded.status !== 0) return;
+        if (loaded.status !== 0) {
+            if (expectedPid === undefined || (expectedPid === null && loaded.status === 113 && loaded.stderr.includes("Could not find service")))
+                return;
+            throw new LaunchdError(`${label} owner is unverified before replacement; the job was left untouched`, loaded);
+        }
         this.assertOwned(label, loaded.stdout);
+        if (expectedPid !== undefined && launchdReplacementPid(loaded.stdout, label) !== expectedPid)
+            throw new LaunchdError(`${label} owner changed before replacement; the job was left untouched`, loaded);
         this.run(["bootout", `${this.domain}/${label}`]);
         if (!this.waitUntilUnloaded(label))
             throw new LaunchdError(`${this.domain}/${label} was still loaded ${this.unloadAttempts * this.unloadDelayMs}ms after bootout`);

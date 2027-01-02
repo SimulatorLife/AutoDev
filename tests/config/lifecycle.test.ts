@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { type CommandResult, LaunchdClient, LaunchdError } from "@simulatorlife/autodev-runtime/platform/launchd";
+import { type CommandResult, LaunchdClient, LaunchdError, launchdReplacementPid } from "@simulatorlife/autodev-runtime/platform/launchd";
 
 test("launchd operations are typed argv, and bootout waits for the unload before a bootstrap", () => {
     const calls: string[][] = [];
@@ -88,6 +88,82 @@ test("bootout throws when the job is still loaded after the bounded wait, so no 
     assert.equal(calls.filter((arguments_) => arguments_[0] === "bootout").length, 1, "bootout is issued once and then polled for completion");
 });
 
+test("replacement requires a safe single PID or explicitly stopped launchd evidence", () => {
+    assert.equal(launchdReplacementPid("\tstate = running\n\tpid = 4242\n", "fixture"), 4242);
+    assert.equal(launchdReplacementPid("\tactive count = 0\n\tstate = not running\n", "fixture"), null);
+    const spaced = "gui/501/fixture = {\n    state = running\n    endpoints = {\n        pid = 9999\n    }\n    pid = 4242\n}";
+    assert.equal(launchdReplacementPid(spaced, "fixture"), 4242);
+    for (const output of [
+        "",
+        "\tstate = running\n",
+        "\tpid = 1\n",
+        "\tpid = 4242\n\tpid = 4243\n",
+        "\tactive count = 0\n\tstate = not running\n\tpid = invalid\n",
+        "\t\tstate = not running\n\t\tactive count = 0\n",
+        "\tstate = running\n\t\tpid = 4242\n",
+        "\tstate = not running\n\tpid = 4242\n",
+        "\tstate = running\n\tstate = not running\n\tactive count = 0\n",
+        "gui/501/fixture = {\n    state = running\n    endpoints = {\n    pid = 9999\n    }\n}",
+        "gui/501/fixture = {\n    state = running\n    pid = 4242\n",
+        "gui/501/fixture = {\n    state = running\n}\ngui/501/other = {\n    pid = 9999\n}"
+    ]) {
+        assert.throws(() => launchdReplacementPid(output, "fixture"), /PID.*unverified/u);
+    }
+});
+
+test("guarded replacement refuses a newly appeared or changed owner immediately before bootout", () => {
+    for (const [expected, observed] of [
+        [null, 4242],
+        [4242, 4243]
+    ] as const) {
+        const calls: string[] = [];
+        const client = new LaunchdClient({
+            runner: (_command, [verb = ""]) => {
+                calls.push(verb);
+                return { stdout: `\tstate = running\n\tpid = ${observed}\n`, stderr: "", status: 0 };
+            },
+            uid: 501,
+            unloadAttempts: 1,
+            sleep: () => {}
+        });
+        assert.throws(() => client.bootout("fixture", expected), /owner changed/u);
+        assert.deepEqual(calls, ["print"], "no new or undrained process was stopped");
+    }
+});
+
+test("guarded replacement distinguishes verified absence from unreadable launchd state", () => {
+    for (const [status, stderr, expected] of [
+        [1, "permission denied", null],
+        [113, "Could not find service", 4242]
+    ] as const) {
+        const client = new LaunchdClient({ runner: () => ({ stdout: "", stderr, status }), uid: 501 });
+        assert.throws(() => client.bootout("fixture", expected), /owner.*unverified/u);
+    }
+});
+
+test("guarded replacement allows the same drained PID, a stopped job, or verified absence", () => {
+    for (const [expected, output] of [
+        [4242, "\tpid = 4242\n"],
+        [null, "\tactive count = 0\n\tstate = not running\n"],
+        [null, ""]
+    ] as const) {
+        let isLoaded = output !== "";
+        const calls: string[] = [];
+        const client = new LaunchdClient({
+            runner: (_command, [verb = ""]) => {
+                calls.push(verb);
+                if (verb === "bootout") isLoaded = false;
+                return isLoaded || verb === "bootout"
+                    ? { stdout: output, stderr: "", status: 0 }
+                    : { stdout: "", stderr: "Could not find service", status: 113 };
+            },
+            uid: 501
+        });
+        client.bootout("fixture", expected);
+        assert.deepEqual(calls, output ? ["print", "bootout", "print"] : ["print"]);
+    }
+});
+
 test("an installation never unloads or disables a job that another home's launch agent started", (t) => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-launchd-home-"));
     t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -96,7 +172,7 @@ test("an installation never unloads or disables a job that another home's launch
         mkdirSync(path.dirname(plist(home)), { recursive: true });
         writeFileSync(plist(home), "");
     }
-    const unload = (loadedFrom: string, action: "bootout" | "disable", isRunning = false) => {
+    const unload = (loadedFrom: string, action: "bootout" | "disable", isRunning: boolean | null = false) => {
         let isLoaded = true;
         const changes: string[] = [];
         const client = new LaunchdClient({
@@ -104,7 +180,7 @@ test("an installation never unloads or disables a job that another home's launch
                 if (verb !== "print") changes.push(verb);
                 if (verb === "bootout") isLoaded = false;
                 return {
-                    stdout: `gui/501/com.autodev.router = {\n\tpath = ${loadedFrom}\n${isRunning ? "\tpid = 42\n" : ""}}`,
+                    stdout: `gui/501/com.autodev.router = {\n\tpath = ${loadedFrom}\n${isRunning === null ? "\tstate = running\n" : isRunning ? "\tstate = running\n\tpid = 42\n" : "\tactive count = 0\n\tstate = not running\n"}}`,
                     stderr: "",
                     status: verb !== "print" || isLoaded ? 0 : 113
                 };
@@ -122,6 +198,10 @@ test("an installation never unloads or disables a job that another home's launch
         assert.deepEqual(unload(plist("removed"), action), [action], "a stopped job whose home is gone belongs to nobody");
         assert.throws(() => unload(plist("removed"), action, true), /removed.*left running/u, "its process outlives a deleted launch agent");
         assert.throws(() => unload("(unknown)", action, true), /unreadable launch agent.*left running/u);
+        assert.throws(() => unload(plist("removed"), action, null), /removed.*left running/u);
+        assert.throws(() => unload("(unknown)", action, null), /unreadable launch agent.*left running/u);
+        assert.throws(() => unload("(unknown)", action), /unreadable launch agent.*left running/u);
+        assert.throws(() => unload(`${plist("mine")}\n\tpath = ${plist("theirs")}`, action), /unreadable launch agent.*left running/u);
     }
 });
 

@@ -21,10 +21,12 @@ import {
 } from "./commands-service-origin.ts";
 import { executeCommandsServiceRecovery } from "./commands-service-recovery.ts";
 import {
+    answerCommandsServiceReadiness,
     COMMANDS_SERVICE_AUTH_TOKEN_MAX_LENGTH,
     COMMANDS_SERVICE_HANDSHAKE_TIMEOUT_MS,
+    type CommandsServiceAuthenticationFrame,
     CommandsServiceServerTransport,
-    readCommandsServiceAuthenticationFrame
+    readCommandsServiceOpeningFrame
 } from "./commands-service-transport.ts";
 import { createGatewayGoalStore } from "./gateway-goal-store.ts";
 
@@ -127,6 +129,10 @@ export interface RuntimeCommandsServiceOptions {
   directory by the service composition root.
   */
     readonly secret: string;
+    /**
+    Exact installed host generation, absent for unsupervised protocol fixtures.
+    */
+    readonly generation?: string;
     /**
   Resolve the signed role/workspace grant against the installed Runtime
   catalogue and canonical authorization state.
@@ -245,13 +251,12 @@ interface AuthorizedServiceConnection {
     readonly serviceSessionId: string;
 }
 
-async function resolveAuthorizedServiceConnection(
-    socket: Socket,
+function resolveAuthorizedServiceConnection(
+    authentication: CommandsServiceAuthenticationFrame,
     options: RuntimeCommandsServiceOptions,
     authority: CommandsServiceOriginAuthority,
     isClosing: () => boolean
-): Promise<AuthorizedServiceConnection> {
-    const authentication = await readCommandsServiceAuthenticationFrame(socket);
+): AuthorizedServiceConnection {
     if (isClosing()) throw new Error("Commands service is shutting down.");
     const claims = verifyCommandsServiceGrantToken(options.secret, authentication.token, authority);
     if (!claims || !isGrantCurrent(options, authority, claims)) throw new Error("Commands service authentication failed.");
@@ -575,9 +580,14 @@ export async function startRuntimeCommandsService(options: RuntimeCommandsServic
         return state;
     }
 
-    async function startConnection(socket: Socket, progress: ConnectionProgress, startupSignal: AbortSignal): Promise<void> {
-        const { claims, resolved, serviceSessionId } = await resolveAuthorizedServiceConnection(socket, options, originAuthority, () => isClosing);
-        // The asynchronous authentication resolution is not a reservation.
+    async function startConnection(
+        socket: Socket,
+        authentication: CommandsServiceAuthenticationFrame,
+        progress: ConnectionProgress,
+        startupSignal: AbortSignal
+    ): Promise<void> {
+        const { claims, resolved, serviceSessionId } = resolveAuthorizedServiceConnection(authentication, options, originAuthority, () => isClosing);
+        // Reading the authentication frame is not a reservation.
         // Recheck current authorization and claim this exact stable owner
         // synchronously, before another frontend can reserve the same session.
         if (
@@ -778,7 +788,14 @@ export async function startRuntimeCommandsService(options: RuntimeCommandsServic
         timeout.unref();
         socket.once("close", abandon);
         try {
-            await startConnection(socket, progress, startup.signal);
+            const opening = await readCommandsServiceOpeningFrame(socket);
+            if (isClosing || startup.signal.aborted) throw new Error("Commands service is shutting down.");
+            if (opening.type === "autodev.commands.probe") {
+                if (options.generation === undefined) throw new Error("Commands service owner generation is unavailable.");
+                await answerCommandsServiceReadiness(socket, options.secret, opening.nonce, options.generation, options.socketPath);
+                return;
+            }
+            await startConnection(socket, opening, progress, startup.signal);
             // Owner attachment and publication are one synchronous boundary:
             // the transport rejects early frames until the exact owner exists.
             attachSessionOwner(socket, progress);

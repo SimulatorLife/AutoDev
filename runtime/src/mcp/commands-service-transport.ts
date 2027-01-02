@@ -1,10 +1,11 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { createConnection, type Socket } from "node:net";
 
 import type { Transport, TransportSendOptions } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { type JSONRPCMessage, JSONRPCMessageSchema } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 
+import { issueSignedToken, verifySignedToken } from "../shared/signed-token.ts";
 import {
     COMMANDS_SERVICE_RECOVERY_ID_PREFIX,
     COMMANDS_SERVICE_RECOVERY_METHOD,
@@ -40,11 +41,29 @@ const readyFrameSchema = z
     })
     .strict();
 
-export interface CommandsServiceAuthenticationFrame {
-    readonly type: "autodev.commands.authenticate";
-    readonly version: typeof COMMANDS_SERVICE_TRANSPORT_VERSION;
-    readonly token: string;
-}
+export type CommandsServiceAuthenticationFrame = z.infer<typeof authenticationFrameSchema>;
+const readinessNonceSchema = z.string().regex(/^[a-f0-9]{64}$/u);
+const readinessProbeSchema = z.strictObject({
+    type: z.literal("autodev.commands.probe"),
+    version: z.literal(COMMANDS_SERVICE_TRANSPORT_VERSION),
+    nonce: readinessNonceSchema
+});
+const readinessProofSchema = z.strictObject({
+    type: z.literal("autodev.commands.proof"),
+    version: z.literal(COMMANDS_SERVICE_TRANSPORT_VERSION),
+    token: z.string().min(1).max(COMMANDS_SERVICE_AUTH_TOKEN_MAX_LENGTH)
+});
+const readinessClaimsSchema = z.strictObject({
+    audience: z.literal("autodev-commands-owner-readiness"),
+    nonce: readinessNonceSchema,
+    pid: z.number().int().positive(),
+    generation: z.string().min(1).max(128),
+    socketPath: z.string().min(1).max(512),
+    expiresAt: z.number().int().positive()
+});
+const READINESS_TOKEN_VERSION = "autodev-commands-readiness-v1";
+const openingFrameSchema = z.discriminatedUnion("type", [authenticationFrameSchema, readinessProbeSchema]);
+export type CommandsServiceOpeningFrame = z.infer<typeof openingFrameSchema>;
 
 function encodeLine(value: unknown, maximumBytes = MAX_FRAME_BYTES): string {
     const line = JSON.stringify(value);
@@ -100,7 +119,7 @@ function parseJsonRpcMessage(line: string): JSONRPCMessage {
 Read the first authenticated-connection frame before creating an MCP server.
 Any protocol data sent before the readiness frame is refused.
 */
-export function readCommandsServiceAuthenticationFrame(socket: Socket): Promise<CommandsServiceAuthenticationFrame> {
+function readBoundedPrivateFrame<T>(socket: Socket, schema: z.ZodType<T>): Promise<T> {
     return new Promise((resolve, reject) => {
         let pending = "";
         let isSettled = false;
@@ -133,9 +152,9 @@ export function readCommandsServiceAuthenticationFrame(socket: Socket): Promise<
                 fail(new Error("Commands service authentication frame is invalid."));
                 return;
             }
-            let parsed: CommandsServiceAuthenticationFrame;
+            let parsed: T;
             try {
-                parsed = authenticationFrameSchema.parse(JSON.parse(line));
+                parsed = schema.parse(JSON.parse(line));
             } catch {
                 fail(new Error("Commands service authentication failed."));
                 return;
@@ -152,6 +171,64 @@ export function readCommandsServiceAuthenticationFrame(socket: Socket): Promise<
         socket.once("close", onClose);
         socket.resume();
     });
+}
+
+/**
+An opening frame is either a scoped grant or a read-only owner challenge.
+*/
+export function readCommandsServiceOpeningFrame(socket: Socket): Promise<CommandsServiceOpeningFrame> {
+    return readBoundedPrivateFrame(socket, openingFrameSchema);
+}
+
+/**
+Answer only the private owner challenge, without opening an MCP session.
+*/
+export async function answerCommandsServiceReadiness(
+    socket: Socket,
+    secret: string,
+    nonce: string,
+    generation: string,
+    socketPath: string
+): Promise<void> {
+    const token = issueSignedToken(secret, READINESS_TOKEN_VERSION, readinessClaimsSchema, {
+        audience: "autodev-commands-owner-readiness",
+        nonce,
+        pid: process.pid,
+        generation,
+        socketPath,
+        expiresAt: Date.now() + COMMANDS_SERVICE_HANDSHAKE_TIMEOUT_MS
+    });
+    await writeLine(socket, { type: "autodev.commands.proof", version: COMMANDS_SERVICE_TRANSPORT_VERSION, token }, MAX_AUTH_FRAME_BYTES);
+    socket.destroySoon();
+}
+
+/**
+A fresh challenge proves the listener owns this exact installed generation and PID.
+*/
+export async function isCommandsServiceOwnerReady(
+    socketPath: string,
+    secret: string,
+    generation: string,
+    pid: number,
+    timeoutMs = 1000
+): Promise<boolean> {
+    const nonce = randomBytes(32).toString("hex");
+    const socket = createConnection(socketPath);
+    const timer = setTimeout(() => socket.destroy(), timeoutMs);
+    timer.unref();
+    try {
+        const [proof] = await Promise.all([
+            readBoundedPrivateFrame(socket, readinessProofSchema),
+            writeLine(socket, { type: "autodev.commands.probe", version: COMMANDS_SERVICE_TRANSPORT_VERSION, nonce }, MAX_AUTH_FRAME_BYTES)
+        ]);
+        const claims = verifySignedToken(secret, READINESS_TOKEN_VERSION, readinessClaimsSchema, proof.token);
+        return claims?.nonce === nonce && claims.pid === pid && claims.generation === generation && claims.socketPath === socketPath;
+    } catch {
+        return false;
+    } finally {
+        clearTimeout(timer);
+        socket.destroy();
+    }
 }
 
 /**

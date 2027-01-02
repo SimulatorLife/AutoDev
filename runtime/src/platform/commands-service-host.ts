@@ -30,10 +30,19 @@ import { z } from "zod";
 
 import { resolveCommandsScope } from "../mcp/commands-main.ts";
 import { type RuntimeCommandsService, type RuntimeCommandsServiceOptions, startRuntimeCommandsService } from "../mcp/commands-service.ts";
+import { isCommandsServiceOwnerReady } from "../mcp/commands-service-transport.ts";
 import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
 import { onStopSignal } from "../shared/stop-signal.ts";
 import { doesLaunchAgentMatch, type LaunchAgentValues, renderLaunchAgent, resolveLaunchAgentValues } from "./macos/launchagent.ts";
-import { captureLaunchAgent, failureDetail, LaunchdClient, launchdJobPid, restoreLaunchAgent, unrestoredServiceError } from "./macos/launchd.ts";
+import {
+    captureLaunchAgent,
+    failureDetail,
+    LaunchdClient,
+    launchdJobPid,
+    launchdReplacementPid,
+    restoreLaunchAgent,
+    unrestoredServiceError
+} from "./macos/launchd.ts";
 import { installedServiceRunner, serviceSearchPath, withInstallLock } from "./mcp-gateway-service.ts";
 import { currentRuntimeSourceGeneration } from "./runtime-source-generation.ts";
 import {
@@ -359,6 +368,10 @@ export interface CommandsServiceHostDependencies {
   */
     readonly probe: (socketPath: string) => Promise<boolean>;
     /**
+    Prove the exact installed process owns the listening protocol.
+    */
+    readonly probeReady: (state: CommandsServiceHostState, secret: string, pid: number) => Promise<boolean>;
+    /**
   Return once this service process runs no command and starts none.
   */
     readonly drainCommands: (pid: number, codexHome: string) => Promise<void>;
@@ -377,6 +390,7 @@ export function defaultCommandsServiceHostDependencies(): CommandsServiceHostDep
         socketDirectory: commandsServiceHostSocketDirectory,
         startService: startRuntimeCommandsService,
         probe: (socketPath) => doesCommandsServiceSocketAnswer(socketPath),
+        probeReady: (state, secret, pid) => isCommandsServiceOwnerReady(state.socketPath, secret, state.generation, pid),
         drainCommands: (pid, codexHome) =>
             drainServiceForReplacement(
                 pid,
@@ -455,7 +469,14 @@ export async function isCommandsServiceHostReady(
     try {
         if (lstatSync(commandsServiceHostStagedStateFile(paths.codexHome), { throwIfNoEntry: false })) return false;
         const state = readCommandsServiceHostState(paths.codexHome);
-        if (!state || !readCommandsServiceHostSecret(paths.codexHome)) return false;
+        const secret = readCommandsServiceHostSecret(paths.codexHome);
+        if (
+            !state ||
+            !secret ||
+            state.generation !== currentRuntimeSourceGeneration(paths.codexHome) ||
+            state.runner !== installedServiceRunner(paths, COMMANDS_SERVICE_HOST_RUNNER)
+        )
+            return false;
         const values = dependencies.launchValues(paths);
         if (state.node !== values.nodeBin) return false;
         const template = commandsServiceHostTemplateFile(paths.codexHome);
@@ -464,10 +485,32 @@ export async function isCommandsServiceHostReady(
             !doesLaunchAgentMatch(template, commandsServiceHostLaunchAgentPath(paths), commandsServiceHostLaunchValues(paths, state, values))
         )
             return false;
-        const launchd = dependencies.launchd(paths.home);
-        if (!launchd.isLoaded(COMMANDS_SERVICE_HOST_LABEL) || launchdJobPid(launchd.print(COMMANDS_SERVICE_HOST_LABEL)) === null) return false;
-        return await dependencies.probe(state.socketPath);
+        return (
+            (await isInstalledCommandsOwnerReady(state, secret, dependencies.launchd(paths.home), dependencies)) &&
+            currentRuntimeSourceGeneration(paths.codexHome) === state.generation &&
+            !lstatSync(commandsServiceHostStagedStateFile(paths.codexHome), { throwIfNoEntry: false })
+        );
     } catch {
+        return false;
+    }
+}
+
+/**
+A connecting listener is not evidence of the supervised process or its generation.
+*/
+async function isInstalledCommandsOwnerReady(
+    state: CommandsServiceHostState,
+    secret: string,
+    launchd: CommandsServiceHostLaunchd,
+    dependencies: CommandsServiceHostDependencies
+): Promise<boolean> {
+    try {
+        if (!launchd.isLoaded(COMMANDS_SERVICE_HOST_LABEL)) return false;
+        const pid = launchdJobPid(launchd.print(COMMANDS_SERVICE_HOST_LABEL));
+        if (pid === null || !(await dependencies.probeReady(state, secret, pid))) return false;
+        return launchd.isLoaded(COMMANDS_SERVICE_HOST_LABEL) && launchdJobPid(launchd.print(COMMANDS_SERVICE_HOST_LABEL)) === pid;
+    } catch {
+        // A transient launchd observation failure is not a readiness receipt.
         return false;
     }
 }
@@ -518,7 +561,7 @@ async function reconcileCommandsServiceHost(
     if (lstatSync(stagedFile, { throwIfNoEntry: false }))
         throw new Error("The Runtime Commands service has an unresolved staged installation; verify its owner before retrying.");
     ensurePrivateDirectory(commandsServiceHostLogsDirectory(paths.codexHome));
-    ensureCommandsServiceHostSecret(paths.codexHome);
+    const secret = ensureCommandsServiceHostSecret(paths.codexHome);
     const socketDirectory = dependencies.socketDirectory(paths.codexHome);
     ensurePrivateDirectory(socketDirectory);
     const socketPath = path.join(socketDirectory, COMMANDS_SERVICE_SOCKET_FILE);
@@ -545,10 +588,12 @@ async function reconcileCommandsServiceHost(
     try {
         // Stopping this service cancels every command it runs.
         stage = "command drain";
-        const runningPid = previous.wasRunning ? launchdJobPid(launchd.print(COMMANDS_SERVICE_HOST_LABEL)) : null;
+        const runningPid = previous.wasRunning
+            ? launchdReplacementPid(launchd.print(COMMANDS_SERVICE_HOST_LABEL), COMMANDS_SERVICE_HOST_LABEL)
+            : null;
         if (runningPid !== null) await dependencies.drainCommands(runningPid, paths.codexHome);
         stage = "launchd stop";
-        launchd.bootout(COMMANDS_SERVICE_HOST_LABEL);
+        launchd.bootout(COMMANDS_SERVICE_HOST_LABEL, runningPid);
         isStopped = true;
         stage = "socket release";
         await releaseCommandsServiceSocket(socketPath, dependencies);
@@ -559,9 +604,16 @@ async function reconcileCommandsServiceHost(
         launchd.enable(COMMANDS_SERVICE_HOST_LABEL);
         launchd.bootstrap(plistFile);
         stage = "service readiness";
-        if (!(await dependencies.wait({ probe: () => dependencies.probe(socketPath), sleep: dependencies.sleep }, READINESS_TIMEOUT_MS)))
+        if (
+            !(await dependencies.wait(
+                { probe: () => isInstalledCommandsOwnerReady(state, secret, launchd, dependencies), sleep: dependencies.sleep },
+                READINESS_TIMEOUT_MS
+            ))
+        )
             throw new Error("The Runtime Commands service did not become ready");
         stage = "state commit";
+        if (currentRuntimeSourceGeneration(paths.codexHome) !== state.generation)
+            throw new Error("The installed Runtime generation changed while the Commands service was starting.");
         privateWrite(stateFile, JSON.stringify(state, null, 2) + "\n");
         writeLine("AutoDev Runtime Commands service ready: " + state.socketPath);
         return state;
@@ -665,6 +717,7 @@ export async function runCommandsServiceHost(
             },
             socketPath: state.socketPath,
             secret,
+            generation: state.generation,
             resolveScope: (grant) =>
                 resolveCommandsScope({
                     moduleDirectory: import.meta.dirname,

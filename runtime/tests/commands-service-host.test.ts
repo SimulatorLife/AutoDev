@@ -26,7 +26,12 @@ import {
     startRuntimeCommandsService
 } from "../src/mcp/commands-service.ts";
 import { createCommandsServiceOriginAuthority } from "../src/mcp/commands-service-origin.ts";
-import { CommandsServiceClientTransport } from "../src/mcp/commands-service-transport.ts";
+import {
+    answerCommandsServiceReadiness,
+    CommandsServiceClientTransport,
+    isCommandsServiceOwnerReady,
+    readCommandsServiceOpeningFrame
+} from "../src/mcp/commands-service-transport.ts";
 import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import {
     COMMANDS_SERVICE_HOST_LABEL,
@@ -70,6 +75,7 @@ interface HostFixture {
   Publish another installed Runtime generation, the way an install does.
   */
     publishGeneration(name: string): void;
+    serviceSnapshot(): ReturnType<RuntimeCommandsService["snapshot"]> | undefined;
     closeService(): Promise<void>;
     cleanup(): void;
 }
@@ -131,12 +137,13 @@ function createHostFixture(fixtureOptions: { readonly runRealService?: boolean }
                     originContext: { home, repositoryRoot, catalogueWorkspace: repositoryRoot },
                     socketPath: state.socketPath,
                     secret,
+                    generation: state.generation,
                     resolveScope: () => createProcessFixtureScope(root),
                     isGrantCurrent: (grant) => grant.generation === state.generation
                 });
             }
         },
-        print: () => (isLoaded ? "\tpid = 4242\n" : "")
+        print: () => (isLoaded ? `\tpid = ${fixtureOptions.runRealService ? process.pid : 4242}\n` : "")
     };
 
     const dependencies: CommandsServiceHostDependencies = {
@@ -181,6 +188,11 @@ function createHostFixture(fixtureOptions: { readonly runRealService?: boolean }
             if (startup) liveService = await startup;
             return doesCommandsServiceSocketAnswer(socketPath);
         },
+        probeReady: async (state, secret, pid) => {
+            if (!fixtureOptions.runRealService) return isServiceServing;
+            if (!(await dependencies.probe(state.socketPath))) return false;
+            return isCommandsServiceOwnerReady(state.socketPath, secret, state.generation, pid);
+        },
         drainCommands: async (pid) => {
             calls.push(`drain ${pid}`);
         },
@@ -212,6 +224,7 @@ function createHostFixture(fixtureOptions: { readonly runRealService?: boolean }
             isServiceServing = isServing;
         },
         publishGeneration,
+        serviceSnapshot: () => liveService?.snapshot(),
         closeService: async () => {
             const startup = serviceStartup;
             serviceStartup = undefined;
@@ -282,6 +295,46 @@ test("launchd starts each installed generation with its exact staged service sta
     assert.notEqual(upgraded.generation, first.generation);
 });
 
+test("an unobservable loaded Commands host is not stopped without a drainable PID", async (t) => {
+    const fixture = createHostFixture();
+    t.after(() => fixture.cleanup());
+    const first = await ensureCommandsServiceHost(fixture.paths, fixture.dependencies);
+    fixture.publishGeneration(".src-fedcba9876543210");
+    const before = [...fixture.calls];
+    const job = fixture.dependencies.launchd(fixture.paths.home);
+    await assert.rejects(
+        ensureCommandsServiceHost(fixture.paths, {
+            ...fixture.dependencies,
+            launchd: () => ({ ...job, print: () => "\tstate = running\n\tactive count = 1\n" })
+        }),
+        /loaded job.*PID.*unverified/u
+    );
+    assert.deepEqual(fixture.calls, before);
+    assert.deepEqual(readCommandsServiceHostState(fixture.paths.codexHome), first);
+});
+
+test("an explicitly stopped loaded Commands job can be replaced without a fictitious drain", async (t) => {
+    const fixture = createHostFixture();
+    t.after(() => fixture.cleanup());
+    const first = await ensureCommandsServiceHost(fixture.paths, fixture.dependencies);
+    fixture.publishGeneration(".src-fedcba9876543210");
+    fixture.setServing(false);
+    const job = fixture.dependencies.launchd(fixture.paths.home);
+    const before = fixture.calls.length;
+    const upgraded = await ensureCommandsServiceHost(fixture.paths, {
+        ...fixture.dependencies,
+        launchd: () => ({
+            ...job,
+            print: () =>
+                fixture.calls.slice(before).includes("bootstrap")
+                    ? job.print(COMMANDS_SERVICE_HOST_LABEL)
+                    : "\tactive count = 0\n\tstate = not running\n"
+        })
+    });
+    assert.notEqual(upgraded.generation, first.generation);
+    assert.deepEqual(fixture.calls.slice(before), ["bootout", "enable", "bootstrap"]);
+});
+
 test("a concurrent reconcile or stop cannot interrupt a Commands host replacement", async (t) => {
     const fixture = createHostFixture();
     t.after(() => fixture.cleanup());
@@ -333,6 +386,26 @@ test("only publishes the new Commands host generation after its readiness probe"
     assert.equal(existsSync(stagedFile), false);
 });
 
+test("a republished Runtime generation cannot commit the candidate's stale readiness proof", async (t) => {
+    const fixture = createHostFixture();
+    t.after(() => fixture.cleanup());
+    const first = await ensureCommandsServiceHost(fixture.paths, fixture.dependencies);
+    fixture.publishGeneration(".src-fedcba9876543210");
+    await assert.rejects(
+        ensureCommandsServiceHost(fixture.paths, {
+            ...fixture.dependencies,
+            wait: async (waitDependencies, timeout) => {
+                const ready = await fixture.dependencies.wait(waitDependencies, timeout);
+                fixture.publishGeneration(".src-aaaaaaaaaaaaaaaa");
+                return ready;
+            }
+        }),
+        /generation changed while the Commands service was starting/u
+    );
+    assert.deepEqual(readCommandsServiceHostState(fixture.paths.codexHome), first);
+    assert.equal(await isCommandsServiceHostReady(fixture.paths, fixture.dependencies), false);
+});
+
 test("an abandoned staged host is not committed or restarted implicitly; explicit stop clears it", async (t) => {
     const fixture = createHostFixture();
     t.after(() => fixture.cleanup());
@@ -372,6 +445,99 @@ test("readiness follows a real socket, not a leftover socket file", async (t) =>
             })
     );
     assert.equal(await doesCommandsServiceSocketAnswer(socketPath), true);
+});
+
+test("a listening socket without the Commands owner cannot prove the host ready", async (t) => {
+    const fixture = createHostFixture();
+    const state = await ensureCommandsServiceHost(fixture.paths, fixture.dependencies);
+    const server = createServer((socket) => socket.destroy());
+    t.after(async () => {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+        fixture.cleanup();
+    });
+    await new Promise<void>((resolve) => server.listen(state.socketPath, resolve));
+    assert.equal(await doesCommandsServiceSocketAnswer(state.socketPath), true, "the socket is genuinely occupied");
+    assert.equal(
+        await isCommandsServiceHostReady(fixture.paths, {
+            ...fixture.dependencies,
+            probeReady: (expected, secret, pid) => isCommandsServiceOwnerReady(expected.socketPath, secret, expected.generation, pid)
+        }),
+        false,
+        "connectivity alone must not authorize generation publication"
+    );
+});
+
+test("the owner challenge binds the process, generation, secret and fresh nonce without retaining a session", async (t) => {
+    const fixture = createHostFixture({ runRealService: true });
+    t.after(async () => {
+        await fixture.closeService();
+        fixture.cleanup();
+    });
+    const state = await ensureCommandsServiceHost(fixture.paths, fixture.dependencies);
+    const secret = readCommandsServiceHostSecret(state.codexHome);
+    assert.ok(secret);
+    assert.equal(await isCommandsServiceOwnerReady(state.socketPath, secret, state.generation, process.pid), true);
+    assert.equal(await isCommandsServiceOwnerReady(state.socketPath, secret, state.generation, process.pid + 1), false);
+    assert.equal(await isCommandsServiceOwnerReady(state.socketPath, secret, ".src-fedcba9876543210", process.pid), false);
+    const wrongSecret = (secret[0] === "a" ? "b" : "a") + secret.slice(1);
+    assert.equal(await isCommandsServiceOwnerReady(state.socketPath, wrongSecret, state.generation, process.pid), false);
+    assert.equal(fixture.serviceSnapshot()?.retainedSessions, 0);
+    assert.equal(fixture.serviceSnapshot()?.retainedFrontends, 0);
+    assert.equal(fixture.serviceSnapshot()?.activeTasks, 0);
+    await fixture.closeService();
+    // A genuine signed response for a different challenge is still not an
+    // attestation of the listener's current readiness.
+    let shouldReplayNonce = true;
+    const replay = createServer((socket) => {
+        void (async () => {
+            const opening = await readCommandsServiceOpeningFrame(socket);
+            if (opening.type !== "autodev.commands.probe") throw new Error("Expected a readiness challenge.");
+            await answerCommandsServiceReadiness(
+                socket,
+                secret,
+                shouldReplayNonce ? "0".repeat(64) : opening.nonce,
+                state.generation,
+                shouldReplayNonce ? state.socketPath : state.socketPath + ".other"
+            );
+        })().catch(() => socket.destroy());
+    });
+    await new Promise<void>((resolve) => replay.listen(state.socketPath, resolve));
+    try {
+        assert.equal(await isCommandsServiceOwnerReady(state.socketPath, secret, state.generation, process.pid), false);
+        shouldReplayNonce = false;
+        assert.equal(await isCommandsServiceOwnerReady(state.socketPath, secret, state.generation, process.pid), false);
+    } finally {
+        await new Promise<void>((resolve) => replay.close(() => resolve()));
+    }
+});
+
+test("a silent occupied socket is not ready and a replaced PID invalidates a successful owner proof", async (t) => {
+    const fixture = createHostFixture();
+    t.after(() => fixture.cleanup());
+    const state = await ensureCommandsServiceHost(fixture.paths, fixture.dependencies);
+    const secret = readCommandsServiceHostSecret(state.codexHome);
+    assert.ok(secret);
+    const silent = createServer((socket) => socket.resume());
+    await new Promise<void>((resolve) => silent.listen(state.socketPath, resolve));
+    try {
+        assert.equal(await doesCommandsServiceSocketAnswer(state.socketPath), true);
+        assert.equal(await isCommandsServiceOwnerReady(state.socketPath, secret, state.generation, 4242, 20), false);
+    } finally {
+        await new Promise<void>((resolve) => silent.close(() => resolve()));
+    }
+    let hasNewPid = false;
+    const job = fixture.dependencies.launchd(fixture.paths.home);
+    assert.equal(
+        await isCommandsServiceHostReady(fixture.paths, {
+            ...fixture.dependencies,
+            launchd: () => ({ ...job, print: () => `\tpid = ${hasNewPid ? 4243 : 4242}\n` }),
+            probeReady: async () => {
+                hasNewPid = true;
+                return true;
+            }
+        }),
+        false
+    );
 });
 
 test("generation replacement restarts the real Runtime Commands service with current grants", async (t) => {
