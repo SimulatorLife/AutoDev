@@ -88,7 +88,7 @@ import {
     UPSTREAM_TIMEOUT_MS,
     UPSTREAM_TRANSPORT_MAX_ATTEMPTS
 } from "./proxy.ts";
-import { mergeQuotaPollPersistence, QUOTA_POLL } from "./quota-poll.ts";
+import { QUOTA_POLL } from "./quota-poll.ts";
 import { admitManagedTurn, SharedRouterStateClient, type SharedRouterStateSnapshot, sumCountsExcludingGeneration } from "./shared-state-ipc.ts";
 import { withExtractedTraceContext } from "./telemetry.ts";
 import { getDefaultUsageTracker, type RecordUsageEventParameters, usageOrigin, type UsageTracker } from "./usage.ts";
@@ -1027,7 +1027,6 @@ function collectPassThroughSections(): Record<string, unknown> {
         providerTelemetry: Object.fromEntries(providerTelemetry),
         providerModelDiscovery: providerModelDiscoveryPersistenceSnapshot(),
         usage: getDefaultUsageTracker().usagePersistenceSnapshot(),
-        quotaPoll: QUOTA_POLL.persistenceSnapshot(),
         recentEvents: routerEvents.getRecentEvents(false),
         liveFeed: liveFeedEvents.getRecentEvents(false, true)
     };
@@ -1038,8 +1037,8 @@ function applySharedStateSnapshot(snapshot: SharedRouterStateSnapshot, generatio
         fromSync: true
     });
     COOLDOWNS.restoreSyncState(snapshot.cooldowns);
-    const quotaPoll = mergeQuotaPollPersistence(QUOTA_POLL.persistenceSnapshot(), snapshot.persistedSections.quotaPoll);
-    if (quotaPoll) QUOTA_POLL.restore(quotaPoll);
+    // A managed worker mirrors the stable authority; it never merges a local collector receipt.
+    QUOTA_POLL.restore(snapshot.persistedSections.quotaPoll);
     concurrencyManager.applySharedSyncState({
         ...snapshot.concurrency,
         externalSlotCounts: sumCountsExcludingGeneration(snapshot.subagentSlotsByGeneration, generationId)

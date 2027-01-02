@@ -36,11 +36,12 @@ test("the installed manifest keeps the package name and rewrites export targets"
             runtimePackage: RUNTIME_PACKAGE,
             materialized: new Set(["runtime/src/index.ts", "runtime/src/router/routing.ts", "runtime/src/shared/output.ts"])
         })
-    ) as { name: string; type: string; exports: Record<string, string> };
+    ) as { name: string; type: string; autodevQuotaAuthority: string; exports: Record<string, string> };
 
     assert.equal(manifest.name, "@simulatorlife/autodev-runtime");
     assert.equal("version" in manifest, false);
     assert.equal(manifest.type, "module");
+    assert.equal(manifest.autodevQuotaAuthority, "ingress-v1");
     assert.equal(manifest.exports["./router/routing"], "./router/routing.ts");
     assert.equal(manifest.exports["./shared/output"], "./shared/output.ts");
     assert.equal(manifest.exports["."], "./index.ts");

@@ -33,6 +33,7 @@ import {
     isRuntimeSourceGenerationName,
     resolveRuntimeWorkerRelease,
     RUNTIME_WORKER_ENTRY,
+    RuntimeQuotaAuthorityError,
     RuntimeReleaseIntegrityError,
     type RuntimeWorkerRelease,
     verifyRuntimeWorkerRelease
@@ -62,6 +63,7 @@ import {
     MINIMUM_MAINTENANCE_LEASE_MS
 } from "./ingress-maintenance.ts";
 import type { ManagedTransportReadiness } from "./managed-transport-readiness.ts";
+import type { QuotaReader } from "./quota-periodic-read.ts";
 import { SharedRouterStateServer } from "./shared-state-ipc.ts";
 import {
     WORKER_RETIREMENT_PROBE,
@@ -109,6 +111,10 @@ export interface RouterIngressSupervisorOptions {
     ingress: RouterIngress;
     controlSocket: string;
     releasesDirectory: string;
+    /**
+    Loaded immutable ingress directory; embedded fixtures may supply it explicitly.
+    */
+    loadedIngressDirectory?: string;
     workerStartupTimeoutMs?: number;
     // The bounded physical child stop owner; defaults to the Runtime helper.
     stopStartingChild?: typeof didStopChild;
@@ -116,6 +122,7 @@ export interface RouterIngressSupervisorOptions {
     workerHealthCheckIntervalMs?: number | null;
     recoveryBackoffMs?: readonly number[];
     sharedStateSocket?: string | null;
+    quotaReader?: QuotaReader;
     xacpxSocketPath?: string | null;
     managedTransportReadiness?: ManagedTransportReadiness;
     readHostPressure?: () => HostPressureReading | null;
@@ -190,7 +197,9 @@ interface GenerationSelection {
 class InvalidWorkerGenerationError extends Error {}
 
 function isNonRetryableActivationError(error: unknown): boolean {
-    return error instanceof RuntimeReleaseIntegrityError || error instanceof InvalidWorkerGenerationError;
+    return (
+        error instanceof RuntimeReleaseIntegrityError || error instanceof RuntimeQuotaAuthorityError || error instanceof InvalidWorkerGenerationError
+    );
 }
 
 function readSelection(value: unknown): GenerationSelection | null {
@@ -321,7 +330,7 @@ export class RouterIngressSupervisor {
         this.xacpxJournalDirectory = xacpxCoordinatorJournalDirectory(this.releasesDirectory);
         // The loaded module identifies the ingress release independently of
         // the worker generations it supervises.
-        const releaseDirectory = path.dirname(import.meta.dirname);
+        const releaseDirectory = realpathSync(options.loadedIngressDirectory ?? path.dirname(import.meta.dirname));
         const releaseName = path.basename(releaseDirectory);
         this.ingressReleaseName = isRuntimeSourceGenerationName(releaseName) ? releaseName : null;
         if (this.ingressReleaseName && path.dirname(releaseDirectory) !== realpathSync(this.releasesDirectory)) {
@@ -349,6 +358,7 @@ export class RouterIngressSupervisor {
                 ? null
                 : new SharedRouterStateServer({
                       socketPath: options.sharedStateSocket ?? routerSharedStateSocketPath(options.controlSocket),
+                      ...(options.quotaReader && { quotaReader: options.quotaReader }),
                       isActiveGeneration: (id) => this.ingress.getStatus().activeGenerationId === id,
                       isGenerationRetired: (id) => this.ingress.isGenerationRetired(id),
                       reconciledAt: (query) => lastOperatorExecutorReconciliationAt(this.xacpxJournalDirectory, query),
@@ -423,6 +433,12 @@ export class RouterIngressSupervisor {
             }
             const lease = tryAcquireDirectoryLease(release.directory, "shared");
             if (lease === null) throw new Error("Saved rollback release is unavailable");
+            try {
+                await verifyRuntimeWorkerRelease(release);
+            } catch (error) {
+                closeSync(lease);
+                throw error;
+            }
             this.releases.set(rollback.id, { ...release, lease });
             this.rollbackGenerationId = rollback.id;
         } catch (error) {
@@ -1112,7 +1128,9 @@ export class RouterIngressSupervisor {
     }
 
     private recordActivationFailure(generationId: string, releaseName: string | null, error: unknown): void {
-        if (releaseName !== null && error instanceof RuntimeReleaseIntegrityError) this.blockedRecoveryRelease = releaseName;
+        if (releaseName !== null && (error instanceof RuntimeReleaseIntegrityError || error instanceof RuntimeQuotaAuthorityError)) {
+            this.blockedRecoveryRelease = releaseName;
+        }
         this.consecutiveListenerDeadlines = nextBackgroundListenerDeadlineStreak(this.consecutiveListenerDeadlines, {
             isListenerDeadline: error instanceof WorkerListenerDeadlineError,
             hasActiveGeneration: this.ingress.getStatus().activeGenerationId !== null
@@ -1665,8 +1683,25 @@ export class RouterIngressSupervisor {
                         throw error;
                     }
                 }, this.lifetime.signal);
-            } catch {
-                if (!isNonRetryableFailure && !this.lifetime.signal.aborted) {
+            } catch (error) {
+                // An intentional ingress upgrade can supersede a verified
+                // legacy worker, but only with its own exact publication.
+                // Integrity errors and unknown/transient startup errors never
+                // authorize this automatic change in selected release.
+                if (
+                    initial &&
+                    this.ingressReleaseName !== null &&
+                    error instanceof RuntimeQuotaAuthorityError &&
+                    error.isLegacy &&
+                    !this.lifetime.signal.aborted
+                ) {
+                    try {
+                        await this.activateNow(initial.id, initial.entry, { expectedReleaseName: this.ingressReleaseName });
+                    } catch (migrationError) {
+                        this.recordActivationFailure(initial.id, this.ingressReleaseName, migrationError);
+                        writeErrorLine("Router could not activate its ingress-owned quota release: " + errorMessage(migrationError));
+                    }
+                } else if (!isNonRetryableFailure && !this.lifetime.signal.aborted) {
                     this.scheduleRecovery(selected.id);
                 }
             }

@@ -16,8 +16,8 @@ Claude's quota is read through one small Claude Code inference call (see
 `quotaAxiArguments`), so every read spends a little of the quota it reports.
 Antigravity's is read by starting its CLI, which brings up every MCP server
 the user configured before it answers. Both therefore have their own
-`QUOTA_READ_INTERVAL_MS`. Read times merge across worker generations after
-receipts arrive; they do not serialize overlapping in-flight processes.
+vendor-specific read intervals. The stable ingress collects and publishes
+one report for all managed generations; standalone workers own their own read.
 
 Both waits outlive the process: the record is persisted with the router's
 state, so a restart neither forgets a retry moment nor spends another read.
@@ -70,7 +70,7 @@ type QuotaAxiEntry = QuotaAxiProvider;
 // cleanup window; killing it earlier strands the native process.
 const QUOTA_COLLECTOR_KILL_GRACE_MS = 3000;
 /**
-The worker waits beyond direct cancellation escalation.
+The owner waits beyond direct cancellation escalation.
 */
 export const QUOTA_READ_SETTLE_MS = QUOTA_COLLECTOR_KILL_GRACE_MS + 1000;
 

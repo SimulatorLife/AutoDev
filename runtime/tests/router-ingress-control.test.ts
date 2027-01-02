@@ -2183,3 +2183,66 @@ test("an invalid explicit activation cannot strand an interrupted background rec
     assert.match(String(recovered.activeGenerationId), /\.recover-/u);
     assert.equal(supervisor.getStatus().recovery.recovering, false);
 });
+
+test("verified legacy quota releases never spawn; only the loaded ingress publication may migrate the saved selection", async (t) => {
+    for (const scenario of ["legacy", "unknown", "corrupt", "wrong-initial"] as const) {
+        await t.test(scenario, async () => {
+            const directory = createShortTemporaryDirectory("adqo-", DAEMON_SOCKET_RESERVED_BYTES);
+            const releases = path.join(directory, "releases");
+            const sentinel = path.join(directory, "old-worker-spawned");
+            const oldSource =
+                'import { writeFileSync as recordLegacySpawn } from "node:fs";\nrecordLegacySpawn(' +
+                JSON.stringify(sentinel) +
+                ', "spawned");\n' +
+                workerSource();
+            const selected = publishRouterWorker(releases, oldSource, scenario === "unknown" ? "future-ownership" : null);
+            const current = publishRouterWorker(releases, workerSource() + "\n// new ingress");
+            const other = publishRouterWorker(releases, workerSource() + "\n// unrelated initial");
+            const releaseName = (entry: string) => path.basename(path.dirname(path.dirname(entry)));
+            if (scenario === "corrupt") {
+                await makePublishedEntryWritable(selected);
+                await writeFile(selected, (await readFile(selected, "utf8")) + "\n// corruption");
+            }
+            const socket = path.join(directory, "control.sock");
+            await writeFile(path.join(directory, "control-token"), TOKEN, { mode: 0o600 });
+            await writeFile(
+                path.join(directory, "generations-state.json"),
+                JSON.stringify({
+                    selected: { id: "legacy", releaseName: releaseName(selected) }
+                }),
+                { mode: 0o600 }
+            );
+            const ingress = new RouterIngress();
+            const supervisor = new RouterIngressSupervisor({
+                ingress,
+                controlSocket: socket,
+                releasesDirectory: releases,
+                loadedIngressDirectory: path.dirname(path.dirname(current)),
+                workerShutdownTimeoutMs: 1000
+            });
+            try {
+                await supervisor.listen();
+                await ingress.listen(0, "127.0.0.1");
+                await supervisor.startInitialWorker({ id: "current", entry: scenario === "wrong-initial" ? other : current });
+                const status = await queryIngressStatus(socket, TOKEN);
+                assert.ok(status);
+                assert.equal(existsSync(sentinel), false, "an incompatible or corrupt release never runs any source");
+                assert.equal(status.activeReleaseName, scenario === "legacy" ? releaseName(current) : null);
+                assert.equal(supervisor.getStatus().recovery.recovering, false);
+                if (scenario !== "legacy") {
+                    const recovery = await controlRequest(socket, "POST", "/v1/generations", TOKEN, { id: "explicit", entry: current });
+                    assert.equal(recovery.status, 200, JSON.stringify(recovery.body));
+                }
+                const refused = await controlRequest(socket, "POST", "/v1/generations", TOKEN, { id: "old", entry: selected });
+                assert.equal(refused.status, 422);
+                assert.equal(existsSync(sentinel), false);
+                assert.equal((await queryIngressStatus(socket, TOKEN))?.activeReleaseName, releaseName(current));
+            } finally {
+                ingress.server.closeAllConnections();
+                await new Promise<void>((resolve) => ingress.server.close(() => resolve()));
+                await supervisor.close();
+                await removeTestDirectory(directory);
+            }
+        });
+    }
+});

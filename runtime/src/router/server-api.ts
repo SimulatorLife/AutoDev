@@ -201,7 +201,7 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
               providerIds: () => ROUTING_POLICY.providerIds()
           })
         : null;
-    const periodicReads = options.periodicReads ?? (IS_WORKER_ENTRY ? createWorkerPeriodicReads(scheduleRouterStatePersist) : null);
+    const periodicReads = options.periodicReads ?? (IS_WORKER_ENTRY ? createWorkerPeriodicReads(scheduleRouterStatePersist, !isManagedWorker) : null);
     installControlApiSources({
         modelDiscovery: modelDiscovery ? () => modelDiscovery.snapshot() : null,
         modelDiscoveryRefresh: modelDiscovery ? (name) => modelDiscovery.refreshProvider(name) : null,

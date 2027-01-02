@@ -19,13 +19,21 @@ if (isEntryPoint(import.meta.url)) {
         onStopSignal(() => stop.abort());
         try {
             enableRuntimeCompileCache();
-            const [{ startRouterIngressProcess }, { ManagedTransportReadiness }, { HostPressureMonitor }] = await Promise.all([
-                import("./ingress-process.ts"),
-                import("./managed-transport-readiness.ts"),
-                import("../shared/host-pressure/host-pressure-monitor.ts")
-            ]);
+            const [{ startRouterIngressProcess }, { ManagedTransportReadiness }, { HostPressureMonitor }, { runQuotaAxiPollRead }] =
+                await Promise.all([
+                    import("./ingress-process.ts"),
+                    import("./managed-transport-readiness.ts"),
+                    import("../shared/host-pressure/host-pressure-monitor.ts"),
+                    import("./quota-poll.ts")
+                ]);
             if (stop.signal.aborted) process.exit(0);
-            const handle = await startRouterIngressProcess(process.env, new ManagedTransportReadiness(), new HostPressureMonitor(), stop.signal);
+            const handle = await startRouterIngressProcess(
+                process.env,
+                new ManagedTransportReadiness(),
+                new HostPressureMonitor(),
+                stop.signal,
+                runQuotaAxiPollRead
+            );
             const exitWhenClosed = () => {
                 void (async () => {
                     try {

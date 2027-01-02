@@ -9,6 +9,10 @@ import { compareStrings } from "./sorting.ts";
 
 export const RUNTIME_SOURCE_GENERATION_PREFIX = ".src-";
 export const RUNTIME_WORKER_ENTRY = path.join("router", "server.ts");
+/**
+Ownership capability is part of the content-hashed release manifest.
+*/
+export const RUNTIME_QUOTA_AUTHORITY = "ingress-v1";
 const SOURCE_GENERATION_PATTERN = /^\.src-[a-f0-9]{16}$/u;
 const SOURCE_INCARNATION_PATTERN = /^\.src-[a-f0-9]{16}-[a-f0-9]{16}$/u;
 const DEPENDENCY_CLOSURE_PATTERN = /^\.deps-[a-f0-9]{16}$/u;
@@ -17,6 +21,14 @@ const DEPENDENCY_CLOSURE_PATTERN = /^\.deps-[a-f0-9]{16}$/u;
 A release violated a verified publication invariant, not a transient startup deadline.
 */
 export class RuntimeReleaseIntegrityError extends Error {}
+
+export class RuntimeQuotaAuthorityError extends Error {
+    readonly isLegacy: boolean;
+    constructor(isLegacy: boolean) {
+        super(isLegacy ? "Runtime release predates ingress-owned quota collection" : "Runtime release has an unsupported quota authority");
+        this.isLegacy = isLegacy;
+    }
+}
 
 export interface RuntimeSourceTree {
     readonly files: ReadonlyMap<string, string | Buffer>;
@@ -149,5 +161,9 @@ export async function readVerifiedRuntimeRelease(release: RuntimeWorkerRelease):
 }
 
 export async function verifyRuntimeWorkerRelease(release: RuntimeWorkerRelease): Promise<void> {
-    await readVerifiedRuntimeRelease(release);
+    const tree = await readVerifiedRuntimeRelease(release);
+    const manifest = JSON.parse(tree.files.get("package.json")!.toString()) as Record<string, unknown>;
+    if (manifest.autodevQuotaAuthority !== RUNTIME_QUOTA_AUTHORITY) {
+        throw new RuntimeQuotaAuthorityError(!Object.hasOwn(manifest, "autodevQuotaAuthority"));
+    }
 }

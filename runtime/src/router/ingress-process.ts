@@ -18,6 +18,7 @@ import { configuredControlApiListener } from "./control-plane-config.ts";
 import { DEFAULT_EXECUTION_DRAIN_CEILING_MS, DEFAULT_RETIREMENT_DRAIN_TIMEOUT_MS, RouterIngress } from "./ingress.ts";
 import { RouterIngressSupervisor } from "./ingress-control.ts";
 import type { ManagedTransportReadiness } from "./managed-transport-readiness.ts";
+import type { QuotaReader } from "./quota-periodic-read.ts";
 import { recordRouterIngressEvent } from "./telemetry.ts";
 
 export interface RouterIngressProcessHandle {
@@ -39,7 +40,8 @@ export async function startRouterIngressProcess(
     environment: NodeJS.ProcessEnv = process.env,
     managedTransportReadiness?: ManagedTransportReadiness,
     hostPressure?: HostPressureObservationOwner,
-    stop?: AbortSignal
+    stop?: AbortSignal,
+    quotaReader?: QuotaReader
 ): Promise<RouterIngressProcessHandle> {
     const controlSocket = environment.AUTODEV_ROUTER_INGRESS_CONTROL_SOCKET;
     const releasesDirectory = environment.AUTODEV_ROUTER_RELEASES_DIRECTORY;
@@ -85,6 +87,7 @@ export async function startRouterIngressProcess(
         controlSocket,
         releasesDirectory,
         xacpxSocketPath,
+        ...(quotaReader && { quotaReader }),
         ...(managedTransportReadiness && { managedTransportReadiness }),
         ...(hostPressure && { readHostPressure: () => hostPressure.read() }),
         ...(workerShutdownTimeout !== undefined && {

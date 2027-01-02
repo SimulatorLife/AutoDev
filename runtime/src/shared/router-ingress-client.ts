@@ -39,7 +39,7 @@ export const ROUTER_INGRESS_CONTRACT_VERSION = 27;
 // finite-cap additions while native occupancy evidence is incomplete.
 // Version 19 lets a worker withdraw a reservation whose admission it never completed.
 // Version 20 counts repeated refusals of one exact model beside a provider's failures.
-export const SHARED_ROUTER_STATE_CONTRACT_VERSION = 20;
+export const SHARED_ROUTER_STATE_CONTRACT_VERSION = 21;
 
 /**
 Single authoritative catalogue of shared-state RPC actions supported by the

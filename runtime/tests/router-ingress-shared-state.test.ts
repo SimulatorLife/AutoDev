@@ -12,6 +12,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 
 import {
     CONTROL_API_CONCURRENCY_UPDATE_OPERATION_NAME,
@@ -228,13 +229,14 @@ function workerHarnessSource(options: { xacpxAnnouncement?: "missing" | "wrong" 
         "const cooldowns = new ProviderCooldowns();",
         "const streams = new Set();",
         "let isFenced = false; let pendingWatches = 0; let closedByNonce;",
-        "let sharedClient = null;",
+        "let sharedClient = null; let quota = null;",
         "if (process.env.AUTODEV_ROUTER_SHARED_STATE_SOCKET) {",
         "  sharedClient = new SharedRouterStateClient({",
         "    socketPath: process.env.AUTODEV_ROUTER_SHARED_STATE_SOCKET,",
         "    generationId: id,",
         "    onSync: (snapshot) => {",
         "      cooldowns.restoreSyncState(snapshot.cooldowns);",
+        "      quota = snapshot.persistedSections.quotaPoll;",
         "      concurrency.applySharedSyncState({",
         "        ...snapshot.concurrency,",
         "        externalSlotCounts: sumCountsExcludingGeneration(snapshot.subagentSlotsByGeneration, id)",
@@ -329,6 +331,11 @@ function workerHarnessSource(options: { xacpxAnnouncement?: "missing" | "wrong" 
         "    res.writeHead(200, { 'content-type': 'application/json' });",
         "    res.end(JSON.stringify({ worker: id, claudeCooling: cooldowns.isCooling('claude'), concurrency: concurrency.concurrencyStatus() }));",
         "    return;",
+        "  }",
+        "  if (req.url === '/quota-fixture') { res.end(JSON.stringify({ worker: id, quota })); return; }",
+        "  if (req.url === '/forge-quota-fixture') {",
+        "    try { await sharedClient.call('report_persisted_sections', { sections: { quotaPoll: { report: null } } }); res.end('accepted'); }",
+        "    catch { res.statusCode = 409; res.end('refused'); } return;",
         "  }",
         "  if (req.url === '/crash') { process.exit(3); }",
         "  res.writeHead(200, { 'content-type': 'application/json' });",
@@ -2550,6 +2557,15 @@ test("managed turn admission is atomic across generations and owner-scoped", asy
             /worker lacks apply_cooldown_delta/u
         );
 
+        await assert.rejects(
+            a.call("hello", {
+                generationId: "a",
+                minimumContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION - 1,
+                requiredCapabilities: SHARED_ROUTER_STATE_RPC_ACTIONS
+            }),
+            /ingress-owned quota collection/u
+        );
+
         const hello = (generationId: string) => ({
             generationId,
             minimumContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION,
@@ -2930,5 +2946,119 @@ test("shared managed turn admission validates reasoningEffort before capacity in
         client.close();
         await server.close();
         await rm(directory, { recursive: true, force: true });
+    }
+});
+
+test("the stable quota reader and its receipt survive a live two-generation cutover", async () => {
+    const root = createShortTemporaryDirectory("adqr-", DAEMON_SOCKET_RESERVED_BYTES);
+    const releases = path.join(root, "releases");
+    const stateFile = path.join(root, "state.json");
+    const controlSocket = path.join(root, "control.sock");
+    const token = "quota-owner-test-0123456789abcdef0123456789";
+    const source =
+        workerHarnessSource() +
+        "\nhttp.on('listening', () => writeFileSync(" +
+        JSON.stringify(root + "/") +
+        " + id + '.port', String(http.address().port)));";
+    const entryA = publishRouterWorker(releases, source);
+    const entryB = publishRouterWorker(releases, source + "\n// quota successor");
+    const previousStateFile = process.env.CODEX_ROUTER_STATE_FILE;
+    process.env.CODEX_ROUTER_STATE_FILE = stateFile;
+    await writeFile(path.join(root, "control-token"), token, { mode: 0o600 });
+    const entered = Promise.withResolvers<void>();
+    const proceed = Promise.withResolvers<void>();
+    let reads = 0;
+    const handle = await startRouterIngressProcess(
+        {
+            AUTODEV_ROUTER_INGRESS_CONTROL_SOCKET: controlSocket,
+            AUTODEV_ROUTER_RELEASES_DIRECTORY: releases,
+            CODEX_MODEL_ROUTER_HOST: "127.0.0.1",
+            CODEX_MODEL_ROUTER_PORT: "0",
+            AUTODEV_XACPX_ORCHESTRATION_SOCKET: "none",
+            AUTODEV_ROUTER_INGRESS_DRAIN_MS: "5000"
+        },
+        undefined,
+        undefined,
+        undefined,
+        async (poll, signal, onAccepted) => {
+            reads += 1;
+            entered.resolve();
+            await proceed.promise;
+            if (signal.aborted) return;
+            const at = Date.now();
+            const read = poll.beginRead(at);
+            assert.ok(read);
+            read.accept(
+                {
+                    generatedAt: new Date(at).toISOString(),
+                    schemaVersion: 5,
+                    providers: [
+                        {
+                            provider: "agy",
+                            windows: [],
+                            state: { status: "fresh", stale: false }
+                        }
+                    ]
+                },
+                at
+            );
+            onAccepted();
+        }
+    );
+    let stream: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    try {
+        await entered.promise;
+        const address = handle.ingress.server.address();
+        assert.ok(address && typeof address !== "string");
+        const base = "http://127.0.0.1:" + address.port;
+        const headers = { "session-id": "quota-predecessor" };
+        assert.equal((await controlCall(controlSocket, token, "POST", "/v1/generations", { id: "quota-a", entry: entryA })).status, 200);
+        stream = (await fetch(base + "/stream", { headers })).body!.getReader();
+        assert.match(new TextDecoder().decode((await stream.read()).value), /quota-a-open/u);
+        assert.equal((await controlCall(controlSocket, token, "POST", "/v1/generations", { id: "quota-b", entry: entryB })).status, 200);
+        assert.equal(handle.supervisor.getStatus().generations.length, 2);
+        assert.equal(reads, 1, "the serving and draining generations do not launch their own readers");
+        assert.equal((await fetch(base + "/forge-quota-fixture")).status, 409);
+        const predecessorPort = await readFile(path.join(root, "quota-a.port"), "utf8");
+        const predecessorBase = "http://127.0.0.1:" + predecessorPort;
+        const view = async (workerBase = base) =>
+            (await (await fetch(workerBase + "/quota-fixture")).json()) as { worker: string; quota: { report: unknown } };
+        assert.equal((await view(predecessorBase)).worker, "quota-a");
+        assert.equal((await view()).worker, "quota-b");
+        assert.equal((await view()).quota.report, null);
+        proceed.resolve();
+        assert.ok(await didWaitForProbe({ probe: async () => Boolean((await view()).quota.report), sleep: delay }, 2000));
+        const predecessor = await view(predecessorBase);
+        const successor = await view();
+        assert.equal(predecessor.worker, "quota-a");
+        assert.equal(successor.worker, "quota-b");
+        assert.deepEqual(predecessor.quota, successor.quota);
+        assert.ok(successor.quota.report);
+        assert.equal((await fetch(base + "/forge-quota-fixture")).status, 409);
+        assert.deepEqual((await view()).quota, successor.quota);
+        assert.equal(reads, 1);
+        assert.ok(
+            await didWaitForProbe(
+                {
+                    probe: async () => {
+                        try {
+                            const disk = JSON.parse(await readFile(stateFile, "utf8")) as { quotaPoll?: unknown };
+                            return isDeepStrictEqual(disk.quotaPoll, successor.quota);
+                        } catch {
+                            return false;
+                        }
+                    },
+                    sleep: delay
+                },
+                2000
+            )
+        );
+    } finally {
+        proceed.resolve();
+        await stream?.cancel();
+        await handle.close();
+        if (previousStateFile === undefined) delete process.env.CODEX_ROUTER_STATE_FILE;
+        else process.env.CODEX_ROUTER_STATE_FILE = previousStateFile;
+        await removePublishedTree(root);
     }
 });

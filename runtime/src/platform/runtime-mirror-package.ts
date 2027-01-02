@@ -17,6 +17,8 @@ exported, so an import can never silently fall back to the checkout.
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
+import { RUNTIME_QUOTA_AUTHORITY } from "../shared/runtime-source-release.ts";
+
 /**
 The workspace manifest's export targets are relative to the package root.
 */
@@ -75,6 +77,7 @@ export function renderRuntimeMirrorPackage(input: RuntimeMirrorPackageInput): st
         {
             name: manifest.name,
             type: "module",
+            autodevQuotaAuthority: RUNTIME_QUOTA_AUTHORITY,
             exports
         },
         null,

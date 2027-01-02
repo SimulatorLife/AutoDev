@@ -58,7 +58,8 @@ import {
 import type { IngressAdmission } from "./ingress-maintenance.ts";
 import type { ManagedTransportReadiness } from "./managed-transport-readiness.ts";
 import { createNativeCodexHeartbeat, observeNativeCodexRoot } from "./native-codex-observation.ts";
-import { mergeQuotaPollPersistence, QuotaPoll } from "./quota-poll.ts";
+import { createQuotaPeriodicRead, type QuotaReader } from "./quota-periodic-read.ts";
+import { QuotaPoll } from "./quota-poll.ts";
 import { type DiscoveredProviderModel, loadRoutingConfig, NO_EXCLUDED_CANDIDATES, type RoutingConfig, RoutingPolicy } from "./routing.ts";
 import { SpecializedTurnRecovery, specializedTurnRecoveryDirectory } from "./specialized-turn-recovery.ts";
 
@@ -135,6 +136,9 @@ function resolveHelloIdentity(payload: Record<string, unknown>, client: ClientRe
     }
     if (isStandalone && client?.generationId) {
         throw new Error("Cannot change the identity of an admitted client.");
+    }
+    if (!isStandalone && required !== SHARED_ROUTER_STATE_CONTRACT_VERSION) {
+        throw new Error("Incompatible Router shared-state contract: managed workers require ingress-owned quota collection.");
     }
     if (!isStandalone && (!isBoundedRpcString(payload.generationId) || payload.generationId.trim() !== payload.generationId)) {
         throw new Error("A nonempty Router generation identity is required.");
@@ -242,7 +246,6 @@ const PASS_THROUGH_PERSISTED_KEYS = [
     "spawnFailures",
     "correlation",
     "subagents",
-    "quotaPoll",
     "liveFeed",
     "recentEvents"
 ] as const;
@@ -372,12 +375,14 @@ export class SharedRouterStateServer {
     private specializedRecovery: SpecializedTurnRecovery | null = null;
     private recoveryTimer: NodeJS.Timeout | undefined;
     private readonly quotaPoll = new QuotaPoll();
+    private readonly quotaRead: ReturnType<typeof createQuotaPeriodicRead> | null;
 
     readonly socketPath: string;
 
     constructor(options: {
         socketPath: string;
         stateFile?: () => string;
+        quotaReader?: QuotaReader;
         managedTransportReadiness?: ManagedTransportReadiness;
         isActiveGeneration?: (id: string) => boolean;
         isGenerationRetired?: (id: string) => boolean;
@@ -404,6 +409,17 @@ export class SharedRouterStateServer {
             getSnapshot: () => this.buildDiskSnapshot(),
             restoreSection: (section, value) => this.restoreDiskSection(section, value)
         });
+        this.quotaRead = options.quotaReader
+            ? createQuotaPeriodicRead(
+                  this.quotaPoll,
+                  () => {
+                      this.version += 1;
+                      this.persistence.schedulePersist();
+                      this.broadcast();
+                  },
+                  options.quotaReader
+              )
+            : null;
         this.nativeCodexActivity.setObservedTurnsListener(() => {
             this.persistence.schedulePersist();
             this.agentOccupancy = this.observeAgentOccupancy();
@@ -494,6 +510,7 @@ export class SharedRouterStateServer {
                 out[key] = this.persistedSections[key];
             }
         }
+        out.quotaPoll = this.quotaPoll.persistenceSnapshot();
         out.concurrency = {
             denials: this.concurrency.denials,
             denialsByReason: { ...this.concurrency.denialsByReason },
@@ -554,6 +571,7 @@ export class SharedRouterStateServer {
 
         if (section === "quotaPoll") {
             this.quotaPoll.restore(value);
+            return;
         }
         this.persistedSections[section] = value;
     }
@@ -1117,25 +1135,12 @@ export class SharedRouterStateServer {
     }
 
     private async handleReportPersistedSections(payload: Record<string, unknown>): Promise<unknown> {
-        let isQuotaChanged = false;
         if (isRecord(payload.sections)) {
+            if (Object.hasOwn(payload.sections, "quotaPoll")) throw new Error("Quota evidence is owned by the Router ingress.");
             for (const key of PASS_THROUGH_PERSISTED_KEYS) {
                 if (!Object.hasOwn(payload.sections, key)) continue;
-                if (key === "quotaPoll") {
-                    const merged = mergeQuotaPollPersistence(this.persistedSections[key], payload.sections[key]);
-                    if (merged && JSON.stringify(merged) !== JSON.stringify(this.persistedSections[key])) {
-                        this.persistedSections[key] = merged;
-                        this.quotaPoll.restore(merged);
-                        isQuotaChanged = true;
-                    }
-                } else {
-                    this.persistedSections[key] = cloneRecord(payload.sections[key]);
-                }
+                this.persistedSections[key] = cloneRecord(payload.sections[key]);
             }
-        }
-        if (isQuotaChanged) {
-            this.version += 1;
-            this.broadcast();
         }
         if (payload.persistNow === true) {
             const persisted = await this.persistence.persistNow();
@@ -1160,7 +1165,7 @@ export class SharedRouterStateServer {
 
         return {
             version: this.version,
-            persistedSections: cloneRecord(this.persistedSections),
+            persistedSections: cloneRecord({ ...this.persistedSections, quotaPoll: this.quotaPoll.persistenceSnapshot() }),
             concurrency: {
                 storedLimit: this.concurrency.storedLimit,
                 revision: this.concurrency.revision,
@@ -1369,6 +1374,7 @@ export class SharedRouterStateServer {
                 }
             }, 5000);
             this.recoveryTimer.unref();
+            this.quotaRead?.start();
         } catch (error) {
             const closeSocket = this.closeSocket;
             this.closeSocket = null;
@@ -1385,6 +1391,8 @@ export class SharedRouterStateServer {
         this.closeSocket = null;
         if (this.recoveryTimer) clearInterval(this.recoveryTimer);
         this.recoveryTimer = undefined;
+        this.quotaRead?.stop();
+        const quotaSettlement = await Promise.allSettled([this.quotaRead?.settled()]);
         this.persistence.cancelScheduledPersist();
         try {
             await this.persistence.persistNow();
@@ -1399,6 +1407,9 @@ export class SharedRouterStateServer {
             this.nativeCodexActivity.reset();
             this.specializedRecovery?.close();
             this.specializedRecovery = null;
+        }
+        for (const result of quotaSettlement) {
+            if (result.status === "rejected") throw result.reason;
         }
     }
 }
