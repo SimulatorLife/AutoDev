@@ -291,6 +291,69 @@ test("explicit diagnostics verification submits single-use prompt and immediatel
     assert.equal(unboundCount, 1);
 });
 
+test("a definite browser refusal retires only that unsent diagnostics challenge", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-alias-refused-"));
+    const aliases = createChatgptConversationAliasStore(mcpGatewayDirectory(root.path));
+    const uuid = uuidForIndex(703);
+    const driver = createVerificationDriver(uuid, [], () => {});
+    driver.send = async () => false;
+    const result = await verifyChatgptConversation({ aliases, driver, expectedUuid: uuid });
+    assert.equal(result.submitted, false);
+    assert.deepEqual(resolveChatgptConversationAlias(root.path, uuid), { status: "unresolved" });
+});
+
+test("a superseding diagnostics challenge fences the earlier browser send without retiring its successor", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-alias-superseded-"));
+    const aliases = createChatgptConversationAliasStore(mcpGatewayDirectory(root.path));
+    const uuid = uuidForIndex(704);
+    const driver = createVerificationDriver(uuid, [], () => {});
+    let replacement: ReturnType<typeof aliases.beginVerification> | undefined;
+    driver.send = async (_target, _text, _uuid, isSubmissionCurrent) => {
+        assert.equal(isSubmissionCurrent?.(), true);
+        replacement = aliases.beginVerification(uuid);
+        assert.equal(isSubmissionCurrent?.(), false);
+        return false;
+    };
+    const result = await verifyChatgptConversation({ aliases, driver, expectedUuid: uuid });
+    assert.equal(result.submitted, false);
+    assert.ok(replacement);
+    assert.deepEqual(resolveChatgptConversationAlias(root.path, uuid), { status: "pending", expiresAt: replacement.expiresAt });
+    assert.ok(aliases.confirmVerification(replacement.challenge, { conversationKey: chatgptConversationDigest("replacement"), role: null }));
+});
+
+test("an expired diagnostics challenge cannot activate the browser send control", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-alias-expired-send-"));
+    const aliases = createChatgptConversationAliasStore(mcpGatewayDirectory(root.path));
+    const uuid = uuidForIndex(706);
+    const driver = createVerificationDriver(uuid, [], () => {});
+    let now = Date.now();
+    driver.send = async (_target, _text, _uuid, isSubmissionCurrent) => {
+        assert.equal(isSubmissionCurrent?.(), true);
+        now += 60 * 60 * 1000;
+        assert.equal(isSubmissionCurrent?.(), false);
+        return false;
+    };
+    const result = await verifyChatgptConversation({ aliases, driver, expectedUuid: uuid, now: () => now });
+    assert.equal(result.submitted, false);
+    assert.deepEqual(resolveChatgptConversationAlias(root.path, uuid, now), { status: "unresolved" });
+});
+
+test("an uncertain browser submission preserves its challenge for a possible delayed receipt", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-alias-uncertain-"));
+    const aliases = createChatgptConversationAliasStore(mcpGatewayDirectory(root.path));
+    const uuid = uuidForIndex(705);
+    const driver = createVerificationDriver(uuid, [], () => {});
+    driver.send = async () => ({ kind: "observation_error", reason: "Delivery unknown." });
+    const result = await verifyChatgptConversation({ aliases, driver, expectedUuid: uuid });
+    assert.equal(result.submitted, false);
+    assert.deepEqual(resolveChatgptConversationAlias(root.path, uuid), { status: "pending", expiresAt: result.expiresAt });
+    driver.send = async () => {
+        throw new Error("Transport disconnected after activating send.");
+    };
+    await assert.rejects(verifyChatgptConversation({ aliases, driver, expectedUuid: uuid }), /Transport disconnected/);
+    assert.equal(resolveChatgptConversationAlias(root.path, uuid).status, "pending");
+});
+
 test("an active diagnostics challenge is pending, not resolved or missing, and expires without linking another conversation", () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-alias-pending-"));
     const aliases = createChatgptConversationAliasStore(mcpGatewayDirectory(root.path));

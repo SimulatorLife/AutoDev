@@ -169,6 +169,14 @@ export interface ChatgptConversationAliasStore {
         readonly expiresAt: string;
     };
     /**
+  Check the exact, unexpired challenge immediately before browser submission.
+  */
+    isVerificationCurrent(verificationId: string, now?: number): boolean;
+    /**
+  Retire only this challenge after a definitive refusal, never its replacement.
+  */
+    retireVerification(verificationId: string): void;
+    /**
   Confirm a diagnostics-only verification challenge presented by an
   authenticated MCP conversation. Returns the persisted alias or null when
   unknown or expired.
@@ -289,6 +297,22 @@ export function createChatgptConversationAliasStore(directory: string): ChatgptC
             };
         },
 
+        isVerificationCurrent(verificationId, now = Date.now()) {
+            return withAliasStoreLock(root, "shared", () =>
+                readLocked().pendingVerifications.some((entry) => entry.id === verificationId && Date.parse(entry.expiresAt) > now)
+            );
+        },
+
+        retireVerification(verificationId) {
+            withAliasStoreLock(root, "exclusive", () => {
+                const current = readLocked();
+                const remaining = current.pendingVerifications.filter((entry) => entry.id !== verificationId);
+                if (remaining.length !== current.pendingVerifications.length) {
+                    writeLocked({ ...current, pendingVerifications: remaining });
+                }
+            });
+        },
+
         confirmVerification(challenge, { conversationKey, role, now = Date.now() }) {
             if (!BROWSER_ENROLLMENT_CHALLENGE_PATTERN.test(challenge)) return null;
             const normalizedKey = conversationKey.trim().toLowerCase();
@@ -361,7 +385,12 @@ export async function verifyChatgptConversation(options: {
             throw new Error("Leave the requested conversation idle with an empty composer before verifying its identity.");
         }
         const verification = options.aliases.beginVerification(uuid, now());
-        const sendResult = await options.driver.send(target, diagnosticsVerificationPrompt(verification.challenge), uuid);
+        const sendResult = await options.driver.send(target, diagnosticsVerificationPrompt(verification.challenge), uuid, () =>
+            options.aliases.isVerificationCurrent(verification.verificationId, now())
+        );
+        // Only false proves there was no submission. An unavailable tab,
+        // exception or missing acknowledgment may follow a real submission.
+        if (sendResult === false) options.aliases.retireVerification(verification.verificationId);
         return {
             verificationId: verification.verificationId,
             browserConversationId: verification.browserConversationId,
