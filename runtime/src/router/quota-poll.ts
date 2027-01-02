@@ -732,9 +732,15 @@ export function mergeQuotaPollPersistence(current: unknown, incoming: unknown, n
 }
 
 /**
-Execute one quota-axi subprocess poll tick for the worker and record the accepted report.
+Execute one quota-axi subprocess poll tick for its explicit owner and record the accepted report.
 */
-export async function runQuotaAxiPollRead(signal: AbortSignal, onAccepted: () => void): Promise<void> {
+export async function runQuotaAxiPollRead(
+    poll: QuotaPoll,
+    signal: AbortSignal,
+    onAccepted: () => void,
+    run: typeof runCommand = runCommand
+): Promise<void> {
+    if (signal.aborted) return;
     const runtimePackageRoot = path.dirname(resolveRuntimePackageManifest(import.meta.dirname));
     const runtimeBinDirectory = path.join(runtimePackageRoot, "node_modules", ".bin");
     const quotaAxiExecutable = path.join(runtimeBinDirectory, "quota-axi");
@@ -747,18 +753,21 @@ export async function runQuotaAxiPollRead(signal: AbortSignal, onAccepted: () =>
         ...process.env,
         PATH: [runtimeBinDirectory, path.dirname(process.execPath), ...cliDirectories, process.env.PATH].filter(Boolean).join(path.delimiter)
     });
-    const read = QUOTA_POLL.beginRead(Date.now(), collectorEnvironment);
+    const read = poll.beginRead(Date.now(), collectorEnvironment);
     if (read === null) return;
 
-    const outcome = await runCommand(quotaAxiExecutable, quotaAxiArguments(read.plan), {
+    const outcome = await run(quotaAxiExecutable, quotaAxiArguments(read.plan), {
         cwd: runtimePackageRoot,
         env: collectorEnvironment,
-        signal
+        signal,
+        // Execa's five-second default outlasts the worker's two-second
+        // shutdown wait. Escalate an unresponsive direct collector sooner.
+        killGraceMs: 1000
     });
-    if (outcome.status === null) {
-        if (signal.aborted) return;
-        throw new Error("quota-axi could not be read.");
-    }
+    // A normal or partial-success exit can win the process cancellation
+    // race. A closing owner may not publish that late receipt.
+    if (signal.aborted) return;
+    if (outcome.status === null) throw new Error("quota-axi could not be read.");
     if (outcome.status !== 0 && outcome.status !== 1) throw new Error(`quota-axi exited with status ${outcome.status}.`);
     let report: QuotaAxiReport;
     try {

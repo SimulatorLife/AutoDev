@@ -5,7 +5,7 @@ quota, and the commits the shared gateway recorded.
 import { didSettleWithin } from "../shared/bounded-wait.ts";
 import { errorMessage } from "../shared/error-message.ts";
 import { writeErrorLine } from "../shared/output.ts";
-import { runQuotaAxiPollRead } from "./quota-poll.ts";
+import { QUOTA_POLL, runQuotaAxiPollRead } from "./quota-poll.ts";
 import { countRecordedGitCommits } from "./telemetry.ts";
 
 const READ_INTERVAL_MS = 60_000;
@@ -46,7 +46,7 @@ export function createWorkerPeriodicReads(onQuotaAccepted: () => void): WorkerPe
 
     const readQuota = async (): Promise<void> => {
         try {
-            await runQuotaAxiPollRead(quotaAbort.signal, onQuotaAccepted);
+            await runQuotaAxiPollRead(QUOTA_POLL, quotaAbort.signal, onQuotaAccepted);
         } catch (error) {
             writeErrorLine(`AutoDev quota-axi read failed: ${errorMessage(error)}`);
         } finally {

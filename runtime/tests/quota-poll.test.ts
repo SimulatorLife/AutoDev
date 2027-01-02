@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
+import { startCommand } from "@simulatorlife/autodev-data/subprocess";
 import type { QuotaAxiResponse } from "quota-axi";
 
 import { claudeCollectorCredential, isClaudeSubscriptionQuotaRead, readClaudeQuotaCredential } from "../src/providers/claude-credential.ts";
 import { loadCodexAuth, readCodexQuotaCredential } from "../src/providers/codex-auth.ts";
-import { mergeQuotaPollPersistence, QuotaPoll, type QuotaPollPlan } from "../src/router/quota-poll.ts";
+import { mergeQuotaPollPersistence, QuotaPoll, type QuotaPollPlan, runQuotaAxiPollRead } from "../src/router/quota-poll.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 
 type QuotaProvider = QuotaAxiResponse["providers"][number];
@@ -76,6 +78,75 @@ function pollAfterRead(providers: readonly QuotaProvider[], intervals?: Readonly
     poll.beginRead(NOW)!.accept(report(providers), NOW);
     return poll;
 }
+
+test("quota collection is explicitly owned and cancellation fences late successful exit receipts", async () => {
+    for (const status of [0, 1]) {
+        const poll = new QuotaPoll();
+        const controller = new AbortController();
+        let published = 0;
+        const onAccepted = () => {
+            published += 1;
+        };
+        const now = new Date().toISOString();
+        const stdout = JSON.stringify(report([provider("agy")], now));
+        await runQuotaAxiPollRead(poll, controller.signal, onAccepted, async (_command, _arguments, options) => {
+            assert.equal(options?.signal, controller.signal);
+            assert.equal(options?.killGraceMs, 1000);
+            controller.abort();
+            return { status, stdout, stderr: "" };
+        });
+        assert.equal(poll.report, null);
+        assert.equal(published, 0);
+        await runQuotaAxiPollRead(poll, controller.signal, onAccepted, async () => assert.fail("cancelled collector must not start"));
+        assert.equal(published, 0);
+        await runQuotaAxiPollRead(poll, new AbortController().signal, onAccepted, async () => ({ status, stdout, stderr: "" }));
+        assert.equal(poll.persistenceSnapshot().report?.generatedAt, now);
+        assert.equal(published, 1);
+    }
+});
+
+test("the cancelled direct collector settles after the bounded escalation, without publishing", async () => {
+    const poll = new QuotaPoll();
+    const controller = new AbortController();
+    const directory = createShortTemporaryDirectory("adcq-cancel-", DAEMON_SOCKET_RESERVED_BYTES);
+    const ready = path.join(directory, "ready");
+    try {
+        await runQuotaAxiPollRead(
+            poll,
+            controller.signal,
+            () => assert.fail("cancelled collector published"),
+            async (_command, _arguments, options) => {
+                const child = startCommand(
+                    process.execPath,
+                    [
+                        "-e",
+                        "process.on('SIGTERM',()=>{}); require('node:fs').writeFileSync(process.argv[1],'ready'); setTimeout(()=>{},30000)",
+                        ready
+                    ],
+                    options
+                );
+                const deadline = Date.now() + 5000;
+                try {
+                    while (Date.now() < deadline && !existsSync(ready)) await delay(10);
+                    assert.ok(existsSync(ready), "direct command must install its TERM handler before cancellation");
+                    controller.abort();
+                    const outcome = await child.wait();
+                    assert.equal(outcome.failure, "cancelled");
+                    const pid = child.pid;
+                    assert.ok(pid);
+                    assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+                    return outcome;
+                } finally {
+                    controller.abort();
+                    await child.wait();
+                }
+            }
+        );
+        assert.equal(poll.report, null);
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+    }
+});
 
 test("the first read asks every provider quota-axi knows", () => {
     const poll = new QuotaPoll();
