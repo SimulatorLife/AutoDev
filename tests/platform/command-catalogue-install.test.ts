@@ -135,6 +135,42 @@ test("an install never writes the catalogue through a symbolic link", () => {
     }
 });
 
+test("a refused second Runtime catalogue destination leaves the first revision untouched", () => {
+    const { checkout, home, codexHome, cleanup } = fixture();
+    try {
+        installCommandCatalogue(checkout, [home]);
+        const firstTarget = installedCommandCataloguePath(home);
+        const firstBytes = readFileSync(firstTarget);
+        const firstInode = statSync(firstTarget).ino;
+        const secondTarget = installedCommandCataloguePath(codexHome);
+        const outside = path.join(checkout, "unrelated.json");
+        writeFileSync(outside, "untouched");
+        mkdirSync(path.dirname(secondTarget));
+        symlinkSync(outside, secondTarget);
+        addCommand(checkout);
+
+        const assertFirstUnchanged = (): void => {
+            assert.deepEqual(readFileSync(firstTarget), firstBytes);
+            assert.equal(statSync(firstTarget).ino, firstInode);
+        };
+        assert.throws(() => installCommandCatalogue(checkout, [home, codexHome]), /symbolic link/u);
+        assert.equal(readFileSync(outside, "utf8"), "untouched");
+        assertFirstUnchanged();
+
+        rmSync(secondTarget);
+        mkdirSync(secondTarget);
+        assert.throws(() => installCommandCatalogue(checkout, [home, codexHome]), /invalid destination/u);
+        assertFirstUnchanged();
+
+        rmSync(path.dirname(secondTarget), { recursive: true });
+        symlinkSync(path.join(checkout, "config"), path.dirname(secondTarget));
+        assert.throws(() => installCommandCatalogue(checkout, [home, codexHome]), /symbolic link/u);
+        assertFirstUnchanged();
+    } finally {
+        cleanup();
+    }
+});
+
 test("an invalid checkout catalogue is never installed", () => {
     const { checkout, home, cleanup } = fixture();
     try {

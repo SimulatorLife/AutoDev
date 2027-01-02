@@ -57,29 +57,49 @@ export interface InstalledCommandCatalogue {
 }
 
 /**
+Reject known invalid destinations before publication. write-file-atomic
+resolves an existing target's realpath, so the same guard also runs immediately
+before each write.
+*/
+function assertCatalogueDestination(installedPath: string): void {
+    const directory = path.dirname(installedPath);
+    for (const candidate of [directory, installedPath]) {
+        try {
+            const stat = lstatSync(candidate);
+            if (stat.isSymbolicLink()) {
+                throw new Error(`Refusing to install the command catalogue through a symbolic link: ${candidate}`);
+            }
+            if (candidate === directory ? !stat.isDirectory() : !stat.isFile()) {
+                throw new Error(`Refusing to install the command catalogue at an invalid destination: ${candidate}`);
+            }
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        }
+    }
+}
+
+/**
 Install the checkout's catalogue into each Runtime home. A home that already
 serves this revision is left untouched, so an unchanged catalogue never
-revokes a session. The catalogue is validated before any home is written.
+revokes a session. Validate the catalogue and all changed destinations before
+writing any home; later I/O failure is still not a cross-home transaction.
 */
 export function installCommandCatalogue(repositoryRoot: string, runtimeHomes: readonly string[]): readonly InstalledCommandCatalogue[] {
     const content = readCheckoutCommandCatalogue(repositoryRoot);
     const digest = catalogueDigest(content);
-    return Array.from(new Set(runtimeHomes.map((home) => path.resolve(home))), (home) => {
-        const installedPath = installedCommandCataloguePath(home);
-        if (installedCommandCatalogueDigest(home) === digest) return { digest, path: installedPath };
-        // write-file-atomic resolves an existing target's realpath. Never
-        // write the catalogue through a symbolic link, which the Commands MCP
-        // would refuse to read anyway.
-        for (const candidate of [path.dirname(installedPath), installedPath]) {
-            try {
-                if (lstatSync(candidate).isSymbolicLink()) {
-                    throw new Error(`Refusing to install the command catalogue through a symbolic link: ${candidate}`);
-                }
-            } catch (error) {
-                if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-            }
+    const destinations = Array.from(new Set(runtimeHomes.map((home) => path.resolve(home))), (home) => ({
+        digest,
+        path: installedCommandCataloguePath(home),
+        requiresWrite: installedCommandCatalogueDigest(home) !== digest
+    }));
+    for (const destination of destinations) {
+        if (destination.requiresWrite) assertCatalogueDestination(destination.path);
+    }
+    return destinations.map(({ requiresWrite, ...destination }) => {
+        if (requiresWrite) {
+            assertCatalogueDestination(destination.path);
+            atomicWriteSync(destination.path, content, { mode: 0o644 });
         }
-        atomicWriteSync(installedPath, content, { mode: 0o644 });
-        return { digest, path: installedPath };
+        return destination;
     });
 }
