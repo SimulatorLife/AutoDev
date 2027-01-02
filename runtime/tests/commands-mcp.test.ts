@@ -1829,6 +1829,33 @@ test("[host] installed catalogue reads reject symlinks, shared hard links and wr
     }
 });
 
+test("[host] an installed catalogue grant stays revoked after its parent becomes writable", { skip: process.platform === "win32" }, () => {
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-parent-"));
+    let scratchToClean: string | undefined;
+    try {
+        const workspace = path.join(root, "workspace");
+        const autodevHome = path.join(root, ".autodev");
+        const outside = path.join(root, "runtime-root");
+        const moduleDirectory = path.join(outside, "src", "mcp");
+        const configDirectory = path.join(outside, "config");
+        mkdirSync(workspace, { mode: 0o700 });
+        mkdirSync(configDirectory, { recursive: true, mode: 0o700 });
+        mkdirSync(moduleDirectory, { recursive: true });
+        writeFileSync(path.join(configDirectory, "commands.json"), JSON.stringify(catalogue), { mode: 0o600 });
+        const grant = resolveFixtureScope(moduleDirectory, workspace, autodevHome);
+        scratchToClean = grant.scope.scratch;
+        assert.equal(grant.isAuthorized(), true);
+        chmodSync(configDirectory, 0o777);
+        assert.equal(grant.isAuthorized(), false);
+        assert.throws(() => resolveFixtureScope(moduleDirectory, workspace, autodevHome), /protected directory/u);
+        chmodSync(configDirectory, 0o700);
+        assert.equal(grant.isAuthorized(), false);
+    } finally {
+        if (scratchToClean) rmSync(scratchToClean, { recursive: true, force: true });
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
 test("[host] installed catalogue reads are bounded and private state directories cannot redirect", (t) => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-state-"));
     try {

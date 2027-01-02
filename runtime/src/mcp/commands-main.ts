@@ -132,9 +132,7 @@ function installedCataloguePath(moduleDirectory: string, workspace: string): str
     // Both paths are compared in their physical form: a symlinked spelling of
     // the same directory is the same directory, and a spelling that hides it
     // must not be able to slip past the check.
-    if (lstatSync(configDirectory).isSymbolicLink()) {
-        throw new CommandsAdmissionError("The installed command catalogue directory must not be a symbolic link.");
-    }
+    assertProtectedCatalogueDirectory(configDirectory);
     const catalogueDirectory = realpathSync(configDirectory);
     const catalogue = path.join(catalogueDirectory, COMMAND_CATALOGUE_FILE);
     // Resolve the file too, not just its parent. A link to an editable
@@ -162,6 +160,19 @@ function installedCataloguePath(moduleDirectory: string, workspace: string): str
     return catalogue;
 }
 
+/**
+The catalogue's parent is itself authority-bearing: a writable or redirected
+parent can replace an otherwise protected file. Use this same guard before
+publication and at admission/revocation reads.
+*/
+export function assertProtectedCatalogueDirectory(directory: string): void {
+    const stat = lstatSync(directory);
+    if (stat.isSymbolicLink()) throw new CommandsAdmissionError("The installed command catalogue directory must not be a symbolic link.");
+    if (!stat.isDirectory() || hasModeBits(stat.mode, 0o022, process.platform) || (process.getuid && stat.uid !== process.getuid())) {
+        throw new CommandsAdmissionError("The installed command catalogue must be in a protected directory.");
+    }
+}
+
 function isSameRegularFile(left: ReturnType<typeof fstatSync>, right: NonNullable<ReturnType<typeof lstatSync>>): boolean {
     return left.isFile() && right.isFile() && left.dev === right.dev && left.ino === right.ino;
 }
@@ -172,9 +183,7 @@ shared hard links and files writable by another user. The installed parent
 directory must also be protected by the Runtime admission boundary.
 */
 export function readInstalledCatalogue(cataloguePath: string): string {
-    if (lstatSync(path.dirname(cataloguePath)).isSymbolicLink()) {
-        throw new CommandsAdmissionError("The installed command catalogue directory must not be a symbolic link.");
-    }
+    assertProtectedCatalogueDirectory(path.dirname(cataloguePath));
     // O_NOFOLLOW is not implemented on Windows. Check the leaf itself and
     // compare its identity with the opened descriptor on every platform.
     const before = lstatSync(cataloguePath);

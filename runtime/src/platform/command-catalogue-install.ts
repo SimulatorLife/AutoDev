@@ -13,13 +13,13 @@ sessions admitted under the previous revision, and activation is the moment
 those sessions are restarted anyway. A `run_script` install therefore never
 revokes itself: its activation runs after the install command has settled.
 */
-import { lstatSync, readFileSync, statSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
 import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 
 import { assertCommandCatalogueSize, parseCommandCatalogueText } from "../mcp/commands-catalogue.ts";
-import { catalogueDigest, COMMAND_CATALOGUE_FILE, readInstalledCatalogue } from "../mcp/commands-main.ts";
+import { assertProtectedCatalogueDirectory, catalogueDigest, COMMAND_CATALOGUE_FILE, readInstalledCatalogue } from "../mcp/commands-main.ts";
 
 /**
 The installed catalogue's path in a Runtime home.
@@ -74,6 +74,7 @@ function assertCatalogueDestination(installedPath: string): void {
             if (candidate === directory ? !stat.isDirectory() : !stat.isFile()) {
                 throw new Error(`Refusing to install the command catalogue at an invalid destination: ${candidate}`);
             }
+            if (candidate === directory) assertProtectedCatalogueDirectory(directory);
         } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
         }
@@ -96,6 +97,14 @@ export function installCommandCatalogue(repositoryRoot: string, runtimeHomes: re
     }));
     for (const destination of destinations) {
         if (destination.requiresWrite) assertCatalogueDestination(destination.path);
+    }
+    // Prepare every protected parent before publishing any revision. Do not
+    // silently chmod an existing unsafe directory or depend on the caller's umask.
+    for (const destination of destinations) {
+        if (!destination.requiresWrite) continue;
+        const directory = path.dirname(destination.path);
+        mkdirSync(directory, { recursive: true, mode: 0o700 });
+        assertProtectedCatalogueDirectory(directory);
     }
     return destinations.map(({ requiresWrite, ...destination }) => {
         if (requiresWrite) {

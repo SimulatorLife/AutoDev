@@ -65,8 +65,10 @@ test("an install installs the checkout's catalogue in every Runtime home", () =>
         assert.equal(installed.length, 2);
         const checkoutBytes = readFileSync(path.join(checkout, "config", "commands.json"));
         for (const runtimeHome of [home, codexHome]) {
-            assert.deepEqual(readFileSync(installedCommandCataloguePath(runtimeHome)), checkoutBytes);
+            const target = installedCommandCataloguePath(runtimeHome);
+            assert.deepEqual(readFileSync(target), checkoutBytes);
             assert.equal(installedCommandCatalogueDigest(runtimeHome), installed[0]?.digest);
+            if (process.platform !== "win32") assert.equal(statSync(path.dirname(target)).mode & 0o077, 0);
         }
     } finally {
         cleanup();
@@ -166,6 +168,30 @@ test("a refused second Runtime catalogue destination leaves the first revision u
         symlinkSync(path.join(checkout, "config"), path.dirname(secondTarget));
         assert.throws(() => installCommandCatalogue(checkout, [home, codexHome]), /symbolic link/u);
         assertFirstUnchanged();
+    } finally {
+        cleanup();
+    }
+});
+
+test("a writable catalogue directory cannot serve a grant or mutate another installed home", { skip: process.platform === "win32" }, () => {
+    const { checkout, home, codexHome, cleanup } = fixture();
+    try {
+        const [previous] = installCommandCatalogue(checkout, [home, codexHome]);
+        const first = installedCommandCataloguePath(home);
+        const second = installedCommandCataloguePath(codexHome);
+        const firstBytes = readFileSync(first);
+        const firstInode = statSync(first).ino;
+        const secondDirectory = path.dirname(second);
+        chmodSync(secondDirectory, 0o777);
+        addCommand(checkout);
+        assert.equal(installedCommandCatalogueDigest(codexHome), null);
+        assert.throws(() => installCommandCatalogue(checkout, [home, codexHome]), /protected directory/u);
+        assert.deepEqual(readFileSync(first), firstBytes);
+        assert.equal(statSync(first).ino, firstInode);
+        assert.deepEqual(readFileSync(second), firstBytes);
+        assert.equal(installedCommandCatalogueDigest(home), previous?.digest);
+        chmodSync(secondDirectory, 0o700);
+        assert.equal(installedCommandCatalogueDigest(codexHome), previous?.digest);
     } finally {
         cleanup();
     }
