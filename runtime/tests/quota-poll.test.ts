@@ -105,6 +105,38 @@ test("quota collection is explicitly owned and cancellation fences late successf
     }
 });
 
+test("a wedged quota collector has a finite deadline and does not publish a partial result", async () => {
+    const poll = new QuotaPoll();
+    const controller = new AbortController();
+    let published = 0;
+    const onAccepted = () => {
+        published += 1;
+    };
+    const now = new Date().toISOString();
+    const stdout = JSON.stringify(report([provider("agy")], now));
+    await assert.rejects(
+        runQuotaAxiPollRead(poll, controller.signal, onAccepted, async (_command, _arguments, options) => {
+            assert.equal(options?.timeoutMs, 180_000);
+            const child = startCommand(process.execPath, ["-e", `process.stdout.write(${JSON.stringify(stdout)}); setInterval(()=>{},1000)`], {
+                ...options,
+                timeoutMs: 500
+            });
+            const outcome = await child.wait();
+            assert.equal(outcome.failure, "timeout");
+            assert.equal(outcome.stdout, stdout);
+            assert.ok(child.pid);
+            assert.throws(() => process.kill(child.pid!, 0), { code: "ESRCH" });
+            return outcome;
+        }),
+        { message: "quota-axi read timed out." }
+    );
+    assert.equal(poll.report, null);
+    assert.equal(published, 0);
+    await runQuotaAxiPollRead(poll, controller.signal, onAccepted, async () => ({ status: 0, stdout, stderr: "" }));
+    assert.equal(published, 1);
+    assert.equal(poll.persistenceSnapshot().report?.generatedAt, now);
+});
+
 test("the cancelled direct collector settles after the bounded escalation, without publishing", async () => {
     const poll = new QuotaPoll();
     const controller = new AbortController();

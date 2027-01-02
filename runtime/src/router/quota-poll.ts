@@ -69,6 +69,10 @@ type QuotaAxiEntry = QuotaAxiProvider;
 // and escalates after 2 seconds. The outer collector must outlive that
 // cleanup window; killing it earlier strands the native process.
 const QUOTA_COLLECTOR_KILL_GRACE_MS = 3000;
+// Bound a stalled collector separately from shutdown. The installed collector
+// performs provider reads concurrently, but native Claude, Keychain and
+// credential/cache discovery can consume several tens of seconds each.
+const QUOTA_COLLECTOR_TIMEOUT_MS = 180_000;
 /**
 The owner waits beyond direct cancellation escalation.
 */
@@ -769,12 +773,14 @@ export async function runQuotaAxiPollRead(
         cwd: runtimePackageRoot,
         env: collectorEnvironment,
         signal,
+        timeoutMs: QUOTA_COLLECTOR_TIMEOUT_MS,
         // Let the collector terminate its own detached native probe first.
         killGraceMs: QUOTA_COLLECTOR_KILL_GRACE_MS
     });
     // A normal or partial-success exit can win the process cancellation
     // race. A closing owner may not publish that late receipt.
     if (signal.aborted) return;
+    if (outcome.failure === "timeout") throw new Error("quota-axi read timed out.");
     if (outcome.status === null) throw new Error("quota-axi could not be read.");
     if (outcome.status !== 0 && outcome.status !== 1) throw new Error(`quota-axi exited with status ${outcome.status}.`);
     let report: QuotaAxiReport;
