@@ -114,14 +114,14 @@ Every MiniMax model id, in MiniMax's own casing (`MiniMax-M3`, `MiniMax-M3.1-Fla
 */
 export const MINIMAX_MODEL_PATTERN = /^MiniMax-[A-Za-z0-9][A-Za-z0-9.-]*$/;
 
+const EMBEDDING_MODEL_PATTERN = /(?:^|[-_.])embeddings?(?:$|[-_.])/iu;
+
 /**
 An embedding model's id (`embeddings-gemma2-multimodal`,
 `text-embedding-3-small`). Model APIs list embedding models beside chat
 models on `GET /models`; an embedding model answers embeddings, not chat, so
 it can never serve a turn.
 */
-const EMBEDDING_MODEL_PATTERN = /(?:^|[-_.])embeddings?(?:$|[-_.])/iu;
-
 export function isEmbeddingModel(model: string): boolean {
     return EMBEDDING_MODEL_PATTERN.test(model);
 }
