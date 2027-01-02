@@ -13,6 +13,11 @@ const SOURCE_GENERATION_PATTERN = /^\.src-[a-f0-9]{16}$/u;
 const SOURCE_INCARNATION_PATTERN = /^\.src-[a-f0-9]{16}-[a-f0-9]{16}$/u;
 const DEPENDENCY_CLOSURE_PATTERN = /^\.deps-[a-f0-9]{16}$/u;
 
+/**
+A release violated a verified publication invariant, not a transient startup deadline.
+*/
+export class RuntimeReleaseIntegrityError extends Error {}
+
 export interface RuntimeSourceTree {
     readonly files: ReadonlyMap<string, string | Buffer>;
     readonly nodeModules: string;
@@ -58,7 +63,7 @@ async function readSourceFile(file: string): Promise<Buffer> {
     try {
         const info = await handle.stat();
         if (!info.isFile() || info.nlink !== 1) {
-            throw new Error("Runtime release source must be an independent regular file");
+            throw new RuntimeReleaseIntegrityError("Runtime release source must be an independent regular file");
         }
         return await handle.readFile();
     } finally {
@@ -81,7 +86,7 @@ async function readReleaseFiles(directory: string, relative: string, files: Map<
             // eslint-disable-next-line no-await-in-loop -- keep disk reads and open descriptors bounded.
             files.set(child, await readSourceFile(path.join(directory, child)));
         } else {
-            throw new Error("Unexpected entry in Runtime release: " + child);
+            throw new RuntimeReleaseIntegrityError("Unexpected entry in Runtime release: " + child);
         }
     }
 }
@@ -94,18 +99,18 @@ async function readReleaseDependencyLink(releasesRoot: string, directory: string
     const physicalTarget = await realpath(target);
     const info = await stat(physicalTarget);
     if (physicalTarget !== expected || !info.isDirectory() || !DEPENDENCY_CLOSURE_PATTERN.test(closureName)) {
-        throw new Error("Runtime release must reference a protected dependency closure");
+        throw new RuntimeReleaseIntegrityError("Runtime release must reference a protected dependency closure");
     }
     return nodeModules;
 }
 
 export async function resolveRuntimeWorkerRelease(releasesDirectory: string, entry: string): Promise<RuntimeWorkerRelease> {
-    if (!path.isAbsolute(entry)) throw new Error("Worker entry must be absolute");
+    if (!path.isAbsolute(entry)) throw new RuntimeReleaseIntegrityError("Worker entry must be absolute");
     const [root, resolved] = await Promise.all([realpath(releasesDirectory), realpath(entry)]);
     const directory = path.dirname(path.dirname(resolved));
     const releaseName = path.basename(directory);
     if (path.dirname(directory) !== root || !isRuntimeSourceGenerationName(releaseName) || resolved !== path.join(directory, RUNTIME_WORKER_ENTRY)) {
-        throw new Error("Worker entry must be router/server.ts in a published Runtime release");
+        throw new RuntimeReleaseIntegrityError("Worker entry must be router/server.ts in a published Runtime release");
     }
 
     return { name: releaseName, directory, entry: resolved };
@@ -120,7 +125,14 @@ export async function readVerifiedRuntimeRelease(release: RuntimeWorkerRelease):
     const files = new Map<string, Buffer>();
     await readReleaseFiles(directory, "", files);
     const packageFile = files.get("package.json");
-    const manifest: unknown = packageFile ? JSON.parse(packageFile.toString("utf8")) : null;
+    let manifest: unknown = null;
+    if (packageFile) {
+        try {
+            manifest = JSON.parse(packageFile.toString("utf8"));
+        } catch {
+            throw new RuntimeReleaseIntegrityError("Invalid Runtime release package manifest: " + name);
+        }
+    }
     if (
         !isRecord(manifest) ||
         manifest.name !== "@simulatorlife/autodev-runtime" ||
@@ -128,10 +140,10 @@ export async function readVerifiedRuntimeRelease(release: RuntimeWorkerRelease):
         !files.has(RUNTIME_WORKER_ENTRY) ||
         !files.has(path.join("router", "ingress-main.ts"))
     ) {
-        throw new Error("Incomplete Runtime release: " + name);
+        throw new RuntimeReleaseIntegrityError("Incomplete Runtime release: " + name);
     }
     if (!isRuntimeSourceGenerationNameMatchingTree(name, { files, nodeModules })) {
-        throw new Error("Runtime release content does not match its name: " + name);
+        throw new RuntimeReleaseIntegrityError("Runtime release content does not match its name: " + name);
     }
     return { files, nodeModules };
 }

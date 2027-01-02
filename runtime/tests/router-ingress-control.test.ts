@@ -12,7 +12,7 @@ import test, { type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
-import { compareStrings, type HostPressureReading } from "@simulatorlife/autodev-core";
+import { compareStrings, type HostPressureReading, isRecord } from "@simulatorlife/autodev-core";
 import { isProcessAlive } from "@simulatorlife/autodev-data/subprocess";
 
 import { createXacpxRecoveryCommandBackend } from "../src/cli/xacpx-recovery.ts";
@@ -1597,6 +1597,76 @@ test("control API stays unavailable until initial worker startup finishes", { ti
     const status = await queryIngressStatus(socket, TOKEN);
     assert.equal(status?.ready, true);
     assert.equal(status?.activeGenerationId, "initial-slow");
+});
+
+test("a definitively invalid saved release stops unattended recovery and requires a verified explicit activation", async (t) => {
+    const directory = createShortTemporaryDirectory("adir-", DAEMON_SOCKET_RESERVED_BYTES);
+    const releases = path.join(directory, "releases");
+    await mkdir(releases);
+    const entry = publishRouterWorker(releases, workerSource());
+    const replacement = publishRouterWorker(releases, workerSource() + "// verified replacement");
+    const first = await startIngress(directory, releases, { initial: { id: "selected", entry } });
+    const opened = [first];
+    t.after(async () => {
+        try {
+            await Promise.all(opened.map((handle) => handle.close()));
+        } finally {
+            await removeTestDirectory(directory);
+        }
+    });
+    await first.close();
+    const manifest = path.join(path.dirname(path.dirname(entry)), "package.json");
+    await chmod(manifest, 0o644);
+    await writeFile(manifest, "{invalid manifest fixture");
+    const restarted = await startIngress(directory, releases, { initial: { id: "candidate", entry: replacement } });
+    opened.push(restarted);
+    const { status, body } = await controlRequest(restarted.socket, "GET", "/v1/status", TOKEN);
+    assert.equal(status, 200);
+    assert.equal(body.activeGenerationId, null);
+    assert.ok(isRecord(body.recovery));
+    assert.equal(body.recovery.recovering, false, "invalid release is not a transient startup failure");
+    assert.equal(body.recovery.attempts, 0);
+    assert.ok(isRecord(body.recovery.lastFailure));
+    assert.match(String(body.recovery.lastFailure.message), /manifest/u);
+    assert.equal((await controlRequest(restarted.socket, "POST", "/v1/generations", TOKEN, { id: "candidate", entry: replacement })).status, 200);
+    assert.equal((await queryIngressStatus(restarted.socket, TOKEN))?.activeGenerationId, "candidate");
+});
+
+test("a crashed worker with a tampered release does not enter background recovery", async (t) => {
+    resetTelemetryExporter();
+    const directory = createShortTemporaryDirectory("adir-", DAEMON_SOCKET_RESERVED_BYTES);
+    const releases = path.join(directory, "releases");
+    await mkdir(releases);
+    const source = workerSource();
+    const entry = publishRouterWorker(releases, source);
+    const replacement = publishRouterWorker(releases, source + "// verified replacement");
+    const handle = await startIngress(directory, releases, { initial: { id: "selected", entry } });
+    t.after(async () => {
+        await handle.close();
+        await removeTestDirectory(directory);
+    });
+    await makePublishedEntryWritable(entry);
+    await writeFile(entry, source + "\n// changed after activation");
+    try {
+        await fetch(handle.base + "/crash");
+    } catch {
+        // The worker exits before responding with a body.
+    }
+    const deadline = performance.now() + 5000;
+    while (ingressEvents().every((event) => event["autodev.router.ingress.phase"] !== "generation_restart_exhausted")) {
+        assert.ok(performance.now() < deadline, "the invalid release must be refused without repeated startup backoff");
+        await delay(25);
+    }
+    const { status, body } = await controlRequest(handle.socket, "GET", "/v1/status", TOKEN);
+    assert.equal(status, 200);
+    assert.equal(body.ready, false);
+    assert.ok(isRecord(body.recovery));
+    assert.equal(body.recovery.recovering, false);
+    assert.equal(body.recovery.attempts, 0);
+    assert.ok(isRecord(body.recovery.lastFailure));
+    assert.match(String(body.recovery.lastFailure.message), /content does not match/u);
+    assert.equal((await controlRequest(handle.socket, "POST", "/v1/generations", TOKEN, { id: "candidate", entry: replacement })).status, 200);
+    assert.equal((await queryIngressStatus(handle.socket, TOKEN))?.activeGenerationId, "candidate");
 });
 
 test("transient resume failure triggers automatic background recovery once the release becomes healthy", { timeout: 25_000 }, async (t) => {

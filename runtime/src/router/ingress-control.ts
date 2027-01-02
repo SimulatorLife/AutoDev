@@ -7,7 +7,7 @@ import path from "node:path";
 
 import { hasModeBits, type HostPressureReading, isClientAddressPort, isRecord } from "@simulatorlife/autodev-core";
 import { atomicWriteSync, tryAcquireDirectoryLease } from "@simulatorlife/autodev-data/files";
-import { ConstantBackoff, ExponentialBackoff, handleAll, handleWhen, retry } from "cockatiel";
+import { ConstantBackoff, ExponentialBackoff, handleWhen, retry } from "cockatiel";
 import { z } from "zod";
 
 import { isExactBearerHeader, readExactAuthorizationHeader } from "../shared/bearer-credential.ts";
@@ -33,6 +33,7 @@ import {
     isRuntimeSourceGenerationName,
     resolveRuntimeWorkerRelease,
     RUNTIME_WORKER_ENTRY,
+    RuntimeReleaseIntegrityError,
     type RuntimeWorkerRelease,
     verifyRuntimeWorkerRelease
 } from "../shared/runtime-source-release.ts";
@@ -186,14 +187,10 @@ interface GenerationSelection {
     readonly releaseName: string;
 }
 
-function isReleaseIntegrityError(error: unknown): boolean {
-    const message = errorMessage(error);
-    return (
-        message.includes("Runtime release content does not match") ||
-        message.includes("Saved Router selection resolves to a different publication") ||
-        message.includes("Invalid or duplicate generation ID") ||
-        (message.includes("Runtime release") && message.includes("must live under"))
-    );
+class InvalidWorkerGenerationError extends Error {}
+
+function isNonRetryableActivationError(error: unknown): boolean {
+    return error instanceof RuntimeReleaseIntegrityError || error instanceof InvalidWorkerGenerationError;
 }
 
 function readSelection(value: unknown): GenerationSelection | null {
@@ -297,6 +294,9 @@ export class RouterIngressSupervisor {
     private recoveryTimer: ReturnType<typeof setTimeout> | null = null;
     private recoveryAttempts = 0;
     private nextRecoveryAt: string | null = null;
+    // Definitive integrity refusal blocks unattended retries of these selected bytes;
+    // an explicit verified activation can still repair the selection.
+    private blockedRecoveryRelease: string | null = null;
     private lastActivationFailure: RouterIngressRecoveryStatus["lastFailure"] = null;
     private healthCheckTimer: ReturnType<typeof setInterval> | null = null;
     private isHealthProbeInFlight = false;
@@ -636,11 +636,11 @@ export class RouterIngressSupervisor {
             this.releases.has(id) ||
             this.ingress.getStatus().generations.some((generation) => generation.id === id)
         ) {
-            throw new Error("Invalid or duplicate generation ID");
+            throw new InvalidWorkerGenerationError("Invalid or duplicate generation ID");
         }
         const release = await resolveRuntimeWorkerRelease(this.releasesDirectory, entry);
         if (expectedReleaseName && release.name !== expectedReleaseName) {
-            throw new Error("Saved Router selection resolves to a different publication");
+            throw new RuntimeReleaseIntegrityError("Saved Router selection resolves to a different publication");
         }
         const lease = tryAcquireDirectoryLease(release.directory, "shared");
         if (lease === null) {
@@ -1040,7 +1040,8 @@ export class RouterIngressSupervisor {
     private async restart(failedId: string, uptimeMs: number): Promise<void> {
         const release = this.releases.get(failedId);
         // A maintenance hold starts no worker; its release schedules recovery.
-        if (release === undefined || this.lifetime.signal.aborted || this.maintenance.isHolding()) return;
+        if (release === undefined || release.name === this.blockedRecoveryRelease || this.lifetime.signal.aborted || this.maintenance.isHolding())
+            return;
         this.crashStreak = uptimeMs >= WORKER_STABLE_MS ? 1 : this.crashStreak + 1;
         if (this.crashStreak > MAX_CONSECUTIVE_CRASH_RESTARTS) {
             this.ingress.report({
@@ -1050,10 +1051,13 @@ export class RouterIngressSupervisor {
             return;
         }
         this.recoveringReleases.add(failedId);
-        const policy = retry(handleAll, {
-            maxAttempts: RESTART_ACTIVATION_RETRIES,
-            backoff: new ExponentialBackoff()
-        });
+        const policy = retry(
+            handleWhen((error) => !isNonRetryableActivationError(error)),
+            {
+                maxAttempts: RESTART_ACTIVATION_RETRIES,
+                backoff: new ExponentialBackoff()
+            }
+        );
         try {
             await policy.execute(
                 () =>
@@ -1077,7 +1081,7 @@ export class RouterIngressSupervisor {
                     }),
                 this.lifetime.signal
             );
-        } catch {
+        } catch (error) {
             if (!this.lifetime.signal.aborted) {
                 this.ingress.report({
                     phase: "generation_restart_exhausted",
@@ -1086,7 +1090,7 @@ export class RouterIngressSupervisor {
                 // Activation failed (for example, startup timeout under host load);
                 // keep trying in the background with capped backoff so the Router
                 // self-heals instead of remaining permanently without a worker.
-                this.scheduleRecovery(failedId);
+                if (!isNonRetryableActivationError(error)) this.scheduleRecovery(failedId);
             }
         } finally {
             this.recoveringReleases.delete(failedId);
@@ -1104,9 +1108,11 @@ export class RouterIngressSupervisor {
         this.consecutiveListenerDeadlines = 0;
         this.nextRecoveryAt = null;
         this.lastActivationFailure = null;
+        this.blockedRecoveryRelease = null;
     }
 
     private recordActivationFailure(generationId: string, releaseName: string | null, error: unknown): void {
+        if (releaseName !== null && error instanceof RuntimeReleaseIntegrityError) this.blockedRecoveryRelease = releaseName;
         this.consecutiveListenerDeadlines = nextBackgroundListenerDeadlineStreak(this.consecutiveListenerDeadlines, {
             isListenerDeadline: error instanceof WorkerListenerDeadlineError,
             hasActiveGeneration: this.ingress.getStatus().activeGenerationId !== null
@@ -1122,6 +1128,7 @@ export class RouterIngressSupervisor {
     private scheduleRecovery(sourceGenerationId: string): void {
         if (this.lifetime.signal.aborted || this.maintenance.isHolding() || this.recoveryTimer !== null || this.backgroundRecovery !== null) return;
         if (!this.selected && this.rollbackGenerationId === null) return;
+        if (this.blockedRecoveryRelease !== null && this.selected?.releaseName === this.blockedRecoveryRelease) return;
         if (this.ingress.getStatus().activeGenerationId !== null) return;
         const index = Math.min(this.recoveryAttempts, this.recoveryBackoffMs.length - 1);
         const delayMs = this.recoveryBackoffMs[index] ?? 60_000;
@@ -1173,7 +1180,7 @@ export class RouterIngressSupervisor {
                     if (!startupSignal.aborted || error instanceof WorkerStartupCleanupUnknownError) {
                         this.recordActivationFailure(selected.id, selected.releaseName, error);
                         writeErrorLine(`Router background recovery for ${selected.id} failed: ${String(error)}`);
-                        if (isReleaseIntegrityError(error)) isStopRetrying = true;
+                        if (isNonRetryableActivationError(error)) isStopRetrying = true;
                     }
                 }
             });
@@ -1272,7 +1279,7 @@ export class RouterIngressSupervisor {
   */
     private async replaceUnhealthyWorker(unhealthyId: string): Promise<void> {
         const release = this.releases.get(unhealthyId);
-        if (release === undefined) return;
+        if (release === undefined || release.name === this.blockedRecoveryRelease) return;
         try {
             await this.serialized(async () => {
                 // An operator activation or rollback while this check ran wins.
@@ -1629,9 +1636,9 @@ export class RouterIngressSupervisor {
             // Cockatiel counts retries after the initial attempt; integrity errors
             // abort immediately without retries or background recovery scheduling.
             let attempt = 0;
-            let isIntegrityFailure = false;
+            let isNonRetryableFailure = false;
             const resumePolicy = retry(
-                handleWhen((error) => !isReleaseIntegrityError(error)),
+                handleWhen((error) => !isNonRetryableActivationError(error)),
                 {
                     maxAttempts: Math.max(0, INITIAL_RESUME_ATTEMPTS - 1),
                     backoff: new ConstantBackoff(0)
@@ -1650,16 +1657,16 @@ export class RouterIngressSupervisor {
                         writeErrorLine(
                             `Router could not resume generation ${selected.id} (attempt ${attempt}/${INITIAL_RESUME_ATTEMPTS}): ${String(error)}`
                         );
-                        if (isReleaseIntegrityError(error)) {
+                        if (isNonRetryableActivationError(error)) {
                             // A corrupted or mismatched release must fail closed until an operator
                             // explicitly rolls back or activates a verified release.
-                            isIntegrityFailure = true;
+                            isNonRetryableFailure = true;
                         }
                         throw error;
                     }
                 }, this.lifetime.signal);
             } catch {
-                if (!isIntegrityFailure && !this.lifetime.signal.aborted) {
+                if (!isNonRetryableFailure && !this.lifetime.signal.aborted) {
                     this.scheduleRecovery(selected.id);
                 }
             }
@@ -1755,6 +1762,9 @@ export class RouterIngressSupervisor {
                 if (requested.entry === active.entry) {
                     await verifyRuntimeWorkerRelease(requested);
                     if (this.ingress.getStatus().activeGenerationId === id) {
+                        // An operator explicitly verified the selected release again.
+                        // Permit recovery of these bytes if the existing worker later exits.
+                        if (this.blockedRecoveryRelease === active.name) this.clearRecoveryState();
                         return { activeGenerationId: id, retiringGenerationId: null };
                     }
                 }
