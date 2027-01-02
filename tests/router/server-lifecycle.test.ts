@@ -233,3 +233,67 @@ test("router server logs actual bound ephemeral ports and IPv6-bracketed origins
         }
     }
 });
+
+test("fatal worker exit waits for the stopped periodic reader and leaves no live listener", async () => {
+    const { startRouterServer } = await import("@simulatorlife/autodev-runtime/router/server-api");
+    const initial = new Map((["uncaughtException", "SIGINT", "SIGTERM"] as const).map((event) => [event, new Set<object>(process.listeners(event))]));
+    const started = Promise.withResolvers<void>();
+    const firstOutcome = Promise.withResolvers<"waiting" | "exited">();
+    const release = Promise.withResolvers<void>();
+    const exited = Promise.withResolvers<number>();
+    let stops = 0;
+    let exitCalls = 0;
+    const server = startRouterServer({
+        port: 0,
+        host: "127.0.0.1",
+        periodicReads: {
+            start: () => started.resolve(),
+            stop: () => {
+                stops += 1;
+            },
+            settled: async () => {
+                firstOutcome.resolve("waiting");
+                await release.promise;
+            }
+        },
+        exit: (code) => {
+            exitCalls += 1;
+            firstOutcome.resolve("exited");
+            exited.resolve(code);
+        }
+    });
+    try {
+        await started.promise;
+        const listener = process.listeners("uncaughtException").find((candidate) => !initial.get("uncaughtException")?.has(candidate));
+        assert.ok(listener);
+        (listener as (error: Error, origin: NodeJS.UncaughtExceptionOrigin) => void)(
+            new Error("synthetic fatal worker failure"),
+            "uncaughtException"
+        );
+        const first = await firstOutcome.promise;
+        assert.equal(first, "waiting", "fatal exit must give the actual read owner its cleanup budget");
+        assert.equal(stops, 1);
+        const signal = process.listeners("SIGTERM").find((candidate) => !initial.get("SIGTERM")?.has(candidate));
+        assert.ok(signal);
+        signal("SIGTERM");
+        (listener as (error: Error, origin: NodeJS.UncaughtExceptionOrigin) => void)(new Error("duplicate fatal"), "uncaughtException");
+        release.resolve();
+        assert.equal(await exited.promise, 1);
+        assert.equal(exitCalls, 1);
+        assert.equal(stops, 1);
+        assert.equal(server.listening, false);
+        for (const [event, handlers] of initial) assert.deepEqual(new Set(process.listeners(event)), handlers);
+    } finally {
+        release.resolve();
+        if (server.listening) {
+            const closed = once(server, "close");
+            server.close();
+            await closed;
+        }
+        for (const event of ["SIGINT", "SIGTERM"] as const) {
+            for (const listener of process.listeners(event)) {
+                if (!initial.get(event)?.has(listener)) process.off(event, listener);
+            }
+        }
+    }
+});

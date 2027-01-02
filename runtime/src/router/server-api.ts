@@ -38,7 +38,7 @@ import { isClientDisconnectError, ROUTER_INSTANCE_ID, transportErrorInfo } from 
 import { QUOTA_POLL } from "./quota-poll.ts";
 import { ROUTING_POLICY } from "./routing-state.ts";
 import type { SharedRouterStateClient } from "./shared-state-ipc.ts";
-import { createWorkerPeriodicReads } from "./worker-periodic-reads.ts";
+import { createWorkerPeriodicReads, type WorkerPeriodicReads } from "./worker-periodic-reads.ts";
 import {
     createWorkerRetirementFence,
     WORKER_RETIREMENT_PROBE,
@@ -73,50 +73,22 @@ async function closeRetiredXacpxIpcHandle(ipcHandle: XacpxOrchestrationIpcHandle
 }
 
 /**
-The fatal error path runs once: a second fatal error must not start a second
-exit, and the exit persists the router state before it leaves.
+Log the bounded transport diagnostic without serializing arbitrary error content.
 */
-function createFatalErrorHandler(exit: (code: number) => void): (phase: string, reason: unknown) => void {
-    let pendingExit: Promise<void> | null = null;
-    return (phase: string, reason: unknown): void => {
-        if (pendingExit) return;
-        const info = transportErrorInfo(reason);
-        if (phase === "uncaught_exception" && isClientDisconnectError(reason)) {
-            writeErrorLine(
-                JSON.stringify({
-                    schema: "autodev-router-event-v1",
-                    timestamp: new Date().toISOString(),
-                    routerInstanceId: ROUTER_INSTANCE_ID,
-                    requestId: null,
-                    phase: "client_disconnect_ignored",
-                    errorName: info.name,
-                    errorCode: info.code,
-                    syscall: info.syscall
-                })
-            );
-            return;
-        }
-        writeErrorLine(
-            JSON.stringify({
-                schema: "autodev-router-event-v1",
-                timestamp: new Date().toISOString(),
-                routerInstanceId: ROUTER_INSTANCE_ID,
-                requestId: null,
-                phase,
-                errorName: info.name,
-                errorCode: info.code,
-                syscall: info.syscall
-            })
-        );
-        pendingExit = (async () => {
-            try {
-                await persistRouterStateNow();
-            } catch {
-                // The process is exiting either way; a failed persist cannot change that.
-            }
-            exit(1);
-        })();
-    };
+function reportWorkerError(phase: string, reason: unknown): void {
+    const info = transportErrorInfo(reason);
+    writeErrorLine(
+        JSON.stringify({
+            schema: "autodev-router-event-v1",
+            timestamp: new Date().toISOString(),
+            routerInstanceId: ROUTER_INSTANCE_ID,
+            requestId: null,
+            phase,
+            errorName: info.name,
+            errorCode: info.code,
+            syscall: info.syscall
+        })
+    );
 }
 
 /**
@@ -176,6 +148,10 @@ export interface RouterWorkerOptions {
     exit; a caller that starts the worker in-process owns its own lifetime.
     */
     readonly exit?: (code: number) => void;
+    /**
+    An explicitly owned periodic reader for embedded/test worker lifetimes.
+    */
+    readonly periodicReads?: WorkerPeriodicReads;
 }
 
 export function startRouterServer(options: RouterWorkerOptions = {}): Server {
@@ -183,7 +159,6 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
     const port = options.port ?? PORT;
     const host = options.host ?? HOST;
     const requestExit = options.exit ?? setExitCode;
-    const handleFatalProcessError = createFatalErrorHandler(requestExit);
     const isManagedWorker = Boolean(process.env.AUTODEV_ROUTER_WORKER_GENERATION);
     if (!isManagedWorker || !process.env.AUTODEV_ROUTER_SHARED_STATE_SOCKET?.trim()) {
         didLoadRouterState();
@@ -210,6 +185,8 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
     let xacpxIpcShutdown: Promise<void> | null = null;
     let xacpxShutdown: Promise<void> | null = null;
     let processShutdown: Promise<void> | null = null;
+    let shutdownExitCode = 0;
+    let isBackgroundStopped = false;
     const modelDiscovery = IS_WORKER_ENTRY
         ? createProviderModelDiscoveryService({
               onSnapshotChanged: scheduleRouterStatePersist,
@@ -224,7 +201,7 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
               providerIds: () => ROUTING_POLICY.providerIds()
           })
         : null;
-    const periodicReads = IS_WORKER_ENTRY ? createWorkerPeriodicReads(scheduleRouterStatePersist) : null;
+    const periodicReads = options.periodicReads ?? (IS_WORKER_ENTRY ? createWorkerPeriodicReads(scheduleRouterStatePersist) : null);
     installControlApiSources({
         modelDiscovery: modelDiscovery ? () => modelDiscovery.snapshot() : null,
         modelDiscoveryRefresh: modelDiscovery ? (name) => modelDiscovery.refreshProvider(name) : null,
@@ -270,47 +247,76 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
         return xacpxShutdown;
     };
 
+    const stopBackgroundReads = (): void => {
+        if (isBackgroundStopped) return;
+        isBackgroundStopped = true;
+        if (backgroundWarmupTimer !== null) {
+            clearTimeout(backgroundWarmupTimer);
+            backgroundWarmupTimer = null;
+        }
+        periodicReads?.stop();
+        modelDiscovery?.stop();
+        cliVersions?.stop();
+    };
+    const removeShutdownHandlers = (): void => {
+        process.off("SIGINT", onSigint);
+        process.off("SIGTERM", onSigterm);
+        process.off("disconnect", onParentDisconnect);
+    };
+    const finishShutdownResources = async (): Promise<void> => {
+        // Bounded read settlement gives cancelled provider processes their
+        // own cleanup budget; it does not certify arbitrary descendants.
+        try {
+            const reads = await Promise.allSettled([periodicReads?.settled(), cliVersions?.settled(), modelDiscovery?.settled()]);
+            if (reads.some(({ status }) => status === "rejected")) {
+                shutdownExitCode = 1;
+                writeErrorLine("Router shutdown could not verify all background provider cleanup.");
+            }
+            await Promise.all([closePlaytestingSafely(), closeXacpxSafely()]);
+        } finally {
+            removeShutdownHandlers();
+        }
+    };
     const sigtermHandler = (signal: string) => {
         if (processShutdown) return;
         processShutdown = (async () => {
-            // Close XACPX admission and begin its cleanup at the same time as
-            // HTTP draining. Do not spend the executor cleanup budget waiting
-            // for unrelated HTTP requests to finish.
+            // Close XACPX admission while draining HTTP, then keep the
+            // authority connection alive through its final persist.
             await Promise.all([getDefaultRouterLifecycle().beginShutdown(signal, server, persistRouterStateNow), closeXacpxIpcSafely()]);
             cleanup();
-            // The quota read was cancelled by the cleanup; wait for it to settle so
-            // its process is gone before this process exits. The provider CLI probes
-            // were cancelled the same way, and a CLI that is still installing itself
-            // must not outlive the Runtime that asked it for a version.
-            await Promise.all([periodicReads?.settled(), cliVersions?.settled(), modelDiscovery?.settled()]);
-            // Direct HTTP ACP sessions may be part of the HTTP drain. Close them
-            // only after that drain and coordinator-owned cleanup have settled.
-            await Promise.all([closePlaytestingSafely(), closeXacpxSafely()]);
-            requestExit(0);
+            await finishShutdownResources();
+            requestExit(shutdownExitCode);
         })();
     };
     const onSigint = () => sigtermHandler("SIGINT");
     const onSigterm = () => sigtermHandler("SIGTERM");
-    // The worker owns its journal lease and executor transports even if the
-    // ingress dies. Loss of its private parent IPC triggers the same cleanup
-    // path as graceful retirement, rather than leaving an orphan generation.
     const onParentDisconnect = () => sigtermHandler("parent_disconnect");
-    const finishFatalProcessError = async (phase: string, reason: unknown): Promise<void> => {
-        cleanup();
-        await Promise.all([closePlaytestingSafely(), closeXacpxSafely()]);
-        handleFatalProcessError(phase, reason);
-    };
-    const onUncaughtException = (error: Error): void => {
-        // Client disconnects are intentionally ignored; keep the live server resources.
-        if (isClientDisconnectError(error)) {
-            handleFatalProcessError("uncaught_exception", error);
+    const finishFatalProcessError = (phase: string, reason: unknown): void => {
+        if (phase === "uncaught_exception" && isClientDisconnectError(reason)) {
+            reportWorkerError("client_disconnect_ignored", reason);
             return;
         }
-        void finishFatalProcessError("uncaught_exception", error);
+        if (shutdownExitCode === 1) return;
+        shutdownExitCode = 1;
+        reportWorkerError(phase, reason);
+        // One exit owner, even if a fatal error arrives during a signal drain.
+        if (processShutdown) return;
+        processShutdown = (async () => {
+            stopBackgroundReads();
+            try {
+                // Persist while the negotiated authority is still connected.
+                await persistRouterStateNow();
+            } catch {
+                // A failed persist cannot convert a fatal exit into success.
+            }
+            cleanup();
+            server.close();
+            await finishShutdownResources();
+            requestExit(shutdownExitCode);
+        })();
     };
-    const onUnhandledRejection = (reason: unknown): void => {
-        void finishFatalProcessError("unhandled_rejection", reason);
-    };
+    const onUncaughtException = (error: Error): void => finishFatalProcessError("uncaught_exception", error);
+    const onUnhandledRejection = (reason: unknown): void => finishFatalProcessError("unhandled_rejection", reason);
     // This handler is reachable only from the ingress's private parent IPC,
     // not the public Router listener or the XACPX orchestration socket.
     const onOperatorRecovery = (message: unknown): void => {
@@ -381,19 +387,13 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
     const cleanup = () => {
         if (isCleanedUp) return;
         isCleanedUp = true;
-        if (backgroundWarmupTimer !== null) {
-            clearTimeout(backgroundWarmupTimer);
-            backgroundWarmupTimer = null;
-        }
+        stopBackgroundReads();
         void closeXacpxSafely();
         if (sharedStateClient) {
             sharedStateClient.close();
             sharedStateClient = null;
         }
-        periodicReads?.stop();
         if (controlServer?.listening) controlServer.close();
-        modelDiscovery?.stop();
-        cliVersions?.stop();
         removeControlApiSources();
         void closePlaytestingSafely();
         process.off("message", onOperatorRecovery);
@@ -401,11 +401,7 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
         process.off("message", onSettleIdleCoordinators);
         process.off("uncaughtException", onUncaughtException);
         process.off("unhandledRejection", onUnhandledRejection);
-        if (!processShutdown) {
-            process.off("SIGINT", onSigint);
-            process.off("SIGTERM", onSigterm);
-            process.off("disconnect", onParentDisconnect);
-        }
+        if (!processShutdown) removeShutdownHandlers();
         server.off("close", cleanup);
     };
 
@@ -500,9 +496,7 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
                     if (controlListener) {
                         controlServer = createControlApiServer(retirementFence.dispatch);
                         controlServer.once("error", (error) => {
-                            cleanup();
-                            server.close();
-                            handleFatalProcessError("control_api_listener_error", error);
+                            finishFatalProcessError("control_api_listener_error", error);
                         });
                         controlServer.listen(controlListener.port, controlListener.host, () => {
                             const origin = boundHttpOrigin(controlServer?.address(), controlListener.host, controlListener.port);
@@ -544,9 +538,7 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
                     backgroundWarmupTimer.unref();
                     writeErrorLine(`Codex model router listening at ${boundHttpOrigin(bound, host, port)}`);
                 } catch (error) {
-                    cleanup();
-                    server.close();
-                    handleFatalProcessError("router_startup_error", error);
+                    finishFatalProcessError("router_startup_error", error);
                 }
             })();
         });
