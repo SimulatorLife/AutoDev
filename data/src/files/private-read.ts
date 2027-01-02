@@ -462,6 +462,48 @@ function hasUnchangedFileSnapshot(before: BigIntStats, observed: BigIntStats): b
     return observed.size === before.size && observed.mtimeNs === before.mtimeNs && observed.ctimeNs === before.ctimeNs;
 }
 
+/**
+A descriptor can retain a single link after its enclosing directory is moved.
+Verify that the requested name still points to this snapshot, not merely that
+the old inode remains readable. Repeat the directory policy at every boundary.
+*/
+function verifyNamedSnapshot(
+    file: string,
+    expected: BigIntStats,
+    maxBytes: number | null,
+    filesystem: PrivateFileReadFilesystem,
+    verifyDirectory: () => PrivateFileReadFailure | null
+): PrivateFileReadFailure | null {
+    const directoryFailure = verifyDirectory();
+    if (directoryFailure) return directoryFailure;
+    try {
+        const named = filesystem.lstatSync(file, { bigint: true });
+        if (!named.isFile() || named.dev !== expected.dev || named.ino !== expected.ino) return replacedFile(file);
+        if (maxBytes !== null && named.size > BigInt(maxBytes)) {
+            return {
+                ok: false,
+                status: "too_large",
+                file,
+                maxBytes,
+                observedBytes: named.size,
+                detail: `Private file exceeds ${maxBytes} bytes: ${file}`
+            };
+        }
+        if (
+            !hasUnchangedFileSnapshot(expected, named) ||
+            named.mode !== expected.mode ||
+            named.uid !== expected.uid ||
+            named.nlink !== expected.nlink
+        ) {
+            return { ok: false, status: "unsafe", reason: "changed_during_read", file, detail: "Private named file changed during read." };
+        }
+        return null;
+    } catch (error) {
+        if (errorCode(error) === "ENOENT") return replacedFile(file);
+        return { ok: false, status: "unsafe", reason: "open_failed", file, detail: "Private named file could not be verified.", cause: error };
+    }
+}
+
 function assertPrivateReadBudget(maxBytes: number, firstLineAdmission: PrivateFileReadOptions["firstLineAdmission"]): void {
     if (!Number.isSafeInteger(maxBytes) || maxBytes < 0 || maxBytes >= Number.MAX_SAFE_INTEGER) {
         throw new RangeError(`maxBytes must be a non-negative safe integer below MAX_SAFE_INTEGER: ${String(maxBytes)}`);
@@ -504,15 +546,19 @@ function readAdmittedDescriptor(
     filesystem: PrivateFileReadFilesystem,
     firstLineAdmission: PrivateFileReadOptions["firstLineAdmission"],
     isFirstLineOnly: boolean,
-    verifyAncestor: () => PrivateFileReadFailure | null
+    verifySource: (stat: BigIntStats) => PrivateFileReadFailure | null
 ): PrivateFileReadFailure | { readonly ok: true; readonly buffer: Buffer; readonly totalBytes: number } {
+    const initialSourceFailure = verifySource(before);
+    if (initialSourceFailure) return initialSourceFailure;
     const expectedSize = Number(before.size);
     const prefix = firstLineAdmission ? admitFirstLine(descriptor, expectedSize, firstLineAdmission, filesystem) : null;
     if (firstLineAdmission) {
         const admittedStat = filesystem.fstatSync(descriptor, { bigint: true });
-        if (!prefix || !hasUnchangedFileSnapshot(before, admittedStat) || verifyAncestor() !== null) {
+        if (!prefix || !hasUnchangedFileSnapshot(before, admittedStat)) {
             return { ok: false, status: "unsafe", reason: "identity_mismatch", file, detail: "Private file header admission failed." };
         }
+        const sourceFailure = verifySource(admittedStat);
+        if (sourceFailure) return sourceFailure;
     }
     if (isFirstLineOnly) return { ok: true, buffer: prefix!, totalBytes: prefix!.length };
     const tail = readBoundedDescriptor(descriptor, expectedSize - (prefix?.length ?? 0), filesystem);
@@ -584,9 +630,8 @@ function readPrivateTextOnce(file: string, options: PrivateFileReadOptions, isFi
         );
         if (beforeFailure) return beforeFailure;
 
-        const read = readAdmittedDescriptor(file, opened.descriptor, before, filesystem, firstLineAdmission, isFirstLineOnly, () =>
-            hasPrivateAncestorPolicy ? verifyDirectory() : null
-        );
+        const verifySource = (stat: BigIntStats) => verifyNamedSnapshot(file, stat, isFirstLineOnly ? null : maxBytes, filesystem, verifyDirectory);
+        const read = readAdmittedDescriptor(file, opened.descriptor, before, filesystem, firstLineAdmission, isFirstLineOnly, verifySource);
         if (!read.ok) return read;
         const { buffer, totalBytes } = read;
         const after = filesystem.fstatSync(opened.descriptor, { bigint: true });
@@ -609,8 +654,7 @@ function readPrivateTextOnce(file: string, options: PrivateFileReadOptions, isFi
             !after.isFile() ||
             after.nlink !== 1n ||
             hasModeBits(Number(after.mode), disallowedModeBits, platform) ||
-            !isMatchingOwner(after.uid, ownerPolicy, platform) ||
-            (hasPrivateAncestorPolicy && verifyDirectory() !== null)
+            !isMatchingOwner(after.uid, ownerPolicy, platform)
         ) {
             return {
                 ok: false,
@@ -620,6 +664,9 @@ function readPrivateTextOnce(file: string, options: PrivateFileReadOptions, isFi
                 detail: `Private file changed during read: ${file}`
             };
         }
+
+        const finalSourceFailure = verifySource(after);
+        if (finalSourceFailure) return finalSourceFailure;
 
         let content: string;
         try {

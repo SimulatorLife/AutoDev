@@ -11,6 +11,7 @@ import {
     mkdtempSync,
     openSync,
     readSync,
+    renameSync,
     rmSync,
     symlinkSync,
     truncateSync,
@@ -392,6 +393,56 @@ test("a file its owner atomically replaces during a read is read again, with eve
         assert.ok(!restless.ok && restless.status === "unsafe");
         assert.equal(restless.reason, "replaced", "a file that never settles is refused, not read forever");
         assert.ok(writes <= 10);
+    } finally {
+        cleanup();
+    }
+});
+
+test("a rotated private parent cannot leave a stale descriptor authoritative", { skip: process.platform === "win32" }, () => {
+    const { root, directory, cleanup } = makePrivateWorkspace("autodev-private-read-parent-rotation-");
+    try {
+        const file = path.join(directory, "state.json");
+        for (const moment of ["opened", "read"] as const) {
+            for (const exactIdentity of [false, true]) {
+                writePrivateFile(file, "old");
+                const identity = lstatSync(file, { bigint: true });
+                const archived = path.join(root, "archived-" + moment + String(exactIdentity));
+                const result = readPrivateTextFile(file, {
+                    maxBytes: 1024,
+                    directoryPolicy: "private-owned",
+                    ...(exactIdentity && { expectedIdentity: { dev: identity.dev, ino: identity.ino } }),
+                    filesystem: overtakenFilesystem(moment, 1, () => {
+                        renameSync(directory, archived);
+                        mkdirSync(directory, { mode: 0o700 });
+                        writePrivateFile(file, "new content");
+                    })
+                });
+                if (exactIdentity) {
+                    assert.ok(!result.ok && result.status === "unsafe");
+                    assert.equal(result.reason, "identity_mismatch");
+                } else {
+                    assert.ok(result.ok);
+                    assert.equal(result.content, "new content");
+                }
+            }
+        }
+    } finally {
+        cleanup();
+    }
+});
+
+test("a private-owned parent made public during a read is refused", { skip: process.platform === "win32" }, () => {
+    const { directory, cleanup } = makePrivateWorkspace("autodev-private-read-parent-mode-");
+    try {
+        const file = path.join(directory, "state.json");
+        writePrivateFile(file, "private content");
+        const result = readPrivateTextFile(file, {
+            maxBytes: 1024,
+            directoryPolicy: "private-owned",
+            filesystem: overtakenFilesystem("read", 1, () => chmodSync(directory, 0o755))
+        });
+        assert.ok(!result.ok && result.status === "unsafe");
+        assert.equal(result.reason, "unsafe_parent_directory");
     } finally {
         cleanup();
     }

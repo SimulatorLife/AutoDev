@@ -194,6 +194,32 @@ test("0644 native file is readable only under its verified private owner-only an
     assert.equal(changedRoot.ok, false);
     assert.equal(bytes, Buffer.byteLength('{"id":"own"}\n'));
     chmodSync(root, 0o700);
+    bytes = 0;
+    const rotated = readPrivateTextFile(file, {
+        ...options,
+        firstLineAdmission: {
+            ...firstLineAdmission,
+            accept: () => {
+                renameSync(date, date + ".prior");
+                mkdirSync(date, { mode: 0o755 });
+                writeFileSync(file, body, { mode: 0o644 });
+                return true;
+            }
+        },
+        filesystem: {
+            openSync,
+            closeSync,
+            fstatSync,
+            lstatSync,
+            readSync: ((...arguments_: Parameters<typeof readSync>) => {
+                const count = Reflect.apply(readSync, undefined, arguments_);
+                bytes += count;
+                return count;
+            }) as typeof readSync
+        }
+    });
+    assert.equal(rotated.ok, false, "the admitted descriptor must still be named by its authorized path");
+    assert.equal(bytes, Buffer.byteLength('{"id":"own"}\n'), "no byte of a moved source body may be read");
     renameSync(file, file + ".prior");
     writeFileSync(file, body, { mode: 0o644 });
     assert.equal(readPrivateTextFile(file, options).ok, false, "replacement inode refused");
