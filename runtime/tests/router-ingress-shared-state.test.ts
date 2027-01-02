@@ -516,6 +516,18 @@ test("scope CAS rejects delayed removals, same-value ABA and retired cleanup whi
             assert.equal((await rawCall("update_cooldown_delta", { delta: delayed.delta })).ok, false);
             assert.equal((await rawCall("apply_cooldown_delta", delayed)).ok, false);
             assert.equal((await rawCall("reset_concurrency_telemetry", {})).ok, false);
+            assert.equal((await rawCall("report_persisted_sections", { sections: { quotaPoll: {} } })).ok, false);
+            assert.equal((await rawCall("patch_routing_policy", { routingPolicy: { disabledProviders: ["codex"] } })).ok, false);
+            assert.equal(
+                (
+                    await rawCall("hello", {
+                        generationId: "",
+                        minimumContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION,
+                        requiredCapabilities: SHARED_ROUTER_STATE_RPC_ACTIONS
+                    })
+                ).ok,
+                false
+            );
             assert.deepEqual(observe().cooldowns.cooldowns[provider], newer.cooldowns[provider]);
         } finally {
             oldSocket.destroy();
@@ -2537,6 +2549,31 @@ test("managed turn admission is atomic across generations and owner-scoped", asy
             }),
             /worker lacks apply_cooldown_delta/u
         );
+
+        const hello = (generationId: string) => ({
+            generationId,
+            minimumContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION,
+            requiredCapabilities: SHARED_ROUTER_STATE_RPC_ACTIONS
+        });
+        await assert.rejects(a.call("hello", hello("b")), /identity of an admitted client/u);
+        await assert.rejects(a.call("hello", hello("")), /generation identity/u);
+        await a.call("hello", hello("a"));
+        for (const [action, payload] of [
+            ["try_acquire_subagent_slot", { sessionKey: "foreign", perSessionLimit: 2 }],
+            ["set_generation_subagent_slots", { slotsBySession: { foreign: 1 } }],
+            ["release_subagent_slot", { sessionKey: "foreign" }],
+            ["update_active_provider_requests", { counts: { codex: 1 } }]
+        ] as const) {
+            await assert.rejects(a.call(action, { generationId: "b", ...payload }), /generation identity/u);
+            await assert.rejects(a.call(action, payload), /generation identity/u);
+        }
+        const slot = (await b.call("try_acquire_subagent_slot", { generationId: "b", sessionKey: "foreign", perSessionLimit: 2 })) as {
+            slotId: string;
+        };
+        await a.call("release_subagent_slot", { generationId: "a", sessionKey: "foreign", slotId: slot.slotId });
+        assert.equal(server.snapshot().subagentSlotsByGeneration.b?.foreign, 1);
+        await b.call("release_subagent_slot", { generationId: "b", sessionKey: "foreign", slotId: slot.slotId });
+        assert.equal(server.snapshot().subagentSlotsByGeneration.b?.foreign, undefined);
         await a.call("patch_routing_policy", {
             routingPolicy: {
                 providerLimits: { claude: { perSession: 1, acrossSessions: 2 } }

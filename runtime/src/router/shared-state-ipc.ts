@@ -136,11 +136,25 @@ function resolveHelloIdentity(payload: Record<string, unknown>, client: ClientRe
     if (isStandalone && client?.generationId) {
         throw new Error("Cannot change the identity of an admitted client.");
     }
-    const generationId = isStandalone ? `standalone:${randomUUID()}` : typeof payload.generationId === "string" ? payload.generationId : null;
+    if (!isStandalone && (!isBoundedRpcString(payload.generationId) || payload.generationId.trim() !== payload.generationId)) {
+        throw new Error("A nonempty Router generation identity is required.");
+    }
+    const generationId = isStandalone ? `standalone:${randomUUID()}` : (payload.generationId as string);
+    if (client?.generationId && generationId !== client.generationId) {
+        throw new Error("Cannot change the identity of an admitted client.");
+    }
     if (!isStandalone && generationId?.startsWith("standalone:")) {
         throw new Error("Reserved standalone allocation identity.");
     }
     return { generationId, isStandalone };
+}
+
+function requireGenerationOwner(payload: Record<string, unknown>, client: ClientRegistration | undefined): string {
+    const owner = client?.generationId;
+    if (!owner || client.isStandalone || payload.generationId !== owner) {
+        throw new Error("RPC generation identity must match the negotiated Router generation.");
+    }
+    return owner;
 }
 
 export interface SharedConcurrencyState {
@@ -305,12 +319,12 @@ export class SharedRouterStateServer {
         reserve_specialized_turn: (_socket, payload, client) => this.handleReserveSpecializedTurn(payload, client),
         authorize_specialized_turn: (_socket, payload, client) => this.handleAuthorizeSpecializedTurn(payload, client),
         release_managed_turn: (_socket, payload, client) => this.handleReleaseManagedTurn(payload, client),
-        try_acquire_subagent_slot: (_socket, payload) => this.handleTryAcquireSubagentSlot(payload),
-        set_generation_subagent_slots: (socket, payload) => this.handleSetGenerationSubagentSlots(socket, payload),
-        release_subagent_slot: (_socket, payload) => this.handleReleaseSubagentSlot(payload),
+        try_acquire_subagent_slot: (_socket, payload, client) => this.handleTryAcquireSubagentSlot(payload, client),
+        set_generation_subagent_slots: (socket, payload, client) => this.handleSetGenerationSubagentSlots(socket, payload, client),
+        release_subagent_slot: (_socket, payload, client) => this.handleReleaseSubagentSlot(payload, client),
         patch_routing_policy: (socket, payload) => this.handlePatchRoutingPolicy(socket, payload),
         apply_cooldown_delta: (socket, payload, client) => this.handleApplyCooldownDelta(socket, payload, client),
-        update_active_provider_requests: (socket, payload) => this.handleUpdateActiveProviderRequests(socket, payload),
+        update_active_provider_requests: (socket, payload, client) => this.handleUpdateActiveProviderRequests(socket, payload, client),
         report_observed_turns: (_socket, payload, client) => this.handleReportObservedTurns(payload, client),
         report_native_codex_event: (_socket, payload, client) => this.handleReportNativeCodexEvent(payload, client),
         report_persisted_sections: (_socket, payload) => this.handleReportPersistedSections(payload)
@@ -639,6 +653,7 @@ export class SharedRouterStateServer {
 
     private handleRpc(socket: Socket, action: string, payload: Record<string, unknown>): Promise<unknown> | unknown {
         const client = this.clients.get(socket);
+        if (action !== "hello" && !client?.generationId) throw new Error("Shared-state RPC requires a negotiated Router generation.");
         if (client?.isStandalone && !STANDALONE_ALLOWED_ACTIONS.has(action)) {
             throw new Error("Standalone allocation client cannot mutate Router state.");
         }
@@ -929,8 +944,8 @@ export class SharedRouterStateServer {
         return { ok: isReleased };
     }
 
-    private handleTryAcquireSubagentSlot(payload: Record<string, unknown>): unknown {
-        const generationId = String(payload.generationId ?? "");
+    private handleTryAcquireSubagentSlot(payload: Record<string, unknown>, client: ClientRegistration | undefined): unknown {
+        const generationId = requireGenerationOwner(payload, client);
         if (this.isGenerationAdmissionClosed(generationId)) throw new Error("Router generation admission is closed for retirement.");
         const sessionKey = String(payload.sessionKey ?? "");
         const perSessionLimit =
@@ -951,8 +966,8 @@ export class SharedRouterStateServer {
         return { ok: true, slotId, snapshot: this.snapshot() };
     }
 
-    private handleSetGenerationSubagentSlots(socket: Socket, payload: Record<string, unknown>): unknown {
-        const generationId = String(payload.generationId ?? "");
+    private handleSetGenerationSubagentSlots(socket: Socket, payload: Record<string, unknown>, client: ClientRegistration | undefined): unknown {
+        const generationId = requireGenerationOwner(payload, client);
         const slotsBySession = isRecord(payload.slotsBySession) ? payload.slotsBySession : {};
         for (const [sessionKey, existing] of this.subagentSlotsBySession) {
             const retained = existing.filter((slot) => slot.generationId !== generationId);
@@ -980,13 +995,15 @@ export class SharedRouterStateServer {
         return { ok: true };
     }
 
-    private handleReleaseSubagentSlot(payload: Record<string, unknown>): unknown {
-        const generationId = String(payload.generationId ?? "");
+    private handleReleaseSubagentSlot(payload: Record<string, unknown>, client: ClientRegistration | undefined): unknown {
+        const generationId = requireGenerationOwner(payload, client);
         const sessionKey = String(payload.sessionKey ?? "");
         const slotId = typeof payload.slotId === "string" ? payload.slotId : undefined;
         const list = this.subagentSlotsBySession.get(sessionKey);
         if (!list || list.length === 0) return { ok: true };
-        const index = slotId ? list.findIndex((item) => item.slotId === slotId) : list.findLastIndex((item) => item.generationId === generationId);
+        const index = slotId
+            ? list.findIndex((item) => item.slotId === slotId && item.generationId === generationId)
+            : list.findLastIndex((item) => item.generationId === generationId);
         if (index < 0) return { ok: true };
         list.splice(index, 1);
         if (list.length === 0) this.subagentSlotsBySession.delete(sessionKey);
@@ -1034,8 +1051,8 @@ export class SharedRouterStateServer {
         return { epoch: this.cooldownEpoch, revisions: this.cooldowns.snapshotScopeRevisions() };
     }
 
-    private handleUpdateActiveProviderRequests(socket: Socket, payload: Record<string, unknown>): unknown {
-        const generationId = String(payload.generationId ?? "");
+    private handleUpdateActiveProviderRequests(socket: Socket, payload: Record<string, unknown>, client: ClientRegistration | undefined): unknown {
+        const generationId = requireGenerationOwner(payload, client);
         const counts = isRecord(payload.counts) ? payload.counts : {};
         const nextMap = new Map<string, number>();
         for (const [provider, count] of Object.entries(counts)) {
