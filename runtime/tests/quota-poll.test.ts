@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -9,7 +9,7 @@ import type { QuotaAxiResponse } from "quota-axi";
 
 import { claudeCollectorCredential, isClaudeSubscriptionQuotaRead, readClaudeQuotaCredential } from "../src/providers/claude-credential.ts";
 import { loadCodexAuth, readCodexQuotaCredential } from "../src/providers/codex-auth.ts";
-import { mergeQuotaPollPersistence, QuotaPoll, type QuotaPollPlan, runQuotaAxiPollRead } from "../src/router/quota-poll.ts";
+import { mergeQuotaPollPersistence, QUOTA_READ_SETTLE_MS, QuotaPoll, type QuotaPollPlan, runQuotaAxiPollRead } from "../src/router/quota-poll.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 
 type QuotaProvider = QuotaAxiResponse["providers"][number];
@@ -91,7 +91,7 @@ test("quota collection is explicitly owned and cancellation fences late successf
         const stdout = JSON.stringify(report([provider("agy")], now));
         await runQuotaAxiPollRead(poll, controller.signal, onAccepted, async (_command, _arguments, options) => {
             assert.equal(options?.signal, controller.signal);
-            assert.equal(options?.killGraceMs, 1000);
+            assert.ok(options?.killGraceMs && options.killGraceMs < QUOTA_READ_SETTLE_MS);
             controller.abort();
             return { status, stdout, stderr: "" };
         });
@@ -139,6 +139,76 @@ test("the cancelled direct collector settles after the bounded escalation, witho
                 } finally {
                     controller.abort();
                     await child.wait();
+                }
+            }
+        );
+        assert.equal(poll.report, null);
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+    }
+});
+
+test("collector cancellation leaves time for quota-axi's actual detached native probe cleanup", async () => {
+    // This is a POSIX-only probe in quota-axi itself.
+    if (process.platform === "win32") return;
+    const directory = createShortTemporaryDirectory("adcq-native-", DAEMON_SOCKET_RESERVED_BYTES);
+    const ready = path.join(directory, "ready");
+    const executable = path.join(directory, "fake-claude");
+    const scratch = path.join(directory, "scratch");
+    // Execute the installed quota-axi implementation, but never a vendor CLI.
+    const nativeModule = new URL("providers/claude-native-quota.js", import.meta.resolve("quota-axi")).href;
+    writeFileSync(
+        executable,
+        `#!${process.execPath}\nprocess.on('SIGTERM',()=>{}); require('node:fs').writeFileSync(${JSON.stringify(ready)},String(process.pid)); setTimeout(()=>{},6000);\n`,
+        { mode: 0o700 }
+    );
+    mkdirSync(scratch);
+    const controller = new AbortController();
+    const poll = new QuotaPoll();
+    try {
+        await runQuotaAxiPollRead(
+            poll,
+            controller.signal,
+            () => assert.fail("cancelled collector published"),
+            async (_command, _arguments, options) => {
+                const child = startCommand(
+                    process.execPath,
+                    [
+                        "--input-type=module",
+                        "-e",
+                        `import {fetchClaudeNativeQuota} from ${JSON.stringify(nativeModule)}; await fetchClaudeNativeQuota({findClaude:()=>${JSON.stringify(executable)},makeScratch:()=>${JSON.stringify(scratch)}});`
+                    ],
+                    { ...options, env: { PATH: process.env.PATH, HOME: directory } }
+                );
+                const deadline = Date.now() + 5000;
+                try {
+                    while (Date.now() < deadline && !existsSync(ready)) await delay(10);
+                    assert.ok(existsSync(ready), "detached synthetic native probe must register before cancellation");
+                    controller.abort();
+                    const outcome = await child.wait();
+                    assert.equal(outcome.failure, "cancelled");
+                    const pid = Number(readFileSync(ready, "utf8"));
+                    assert.ok(Number.isSafeInteger(pid) && pid > 0);
+                    assert.throws(() => process.kill(pid, 0), { code: "ESRCH" }, "native probe must be reaped before collector settlement");
+                    assert.equal(existsSync(scratch), false, "native probe scratch must be cleaned by its owner");
+                    return outcome;
+                } finally {
+                    controller.abort();
+                    await child.wait();
+                    // On a failing implementation the bounded synthetic probe
+                    // may outlive the collector; let it exit naturally.
+                    if (existsSync(ready)) {
+                        const pid = Number(readFileSync(ready, "utf8"));
+                        const limit = Date.now() + 6500;
+                        while (Date.now() < limit) {
+                            try {
+                                process.kill(pid, 0);
+                            } catch {
+                                break;
+                            }
+                            await delay(50);
+                        }
+                    }
                 }
             }
         );

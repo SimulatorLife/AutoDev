@@ -15,9 +15,9 @@ request the vendor just asked us not to make.
 Claude's quota is read through one small Claude Code inference call (see
 `quotaAxiArguments`), so every read spends a little of the quota it reports.
 Antigravity's is read by starting its CLI, which brings up every MCP server
-the user configured before it answers. Both are therefore asked at most once
-per their `QUOTA_READ_INTERVAL_MS`, and the read times are merged across worker
-generations, so a draining worker does not repeat the current worker's read.
+the user configured before it answers. Both therefore have their own
+`QUOTA_READ_INTERVAL_MS`. Read times merge across worker generations after
+receipts arrive; they do not serialize overlapping in-flight processes.
 
 Both waits outlive the process: the record is persisted with the router's
 state, so a restart neither forgets a retry moment nor spends another read.
@@ -64,6 +64,15 @@ import { findAgyBinary, findClaudeBinary } from "../shared/executables.ts";
 import { resolveRuntimePackageManifest } from "../shared/runtime-source-root.ts";
 
 type QuotaAxiEntry = QuotaAxiProvider;
+
+// quota-axi 0.1.74's native Claude probe signals its detached process group
+// and escalates after 2 seconds. The outer collector must outlive that
+// cleanup window; killing it earlier strands the native process.
+const QUOTA_COLLECTOR_KILL_GRACE_MS = 3000;
+/**
+The worker waits beyond direct cancellation escalation.
+*/
+export const QUOTA_READ_SETTLE_MS = QUOTA_COLLECTOR_KILL_GRACE_MS + 1000;
 
 /**
 The shortest time between two vendor reads of one provider, for vendors
@@ -760,9 +769,8 @@ export async function runQuotaAxiPollRead(
         cwd: runtimePackageRoot,
         env: collectorEnvironment,
         signal,
-        // Execa's five-second default outlasts the worker's two-second
-        // shutdown wait. Escalate an unresponsive direct collector sooner.
-        killGraceMs: 1000
+        // Let the collector terminate its own detached native probe first.
+        killGraceMs: QUOTA_COLLECTOR_KILL_GRACE_MS
     });
     // A normal or partial-success exit can win the process cancellation
     // race. A closing owner may not publish that late receipt.

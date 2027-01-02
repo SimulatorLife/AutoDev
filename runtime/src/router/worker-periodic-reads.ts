@@ -5,28 +5,22 @@ quota, and the commits the shared gateway recorded.
 import { didSettleWithin } from "../shared/bounded-wait.ts";
 import { errorMessage } from "../shared/error-message.ts";
 import { writeErrorLine } from "../shared/output.ts";
-import { QUOTA_POLL, runQuotaAxiPollRead } from "./quota-poll.ts";
+import { QUOTA_POLL, QUOTA_READ_SETTLE_MS, runQuotaAxiPollRead } from "./quota-poll.ts";
 import { countRecordedGitCommits } from "./telemetry.ts";
 
 const READ_INTERVAL_MS = 60_000;
 
-/**
-How long the router waits for a cancelled quota read to settle before it
-stops waiting and exits anyway.
-*/
-const QUOTA_READ_SETTLE_MS = 2000;
-
 export interface WorkerPeriodicReads {
     start(): void;
     /**
-    Stop reading. A quota-axi read still running is killed, not orphaned to
-    finish a read nobody will publish and write its cache.
+    Stop scheduling and cancel the active collector, refusing any late
+    receipt. Its bounded shutdown also gives native probes time to clean up.
     */
     stop(): void;
     /**
-    Wait for a cancelled quota read to settle. It is only settled once its
-    process is gone; waiting keeps that process from outliving the router and
-    still writing its cache into the home the router was reading.
+    Give the cancelled collector its own cleanup and escalation budget
+    before exiting. Direct process settlement is not proof that every
+    descendant has exited.
     */
     settled(): Promise<void>;
 }
