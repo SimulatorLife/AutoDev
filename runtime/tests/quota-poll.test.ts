@@ -193,6 +193,41 @@ test("a deferred provider keeps its own entry while it waits", () => {
     assert.equal(merged.generatedAt, "2026-11-15T16:41:18.000Z");
 });
 
+test("a selective report cannot replace a deferred provider or register an unrequested lane", () => {
+    const entry = exhaustedProvider("agy", "gemini", "gemini_weekly");
+    const candidate = { provider: "antigravity-gemini", model: "gemini-3-pro-high" };
+    const poll = pollAfterRead([entry, RATE_LIMITED_CLAUDE, provider("codex")], { agy: 5 * MINUTE, claude: CLAUDE_INTERVAL });
+    const at = NOW + MINUTE;
+    const read = poll.beginRead(at)!;
+    assert.deepEqual(read.plan.providers, ["codex"]);
+    assert.ok(poll.exclusion(candidate, at));
+    const available = provider("agy", {
+        windows: [{ ...entry.windows[0]!, percentUsed: 0, percentRemaining: 100 }],
+        quotaSemantics: {
+            status: "known",
+            effectiveAvailability: [{ scope: "gemini", status: "known", boundedBy: ["gemini_weekly"], runway: { status: "through_reset" } }]
+        }
+    });
+    read.accept(report([provider("codex"), available, provider("claude"), provider("copilot")], new Date(at).toISOString()), at);
+
+    const state = poll.persistenceSnapshot();
+    assert.deepEqual(state.readAt, { agy: NOW, claude: NOW, codex: at });
+    assert.deepEqual(
+        poll.report?.providers.find((row) => row.provider === "agy"),
+        entry
+    );
+    assert.deepEqual(
+        poll.report?.providers.find((row) => row.provider === "claude"),
+        RATE_LIMITED_CLAUDE
+    );
+    assert.equal(
+        poll.report?.providers.some((row) => row.provider === "copilot"),
+        false
+    );
+    assert.ok(poll.exclusion(candidate, at), "an unrequested available report cannot lift a retained exclusion");
+    assert.deepEqual(planAt(poll, NOW + 5 * MINUTE)?.providers, ["codex", "agy"]);
+});
+
 test("a read with nothing deferred is the report that was read", () => {
     const poll = pollAfterRead([provider("codex")]);
     const next = report([provider("claude")], "2026-11-15T16:41:18.000Z");
@@ -762,6 +797,35 @@ test("Codex quota evidence binds the native OAuth account and credential generat
     assert.equal(restored.exclusion(candidate, later), null, "legacy evidence has no credential binding");
     current = null;
     assert.equal(poll.exclusion(candidate, later), null, "sign-out removes authoritative evidence");
+});
+
+test("an unrequested deferred Codex row cannot revoke the captured credential binding across persistence", () => {
+    const credential = { accountId: "fixture-account", generation: "b".repeat(64) };
+    const options = { intervals: { codex: 5 * MINUTE }, credentials: { codex: () => credential } };
+    const poll = new QuotaPoll(options);
+    const candidate = { provider: "codex", model: "gpt-6-luna" };
+    const entry = {
+        ...exhaustedProvider("codex"),
+        source: "oauth" as const,
+        accountKeys: ["codex-home"],
+        account: { accountId: credential.accountId },
+        attempts: [{ source: "oauth", status: "success" }]
+    } as QuotaProvider;
+    poll.beginRead(NOW)!.accept(report([entry, provider("copilot")]), NOW);
+    const original = poll.persistenceSnapshot();
+    assert.ok(poll.exclusion(candidate, NOW));
+    const later = NOW + MINUTE;
+    const read = poll.beginRead(later)!;
+    assert.deepEqual(read.plan.providers, ["copilot"]);
+    read.accept(report([provider("copilot"), provider("codex", { accountKeys: ["unbound"] })], new Date(later).toISOString()), later);
+    const current = poll.persistenceSnapshot();
+    assert.equal(current.readAt.codex, NOW);
+    assert.equal(current.credentialGenerations?.codex, credential.generation);
+    assert.deepEqual(current.routingEvidence?.codex, original.routingEvidence?.codex);
+    const restored = new QuotaPoll(options);
+    assert.ok(restored.restore(mergeQuotaPollPersistence(original, current, later), later));
+    assert.ok(restored.exclusion(candidate, later));
+    assert.deepEqual(planAt(restored, NOW + 5 * MINUTE), FULL_READ);
 });
 
 test("Codex failed reads retain only bound evidence and cross-generation merges do not resurrect invalidations", () => {

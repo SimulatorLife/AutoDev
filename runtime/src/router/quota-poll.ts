@@ -402,6 +402,11 @@ export class QuotaPoll {
         nowMs: number
     ): void {
         if (!isQuotaAxiReport(next)) throw new Error("Invalid quota-axi report.");
+        // A selective collector call has authority only over its requested
+        // lanes. A cached or extraneous row cannot reset a deferred vendor's
+        // retry deadline, bind its credential, or replace its routing evidence.
+        const requested = plan.providers;
+        const accepted = requested === null ? next : { ...next, providers: next.providers.filter((entry) => requested.includes(entry.provider)) };
         // A trustworthy local receipt clock can move backwards. Previously
         // observed evidence ahead of that clock is not a valid observation,
         // even if the new collector read did not resolve that quota scope.
@@ -409,12 +414,12 @@ export class QuotaPoll {
             const valid = observations.filter((item) => item.observedAt <= nowMs);
             if (valid.length !== observations.length) this.routingEvidence.set(provider, valid);
         }
-        const reportTime = Date.parse(next.generatedAt);
-        const providerNames = new Set(next.providers.map((entry) => entry.provider));
+        const reportTime = Date.parse(accepted.generatedAt);
+        const providerNames = new Set(accepted.providers.map((entry) => entry.provider));
         for (const provider of providerNames) {
             this.readAt.set(provider, nowMs);
             const route = provider === "agy" ? "antigravity-gemini" : provider;
-            const rawEntry = quotaEntryForCandidate(next, route);
+            const rawEntry = quotaEntryForCandidate(accepted, route);
             if (!rawEntry) {
                 // Ambiguous or changed credential selection must not inherit a block.
                 this.invalidateEvidence(provider);
@@ -427,11 +432,11 @@ export class QuotaPoll {
         }
         const previous = this.current;
         const publicReport = {
-            ...next,
-            providers: next.providers.map(publicQuotaEntry)
+            ...accepted,
+            providers: accepted.providers.map(publicQuotaEntry)
         };
         // A non-deferred lane omitted by the collector is no longer evidence.
-        const updated = new Set(next.providers.map((entry) => entry.provider));
+        const updated = new Set(accepted.providers.map((entry) => entry.provider));
         const previouslyKnown = new Set([
             ...(previous?.providers.map((entry) => entry.provider) ?? []),
             ...this.routingEvidence.keys(),
