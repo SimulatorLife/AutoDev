@@ -102,10 +102,36 @@ export function hostedCommandRunningResult(tool: string, submissionKey: string, 
 }
 
 /**
-Prompt receipt for a repeated submission key whose original submission has
-already settled. Never starts a second run and never acts as the terminal
-result retrieval API; callers retrieve outcomes via `execution_result` or
-`tasks/result`.
+Deliver the exact native terminal result while adding hosted rejoin identity.
+*/
+export function hostedCommandSettledResultResponse(
+    id: string | number,
+    result: JsonRecord,
+    run: { readonly status: "settled"; readonly taskId: string; readonly createdAt: number },
+    submissionKey: string
+): JsonRecord {
+    const meta = isRecord(result._meta) ? result._meta : {};
+    const structured =
+        isRecord(result.structuredContent) && commandResultSchema.safeParse(result.structuredContent).success
+            ? { ...result.structuredContent, executionId: run.taskId }
+            : result.structuredContent;
+    return {
+        jsonrpc: "2.0",
+        id,
+        result: {
+            ...result,
+            ...(structured !== undefined && { structuredContent: structured }),
+            _meta: {
+                ...meta,
+                ...hostedCommandMeta(run, { elapsedMs: Math.max(0, Date.now() - run.createdAt) }, submissionKey)
+            }
+        }
+    };
+}
+
+/**
+Prompt receipt for a repeated submission key whose terminal result is not
+available. It never starts a second run and never claims the outcome.
 */
 export function hostedCommandSettledReceiptResult(
     tool: string,
@@ -131,6 +157,7 @@ export function hostedCommandSettledReceiptResult(
         stderr: "",
         outputTruncated: false,
         ...(flags.resultExpired && { resultExpired: true }),
+        ...(flags.uncertain && { uncertain: true }),
         executionId: run.taskId
     };
     return {

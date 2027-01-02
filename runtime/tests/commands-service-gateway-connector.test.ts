@@ -893,11 +893,11 @@ test("concurrent callers of one hosted submission key observe one outcome", { ti
 });
 
 /**
-A settled submission keeps its receipt in the hosted index after its native
-record is released, so the exact same key still resolves to the same receipt
-and never starts a second run.
+A settled submission keeps its terminal result in the hosted index after its
+native record is released, so concurrent repeats of the exact key still get
+the original outcome and never start a second run.
 */
-test("a released native record leaves the hosted index to serve the same receipt", { timeout: 120_000 }, async (t) => {
+test("a released native record lets same-key concurrent recovery return the exact terminal result", { timeout: 120_000 }, async (t) => {
     const harness = await createWarmScriptHarness(t, "autodev-hosted-released-receipt-", {
         serviceWithdrawnScripts: ["build"]
     });
@@ -915,7 +915,10 @@ test("a released native record leaves the hosted index to serve the same receipt
     const receipt = admitted._meta?.["autodev/hosted-command"];
     assert.ok(isRecord(receipt), JSON.stringify(admitted));
     const taskId = receipt.taskId;
-    await settledCommandResult(harness, taskId);
+    const originalResult = await settledCommandResult(harness, taskId);
+    assert.partialDeepStrictEqual(originalResult.structuredContent, { commandId: "run_script", status: "succeeded" });
+    assert.ok(isRecord(originalResult.structuredContent));
+    const expectedStructuredContent = { ...originalResult.structuredContent, executionId: taskId };
     assert.equal(readFileSync(path.join(harness.workspace, "script-runs"), "utf8").trim().split("\n").length, 1);
 
     // Capacity pressure releases the settled native record.
@@ -931,14 +934,21 @@ test("a released native record leaves the hosted index to serve the same receipt
     }
     assert.equal(nativeTaskRecordIds(harness.taskDirectory).includes(`${taskId}.json`), false);
 
-    // The same key still resolves to the same receipt, and starts nothing.
-    const repeated = await harness.orchestrator.callTool({
-        name: "run_script",
-        arguments: { script: "keep", idempotencyKey: "hosted-released-keep-0001" },
-        _meta: harness.meta
-    });
-    assert.notEqual(repeated.isError, true, JSON.stringify(repeated));
-    assert.partialDeepStrictEqual(repeated._meta?.["autodev/hosted-command"], { taskId, status: "settled" });
+    // The same key returns the exact retained result to concurrent callers, and starts nothing.
+    const key = "hosted-released-keep-0001";
+    const repeat = () =>
+        harness.orchestrator.callTool({
+            name: "run_script",
+            arguments: { script: "keep", idempotencyKey: key },
+            _meta: harness.meta
+        });
+    const repeated = await Promise.all([repeat(), repeat(), repeat()]);
+    for (const result of repeated) {
+        assert.notEqual(result.isError, true, JSON.stringify(result));
+        assert.deepEqual(result.structuredContent, expectedStructuredContent);
+        assert.deepEqual(result.content, originalResult.content);
+        assert.partialDeepStrictEqual(result._meta?.["autodev/hosted-command"], { taskId, status: "settled", idempotencyKey: key });
+    }
     assert.equal(readFileSync(path.join(harness.workspace, "script-runs"), "utf8").trim().split("\n").length, 1);
 });
 

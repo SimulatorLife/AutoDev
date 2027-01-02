@@ -1233,7 +1233,7 @@ export const commandResultSchema = z.strictObject({
         // continues and terminal outcome retrieval uses the native task API.
         "running",
         // Not a terminal command outcome: a repeated hosted submission key
-        // answers with this receipt after its original native task settled.
+        // answers with this receipt when the original native result is unavailable.
         // Terminal outcome retrieval uses execution_result or native tasks/result.
         "settled",
         "succeeded",
@@ -1284,6 +1284,11 @@ export const commandResultSchema = z.strictObject({
   available. This receipt is not a new command outcome.
   */
     resultExpired: z.literal(true).optional(),
+    /**
+  The original submission is still bound to its native task, but no verified
+  terminal result is available. This receipt never permits replay.
+  */
+    uncertain: z.literal(true).optional(),
     /**
   Stable native task identifier for a hosted command execution, carried on both
   `running` receipts and the matching settled result so hosted clients that drop
@@ -1336,6 +1341,8 @@ export const advertisedCommandResultSchema = commandResultSchema
         cleanupVerified: true,
         workspaceMayHaveChanged: true,
         settledAt: true,
+        resultExpired: true,
+        uncertain: true,
         executionId: true,
         progress: true,
         deadlineMs: true,

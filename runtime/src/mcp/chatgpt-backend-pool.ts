@@ -114,10 +114,10 @@ import {
 } from "./chatgpt-backend-pool-attribution.ts";
 import {
     commandRequestTimeout,
-    hostedCommandMeta,
     hostedCommandOutcome,
     hostedCommandRunningResult,
-    hostedCommandSettledReceiptResult
+    hostedCommandSettledReceiptResult,
+    hostedCommandSettledResultResponse
 } from "./chatgpt-backend-pool-hosted-command.ts";
 import { createBackendPoolHttpServer } from "./chatgpt-backend-pool-http.ts";
 import {
@@ -856,23 +856,6 @@ interface HostedCommandRequest {
 
 type HostedCommandCreationOutcome =
     { readonly kind: "reply"; readonly response: JsonRecord } | { readonly kind: "created"; readonly taskId: string; readonly pin: TaskPin };
-
-function hostedSettledResponse(id: JsonRpcId, result: JsonRecord, taskId: string, createdAt: number): JsonRecord {
-    const meta = isRecord(result._meta) ? result._meta : {};
-    const structured =
-        isRecord(result.structuredContent) && commandResultSchema.safeParse(result.structuredContent).success
-            ? { ...result.structuredContent, executionId: taskId }
-            : result.structuredContent;
-    return {
-        jsonrpc: "2.0",
-        id,
-        result: {
-            ...result,
-            ...(structured !== undefined && { structuredContent: structured }),
-            _meta: { ...meta, ...hostedCommandMeta({ status: "settled", taskId, createdAt }, { elapsedMs: Math.max(0, Date.now() - createdAt) }) }
-        }
-    };
-}
 
 /**
 One MCP transport session. The gateway retains a bounded number of them, so
@@ -2087,8 +2070,8 @@ class PooledBackendController {
 
     /**
   Serve one hosted call to a long approved command through a native task.
-  A repeated caller-scoped submission key recovers the same task receipt, and
-  the first call waits for its native result only within the short response
+  A repeated caller-scoped submission key recovers the same task and retained
+  result, or a typed unavailable-result receipt, and the first call waits for its native result only within the short response
   budget.
 
   A dropped connection only ends the wait; the task and its result stay with
@@ -2172,49 +2155,45 @@ class PooledBackendController {
         index: HostedCommandIndex,
         persisted: DurableHostedCommandEntry,
         request: HostedCommandRequest
-    ): Promise<{ entry: DurableHostedCommandEntry; resultExpired?: true } | { response: JsonRecord }> {
+    ): Promise<{ entry: DurableHostedCommandEntry; result?: JsonRecord; resultExpired?: true } | { response: JsonRecord }> {
         const { backend, id } = request;
-        let recovered = persisted;
-        if (persisted.status === "settled") {
-            if (persisted.nativeResultExpiresAt !== undefined && persisted.nativeResultExpiresAt <= Date.now()) {
-                return { entry: persisted, resultExpired: true };
-            }
-            if (!backend.hostedRecovery) return { entry: persisted };
-        } else if (!backend.hostedRecovery) {
-            return { response: errorResponse(id, "Hosted native recovery is unavailable.") };
+        if (persisted.status === "settled" && persisted.nativeResultExpiresAt !== undefined && persisted.nativeResultExpiresAt <= Date.now()) {
+            return { entry: persisted, resultExpired: true };
         }
-        if (backend.hostedRecovery) {
-            const outcome = await index.reconcileNative(persisted, backend.hostedRecovery);
-            if (request.isAdmissionCurrent?.() === false) return { response: errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT) };
-            if (outcome.status === "unavailable") {
-                return {
-                    response: errorResponse(
-                        id,
-                        "Prior command submission has no verified native task receipt; its outcome is unknown. It was not replayed."
-                    )
-                };
-            }
-            recovered = outcome.entry;
-            if (outcome.status === "expired") return { entry: recovered, resultExpired: true };
-            if (outcome.status === "working") {
-                return {
-                    response: this.hostedPendingResponse(
-                        request,
-                        recovered.taskId,
-                        recovered.createdAt,
-                        outcome.task.statusMessage?.slice(0, MAX_TASK_STATUS_MESSAGE),
-                        hostedSubmissionDeadlineMs(recovered)
-                    )
-                };
-            }
+        if (persisted.status === "settled" && !backend.hostedRecovery) {
+            const result = index.retainedResult(persisted);
+            return { entry: persisted, ...(result && { result }) };
         }
-        if (recovered.status !== "settled") return { response: errorResponse(id, "Prior command recovery state is unavailable.") };
-        return { entry: recovered };
+        if (!backend.hostedRecovery) return { response: errorResponse(id, "Hosted native recovery is unavailable.") };
+
+        const outcome = await index.reconcileNative(persisted, backend.hostedRecovery);
+        if (request.isAdmissionCurrent?.() === false) return { response: errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT) };
+        if (outcome.status === "unavailable") {
+            return {
+                response: errorResponse(
+                    id,
+                    "Prior command submission has no verified native task receipt; its outcome is unknown. It was not replayed."
+                )
+            };
+        }
+        if (outcome.status === "expired") return { entry: outcome.entry, resultExpired: true };
+        if (outcome.status === "working") {
+            return {
+                response: this.hostedPendingResponse(
+                    request,
+                    outcome.entry.taskId,
+                    outcome.entry.createdAt,
+                    outcome.task.statusMessage?.slice(0, MAX_TASK_STATUS_MESSAGE),
+                    hostedSubmissionDeadlineMs(outcome.entry)
+                )
+            };
+        }
+        return { entry: outcome.entry, ...(outcome.result && { result: outcome.result }) };
     }
 
     /**
-    The receipt of a submission this process already admitted: its exact
-    settled receipt, or the phase it is still running in.
+    The result of a submission this process already admitted: its exact
+    retained terminal outcome, unavailable-result receipt, or active phase.
     */
     private admittedTaskReceipt(
         index: HostedCommandIndex,
@@ -2231,7 +2210,8 @@ class PooledBackendController {
                 toolName,
                 submissionKey,
                 { status: "settled", taskId, createdAt: pin.createdAt },
-                elapsedMs
+                elapsedMs,
+                { uncertain: true }
             );
             return Promise.resolve({ jsonrpc: "2.0", id, result });
         }
@@ -2264,20 +2244,19 @@ class PooledBackendController {
         }
         if (signal?.aborted) return errorResponse(id, EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE);
         if (request.isAdmissionCurrent?.() === false) return errorResponse(id, HOSTED_ADMISSION_NO_LONGER_CURRENT);
+        const run = { status: "settled" as const, taskId: recovered.taskId, createdAt: recovered.createdAt };
+        if (recoveredEntry.result) {
+            return hostedCommandSettledResultResponse(id, recoveredEntry.result, run, request.submissionKey);
+        }
+        const resultExpired = "resultExpired" in recoveredEntry && recoveredEntry.resultExpired;
         return {
             jsonrpc: "2.0",
             id,
-            result: hostedCommandSettledReceiptResult(
-                toolName,
-                request.submissionKey,
-                { status: "settled", taskId: recovered.taskId, createdAt: recovered.createdAt },
-                Math.max(0, Date.now() - recovered.createdAt),
-                {
-                    ...(recovered.notAdmitted && { notAdmitted: true }),
-                    ...(recovered.uncertain && { uncertain: true }),
-                    ...("resultExpired" in recoveredEntry && recoveredEntry.resultExpired && { resultExpired: true })
-                }
-            )
+            result: hostedCommandSettledReceiptResult(toolName, request.submissionKey, run, Math.max(0, Date.now() - recovered.createdAt), {
+                ...(recovered.notAdmitted && { notAdmitted: true }),
+                ...((recovered.uncertain || (!resultExpired && !recovered.notAdmitted)) && { uncertain: true }),
+                ...(resultExpired && { resultExpired: true })
+            })
         };
     }
 
@@ -2593,7 +2572,12 @@ a ChatGPT conversation, within the local client's tool deadline otherwise.
             if (settled?.status !== "settled" || settled.taskId !== taskId) {
                 return errorResponse(id, "Native command result retention is unverified; retry the same submission.");
             }
-            return hostedSettledResponse(id, reply.result, taskId, pin.createdAt);
+            return hostedCommandSettledResultResponse(
+                id,
+                reply.result,
+                { status: "settled", taskId, createdAt: pin.createdAt },
+                request.submissionKey
+            );
         } finally {
             clearTimeout(timer);
         }

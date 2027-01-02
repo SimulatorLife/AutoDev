@@ -833,6 +833,14 @@ export class HostedCommandIndex {
     }
 
     /**
+    Return a valid retained terminal result for this exact settled binding.
+    */
+    retainedResult(expected: DurableHostedCommandEntry): JsonRecord | undefined {
+        const entry = this.read().get(expected.key);
+        return entry && isSameSubmission(entry, expected) && entry.status === "settled" ? cachedSettledResult(entry) : undefined;
+    }
+
+    /**
     Reconcile a submission binding against its authoritative native task store
     record and retain a prior-release-compatible copy through the native expiry.
     */

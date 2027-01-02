@@ -4,7 +4,11 @@ import test from "node:test";
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 
 import { classifyGoalCommandResult, type GoalCommandEvidenceOutcome, isTaskPinActiveWork } from "../src/mcp/chatgpt-backend-pool-attribution.ts";
-import { hostedCommandOutcome, hostedCommandSettledReceiptResult } from "../src/mcp/chatgpt-backend-pool-hosted-command.ts";
+import {
+    hostedCommandOutcome,
+    hostedCommandSettledReceiptResult,
+    hostedCommandSettledResultResponse
+} from "../src/mcp/chatgpt-backend-pool-hosted-command.ts";
 import { type CommandResult, commandResultSchema } from "../src/mcp/commands-catalogue.ts";
 
 const succeeded: CommandResult = {
@@ -119,6 +123,50 @@ test("hosted command results include visible status when structured output has n
     assert.equal(hostedCommandOutcome(malformed), malformed);
 });
 
+test("recovered hosted command results preserve authoritative terminal evidence", () => {
+    const taskId = "task-native-123";
+    const submissionKey = "sub-key-1";
+    const createdAt = 1_700_000_000_000;
+    const result = {
+        isError: true,
+        content: [{ type: "text" as const, text: "native terminal result" }],
+        structuredContent: {
+            ...succeeded,
+            status: "failed" as const,
+            exitCode: 23,
+            durationMs: 412,
+            stdout: "captured stdout",
+            stderr: "captured stderr",
+            outputTruncated: true,
+            inputFreshness: "unverified" as const,
+            cleanupVerified: false,
+            workspaceMayHaveChanged: true
+        },
+        _meta: { nativeEvidence: "preserved" }
+    };
+    const response = hostedCommandSettledResultResponse(7, result, { status: "settled", taskId, createdAt }, submissionKey);
+    const delivered = hostedCommandOutcome(response);
+    const callToolResult = CallToolResultSchema.parse(delivered.result);
+    const structured = commandResultSchema.parse(callToolResult.structuredContent);
+
+    assert.equal(delivered.id, 7);
+    assert.equal(callToolResult.isError, false);
+    assert.deepEqual(structured, { ...result.structuredContent, executionId: taskId });
+    assert.deepEqual(callToolResult._meta?.nativeEvidence, "preserved");
+    const hostedMeta = callToolResult._meta?.["autodev/hosted-command"] as {
+        status?: string;
+        taskId?: string;
+        idempotencyKey?: string;
+        createdAt?: number;
+        elapsedMs?: number;
+    };
+    assert.deepEqual(
+        { status: hostedMeta.status, taskId: hostedMeta.taskId, idempotencyKey: hostedMeta.idempotencyKey, createdAt: hostedMeta.createdAt },
+        { status: "settled", taskId, idempotencyKey: submissionKey, createdAt }
+    );
+    assert.ok(typeof hostedMeta.elapsedMs === "number" && hostedMeta.elapsedMs >= 0);
+});
+
 test("hosted settled resubmission receipts are schema-valid, truthful, and omit terminal outcomes", () => {
     const createdAt = 1_700_000_000_000;
     const cases = [
@@ -143,6 +191,7 @@ test("hosted settled resubmission receipts are schema-valid, truthful, and omit 
             stderr: "",
             outputTruncated: false,
             ...("resultExpired" in flags && flags.resultExpired && { resultExpired: true }),
+            ...("uncertain" in flags && flags.uncertain && { uncertain: true }),
             executionId: "task-123"
         });
         assert.equal(structured.cleanupVerified, undefined);

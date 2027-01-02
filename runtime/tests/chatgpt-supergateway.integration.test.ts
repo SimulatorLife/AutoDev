@@ -4885,7 +4885,8 @@ test(
             const callInspector = inConversation(inspector, "command-deadline-conv");
             // The first command response is either its short terminal result or
             // the durable native task receipt. Repeated submission keys recover
-            // that receipt; terminal results are read through native Tasks.
+            // the retained terminal result when available, otherwise the receipt;
+            // native Tasks remain a fallback.
             const testCall = (idempotencyKey: string) => ({ name: "commands__test", arguments: { idempotencyKey } });
             const taskResult = (taskId: string) =>
                 primary.request(

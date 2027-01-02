@@ -7,17 +7,19 @@ import path from "node:path";
 import test from "node:test";
 
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
+import { isRecord } from "@simulatorlife/autodev-core";
 import { tryAcquireDirectoryLease } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
 import { hostedCommandRequestDigest, hostedCommandSubmissionIdentity } from "../src/mcp/chatgpt-backend-pool-attribution.ts";
+import { hostedCommandOutcome, hostedCommandSettledResultResponse } from "../src/mcp/chatgpt-backend-pool-hosted-command.ts";
 import {
     commandNotAdmittedResult,
     createLocalHostedRecovery,
     DurableCommandTaskStore,
     observeCurrentOwnerStart
 } from "../src/mcp/command-task-store.ts";
-import { COMMAND_NO_PROCESS_LAUNCH_META } from "../src/mcp/commands-catalogue.ts";
+import { COMMAND_NO_PROCESS_LAUNCH_META, commandResultSchema } from "../src/mcp/commands-catalogue.ts";
 import {
     type DurableHostedCommandEntry,
     HostedCommandIndex,
@@ -580,6 +582,86 @@ test("recovered native admission preserves the originally admitted command deadl
     assert.ok(working.entry.createdAt - admittedAt >= 20_000);
     assert.equal(hostedSubmissionDeadlineMs(working.entry), deadlineMs);
     assert.equal(hostedSubmissionDeadlineMs(new HostedCommandIndex(file).read().get(original.key)), deadlineMs);
+});
+
+test("same-key concurrent and repeated recovery deliver the exact native terminal result without replay", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-hosted-recovered-result-"));
+    const file = path.join(root.path, "index.json");
+    const taskDirectory = path.join(root.path, "tasks");
+    const original = intent();
+    const index = new HostedCommandIndex(file);
+    index.upsert(original);
+
+    const owner = new DurableCommandTaskStore({ directory: taskDirectory, authorize: () => {} });
+    const recovery = createLocalHostedRecovery(owner);
+    owner.prepareHostedSubmission(original.submissionId!, "test");
+    owner.registerHostedSubmission("pool:1", original.submissionId!);
+    const native = await owner.createTask({ ttl: 600_000 }, "pool:1", { method: "tools/call", params: { name: "test" } });
+    const working = await index.reconcileNative(original, recovery);
+    assert.equal(working.status, "working");
+    if (working.status !== "working") throw new Error("Expected a recoverable native task.");
+
+    const result = {
+        isError: true,
+        content: [{ type: "text" as const, text: "native failure result" }],
+        structuredContent: {
+            commandId: "test",
+            status: "failed" as const,
+            exitCode: 23,
+            durationMs: 412,
+            stdout: "captured stdout",
+            stderr: "captured stderr",
+            outputTruncated: true,
+            inputFreshness: "unverified" as const,
+            cleanupVerified: false,
+            workspaceMayHaveChanged: true,
+            settledAt: new Date().toISOString()
+        },
+        _meta: { nativeEvidence: "preserved" }
+    };
+    await owner.storeTaskResult(native.taskId, "completed", result);
+
+    const [first, concurrent] = await Promise.all([
+        index.reconcileNative(working.entry, recovery),
+        new HostedCommandIndex(file).reconcileNative(working.entry, recovery)
+    ]);
+    const repeated = await new HostedCommandIndex(file).reconcileNative(working.entry, recovery);
+    const outcomes = [first, concurrent, repeated];
+    const projections = outcomes.map((outcome) => {
+        assert.equal(outcome.status, "settled");
+        if (outcome.status !== "settled" || !outcome.result) throw new Error("Expected the retained native terminal result.");
+        const response = hostedCommandOutcome(
+            hostedCommandSettledResultResponse(
+                9,
+                outcome.result,
+                { status: "settled", taskId: native.taskId, createdAt: working.entry.createdAt },
+                original.key
+            )
+        );
+        const callToolResult = CallToolResultSchema.parse(response.result);
+        const command = commandResultSchema.parse(callToolResult.structuredContent);
+        assert.equal(callToolResult.isError, false);
+        assert.deepEqual(command, { ...result.structuredContent, executionId: native.taskId });
+        assert.equal(
+            callToolResult._meta?.["autodev/hosted-command"] &&
+                (callToolResult._meta["autodev/hosted-command"] as { idempotencyKey?: string }).idempotencyKey,
+            original.key
+        );
+        return response;
+    });
+
+    assert.deepEqual(new HostedCommandIndex(file).retainedResult(working.entry)?.structuredContent, result.structuredContent);
+    assert.equal(projections.length, 3);
+    const projectedResults = projections.map(({ result: projected }) => {
+        assert.ok(isRecord(projected));
+        return projected;
+    });
+    assert.deepEqual(projectedResults[0]?.structuredContent, projectedResults[1]?.structuredContent);
+    assert.deepEqual(projectedResults[1]?.structuredContent, projectedResults[2]?.structuredContent);
+    assert.deepEqual(projectedResults[0]?.content, projectedResults[1]?.content);
+    assert.deepEqual(projectedResults[1]?.content, projectedResults[2]?.content);
+    assert.equal(readdirSync(taskDirectory).filter((name) => name.endsWith(".json")).length, 1);
+    assert.throws(() => index.upsert(intent(original.key)), /already has a durable recovery record/u);
 });
 
 test("native result expiry settles the same key and prevents a second admission", async () => {
